@@ -227,9 +227,10 @@ def _build_prompt(
             "",
             "Rules:",
             f"- Write the title, summary and key claims in {output_language}.",
-            "- Language policy: English items are summarised in English, Chinese "
-            "items in Chinese, any other language in English; a mixed event follows "
-            "the majority of its items.",
+            "- Language policy: an event is written in the language of its primary "
+            "source, English or Chinese, and any other language in English. Items "
+            "in another language are translations or reactions; take facts from "
+            "the primary source first.",
             "- The summary is neutral and factual and opens with what happened. "
             "Never comment on the sources themselves or on what they leave out. Key "
             "claims are short statements made by the sources.",
@@ -321,22 +322,17 @@ def _cap_summary(text: str, style: DigestStyle) -> str:
 
 def summary_language_for(items: Sequence[StoredItem]) -> Language:
     """FR6.4: Chinese items are summarised in Chinese, English and every other language
-    in English. A mixed event follows the majority; the primary item breaks a tie."""
-    chinese = sum(1 for item in items if item.language is Language.ZH)
-    rest = len(items) - chinese
-
-    if chinese > rest:
-        return Language.ZH
-
-    if chinese < rest:
-        return Language.EN
-
+    in English. An event with a primary source follows that source, so a story is
+    told in the language it was published in however many translations report it;
+    without one the majority decides and a tie goes to English."""
     primary = next((item for item in items if item.kind is ItemKind.PRIMARY), None)
 
-    if primary is not None and primary.language is Language.ZH:
-        return Language.ZH
+    if primary is not None:
+        return Language.ZH if primary.language is Language.ZH else Language.EN
 
-    return Language.EN
+    chinese = sum(1 for item in items if item.language is Language.ZH)
+
+    return Language.ZH if chinese > len(items) - chinese else Language.EN
 
 
 async def summarise_event(

@@ -22,6 +22,7 @@ from app.pipeline import edit
 from app.pipeline import embed
 from app.pipeline import feedback_token
 from app.pipeline import ingest
+from app.pipeline import originals
 from app.pipeline import quiz
 from app.pipeline import rank
 from app.pipeline import schedule
@@ -144,8 +145,10 @@ async def _rank_and_select(
     )
     await ctx.runs.set_stage(run_id, "review")
     reviewed = await edit.review(ctx, selected, recent_titles=recent_titles)
+    await ctx.runs.set_stage(run_id, "originals")
+    traced = await originals.attach_originals(ctx, reviewed)
 
-    return select.trim_to_budget(reviewed, style=profile.digest_style)
+    return select.trim_to_budget(traced, style=profile.digest_style)
 
 
 def _build_digest(

@@ -66,6 +66,14 @@ COMMUNITY_EVENTS_PER_CATEGORY = 3
 EVENTS_PER_SOURCE_PER_CATEGORY = 2
 # Extra events per category the editor review may merge or drop before the cut.
 EDITOR_SPARE_PER_CATEGORY = 4
+# Tracing a Chinese article back to what it was translated from: the linked pages read
+# per article, the articles tried per event, and the steps followed along a chain (a
+# translation of a report of an announcement is two steps).
+ORIGINAL_MAX_LINKS = 8
+ORIGINAL_ARTICLES_PER_EVENT = 2
+ORIGINAL_MAX_STEPS = 2
+ORIGINAL_LOOKUP_CONCURRENCY = 2
+ORIGINAL_FETCH_TIMEOUT_SECONDS = 10.0
 # Recommendation score: relevance x source weight x the factors below.
 TOPIC_WEIGHT_STEP = 0.15
 SOURCE_WEIGHT_STEP_UP = 0.1

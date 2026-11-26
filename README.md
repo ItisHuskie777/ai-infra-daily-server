@@ -41,7 +41,7 @@ flowchart LR
     subgraph SERVER["Linux server"]
         LOOP("<b>scheduler service</b><br/>every hour:<br/>aid maintain, aid run")
         API("<b>api service</b><br/>/feedback, /quiz,<br/>/api/health, owner API<br/>with bearer token")
-        PIPELINE("<b>Pipeline run</b><br/>fetch → ingest → embed<br/>→ cluster → threads<br/>→ rank → select<br/>→ review → summarise<br/>→ compose → deliver")
+        PIPELINE("<b>Pipeline run</b><br/>fetch → ingest → embed<br/>→ cluster → threads<br/>→ rank → select<br/>→ review → originals<br/>→ summarise<br/>→ compose → deliver")
         EMBEDDER("<b>fastembed</b><br/>BAAI/bge-m3, local ONNX")
         DB[("<b>SQLite</b><br/>sources, items, events,<br/>threads, digests, feedback,<br/>preferences, runs")]
     end
@@ -239,7 +239,7 @@ Expected failures are returned as values (`OnSuccess[T]`), never raised.
 │   │   ├── run.py            # Runs the stages in order, holds the run lease
 │   │   ├── ingest.py, embed.py, cluster.py, threads.py
 │   │   ├── rank.py, recommend.py, select.py, edit.py
-│   │   ├── summarise.py, compose.py, quiz.py, links.py
+│   │   ├── originals.py, summarise.py, compose.py, quiz.py, links.py
 │   │   ├── feedback.py, feedback_token.py, schedule.py
 │   │   └── maintain.py, preview.py
 │   ├── sources/              # One adapter per source kind, fetch_all, seeds, registry
@@ -286,7 +286,8 @@ Expected failures are returned as values (`OnSuccess[T]`), never raised.
 | rank | `app/pipeline/rank.py`, `recommend.py` | The model scores each event against the interest profile and tags its topics. The score is then weighted by what the owner has taught the service |
 | select | `app/pipeline/select.py` | Takes the best events of each category up to the budget and keeps a share for individual voices |
 | review | `app/pipeline/edit.py` | One model call merges entries that report the same story and drops stories that repeat the last 7 days |
-| summarise | `app/pipeline/summarise.py` | Writes a headline and a summary for each event in the language of its sources |
+| originals | `app/pipeline/originals.py` | For an entry that only Chinese media report, reads the article page and follows its links to the page it was translated from, which becomes the entry's primary source |
+| summarise | `app/pipeline/summarise.py` | Writes a headline and a summary for each event in the language of its primary source, or of most of its items when it has none |
 | compose | `app/pipeline/compose.py` | Renders the email from `templates/digest.html.j2` with the questions and the source footer |
 | deliver | `app/pipeline/run.py` | Stores the digest, then sends it through Resend. A digest that did not go out is sent again the next hour, up to 3 failed attempts a day |
 
@@ -316,6 +317,14 @@ story and drops stories that only repeat the last few days. Headlines and summar
 follow the house style in `app/pipeline/_style.py`, taken from the owner's humanizer
 guide: plain sentence-case headlines, summaries that name who did what, and no dashes
 or stock phrasing.
+
+Chinese media often translate an English announcement or another outlet's report. The
+originals stage reads the page of such an article, takes the links in its body and
+asks the model which one the article was written from. A translation of a report is
+followed one step further, to the announcement the report is about. The page found is
+stored as the primary item of the event, so the email links to it and summarises it in
+its own language, and a translation of a story that was already sent is left out. The
+limits are the `ORIGINAL_*` values in `app/settings.py`.
 
 ### Running unattended
 
@@ -530,6 +539,9 @@ change its weight with `aid sources`.
   comments.
 - Xiaohongshu and X are fetched with a logged-in browser session. Both sources are off
   until a cookie is configured, and the cookies expire every few weeks.
+- A translated article is traced to its original only through the links in its body.
+  An article that names no source stays in the digest as it is; nothing is looked up
+  with a search engine.
 - Summaries are written in English or Chinese. Items in any other language are
   summarised in English.
 - The chat interface in the requirements (FR7.3) is not implemented. Preferences change

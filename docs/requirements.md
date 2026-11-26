@@ -58,13 +58,14 @@ top-voted comments.
 - FR5.6 The digest is organised by category (models, research, infrastructure, agents and tools, business and products, policy and safety, other), taken from each event's main topic. Every category gets its best events up to a per-category budget (10, 15 or 20 by digest style), so no single category fills the digest; a category with less news shows what it has.
 - FR5.7 Before the email is composed, one editor pass over the selection merges entries that report the same story (including the same news in English and Chinese) and drops stories that only repeat what was sent in the last few days. Within a category, forum-only entries (Reddit, Hacker News) beyond three and entries from one source beyond two only fill places that nothing better takes.
 - FR5.8 The research category is limited to the owner's research field (`RESEARCH_FIELD` in `app/settings.py`: agentic AI for O-RAN and 6G, intent-driven control, network digital twins, neuro-symbolic RL for RAN). Papers outside the field are left out of the digest; training news is filed under models.
+- FR5.9 An entry reported only by Chinese media is traced to the publication it was translated from, through the links in the article body and at most two steps (translation, report, announcement). The original becomes the entry's primary source: the email links to it and summarises it in its language. An entry whose original was already sent is dropped; an article that links no original is kept unchanged.
 
 ### FR6 Summarisation and digest composition
 
 - FR6.1 For each selected event the LLM produces: a neutral summary, the key claims, and a short "different takes" section quoting individual posts and comments with attribution and links.
 - FR6.2 Digest style (brief, balanced, deep) controls the summary length and the number of events per category.
 - FR6.3 The email is grouped by category (FR5.6); a story that has run for more than one day carries a "Day N of this story" badge.
-- FR6.4 Each event is summarised in the language of its sources: English sources in English, Chinese sources in Chinese, any other language in English; quotes stay in their original language.
+- FR6.4 Each event is summarised in the language of its primary source, or of most of its items when it has none: English in English, Chinese in Chinese, any other language in English; quotes stay in their original language.
 - FR6.5 Headlines and summaries follow the owner's humanizer guide: sentence-case headlines that state what happened, summaries that name who did what and add facts beyond the headline, no dashes, no stock AI phrasing, and no description of the article instead of the news.
 
 ### FR7 Delivery and interaction
