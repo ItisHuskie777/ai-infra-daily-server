@@ -22,6 +22,9 @@ x-aid: &aid
   init: true
   security_opt:
     - no-new-privileges:true
+  # Nothing here needs a privilege: an unprivileged user, a port above 1024.
+  cap_drop:
+    - ALL
   # The embedding model peaks near 3 GB; the cap protects whatever else the host runs.
   mem_limit: 6g
 
@@ -30,8 +33,10 @@ services:
     <<: *aid
     command: ["aid", "serve"]
     ports:
-      # API_PUBLISH in .env picks the host address; loopback suits a reverse proxy.
-      - "${API_PUBLISH:-127.0.0.1:8000}:8000"
+      # Loopback only, on purpose: the API speaks plain HTTP and must not face the
+      # internet. Reach it through an SSH tunnel or a TLS reverse proxy on this host
+      # (docs/deployment.md, section 5). API_PUBLISH_PORT in .env picks the port.
+      - "127.0.0.1:${API_PUBLISH_PORT:-8000}:8000"
     restart: unless-stopped
     healthcheck:
       test:

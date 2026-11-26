@@ -20,6 +20,10 @@ OWNER_TOKEN = os.environ["OWNER_TOKEN"]
 FEEDBACK_SECRET = os.environ["FEEDBACK_SECRET"]
 API_HOST = os.environ["API_HOST"]
 API_PORT = int(os.environ["API_PORT"])
+# A secret that is set but shorter than this stops the API from starting.
+MIN_SECRET_LENGTH = 20
+# The largest request the API reads; its own requests are a few hundred bytes.
+MAX_REQUEST_BYTES = 65_536
 
 # An empty cookie means the owner has not connected that platform: its sources are off.
 XIAOHONGSHU_COOKIE = os.environ.get("XIAOHONGSHU_COOKIE", "")

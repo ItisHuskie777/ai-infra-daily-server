@@ -395,7 +395,7 @@ must be present, even when its value is empty.
 | `OWNER_TOKEN` | Bearer token for the owner API. Empty switches the owner API off |
 | `FEEDBACK_SECRET` | Signs the links in the email. Empty rejects every link |
 | `API_HOST`, `API_PORT` | Where `aid serve` listens |
-| `AID_UID`, `API_PUBLISH` | Used by `compose.yaml` only: the host user that owns `./data`, and the host address Docker publishes the API on |
+| `AID_UID`, `API_PUBLISH_PORT` | Used by `compose.yaml` only: the host user that owns `./data`, and the port on the server's loopback address that Docker publishes the API on |
 | `XIAOHONGSHU_COOKIE`, `X_COOKIE` | Logged-in cookie headers. Empty switches that source off. See [`docs/xiaohongshu.md`](docs/xiaohongshu.md) and [`docs/x.md`](docs/x.md) |
 | `LOG_LEVEL` | Level of the JSON log lines on stderr |
 
@@ -454,8 +454,10 @@ docker compose up -d
 
 Fill in `.env` before the first run. The dry run writes a preview to
 `data/digest-<date>.html`, and `docker compose up -d` starts the API and the hourly
-scheduler. [`docs/deployment.md`](docs/deployment.md) has the full steps, HTTPS with
-Caddy, cookie refresh, updating and troubleshooting.
+scheduler. The API is published on the server's loopback address only; reach it through
+an SSH tunnel or an HTTPS reverse proxy. [`docs/deployment.md`](docs/deployment.md) has
+the full steps, both ways of reaching the API, cookie refresh, updating, the security
+notes and troubleshooting.
 
 ## Data model
 
@@ -519,8 +521,11 @@ change its weight with `aid sources`.
 
 - One owner. There are no accounts, and the owner API is protected by a single bearer
   token.
-- Published directly, the API speaks plain HTTP. Put a reverse proxy in front before
-  calling the owner endpoints over a network; `docs/deployment.md` shows one with Caddy.
+- The API speaks plain HTTP and is published on the server's loopback address only.
+  Without a domain and a reverse proxy, the links in the email open only on a device
+  that has an SSH tunnel to the server; `docs/deployment.md` shows both setups.
+- Chromium runs without its sandbox inside the container, so the browser-rendered
+  sources trust Xiaohongshu and X not to serve a browser exploit.
 - Reddit is read from its public Atom feed, so Reddit items carry no scores and no
   comments.
 - Xiaohongshu and X are fetched with a logged-in browser session. Both sources are off
@@ -537,6 +542,6 @@ change its weight with `aid sources`.
 | File | Contents |
 | --- | --- |
 | [`docs/requirements.md`](docs/requirements.md) | Functional requirements, quality attributes and the source feasibility table |
-| [`docs/deployment.md`](docs/deployment.md) | Server setup with Docker, HTTPS, cookie refresh, updating, the owner API and troubleshooting |
+| [`docs/deployment.md`](docs/deployment.md) | Server setup with Docker, reaching the API, cookie refresh, updating, the owner API, security notes and troubleshooting |
 | [`docs/sources.md`](docs/sources.md) | The seeded sources and the live audit of them |
 | [`docs/xiaohongshu.md`](docs/xiaohongshu.md), [`docs/x.md`](docs/x.md) | How each platform is read and how to renew its cookie |

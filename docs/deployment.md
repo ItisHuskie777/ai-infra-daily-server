@@ -28,21 +28,25 @@ Edit `.env`. Every variable without a default must be present; the ones that mat
 | `DEEPSEEK_API_KEY` | DeepSeek API key (ranking and summaries). Empty: no digest can be written |
 | `OWNER_EMAIL`, `RESEND_API_KEY`, `EMAIL_FROM` | Where the digest goes and how it is sent |
 | `TIMEZONE`, `DELIVERY_HOUR` | Owner's timezone and the local hour to send at |
-| `PUBLIC_BASE_URL` | Public address of the API; feedback links in the email point here |
-| `API_PUBLISH` | Host address Docker publishes the API on, e.g. `0.0.0.0:8787`; default `127.0.0.1:8000` |
+| `PUBLIC_BASE_URL` | Address the links in the email point at: `http://localhost:8000` with the SSH tunnel, or the `https` address of a reverse proxy (section 5) |
+| `API_PUBLISH_PORT` | Port on the server's loopback address that Docker publishes the API on; default `8000` |
 | `OWNER_TOKEN` | A long random string; bearer token for the owner API |
 | `FEEDBACK_SECRET` | A long random string; signs the feedback links |
 | `XIAOHONGSHU_COOKIE`, `X_COOKIE` | Logged-in cookie headers; empty switches those sources off |
 
-Generate secrets with `openssl rand -hex 32`. `DATABASE_PATH`, `API_HOST` and `API_PORT`
-are overridden by `compose.yaml` inside the containers.
+Generate secrets with `openssl rand -hex 32`; the API refuses to start when one is set
+but shorter than 20 characters. `DATABASE_PATH`, `API_HOST` and `API_PORT` are overridden
+by `compose.yaml` inside the containers.
 
 `OWNER_EMAIL`, `TIMEZONE`, `DELIVERY_HOUR` and `DIGEST_STYLE` only seed the profile: after
 the first change made with `aid prefs` or `PUT /api/preferences` the profile lives in the
 database and these values are no longer read.
 
 The SQLite database, the downloaded embedding model and dry-run previews live in
-`./data`, which Compose mounts into every container. Back up that directory.
+`./data`, which Compose mounts into every container. Back up that directory. The
+program creates its files readable by the owning user only; on a host with other
+accounts, close a directory made by an older version once with
+`chmod -R go-rwx data .env`.
 
 ## 3. Build and first run
 
@@ -72,7 +76,7 @@ stops: `aid stage fetch`, `aid stage embed`, `aid stage cluster`, `aid stage thr
 docker compose up -d
 docker compose ps
 docker compose logs -f scheduler
-curl http://127.0.0.1:8787/api/health      # the port from API_PUBLISH
+curl http://127.0.0.1:8000/api/health      # the port from API_PUBLISH_PORT
 ```
 
 `/api/health` needs no token and answers from the database. Besides `ok` it returns
@@ -98,13 +102,36 @@ Owner endpoints (all need `Authorization: Bearer $OWNER_TOKEN`):
 | `GET /api/runs?limit=10` | Recent runs, newest first, with the error behind a failure |
 | `POST /api/runs` | `{"force": true, "dry_run": false}` starts a run in the background and returns its id; a dry run writes its preview to `data/` |
 
-## 5. HTTPS (optional)
+## 5. Reaching the API
 
-Published directly, the API speaks plain HTTP: feedback links work, but the owner token
-would cross the network unencrypted, so call the owner endpoints from the server itself
-or put a reverse proxy in front. With a domain pointing at the server, leave
-`API_PUBLISH` at its loopback default, install Caddy
-(<https://caddyserver.com/docs/install>) and use `deploy/Caddyfile`:
+Compose publishes the API on the server's loopback address only. Nothing outside the
+server can connect to it, and that is deliberate: the API speaks plain HTTP, so on an
+open port the owner token and the link tokens would cross the network unencrypted, and
+every scanner on the internet could probe it. Docker also publishes ports past `ufw`, so
+a host firewall would not have covered an open port.
+
+There are two ways in.
+
+**SSH tunnel (no domain needed).** From the computer you read the email on:
+
+```bash
+ssh -N -L 8000:127.0.0.1:8000 <user>@<server>
+```
+
+While that command runs, `http://localhost:8000` on your computer is the API. Leave
+`PUBLIC_BASE_URL=http://localhost:8000`, so the links in the email open through the
+tunnel and the owner API is called the same way:
+
+```bash
+curl -H "Authorization: Bearer $OWNER_TOKEN" http://localhost:8000/api/runs
+```
+
+The links only open on a device that has the tunnel up. The `aid` commands on the
+server (`docker compose run --rm aid aid ...`) do everything the owner API does and need
+no tunnel.
+
+**HTTPS reverse proxy (needs a domain).** With a domain pointing at the server, install
+Caddy (<https://caddyserver.com/docs/install>) and use `deploy/Caddyfile`:
 
 ```bash
 sudo cp deploy/Caddyfile /etc/caddy/Caddyfile
@@ -112,7 +139,8 @@ sudo sed -i 's/aid.example.com/<your-domain>/' /etc/caddy/Caddyfile
 sudo systemctl reload caddy
 ```
 
-Then set `PUBLIC_BASE_URL=https://<your-domain>` and `docker compose up -d`.
+Then set `PUBLIC_BASE_URL=https://<your-domain>` and `docker compose up -d`. The links
+then open from any device, and the proxy is the only thing on a public port.
 
 `deploy/aid-digest.timer`, `deploy/aid-digest.service` and `deploy/aid-api.service` are
 systemd equivalents of the two Compose services for hosts that prefer systemd to own
@@ -146,6 +174,41 @@ docker compose build
 docker compose run --rm aid aid migrate
 docker compose up -d
 ```
+
+## Security notes
+
+What protects the service, and what it leaves open:
+
+- **Network.** The API listens on loopback only (section 5). The generated API
+  documentation pages are switched off, a request over 64 KB or without a declared
+  length is refused before anything reads it, and every response forbids scripts,
+  framing and caching.
+- **Owner API.** One bearer token, compared in constant time; an empty `OWNER_TOKEN`
+  switches the owner API off. Refused requests are logged as `Owner API request
+  refused.` If the token may have been seen, for example because it was sent over plain
+  HTTP, replace it in `.env` and run `docker compose up -d`.
+- **Email links.** Each link carries its own HMAC-signed token that allows one action
+  for 14 days, and the change happens only after the Confirm button. Replacing
+  `FEEDBACK_SECRET` cancels every link already sent.
+- **Outgoing requests.** Feed URLs and their redirects are resolved first and refused
+  when any address is private, loopback or link-local; the request then goes to the
+  address that was checked, so a second DNS answer cannot redirect it into the server's
+  own network.
+- **Files.** `.env` holds every key. Keep it at mode 600 and out of backups that leave
+  the server. The containers run as an ordinary user with every Linux capability
+  dropped.
+- **Chromium runs without its sandbox.** It cannot start one inside a
+  `no-new-privileges` container. A browser exploit served by Xiaohongshu or X would
+  therefore run with the same rights as the pipeline, including the keys in the
+  environment. The browser only starts when one of the two cookies is configured, and
+  `docs/x.md` advises a throwaway account for X.
+- **Text from sources reaches the model.** A post can try to instruct the model. The
+  model returns titles and summaries only: every link in the email comes from the
+  stored item, and the email template escapes all text, so the worst case is a
+  misleading summary.
+- **The server itself.** SSH with a password invites guessing. Install a key
+  (`ssh-copy-id <user>@<server>`) and set `PasswordAuthentication no` in
+  `/etc/ssh/sshd_config`.
 
 ## Troubleshooting
 

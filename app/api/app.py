@@ -5,6 +5,7 @@ from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager
 from contextlib import asynccontextmanager
 from contextlib import suppress
+from urllib.parse import urlsplit
 
 import uvicorn
 from fastapi import FastAPI
@@ -13,11 +14,15 @@ from app import context
 from app import logging
 from app import settings
 from app.api import routes
+from app.api.middleware import BodyLimit
+from app.api.middleware import SecurityHeaders
 from app.context import AbstractContext
 from app.pipeline.run import RunOutcome
 from app.result import is_error
 
 logger = logging.get_logger(__name__)
+
+_LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 
 
 def _lifespan(
@@ -63,14 +68,59 @@ def create_app(
     context_factory: Callable[[], AbstractContext] = context.default,
 ) -> FastAPI:
     """`context_factory` lets a test serve the API over a context of fakes."""
-    app = FastAPI(title="AI Infra Daily", lifespan=_lifespan(context_factory))
+    # NOTE: The generated documentation pages would describe the owner API to anyone
+    # who can reach the port, so they are off.
+    app = FastAPI(
+        title="AI Infra Daily",
+        lifespan=_lifespan(context_factory),
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
+    )
     app.include_router(routes.router)
+    app.add_middleware(SecurityHeaders)
+    app.add_middleware(BodyLimit, max_bytes=settings.MAX_REQUEST_BYTES)
 
     return app
 
 
+def _weak_secrets() -> list[str]:
+    """An empty secret switches its feature off; a short one could be guessed."""
+    secrets = {
+        "OWNER_TOKEN": settings.OWNER_TOKEN,
+        "FEEDBACK_SECRET": settings.FEEDBACK_SECRET,
+    }
+
+    return [
+        name
+        for name, value in secrets.items()
+        if 0 < len(value) < settings.MIN_SECRET_LENGTH
+    ]
+
+
+def _is_plain_http_on_a_network() -> bool:
+    parts = urlsplit(settings.PUBLIC_BASE_URL)
+
+    return parts.scheme == "http" and parts.hostname not in _LOOPBACK_HOSTS
+
+
 def serve(*, host: str, port: int) -> None:
     """Blocks; uvicorn owns the event loop, so this is called from the CLI only."""
+    weak = _weak_secrets()
+
+    if weak:
+        logger.error(
+            "API not started: a secret is too short.",
+            extra={"names": weak, "minimum_length": settings.MIN_SECRET_LENGTH},
+        )
+        sys.exit(1)
+
+    if _is_plain_http_on_a_network():
+        logger.warning(
+            "PUBLIC_BASE_URL is plain HTTP on a network address: the link tokens and "
+            "the owner token would cross the network unencrypted."
+        )
+
     uvicorn.run(
         "app.api.app:create_app",
         factory=True,
@@ -79,4 +129,5 @@ def serve(*, host: str, port: int) -> None:
         log_config=None,
         # NOTE: Access lines carry the query string, and email links carry tokens.
         access_log=False,
+        server_header=False,
     )

@@ -1,8 +1,10 @@
 import asyncio
 import ipaddress
+import socket
 from abc import ABC
 from abc import abstractmethod
 from collections.abc import Mapping
+from collections.abc import Sequence
 from typing import override
 from urllib.parse import urljoin
 from urllib.parse import urlsplit
@@ -21,6 +23,7 @@ logger = logging.get_logger(__name__)
 _MAX_REDIRECTS = 5
 _REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
 _ALLOWED_SCHEMES = frozenset({"http", "https"})
+_MAX_ADDRESSES_TRIED = 3
 # The per-phase timeout never trips on a server that drips bytes; this bounds the whole
 # request.
 _TOTAL_TIMEOUT_FACTOR = 3
@@ -28,6 +31,7 @@ _TOTAL_TIMEOUT_FACTOR = 3
 
 class HttpError(ServiceError):
     NETWORK = "network"
+    UNREACHABLE = "unreachable"
     TIMEOUT = "timeout"
     TOO_LARGE = "too_large"
     FORBIDDEN_ADDRESS = "forbidden_address"
@@ -98,14 +102,18 @@ class HttpxClient(ImplementsHttp):
         current = url
 
         for _ in range(_MAX_REDIRECTS + 1):
-            if not await _is_public(current):
+            addresses = await _public_addresses(current)
+
+            if not addresses:
                 logger.warning(
                     "Refused a request to a private address.", extra={"url": current}
                 )
 
                 return HttpError.FORBIDDEN_ADDRESS
 
-            response = await self._get_once(current, headers, timeout_seconds)
+            response = await self._get_pinned(
+                current, addresses, headers, timeout_seconds
+            )
 
             if is_error(response) or response.status not in _REDIRECT_STATUSES:
                 return response
@@ -119,17 +127,49 @@ class HttpxClient(ImplementsHttp):
 
         return HttpError.TOO_MANY_REDIRECTS
 
-    async def _get_once(
+    async def _get_pinned(
         self,
         url: str,
+        addresses: Sequence[str],
         headers: Mapping[str, str] | None,
         timeout_seconds: float,
     ) -> OnSuccess[HttpResponse]:
+        """Connects to the addresses that were checked, one after another until one
+        answers. Letting the client resolve the name again would let a hostile DNS
+        server answer with a private address the second time."""
+        for address in addresses[:_MAX_ADDRESSES_TRIED]:
+            response = await self._get_once(url, address, headers, timeout_seconds)
+
+            if response is not HttpError.UNREACHABLE:
+                return response
+
+        return HttpError.NETWORK
+
+    async def _get_once(
+        self,
+        url: str,
+        address: str,
+        headers: Mapping[str, str] | None,
+        timeout_seconds: float,
+    ) -> OnSuccess[HttpResponse]:
+        target = httpx.URL(url)
+        request = self._client.build_request(
+            "GET",
+            target.copy_with(host=address),
+            headers={
+                **(headers or {}),
+                "host": target.netloc.decode("ascii"),
+                # NOTE: Connections are pooled by address, and one address serves many
+                # sites behind a CDN; a reused connection would carry the wrong
+                # certificate name.
+                "connection": "close",
+            },
+            timeout=timeout_seconds,
+            extensions={"sni_hostname": target.raw_host.decode("ascii")},
+        )
+
         try:
             async with asyncio.timeout(timeout_seconds * _TOTAL_TIMEOUT_FACTOR):
-                request = self._client.build_request(
-                    "GET", url, headers=dict(headers or {}), timeout=timeout_seconds
-                )
                 response = await self._client.send(
                     request, stream=True, follow_redirects=False
                 )
@@ -138,6 +178,12 @@ class HttpxClient(ImplementsHttp):
                     body = await _read_capped(response)
                 finally:
                     await response.aclose()
+        except httpx.ConnectError, httpx.ConnectTimeout:
+            logger.debug(
+                "HTTP connection failed.", extra={"url": url, "address": address}
+            )
+
+            return HttpError.UNREACHABLE
         except httpx.TimeoutException, TimeoutError:
             logger.warning("HTTP request timed out.", extra={"url": url})
 
@@ -154,7 +200,7 @@ class HttpxClient(ImplementsHttp):
 
         return HttpResponse(
             status=response.status_code,
-            url=str(response.url),
+            url=url,
             headers={key.lower(): value for key, value in response.headers.items()},
             body=body,
         )
@@ -203,23 +249,30 @@ async def _read_capped(response: httpx.Response) -> bytes | None:
     return b"".join(chunks)
 
 
-async def _is_public(url: str) -> bool:
+async def _public_addresses(url: str) -> tuple[str, ...]:
+    """The addresses the host resolves to, or none when the URL is not a web link, does
+    not resolve, or resolves to any address that is not on the public internet."""
     parts = urlsplit(url)
 
     if parts.scheme not in _ALLOWED_SCHEMES or parts.hostname is None:
-        return False
+        return ()
 
     try:
-        addresses = await asyncio.get_running_loop().getaddrinfo(
-            parts.hostname, parts.port or (443 if parts.scheme == "https" else 80)
+        found = await asyncio.get_running_loop().getaddrinfo(
+            parts.hostname,
+            parts.port or (443 if parts.scheme == "https" else 80),
+            type=socket.SOCK_STREAM,
         )
-    except OSError:
+    except OSError, UnicodeError:
         # NOTE: getaddrinfo has no non-raising form; an unresolvable host is refused.
-        return False
+        return ()
 
-    return all(
-        ipaddress.ip_address(str(address[4][0])).is_global for address in addresses
-    )
+    addresses = tuple(dict.fromkeys(str(entry[4][0]) for entry in found))
+
+    if not all(ipaddress.ip_address(address).is_global for address in addresses):
+        return ()
+
+    return addresses
 
 
 def _to_response(response: httpx.Response) -> HttpResponse:
@@ -232,8 +285,10 @@ def _to_response(response: httpx.Response) -> HttpResponse:
 
 
 def default() -> ImplementsHttp:
+    # NOTE: `get` follows redirects itself, hop by hop; a POST carries an API key and
+    # is never redirected.
     client = httpx.AsyncClient(
-        follow_redirects=True,
+        follow_redirects=False,
         headers={"user-agent": settings.USER_AGENT},
         limits=httpx.Limits(max_connections=settings.SOURCE_FETCH_CONCURRENCY * 2),
     )

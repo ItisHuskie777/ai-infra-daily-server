@@ -6,7 +6,5 @@ aid.example.com {
 
 	reverse_proxy 127.0.0.1:8000
 
-	log {
-		output file /var/log/caddy/aid.log
-	}
+	# No access log on purpose: the email links carry their tokens in the query string.
 }

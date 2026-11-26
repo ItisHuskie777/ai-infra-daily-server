@@ -1,5 +1,6 @@
 import argparse
 import asyncio
+import os
 import signal
 import sys
 from collections.abc import Awaitable
@@ -387,6 +388,9 @@ _COMMANDS: dict[str, Command] = {
 
 
 def main() -> None:
+    # NOTE: The database, its backups and the previews hold the owner's reading habits
+    # and address; on a shared host they must not be readable by other accounts.
+    os.umask(0o077)
     args = _build_parser().parse_args()
     logging.configure(level=settings.LOG_LEVEL)
 
