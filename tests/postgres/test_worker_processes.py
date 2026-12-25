@@ -133,7 +133,10 @@ class Site:
         if not self._record.exists():
             return []
 
-        return [json.loads(line) for line in self._record.read_text().splitlines()]
+        # The provider may be in the middle of its last line.
+        written = self._record.read_text().rpartition("\n")[0]
+
+        return [json.loads(line) for line in written.splitlines()]
 
     def close(self) -> None:
         for process in self._processes:
