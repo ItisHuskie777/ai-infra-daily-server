@@ -15,7 +15,8 @@ Write the date and a name beside it, in a copy.
 ## Software
 
 - [ ] The job "smoke test" of `.github/workflows/operations.yml` passed for this commit.
-- [ ] The load test met its criteria, and the capacity document has the result.
+- [ ] The figures in [capacity.md](capacity.md) are for the rate the provider agreed to and for
+      the number of readers expected.
 - [ ] Both images were scanned for known vulnerabilities by the registry or a scanner.
 - [ ] `aid config check --command serve` prints `ok` in a pod of the API, and so does the
       check of `deliver`, `content` and `maintain` in theirs.

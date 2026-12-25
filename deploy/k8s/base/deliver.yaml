@@ -6,7 +6,8 @@ metadata:
     app.kubernetes.io/name: aid-deliver
 spec:
   # Each worker takes its share of the send rate from DELIVERY_WORKERS, so the two
-  # numbers must be equal. Change both in the same overlay.
+  # numbers must be equal. Change both in the same overlay. One worker is fast enough
+  # for 50,000 readers (docs/operations/capacity.md); the second is there for a failure.
   replicas: 2
   selector:
     matchLabels: *labels
@@ -65,7 +66,8 @@ spec:
           resources:
             requests:
               cpu: 500m
-              memory: 384Mi
+              # A clean morning takes 330 MiB, one with a failing provider 500.
+              memory: 512Mi
             limits:
               memory: 1Gi
           securityContext:

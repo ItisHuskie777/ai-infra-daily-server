@@ -188,7 +188,8 @@ uv run python -m scripts.smoke_test --migrator-url URL --app-url URL
 - An article is traced to its original only through the links in its text.
 - The thresholds for joining events were set with the embedding model `BAAI/bge-m3`. The one
   that links events over several days rests on a single day of data.
-- 50,000 readers is what the design aims at. No such number has been served.
+- 50,000 readers is what the design aims at. A [load test](docs/operations/capacity.md) with a
+  simulated mail provider reached it on one host. No such number has been served.
 - A version 3 deployment cannot be upgraded in place; see the [changelog](CHANGELOG.md).
 
 [docs/roadmap.md](docs/roadmap.md) lists what is left out on purpose.

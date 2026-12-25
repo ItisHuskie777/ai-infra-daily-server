@@ -39,4 +39,5 @@ What has been checked, and where. A line moves only when the check has been run.
 | Alerts reach a person | Unverified, needs staging |
 | Backup and restore, including the replay of deletions | Unverified, needs staging |
 | The runbooks lead to the right action | Unverified, needs a rehearsal |
-| Both service level objectives | Unverified, needs the load test and then production |
+| 50,000 readers in one hour: each digest exactly once and in time, also with killed workers, a crash of the database and a failing provider | Locally, on one host with the fake provider ([capacity.md](capacity.md)) |
+| Both service level objectives in production | Unverified |

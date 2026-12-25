@@ -140,9 +140,12 @@ it has the old owner's address, and the addresses of feeds can contain a key.
 sends its share of `EMAIL_SENDS_PER_SECOND`. With fewer workers than the setting says, the
 rate is not used; with more, it is exceeded.
 
-At 50 messages per second, of which a tenth is kept for login mail, 50,000 digests take
-between 18 and 19 minutes to hand over by arithmetic. The provider's own limit counts
-requests, and one request holds up to 100 messages.
+At 50 messages per second, of which a tenth is kept for login mail, two workers handed over
+50,000 digests in 18 minutes in the load test. One worker can send about 55 per second, so two are
+enough for this rate, and the second is there for a failure. Add workers when the provider agrees to
+more than 100 messages per second. The provider's own limit counts requests. One request may hold 100
+messages, but only 17 or 18 of the size in the test, because `EMAIL_BATCH_MAX_BYTES` is reached first.
+[capacity.md](capacity.md) has the figures and what they do not say.
 
 Database connections with the values in `base`:
 

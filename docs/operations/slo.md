@@ -1,7 +1,9 @@
 # Service level objectives
 
 Both are objectives of the design. Neither has been measured in production, because
-the service has not run there. The load test and its result belong to the capacity document.
+the service has not run there. A load test on one host, with a simulated mail provider, met the
+first one for 50,000 readers; [capacity.md](capacity.md) has the figures. The second is about
+30 days and was not tested.
 
 ## Digests on time
 
@@ -25,6 +27,11 @@ the service has not run there. The load test and its result belong to the capaci
 
 "Handed over" is where this service's part ends. When the provider delivers the mail, and
 whether it reaches the inbox, is not covered.
+
+An edition that is late uses up the 45 minutes, since most readers get it only
+`CANARY_HOLD_MINUTES` (30) after its publication. With 50,000 readers in one hour, one that is
+published ten minutes after the hour just meets the objective (99 % within 44.1 minutes in the load
+test), and by calculation one from about 11 minutes on misses it.
 
 A digest that has not ended yet is in neither figure. `AidDigestsWaiting` watches those: it
 is raised when one has waited 20 minutes, which leaves time to act.

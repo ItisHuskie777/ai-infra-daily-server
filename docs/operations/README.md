@@ -8,6 +8,7 @@ explains how they work together, and [../environment.md](../environment.md) list
 | [compose.md](compose.md) | Running everything on one host |
 | [kubernetes.md](kubernetes.md) | Installing, releasing and rolling back on a cluster |
 | [slo.md](slo.md) | What the service promises and how that is measured |
+| [capacity.md](capacity.md) | What the load test showed, and the size of a deployment for 50,000 readers |
 | [rollout.md](rollout.md) | The DNS records and the stages from 500 readers to all |
 | [go-live.md](go-live.md) | What has to be true before the first stage |
 | [verification.md](verification.md) | What has been checked, where, and what has not |

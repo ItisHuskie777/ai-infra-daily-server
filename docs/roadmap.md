@@ -27,7 +27,8 @@ Limits that follow from the design and are not on the list above:
 - The model scores stories in batches, and the title of one can tell it to score the others low.
   Three or more scores near zero are asked for again; low scores above that, and one or two near
   zero, are believed and stored.
-- One deployment serves one company. 50,000 readers is the target; 100,000 is not tested for.
+- One deployment serves one company. 50,000 readers is the target and was reached in a
+  [load test](operations/capacity.md); 100,000 is not tested for.
 
 Found while preparing the operation:
 
