@@ -106,6 +106,22 @@ class TestHeaders:
             assert answer.status_code == 404
             assert answer.headers["x-request-id"] != ""
 
+    @pytest.mark.parametrize(
+        ("scheme", "expected"), [("https", "max-age=31536000"), ("http", None)]
+    )
+    async def test_only_a_site_with_https_asks_browsers_to_keep_to_it(
+        self,
+        site: Site,
+        monkeypatch: pytest.MonkeyPatch,
+        scheme: str,
+        expected: str | None,
+    ) -> None:
+        monkeypatch.setattr(settings, "PUBLIC_BASE_URL", f"{scheme}://news.example.org")
+
+        answer = await site.browser().get("/")
+
+        assert answer.headers.get("strict-transport-security") == expected
+
 
 class TestAccessibility:
     async def test_every_page_passes_the_checks(self, site: Site) -> None:

@@ -44,7 +44,10 @@ def _create(ctx: WebContext) -> FastAPI:
     # counted, and it and the page of an unexpected error have the headers.
     app.add_middleware(BodyLimit, max_bytes=settings.MAX_REQUEST_BYTES)
     app.add_middleware(RequestLog)
-    app.add_middleware(SecurityHeaders)
+
+    app.add_middleware(
+        SecurityHeaders, is_https=settings.PUBLIC_BASE_URL.startswith("https://")
+    )
 
     return app
 
