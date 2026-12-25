@@ -5,12 +5,22 @@ import signal
 import sys
 from collections.abc import Awaitable
 from collections.abc import Callable
+from collections.abc import Coroutine
 from datetime import timedelta
 
 from app import context
 from app import logging
 from app import settings
 from app.api import app as api_app
+from app.commands import CONFIGURATION
+from app.commands import admin as admin_command
+from app.commands import config as config_command
+from app.commands import content as content_command
+from app.commands import deliver as deliver_command
+from app.commands import import_legacy as import_legacy_command
+from app.commands import maintain as maintain_command
+from app.commands import migrate as migrate_command
+from app.commands import serve as serve_command
 from app.context import AbstractContext
 from app.models import SOURCE_WEIGHT_MAX
 from app.models import SOURCE_WEIGHT_MIN
@@ -31,6 +41,7 @@ from app.sources import registry
 from app.sources import seeds
 
 type Command = Callable[[AbstractContext, argparse.Namespace], Awaitable[int]]
+type Version4Command = Callable[[argparse.Namespace], Coroutine[None, None, int]]
 
 logger = logging.get_logger(__name__)
 
@@ -318,6 +329,26 @@ async def _execute(command: Command, args: argparse.Namespace) -> int:
         await ctx.close()
 
 
+def _add_version_4_parsers(
+    commands: argparse._SubParsersAction[argparse.ArgumentParser],
+) -> None:
+    """The commands that only version 4 has; it shares the parsers of `migrate`, `serve`
+    and `maintain`, which take no argument in either version."""
+    commands.add_parser("deliver", help="send the digests that are due, until stopped")
+    content_command.configure(
+        commands.add_parser("content", help="collect the news and publish an edition")
+    )
+    config_command.configure(commands.add_parser("config", help="check the settings"))
+    admin_command.configure(
+        commands.add_parser("admin", help="operator commands, each written to a log")
+    )
+    import_legacy_command.configure(
+        commands.add_parser(
+            "import-legacy", help="take the sources and preferences of version 3"
+        )
+    )
+
+
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="aid", description="AI Infra Daily")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -393,6 +424,7 @@ def _build_parser() -> argparse.ArgumentParser:
         help="runs started with --force today, which are outside the daily limit",
     )
     commands.add_parser("serve", help="serve the HTTP API")
+    _add_version_4_parsers(commands)
 
     return parser
 
@@ -412,12 +444,77 @@ _COMMANDS: dict[str, Command] = {
 }
 
 
+_VERSION_4_COMMANDS: dict[settings.Command, Version4Command] = {
+    "migrate": migrate_command.run,
+    "serve": serve_command.run,
+    "deliver": deliver_command.run,
+    "content": content_command.run,
+    "maintain": maintain_command.run,
+    "admin": admin_command.run,
+    "import-legacy": import_legacy_command.run,
+}
+
+
+def _version_4_name(name: str) -> settings.Command | None:
+    """The version 4 command that `name` runs, if it runs one. Both versions have
+    `migrate`, `serve` and `maintain`; a database server in the settings chooses."""
+    is_shared = name in _COMMANDS or name == "serve"
+
+    if is_shared and settings.DATABASE_URL == "":
+        return None
+
+    return next((command for command in _VERSION_4_COMMANDS if command == name), None)
+
+
+def _stop_unless_configured(command: settings.Command) -> None:
+    problems = settings.require(command)
+
+    if not problems:
+        return
+
+    for problem in problems:
+        print(f"configuration: {problem}", file=sys.stderr)
+
+    sys.exit(CONFIGURATION)
+
+
+def _finish(work: Coroutine[None, None, int]) -> None:
+    try:
+        code = asyncio.run(work)
+    except asyncio.CancelledError:
+        sys.exit(_EXIT_TERMINATED)
+    except Exception:
+        # NOTE: An exception that leaves here is printed by the interpreter as it is.
+        # Its text is a library's and can quote a key or a cookie, so it goes through
+        # the log, which takes them out.
+        logger.exception("Command crashed.")
+        sys.exit(1)
+
+    if code != 0:
+        sys.exit(code)
+
+
 def main() -> None:
     # NOTE: The database, its backups and the previews hold the owner's reading habits
     # and address; on a shared host they must not be readable by other accounts.
     os.umask(0o077)
     args = _build_parser().parse_args()
     logging.configure(level=settings.LOG_LEVEL)
+
+    if args.command == "config":
+        _finish(config_command.run(args))
+
+        return
+
+    name = _version_4_name(args.command)
+
+    if name is not None:
+        _stop_unless_configured(name)
+        _finish(_VERSION_4_COMMANDS[name](args))
+
+        return
+
+    _stop_unless_configured("legacy")
 
     if args.command == "serve":
         api_app.serve(host=settings.API_HOST, port=settings.API_PORT)
@@ -430,16 +527,4 @@ def main() -> None:
         print(f"unknown command: {args.command}")
         sys.exit(1)
 
-    try:
-        code = asyncio.run(_execute(command, args))
-    except asyncio.CancelledError:
-        sys.exit(_EXIT_TERMINATED)
-    except Exception:
-        # NOTE: An exception that leaves here is printed by the interpreter as it is.
-        # Its text is a library's and can quote a key or a cookie, so it goes through
-        # the log, which takes them out.
-        logger.exception("Command crashed.")
-        sys.exit(1)
-
-    if code != 0:
-        sys.exit(code)
+    _finish(_execute(command, args))

@@ -13,14 +13,19 @@ import pytest
 
 from app import settings
 from app.adapters import email
+from app.adapters.email import BatchFailure
 from app.adapters.email import EmailError
+from app.adapters.email import EmailMessage
 from app.adapters.email import ResendEmail
+from app.adapters.email import SentBatch
 from app.adapters.http import HttpError
 from app.adapters.http import HttpResponse
 from app.adapters.http import ImplementsHttp
 from app.result import OnSuccess
+from tests.fakes.email import RecordingEmail
 from tests.fakes.http import TableHttp
 from tests.fakes.http import response
+from tests.instrumentation import logs
 
 ENDPOINT = "https://api.resend.com/emails"
 
@@ -155,6 +160,203 @@ class TestResendEmail:
         assert record.getMessage() == "Email provider rejected the message."
         assert record.__dict__["status"] == 422
         assert record.__dict__["body"] == "x" * 500
+
+
+BATCH_ENDPOINT = "https://api.resend.com/emails/batch"
+MESSAGES = [
+    EmailMessage(
+        sender="Digest <digest@news.example.org>",
+        to=f"reader-{index}@example.org",
+        subject=f"Subject {index}",
+        html="<p>hi</p>",
+        text="hi",
+        headers=(("List-Unsubscribe", "<https://digest.example.org/u>"),),
+    )
+    for index in range(2)
+]
+
+
+async def refusal(status: int, body: str = "", **headers: str) -> object:
+    http = TableHttp()
+    named = {key.replace("_", "-"): value for key, value in headers.items()}
+    http.serve(
+        BATCH_ENDPOINT, response(BATCH_ENDPOINT, body, status=status, headers=named)
+    )
+
+    return await adapter(http).send_batch(MESSAGES, idempotency_key="b1")
+
+
+class TestResendBatch:
+    async def test_an_accepted_batch_gives_the_ids_in_the_order_of_the_messages(
+        self,
+    ) -> None:
+        http = TableHttp()
+        http.serve(BATCH_ENDPOINT, '{"data": [{"id": "m-0"}, {"id": "m-1"}]}')
+
+        sent = await adapter(http).send_batch(MESSAGES, idempotency_key="b1")
+
+        assert sent == SentBatch(message_ids=("m-0", "m-1"))
+        ((url, payload, headers),) = http.posts
+        assert url == BATCH_ENDPOINT
+        assert headers == {"authorization": "Bearer re_key", "idempotency-key": "b1"}
+        assert payload == [
+            {
+                "from": "Digest <digest@news.example.org>",
+                "to": [f"reader-{index}@example.org"],
+                "subject": f"Subject {index}",
+                "html": "<p>hi</p>",
+                "text": "hi",
+                "headers": {"List-Unsubscribe": "<https://digest.example.org/u>"},
+            }
+            for index in range(2)
+        ]
+
+    @pytest.mark.parametrize(
+        "body", ["", "<html>", "{}", '{"data": []}', '{"data": [{"id": "m-0"}]}']
+    )
+    async def test_an_accepted_batch_stays_accepted_when_its_ids_cannot_be_read(
+        self, body: str, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        assert await refusal(200, body) == SentBatch(message_ids=(None, None))
+
+        record = logs.interface_record(
+            caplog, "Email provider accepted a batch without an id per message."
+        )
+        assert record["messages"] == 2
+
+    @pytest.mark.parametrize(
+        ("status", "name", "error"),
+        [
+            (400, "invalid_idempotency_key", EmailError.PERMANENT_BATCH),
+            (401, "validation_error", EmailError.NOT_AUTHORISED),
+            (403, "validation_error", EmailError.NOT_AUTHORISED),
+            (408, "timeout", EmailError.TRANSIENT),
+            (409, "invalid_idempotent_request", EmailError.CONFLICT),
+            (409, "concurrent_idempotent_requests", EmailError.TRANSIENT),
+            (422, "missing_required_field", EmailError.PERMANENT_BATCH),
+            (429, "rate_limit_exceeded", EmailError.THROTTLED),
+            (429, "daily_quota_exceeded", EmailError.QUOTA),
+            (429, "monthly_quota_exceeded", EmailError.QUOTA),
+            (500, "application_error", EmailError.TRANSIENT),
+            (503, "service_unavailable", EmailError.TRANSIENT),
+        ],
+    )
+    async def test_each_documented_refusal_has_its_error(
+        self, status: int, name: str, error: EmailError
+    ) -> None:
+        body = f'{{"statusCode": {status}, "name": "{name}", "message": "m"}}'
+
+        assert await refusal(status, body) == BatchFailure(
+            error=error, status=status, code=name
+        )
+
+    @pytest.mark.parametrize(
+        ("text", "seconds"),
+        [("7", 7.0), ("0", 0.0), ("-1", None), ("Mon, 02 Nov 2026", None), ("", None)],
+    )
+    async def test_the_time_to_wait_is_passed_on(
+        self, text: str, seconds: float | None
+    ) -> None:
+        assert await refusal(429, "<html>", retry_after=text) == BatchFailure(
+            error=EmailError.THROTTLED, status=429, retry_after_seconds=seconds
+        )
+
+    @pytest.mark.parametrize(
+        ("failure", "error"),
+        [
+            (HttpError.TIMEOUT, EmailError.TIMEOUT),
+            (HttpError.NETWORK, EmailError.TRANSIENT),
+        ],
+    )
+    async def test_a_transport_failure_leaves_the_outcome_open(
+        self, failure: HttpError, error: EmailError
+    ) -> None:
+        mail = adapter(FailingHttp(failure))
+
+        assert await mail.send_batch(MESSAGES, idempotency_key="b1") == BatchFailure(
+            error=error
+        )
+
+    async def test_what_the_provider_would_refuse_is_not_sent(self) -> None:
+        http = TableHttp()
+        mail = adapter(http)
+        refused = BatchFailure(error=EmailError.PERMANENT_BATCH)
+
+        assert await mail.send_batch([], idempotency_key="b1") == refused
+        assert await mail.send_batch(MESSAGES * 51, idempotency_key="b1") == refused
+        assert await mail.send_batch(MESSAGES, idempotency_key="") == refused
+        assert await mail.send_batch(MESSAGES, idempotency_key="k" * 257) == refused
+        assert await adapter(http, api_key="").send_batch(
+            MESSAGES, idempotency_key="b1"
+        ) == BatchFailure(error=EmailError.NOT_CONFIGURED)
+        assert http.posts == []
+
+    async def test_a_refusal_is_logged_without_the_body_that_quotes_an_address(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        await refusal(422, '{"name": "validation_error", "message": "a@example.org"}')
+
+        record = logs.interface_record(caplog, "Email provider refused a batch.")
+        assert record["code"] == "validation_error"
+        assert "a@example.org" not in str(record)
+
+
+class TestBatchRecorder:
+    """The fake has to refuse and remember as the provider does, since the tests of the
+    delivery are built on it."""
+
+    async def test_a_repeated_key_gives_the_first_answer_and_delivers_once(
+        self,
+    ) -> None:
+        mail = RecordingEmail()
+
+        first = await mail.send_batch(MESSAGES, idempotency_key="b1")
+        second = await mail.send_batch(MESSAGES, idempotency_key="b1")
+
+        assert isinstance(first, SentBatch)
+        assert second == first
+        assert mail.batches.recipients == [
+            "reader-0@example.org",
+            "reader-1@example.org",
+        ]
+        assert len(mail.batches.attempts) == 2
+
+    async def test_a_key_used_for_other_messages_is_a_conflict(self) -> None:
+        mail = RecordingEmail()
+        await mail.send_batch(MESSAGES, idempotency_key="b1")
+
+        found = await mail.send_batch(MESSAGES[:1], idempotency_key="b1")
+
+        assert found == BatchFailure(error=EmailError.CONFLICT, status=409)
+        assert len(mail.batches.delivered) == 2
+
+    async def test_scripted_outcomes_come_in_order_and_a_lost_reply_delivers(
+        self,
+    ) -> None:
+        mail = RecordingEmail()
+        throttled = BatchFailure(error=EmailError.THROTTLED, retry_after_seconds=3)
+        mail.batches.script(throttled, EmailError.QUOTA)
+        mail.batches.lose_reply()
+
+        found = [
+            await mail.send_batch(MESSAGES, idempotency_key="b1") for _ in range(4)
+        ]
+
+        assert found == [
+            throttled,
+            BatchFailure(error=EmailError.QUOTA),
+            BatchFailure(error=EmailError.TIMEOUT),
+            SentBatch(message_ids=("msg-b1-0", "msg-b1-1")),
+        ]
+        assert len(mail.batches.delivered) == 2
+
+    async def test_more_than_a_hundred_messages_are_refused(self) -> None:
+        mail = RecordingEmail()
+
+        found = await mail.send_batch(MESSAGES * 51, idempotency_key="b1")
+
+        assert found == BatchFailure(error=EmailError.PERMANENT_BATCH, status=422)
+        assert mail.batches.delivered == []
 
 
 class TestMessageId:

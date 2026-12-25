@@ -32,11 +32,13 @@ class TestTheCanaries:
             for name in vars(settings)
             if name.isupper()
             and any(word in name for word in secrets.SECRET_WORDS)
-            and isinstance(getattr(settings, name), str)
+            and isinstance(getattr(settings, name), str | tuple)
+            and name not in secrets.NOT_SECRET
         }
+        redacted = {*redaction._WHOLE, *redaction._COOKIES, *redaction._LISTS}
 
         assert sounding == set(secrets.SECRET_SETTINGS)
-        assert {*redaction._WHOLE, *redaction._COOKIES} == sounding
+        assert redacted == sounding
 
     @pytest.mark.parametrize("name", secrets.SECRET_SETTINGS)
     def test_every_secret_setting_of_the_test_run_is_a_canary(self, name: str) -> None:
@@ -53,7 +55,7 @@ class TestTheCanaries:
             if name.isupper() and name not in secrets.SECRET_SETTINGS
         ]
 
-        assert len(found) == 8
+        assert len(found) == 18
         assert len(set(found.values())) == len(found)
 
         for label, value in found.items():

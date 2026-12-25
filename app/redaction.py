@@ -12,10 +12,25 @@ exception. It replaces a secret as it is written in the settings. It does not fi
 one that was encoded on the way (base64, percent-encoding)."""
 
 import json
+from urllib.parse import unquote
 
 from app import settings
 
-_WHOLE = ("DEEPSEEK_API_KEY", "RESEND_API_KEY", "OWNER_TOKEN", "FEEDBACK_SECRET")
+_WHOLE = (
+    "DEEPSEEK_API_KEY",
+    "RESEND_API_KEY",
+    "OWNER_TOKEN",
+    "FEEDBACK_SECRET",
+    "LLM_API_KEY",
+    "REDDIT_CLIENT_SECRET",
+)
+# Settings that hold several secrets, each of which is replaced by itself.
+_LISTS = (
+    "SECRET_KEYS",
+    "EMAIL_HMAC_KEYS",
+    "RESEND_WEBHOOK_SECRETS",
+    "OPERATOR_TOKENS",
+)
 # A cookie setting holds several `name=value` pairs. An error about one cookie quotes
 # that pair alone, so each value is replaced by itself.
 _COOKIES = ("XIAOHONGSHU_COOKIE", "X_COOKIE")
@@ -23,8 +38,22 @@ _COOKIES = ("XIAOHONGSHU_COOKIE", "X_COOKIE")
 _MIN_LENGTH = 8
 
 
+def _database_secrets() -> list[tuple[str, str]]:
+    """The address as a whole and its password alone, as written and decoded: a driver
+    quotes the one, a server the other."""
+    url = settings.DATABASE_URL
+    credentials = url.partition("://")[2].rpartition("@")[0]
+    password = credentials.partition(":")[2]
+
+    return [(value, "DATABASE_URL") for value in {url, password, unquote(password)}]
+
+
 def _secrets() -> list[tuple[str, str]]:
     found = [(str(getattr(settings, name)), name) for name in _WHOLE]
+    found.extend(_database_secrets())
+
+    for name in _LISTS:
+        found.extend((str(value), name) for value in getattr(settings, name))
 
     for name in _COOKIES:
         for pair in str(getattr(settings, name)).split(";"):
