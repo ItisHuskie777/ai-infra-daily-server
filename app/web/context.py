@@ -1,6 +1,4 @@
-import uuid
 from dataclasses import dataclass
-from typing import override
 
 from app import keys
 from app import settings
@@ -8,6 +6,7 @@ from app.adapters import clock
 from app.adapters.clock import ImplementsClock
 from app.adapters.database import ImplementsDatabase
 from app.adapters.ids import ImplementsIds
+from app.adapters.ids import TimeOrderedIds
 from app.keys import Keyrings
 from app.repositories.account_data import AccountDataRepository
 from app.repositories.audit_log import AuditLogRepository
@@ -26,14 +25,6 @@ from app.repositories.suppressions import SuppressionRepository
 from app.repositories.system_flags import SystemFlagRepository
 from app.repositories.user_sources import UserSourceRepository
 from app.repositories.users import UserRepository
-
-
-class TimeOrderedIds(ImplementsIds):
-    __slots__ = ()
-
-    @override
-    def new(self) -> str:
-        return str(uuid.uuid7())
 
 
 @dataclass(frozen=True, slots=True)

@@ -5,10 +5,10 @@ from typing import NamedTuple
 
 from app import logging
 from app import metrics
+from app import reader_groups
 from app import settings
 from app.delivery import calendar
 from app.delivery._common import DeliveryContext
-from app.repositories import deliveries
 from app.repositories.deliveries import Cohort
 from app.repositories.deliveries import EnqueueSlot
 from app.repositories.system_flags import SystemFlag
@@ -126,7 +126,7 @@ def _slots(
             expires_at=day.due_at + timedelta(hours=settings.DELIVERY_CUTOFF_HOURS),
             jitter=jitter,
             jitter_minutes=minutes,
-            canary_bound=deliveries.canary_bound(settings.CANARY_PERCENT),
+            canary_bound=reader_groups.canary_bound(settings.CANARY_PERCENT),
             gap_start=now - timedelta(hours=settings.MIN_DELIVERY_GAP_HOURS),
             gap_first_date=first_date.isoformat(),
         )

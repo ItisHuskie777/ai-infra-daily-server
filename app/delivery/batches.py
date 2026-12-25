@@ -1,7 +1,3 @@
-# NOTE: How a batch comes to be and how it begins again. Whatever is decided here about
-# a reader (is the account active, is the address suppressed, has a digest gone out just
-# now) is decided in the transaction that puts the digest into the batch.
-
 import asyncio
 from collections.abc import Mapping
 from collections.abc import Sequence

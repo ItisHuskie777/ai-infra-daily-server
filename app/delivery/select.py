@@ -1,9 +1,3 @@
-# NOTE: Which entries of an edition one reader gets, and in what order.
-#
-# It runs for every reader over the whole edition, so it works on tuples, dictionaries
-# and sets. The rules are those of `app/pipeline/select.py` and `recommend.py`, applied
-# to one reader's taste, history and sources.
-
 import math
 from collections.abc import Mapping
 from collections.abc import Sequence
@@ -22,6 +16,8 @@ _KEYWORD_BONUS = 0.15
 _KEYWORD_PENALTY = 0.25
 
 
+# Every reader meets every entry of an edition, so these are tuples and sets and not
+# models.
 class Entry(NamedTuple):
     """What the choice needs to know of an entry."""
 

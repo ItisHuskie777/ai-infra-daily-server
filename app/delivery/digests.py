@@ -10,6 +10,7 @@ from datetime import timedelta
 from app import keys
 from app import logging
 from app import metrics
+from app import reader_groups
 from app import settings
 from app.adapters.email import MAX_BATCH_MESSAGES
 from app.delivery import batches
@@ -24,7 +25,6 @@ from app.delivery.editions import Editions
 from app.delivery.editions import Offers
 from app.delivery.editions import PreparedEdition
 from app.delivery.sending import Sender
-from app.repositories import deliveries
 from app.repositories.deliveries import ClaimedDelivery
 from app.repositories.deliveries import DeliveryPins
 from app.repositories.recipients import Recipient
@@ -289,7 +289,7 @@ class DigestLoop:
             max_attempts=settings.MAX_DELIVERY_ATTEMPTS,
             regular_due_by=None if offers.regular is None else offers.regular.due_by,
             canary_due_by=None if offers.canary is None else offers.canary.due_by,
-            canary_bound=deliveries.canary_bound(settings.CANARY_PERCENT),
+            canary_bound=reader_groups.canary_bound(settings.CANARY_PERCENT),
         )
 
         metrics.DELIVERIES.increment(len(claimed), state="claimed")
@@ -311,7 +311,7 @@ class DigestLoop:
             limit=_SWEEP_LIMIT,
             regular_due_by=None if offers.regular is None else offers.regular.due_by,
             canary_due_by=None if offers.canary is None else offers.canary.due_by,
-            canary_bound=deliveries.canary_bound(settings.CANARY_PERCENT),
+            canary_bound=reader_groups.canary_bound(settings.CANARY_PERCENT),
         )
 
         metrics.DELIVERY_DEFERRED.increment(noted, reason="stale_edition")
@@ -323,7 +323,7 @@ class DigestLoop:
         user_ids = [delivery.user_id for delivery in claimed]
 
         recipients = await ctx.recipients.read(
-            user_ids, canary_bound=deliveries.canary_bound(settings.CANARY_PERCENT)
+            user_ids, canary_bound=reader_groups.canary_bound(settings.CANARY_PERCENT)
         )
 
         received = await self._received(user_ids, now)

@@ -32,23 +32,10 @@ _CLAIM_COLUMNS = (
 
 def is_canary(alias: str) -> str:
     """The condition that a user is in the canary group: chosen by an operator, or by
-    the end of the id. Ids are UUIDs of version 7, whose last digits are random, so the
-    end serves as the hash that takes a share of the users. The parameter is
-    `canary_bound`."""
+    the last four characters of the id. The parameter is the bound of
+    `app/reader_groups.py`."""
 
     return f"({alias}.canary = 1 OR substr({alias}.id, length({alias}.id) - 3) < ?)"
-
-
-def canary_bound(percent: float) -> str:
-    """The end of an id is four hexadecimal digits. The empty text is below all of
-    them and "g" above."""
-
-    limit = round(percent / 100 * 0x1_0000)
-
-    if limit == 0:
-        return ""
-
-    return "g" if limit > 0xFFFF else f"{limit:04x}"
 
 
 class DeliveryError(ServiceError):
