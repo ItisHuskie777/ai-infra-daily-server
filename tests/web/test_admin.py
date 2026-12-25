@@ -13,7 +13,7 @@ from app.repositories import StoreError
 from app.result import OnSuccess
 from app.web import context
 from tests.fakes.database import FaultyDatabase
-from tests.instrumentation.logs import interface_record
+from tests.instrumentation import logs
 from tests.web.site import ANN
 from tests.web.site import BOB
 from tests.web.site import Site
@@ -124,7 +124,7 @@ class TestFailure:
 
         assert await admin.run(arguments) == 1
 
-        record = interface_record(caplog, "Operator command failed.")
+        record = logs.interface_record(caplog, "Operator command failed.")
         assert record["error"] == "InjectedFault"
         assert "write 1 failed" not in capsys.readouterr().out
 

@@ -13,15 +13,11 @@ def pseudonym(keyrings: Keyrings, email: str) -> str:
     return keys.mac(keyrings.log[0], email)[:_LENGTH]
 
 
-def describe(error: BaseException) -> dict[str, object]:
-    """What a log record may say of an unexpected exception. Its message is left out: a
-    database quotes the row it refuses, and with it an address."""
-    frames = traceback.extract_tb(error.__traceback__)
-
-    return {
-        "error": type(error).__name__,
-        "frames": [
-            f"{Path(frame.filename).name}:{frame.lineno} {frame.name}"
-            for frame in frames
-        ],
-    }
+def frames(error: BaseException) -> list[str]:
+    """Where an unexpected exception was raised. A log record has this and the class,
+    and not the message: a database quotes the row it refuses, and with it an
+    address."""
+    return [
+        f"{Path(frame.filename).name}:{frame.lineno} {frame.name}"
+        for frame in traceback.extract_tb(error.__traceback__)
+    ]

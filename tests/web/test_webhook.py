@@ -10,7 +10,7 @@ import pytest
 
 from app import settings
 from app.web import webhook
-from tests.instrumentation.logs import interface_record
+from tests.instrumentation import logs
 from tests.web.site import ANN
 from tests.web.site import Site
 
@@ -139,7 +139,7 @@ class TestSignature:
     ) -> None:
         await _send(site, _event(), age=301)
 
-        assert interface_record(caplog, "Webhook refused.") == {"reason": "stale"}
+        assert logs.interface_record(caplog, "Webhook refused.") == {"reason": "stale"}
 
     async def test_the_signature_is_over_the_bytes_as_they_came(
         self, site: Site

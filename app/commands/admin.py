@@ -433,7 +433,10 @@ async def run(args: argparse.Namespace) -> int:
     except Exception as error:
         # NOTE: Not left to the command line, which logs the text of the error: that of
         # a database can quote an address.
-        logger.error("Operator command failed.", extra=privacy.describe(error))
+        logger.error(
+            "Operator command failed.",
+            extra={"error": type(error).__name__, "frames": privacy.frames(error)},
+        )
 
         return _failed("the command failed; see the log")
     finally:

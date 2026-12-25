@@ -6,7 +6,7 @@ from app import settings
 from app.adapters.database import ImplementsDatabase
 from app.web import readiness
 from tests.fakes.database import FaultyDatabase
-from tests.instrumentation.logs import interface_record
+from tests.instrumentation import logs
 from tests.web.site import Site
 from tests.web.site import open_site
 
@@ -130,7 +130,9 @@ class TestHealth:
 
         assert (alive.status_code, ready.status_code) == (200, 503)
         assert (
-            interface_record(caplog, "Not ready: the database cannot be read.")["error"]
+            logs.interface_record(caplog, "Not ready: the database cannot be read.")[
+                "error"
+            ]
             == "ConnectionRefusedError"
         )
 
@@ -164,7 +166,7 @@ class TestHealth:
 
         await site.browser().get("/readyz")
 
-        record = interface_record(
+        record = logs.interface_record(
             caplog, "Not ready: the schema is not one this code knows."
         )
         assert (record["minimum"], record["maximum"]) == (50, 99)

@@ -22,7 +22,8 @@ async def is_ready(ctx: WebContext) -> bool:
             version = await ctx.schema_version.current()
     except Exception as error:
         logger.warning(
-            "Not ready: the database cannot be read.", extra=privacy.describe(error)
+            "Not ready: the database cannot be read.",
+            extra={"error": type(error).__name__, "frames": privacy.frames(error)},
         )
 
         return False

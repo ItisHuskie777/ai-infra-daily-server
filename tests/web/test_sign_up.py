@@ -15,8 +15,7 @@ from app.repositories.system_flags import SystemFlag
 from app.web import account_mail
 from app.web import privacy
 from tests.fakes.database import FaultyDatabase
-from tests.instrumentation.logs import interface_record
-from tests.instrumentation.logs import interface_records
+from tests.instrumentation import logs
 from tests.web.site import ANN
 from tests.web.site import BOB
 from tests.web.site import ORIGIN
@@ -257,9 +256,9 @@ class TestLimits:
         await site.ask(site.browser(), "/unsubscribe", ANN)
 
         assert await site.value("SELECT count(*) FROM outbox") == 2
-        assert interface_records(caplog, "Hourly limit of account mail reached.") == [
-            {"limit": 2}
-        ]
+        assert logs.interface_records(
+            caplog, "Hourly limit of account mail reached."
+        ) == [{"limit": 2}]
 
     async def test_unknown_addresses_do_not_use_up_the_limit_of_all_mail(
         self, site: Site, monkeypatch: pytest.MonkeyPatch
@@ -328,7 +327,9 @@ class TestLog:
         assert answer.status_code == 500
         assert "Something went wrong" in answer.text
         assert answer.headers["x-frame-options"] == "DENY"
-        assert interface_record(caplog, "Request failed.")["error"] == "InjectedFault"
+        assert (
+            logs.interface_record(caplog, "Request failed.")["error"] == "InjectedFault"
+        )
         assert "write 1 failed" not in "\n".join(log.lines)
 
 

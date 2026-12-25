@@ -107,8 +107,8 @@ class TestServe:
             metrics = httpx.get(f"{internal}/metrics")
             hidden = httpx.get(f"{public}/metrics")
             crossed = httpx.get(f"{internal}/signup/sent")
-            token = "a-token-in-a-query-string"
-            httpx.get(f"{public}/confirm", params={"token": token})
+            marker = "a-token-in-a-query-string"
+            httpx.get(f"{public}/confirm", params={"token": marker})
             process.send_signal(signal.SIGTERM)
             output = process.communicate(timeout=30)[0]
 
@@ -118,7 +118,7 @@ class TestServe:
         assert "server" not in ready.headers
         assert process.returncode == 0
         assert "Server stopped." in output
-        assert token not in output
+        assert marker not in output
 
     def test_a_request_in_progress_is_answered_before_the_stop(
         self, postgres_url: str

@@ -60,7 +60,10 @@ class RequestLog:
         try:
             await self._app(scope, receive, send_with_id)
         except Exception as error:
-            logger.error("Request failed.", extra=privacy.describe(error))
+            logger.error(
+                "Request failed.",
+                extra={"error": type(error).__name__, "frames": privacy.frames(error)},
+            )
 
             if status == 0:
                 await pages.failed()(scope, receive, send_with_id)
