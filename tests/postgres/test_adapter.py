@@ -26,6 +26,7 @@ _CLAIM = postgres.POSTGRES.claim(
     returning="day",
 )
 
+_AGAIN = "A database statement failed; trying again."
 _END_THE_OTHERS = (
     "SELECT pg_terminate_backend(pid, {patience}) FROM pg_stat_activity "
     "WHERE datname = current_database() AND pid <> pg_backend_pid() "
@@ -149,7 +150,10 @@ class TestClaim:
 
 class TestFailures:
     async def test_a_statement_that_lost_a_deadlock_is_sent_again(
-        self, database: PostgresDatabase, rivals: list[PostgresDatabase]
+        self,
+        database: PostgresDatabase,
+        rivals: list[PostgresDatabase],
+        caplog: pytest.LogCaptureFixture,
     ) -> None:
         """Two transactions take two rows in opposite order; the server ends one."""
 
@@ -164,6 +168,35 @@ class TestFailures:
         )
 
         assert await _tokens(database) == {"0000": 2, "0001": 2}
+        logged = logs.interface_record(caplog, _AGAIN)
+        assert logged == {"error": "DeadlockDetectedError", "attempt": 1}
+
+    async def test_each_wait_for_a_lock_that_was_too_long_leaves_a_line(
+        self,
+        postgres_url: str,
+        database: PostgresDatabase,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        monkeypatch.setattr(
+            postgres, "_SESSION", postgres._SESSION | {"lock_timeout": "50ms"}
+        )
+
+        waiting = PostgresDatabase(postgres_url, pool_max=1)
+        await _add_days(database, 1)
+
+        async with database.atomic():
+            await _add_tokens(database, "0000")
+
+            with pytest.raises(asyncpg.LockNotAvailableError):
+                await _add_tokens(waiting, "0000")
+
+        await waiting.close()
+
+        # The third failure is the caller's, who gets it raised.
+        assert logs.interface_records(caplog, _AGAIN) == [
+            {"error": "LockNotAvailableError", "attempt": attempt} for attempt in (1, 2)
+        ]
 
     async def test_a_read_survives_the_loss_of_its_connection(
         self, database: PostgresDatabase, rivals: list[PostgresDatabase]

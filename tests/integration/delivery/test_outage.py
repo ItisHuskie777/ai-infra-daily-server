@@ -17,6 +17,7 @@ from app.repositories.send_batches import SendBatchRepository
 from app.timestamps import to_iso
 from tests.fakes import delivery
 from tests.fakes.delivery import DeliveryWorld
+from tests.instrumentation import logs
 
 _LIFE_OF_A_CLAIM = timedelta(minutes=4)
 
@@ -194,14 +195,27 @@ class TestAttempts:
 
         assert (await world.delivery("user-0000"))["state"] == "claimed"
 
-    async def test_a_digest_with_a_lost_claim_is_alone_in_the_next_ones(
+    async def test_an_outage_leaves_the_digests_it_met_in_one_batch_with_the_others(
+        self, world: DeliveryWorld
+    ) -> None:
+        await _ready(world, 5)
+        met = await _claim_and_die(world)
+        await world.add_user("new")
+        await world.enqueue()
+
+        assert sorted(await _claim(world)) == sorted([*met, "new"])
+
+    async def test_a_digest_with_two_lost_claims_is_alone_in_the_next_ones(
         self, world: DeliveryWorld
     ) -> None:
         """Also after it was given back, since it may still be what killed the
         worker."""
 
         await _ready(world, 2)
-        assert await _claim_and_die(world) == ["user-0000", "user-0001"]
+
+        for _ in range(2):
+            assert await _claim_and_die(world) == ["user-0000", "user-0001"]
+
         await world.add_user("new")
         await world.enqueue()
 
@@ -218,6 +232,31 @@ class TestAttempts:
         assert sorted(first + second) == ["user-0000", "user-0001"]
         assert third == ["new"]
         assert again[0] in first + second
+
+    async def test_a_digest_that_ends_by_its_lost_claims_is_named_in_the_log(
+        self, world: DeliveryWorld, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """An outage can end many at once, so not all of them are."""
+
+        await _ready(world, 25)
+
+        await world.database.execute(
+            "UPDATE deliveries SET state = 'claimed', claimed_by = 'dead', "
+            "lost_claims = ?, available_at = app_now()",
+            (MAX_LOST_CLAIMS - 1,),
+        )
+
+        await world.advance(seconds=1)
+        await world.deliver()
+
+        logged = logs.interface_record(
+            caplog, "Digests ended because their workers were lost every time."
+        )
+
+        named = logged["deliveries"]
+        assert isinstance(named, list)
+        assert (logged["count"], len(named)) == (25, 20)
+        assert named[0] == (await world.delivery("user-0000"))["id"]
 
     async def test_a_step_that_fails_gives_its_claims_back_uncounted(
         self, world: DeliveryWorld, monkeypatch: pytest.MonkeyPatch

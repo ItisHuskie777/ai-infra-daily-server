@@ -330,9 +330,15 @@ class PostgresDatabase(ImplementsDatabase):
 
             try:
                 return await work(connection)
-            except again_after:
+            except again_after as error:
                 if attempt == _ATTEMPTS:
                     raise
+
+                # The text of the error can quote a value of the statement.
+                logger.warning(
+                    "A database statement failed; trying again.",
+                    extra={"error": type(error).__name__, "attempt": attempt},
+                )
             finally:
                 await _release(pool, connection)
 
