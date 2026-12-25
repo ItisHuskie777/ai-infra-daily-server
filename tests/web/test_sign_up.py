@@ -1,6 +1,7 @@
 import hashlib
 import json
 from collections.abc import Sequence
+from html import unescape
 from typing import override
 
 import pytest
@@ -13,8 +14,8 @@ from app.adapters.database import Row
 from app.repositories.suppressions import SuppressionReason
 from app.repositories.system_flags import SystemFlag
 from app.web import access
-from app.web import account_mail
 from app.web import privacy
+from app.web import sign_in
 from tests.fakes.database import FaultyDatabase
 from tests.instrumentation import logs
 from tests.web.site import ANN
@@ -96,22 +97,72 @@ class TestSignUp:
         assert (asked.status_code, asked.headers["location"]) == (303, "/signup/sent")
         assert pending == "pending"
         assert ANN in opened.text
+        assert sign_in.CONSENT_TEXT in unescape(opened.text)
+        assert ">Subscribe</button>" in opened.text
         assert entered.headers["location"] == "/preferences"
         assert await site.value("SELECT status FROM users") == "active"
         assert consent is not None
-        assert consent["text_version"] == account_mail.CONSENT_TEXT_VERSION
+        assert consent["text_version"] == sign_in.CONSENT_TEXT_VERSION
         assert consent["ip"] == "203.0.113.7"
         assert consent["confirmed_at"] is not None
 
     async def test_the_consent_text_has_the_version_it_is_stored_with(self) -> None:
         """A changed text needs a new version; then change both values here."""
 
-        digest = hashlib.sha256(account_mail.CONSENT_TEXT.encode()).hexdigest()
+        digest = hashlib.sha256(sign_in.CONSENT_TEXT.encode()).hexdigest()
 
-        assert (account_mail.CONSENT_TEXT_VERSION, digest[:12]) == (
-            "2026-12",
-            "10ff330a4358",
+        assert (sign_in.CONSENT_TEXT_VERSION, digest[:12]) == (
+            "2026-12-25",
+            "dd844393e640",
         )
+
+    async def test_who_was_signed_up_by_a_stranger_agrees_for_themselves(
+        self, site: Site
+    ) -> None:
+        await site.ask(site.browser(peer="198.51.100.9"), "/signup", BOB)
+        assert await site.value("SELECT count(*) FROM consents") == 0
+
+        bob = site.browser(peer="192.0.2.44")
+        await site.ask(bob, "/login", BOB)
+        link = await site.mail(BOB)
+        assert sign_in.CONSENT_TEXT in unescape((await bob.get(link)).text)
+        await site.follow(bob, link)
+
+        assert await site.value("SELECT ip FROM consents") == "192.0.2.44"
+
+    @pytest.mark.parametrize("consent", ["", "2026-12", "yes"])
+    async def test_without_the_current_text_nobody_is_subscribed(
+        self, site: Site, consent: str
+    ) -> None:
+        browser = site.browser()
+        await site.ask(browser, "/signup", ANN)
+        link = await site.mail(ANN)
+
+        answer = await browser.post(
+            "/confirm",
+            data={"token": link.partition("token=")[2], "consent": consent},
+            headers=ORIGIN,
+        )
+
+        assert sign_in.CONSENT_TEXT in unescape(answer.text)
+        assert await site.value("SELECT status FROM users") == "pending"
+        assert await site.value("SELECT count(*) FROM sessions") == 0
+        assert (await site.follow(browser, link)).status_code == 303
+
+    async def test_a_scanner_that_opens_the_link_subscribes_nobody(
+        self, site: Site
+    ) -> None:
+        browser = site.browser()
+        await site.ask(browser, "/signup", ANN)
+        link = await site.mail(ANN)
+        before = await site.dump()
+
+        for client in (site.browser(peer="192.0.2.99"), browser):
+            for method in ("GET", "HEAD"):
+                await client.request(method, link)
+
+        assert await site.dump() == before
+        assert (await site.follow(browser, link)).status_code == 303
 
     @pytest.mark.parametrize(
         ("email", "status"),

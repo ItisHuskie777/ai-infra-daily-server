@@ -20,6 +20,7 @@ from app.web import access
 from app.web import account
 from app.web import account_mail
 from app.web import preferences
+from app.web import sign_in
 from app.web.account_mail import MailReason
 from app.web.preferences import PreferenceError
 from tests.fakes import stores
@@ -84,12 +85,17 @@ class TestLoginLink:
             nonce = browser.cookies[access.LOGIN_COOKIE]
 
             answers = await _post(
-                sites, "/confirm", cookie=(access.LOGIN_COOKIE, nonce), token=token
+                sites,
+                "/confirm",
+                cookie=(access.LOGIN_COOKIE, nonce),
+                token=token,
+                consent=sign_in.CONSENT_TEXT_VERSION,
             )
 
             codes = sorted(answer.status_code for answer in answers)
             assert codes == [303] + [400] * 7
             assert await site.value("SELECT count(*) FROM sessions") == number
+            assert await site.value("SELECT count(*) FROM consents") == number
 
     async def test_a_deletion_at_the_same_moment_leaves_no_session(
         self, sites: list[Site]
@@ -324,7 +330,8 @@ class TestLoad:
 
         assert codes == [{303}] * len(sites)
         assert await sites[0].value("SELECT count(*) FROM outbox") == 5_000
-        assert await sites[0].value("SELECT count(*) FROM consents") == 5_000
+        # Nobody has agreed to anything yet.
+        assert await sites[0].value("SELECT count(*) FROM consents") == 0
 
     async def test_one_process_admits_as_many_requests_of_one_address(
         self, sites: list[Site]

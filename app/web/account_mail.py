@@ -20,14 +20,6 @@ from app.web.context import WebContext
 
 logger = logging.get_logger(__name__)
 
-# What a reader agrees to at sign-up. A change of the text needs a new version, which is
-# stored with every consent.
-CONSENT_TEXT_VERSION = "2026-12"
-CONSENT_TEXT = (
-    "By signing up you agree to receive one email a day with a digest of AI news. "
-    "The email shows what you see in it: your answers to its questions are stored to "
-    "choose later stories. You can stop at any time with the link in every email."
-)
 TOKEN_LIFETIME = timedelta(minutes=15)
 # An unsubscribe link does not expire, but a mail that is an hour late helps nobody.
 _UNSUBSCRIBE_MAIL_LIFETIME = timedelta(hours=1)
@@ -244,14 +236,6 @@ async def request(
         is_within = await _is_within_all_mail(ctx, budget, kind=kind)
         is_queued = user is not None and kind is not None and is_within
         user_id = user.id if user is not None and is_queued else _NOBODY
-
-        if reason is MailReason.SIGN_UP:
-            await ctx.consents.request(
-                ctx.ids.new(),
-                user_id=user_id if kind is OutboxKind.CONFIRM else _NOBODY,
-                text_version=CONSENT_TEXT_VERSION,
-                ip=ip,
-            )
 
         if reason is MailReason.UNSUBSCRIBE:
             await _add_unsubscribe_mail(ctx, user_id)

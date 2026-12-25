@@ -47,6 +47,7 @@ WRITTEN = (
     "system_flags",
     "sources",
 )
+_HIDDEN = re.compile(r'<input type="hidden" name="(\w+)" value="([^"]*)">')
 _CSRF = re.compile(r'name="csrf" value="([0-9a-f]+)"')
 
 
@@ -116,10 +117,16 @@ class Site:
         return await browser.post(path, data={"email": email}, headers=ORIGIN)
 
     async def follow(self, browser: httpx.AsyncClient, url: str) -> httpx.Response:
-        """Presses the button of the page the link opens."""
+        """Presses the button of the page the link opens, with the fields of that page
+        and no script. Where the page has no button, somebody posts the token anyway."""
+
+        opened = await browser.get(url)
+        fields = dict(_HIDDEN.findall(opened.text))
 
         return await browser.post(
-            "/confirm", data={"token": url.partition("token=")[2]}, headers=ORIGIN
+            "/confirm",
+            data={"token": url.partition("token=")[2], **fields},
+            headers=ORIGIN,
         )
 
     async def member(self, email: str = ANN) -> httpx.AsyncClient:

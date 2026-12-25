@@ -123,7 +123,7 @@ def _ask_for_address(*, error: str = "", email: str = "") -> HTMLResponse:
         ),
         action="/unsubscribe",
         label="Send me the link",
-        consent="",
+        hint="",
         error=error,
         email=email,
         status=400 if error else 200,

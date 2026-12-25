@@ -9,8 +9,11 @@ from starlette.responses import Response
 
 from app import keys
 from app import settings
+from app.repositories.login_tokens import LoginPurpose
+from app.repositories.login_tokens import OpenToken
 from app.repositories.system_flags import SystemFlag
 from app.repositories.users import UserStatus
+from app.result import OnSuccess
 from app.result import is_error
 from app.web import access
 from app.web import account
@@ -24,6 +27,7 @@ from app.web.access import Access
 from app.web.access import AccessError
 from app.web.account_mail import MailReason
 from app.web.pages import Button
+from app.web.sign_in import SignInError
 from app.web.state import Ctx
 from app.web.state import Limiter
 
@@ -58,7 +62,8 @@ def _sign_up_page(*, error: str = "", email: str = "") -> HTMLResponse:
         ),
         action="/signup",
         label="Sign up",
-        consent=account_mail.CONSENT_TEXT,
+        hint="We send a link to this address. You subscribe on the page it opens, "
+        "and nothing else is sent to an address that does not.",
         error=error,
         email=email,
         status=400 if error else 200,
@@ -72,7 +77,7 @@ def _login_page(*, error: str = "", email: str = "") -> HTMLResponse:
         paragraphs=("There is no password. We send you a link that logs you in.",),
         action="/login",
         label="Send me a link",
-        consent="",
+        hint="",
         error=error,
         email=email,
         status=400 if error else 200,
@@ -83,6 +88,29 @@ def _is_allowed(email: str) -> bool:
     allowed = settings.SIGNUP_ALLOWED_DOMAINS
 
     return allowed == ("*",) or email.rpartition("@")[2] in allowed
+
+
+def _link_page(token: str, link: OnSuccess[OpenToken]) -> HTMLResponse:
+    if is_error(link):
+        return pages.message("Link not valid", _LINK_INVALID, status=400)
+
+    if link.purpose is LoginPurpose.LOGIN:
+        return pages.message(
+            "Continue",
+            f"You are about to log in as {link.email}.",
+            button=Button("/confirm", "Continue", {"token": token}),
+        )
+
+    return pages.message(
+        "Subscribe",
+        f"The digest will be sent to {link.email}.",
+        sign_in.CONSENT_TEXT,
+        button=Button(
+            "/confirm",
+            "Subscribe",
+            {"token": token, "consent": sign_in.CONSENT_TEXT_VERSION},
+        ),
+    )
 
 
 async def _send_link(
@@ -191,34 +219,38 @@ async def ask_for_login(
 @router.get("/confirm", response_class=HTMLResponse)
 async def confirm(request: Request, ctx: Ctx, token: str = "") -> HTMLResponse:
     nonce = request.cookies.get(access.LOGIN_COOKIE, "")
-    email = await sign_in.address_of(ctx, token=token, nonce=nonce)
 
-    if is_error(email):
-        return pages.message("Link not valid", _LINK_INVALID, status=400)
-
-    return pages.message(
-        "Continue",
-        f"You are about to log in as {email}.",
-        button=Button("/confirm", "Continue", {"token": token}),
-    )
+    return _link_page(token, await sign_in.find_link(ctx, token=token, nonce=nonce))
 
 
 @router.post("/confirm")
 async def use_link(
-    request: Request, ctx: Ctx, token: Annotated[str, Form()] = ""
+    request: Request,
+    ctx: Ctx,
+    *,
+    token: Annotated[str, Form()] = "",
+    consent: Annotated[str, Form()] = "",
 ) -> Response:
     if not access.is_own_origin(request):
         return pages.cross_site()
 
+    nonce = request.cookies.get(access.LOGIN_COOKIE, "")
+
     opened = await sign_in.open_session(
         ctx,
         token=token,
-        nonce=request.cookies.get(access.LOGIN_COOKIE, ""),
+        nonce=nonce,
         replaces=request.cookies.get(access.SESSION_COOKIE),
+        consent=consent,
+        ip=access.address_of(request),
     )
 
+    # The text changed while the page was open: the page is shown again, with the new.
+    if opened is SignInError.CONSENT_MISSING:
+        return _link_page(token, await sign_in.find_link(ctx, token=token, nonce=nonce))
+
     if is_error(opened):
-        return pages.message("Link not valid", _LINK_INVALID, status=400)
+        return _link_page(token, opened)
 
     response = _redirect("/preferences")
     access.set_session(response, opened.session_token)

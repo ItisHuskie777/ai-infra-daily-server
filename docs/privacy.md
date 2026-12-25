@@ -10,7 +10,7 @@ notice for readers. Every decision marked **open** belongs to the company and ha
 | --- | --- | --- | --- |
 | Email address, status, timezone, delivery hour, length of the digest | `users` | To send the digest | Until deletion or unsubscription; then the address goes at once on deletion, and the row after 30 days |
 | Topics and keywords of interest | `users.interests_json` | To choose the stories | As above |
-| Version of the consent text, times of request and confirmation, IP address | `consents` | To show that the reader asked for it | With the account |
+| Version of the consent text, time of the request for the mail, time of the consent, IP address the consent came from | `consents` | To show that the reader agreed | With the account |
 | Muted sources and weights | `user_sources` | To choose the stories | With the account |
 | Which stories were sent, when, with what result | `deliveries` | To send nothing twice | 30 days; the list of stories 14 days |
 | Answers to feedback and quiz links | `reactions` | To choose the stories | With the account |
@@ -36,8 +36,10 @@ query strings would hold tokens; see the check in
 
 ## Lawful basis
 
-**Open.** The software records consent (sign-up, then a confirmation by mail) and lets it be
-withdrawn in one step. Whether consent is the right basis for the staff of a company, or whether
+**Open.** The software asks for consent on the page that the link in the mail opens, shows the
+text there above the button "Subscribe", and stores the record together with the activation of
+the account. Without the button there is no subscription: signing up an address, or opening the
+link, stores no consent. It can be withdrawn in one step. Whether consent is the right basis for the staff of a company, or whether
 another one applies, is for the company to decide, and for its works council where there is one.
 The text of the consent and the privacy notice have to match that decision.
 

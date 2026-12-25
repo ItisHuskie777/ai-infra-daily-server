@@ -10,9 +10,11 @@ class LoginPurpose(StrEnum):
     LOGIN = "login"
 
 
-class UsedToken(Model):
+class OpenToken(Model):
     user_id: str
+    email: str
     purpose: LoginPurpose
+    requested_at: str
 
 
 class LoginTokenRepository:
@@ -59,39 +61,35 @@ class LoginTokenRepository:
             ),
         )
 
-    async def address_of(self, token_hash: str, *, nonce_hash: str) -> str | None:
-        """The address a token that can still be used belongs to."""
+    async def find_open(self, token_hash: str, *, nonce_hash: str) -> OpenToken | None:
+        """A token that can still be used. It uses nothing up."""
 
         row = await self._db.fetch_one(
-            "SELECT u.email FROM login_tokens t JOIN users u ON u.id = t.user_id "
+            "SELECT t.user_id, u.email, t.purpose, t.created_at "
+            "FROM login_tokens t JOIN users u ON u.id = t.user_id "
             "WHERE t.token_hash = ? AND t.nonce_hash = ? AND t.used_at IS NULL "
             "AND t.expires_at > app_now() AND u.email IS NOT NULL",
             (token_hash, nonce_hash),
         )
 
-        return None if row is None else str(row["email"])
+        if row is None:
+            return None
 
-    async def owner_of(self, token_hash: str) -> str | None:
-        row = await self._db.fetch_one(
-            "SELECT user_id FROM login_tokens WHERE token_hash = ?", (token_hash,)
+        return OpenToken(
+            user_id=str(row["user_id"]),
+            email=str(row["email"]),
+            purpose=LoginPurpose(str(row["purpose"])),
+            requested_at=str(row["created_at"]),
         )
 
-        return None if row is None else str(row["user_id"])
-
-    async def use(self, token_hash: str, *, nonce_hash: str) -> UsedToken | None:
+    async def use(self, token_hash: str, *, nonce_hash: str) -> bool:
         """One statement, so of several requests with one token one gets it."""
 
         rows = await self._db.execute_returning(
             "UPDATE login_tokens SET used_at = app_now() "
             "WHERE token_hash = ? AND nonce_hash = ? AND used_at IS NULL "
-            "AND expires_at > app_now() RETURNING user_id, purpose",
+            "AND expires_at > app_now() RETURNING user_id",
             (token_hash, nonce_hash),
         )
 
-        if len(rows) == 0:
-            return None
-
-        return UsedToken(
-            user_id=str(rows[0]["user_id"]),
-            purpose=LoginPurpose(str(rows[0]["purpose"])),
-        )
+        return len(rows) == 1
