@@ -6,3 +6,4 @@ from . import embeddings
 from . import http
 from . import ids
 from . import llm
+from . import postgres
