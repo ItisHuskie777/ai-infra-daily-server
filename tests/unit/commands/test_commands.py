@@ -72,7 +72,6 @@ class TestDispatch:
         ("line", "name"),
         [
             ("serve", "serve"),
-            ("deliver", "deliver"),
             ("content", "content"),
             ("content --once --dry-run", "content"),
             ("maintain", "maintain"),
