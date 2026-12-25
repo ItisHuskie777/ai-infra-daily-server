@@ -1,9 +1,9 @@
 [project]
 name = "ai-infra-daily"
-version = "3.0.0"
-description = "Personal daily AI news digest: mainstream sources plus individual voices, clustered into events and threads."
+description = "Daily AI news digest by email for the staff of a company: mainstream sources and individual voices, clustered into events, chosen for each reader."
 readme = "README.md"
 requires-python = ">=3.14"
+dynamic = ["version"]
 dependencies = [
     "aiosqlite>=0.22.1",
     "asyncpg>=0.32.0",
@@ -45,6 +45,9 @@ dev = [
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
+[tool.hatch.version]
+path = "app/version.py"
+
 [tool.hatch.build.targets.wheel]
 packages = ["app"]
 
@@ -67,8 +70,6 @@ known-first-party = ["app"]
 "app/commands/*.py" = ["T201"]
 # The Chinese writing rules are written with Chinese punctuation on purpose.
 "app/pipeline/_style.py" = ["RUF001"]
-# The model tables read as `T(source, event, target)`.
-"tests/models/*.py" = ["N817"]
 
 [tool.mypy]
 python_version = "3.14"
@@ -86,9 +87,10 @@ ignore_missing_imports = true
 asyncio_mode = "auto"
 testpaths = ["tests"]
 asyncio_default_fixture_loop_scope = "function"
+strict_markers = true
 markers = [
     "requirement(id): the requirement in docs/requirements.md that the test checks",
-    "model(name): the state model in tests/models that the test is derived from",
+    "postgres: needs a PostgreSQL server",
     "slow: left out of the fast run",
 ]
 
