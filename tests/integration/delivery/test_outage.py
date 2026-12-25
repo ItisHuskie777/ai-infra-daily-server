@@ -10,6 +10,7 @@ from app import settings
 from app.delivery import sending
 from app.delivery.digests import DigestLoop
 from app.delivery.outbox import OutboxLoop
+from app.repositories.deliveries import MAX_LOST_CLAIMS
 from app.repositories.edition_reader import EditionReader
 from app.repositories.outbox_sending import OutboxSendingRepository
 from app.repositories.send_batches import SendBatchRepository
@@ -28,6 +29,29 @@ async def _ready(world: DeliveryWorld, count: int) -> None:
 
 async def _set_attempts(world: DeliveryWorld, count: int) -> None:
     await world.database.execute("UPDATE deliveries SET attempts = ?", (count,))
+
+
+async def _claim(world: DeliveryWorld) -> list[str]:
+    now = await world.database.now()
+
+    claimed = await world.context().deliveries.claim(
+        "dying",
+        limit=9,
+        seconds=180,
+        max_attempts=settings.MAX_DELIVERY_ATTEMPTS,
+        regular_due_by=now,
+        canary_due_by=now,
+        canary_bound="",
+    )
+
+    return [one.user_id for one in claimed]
+
+
+async def _claim_and_die(world: DeliveryWorld) -> list[str]:
+    claimed = await _claim(world)
+    await world.advance(seconds=_LIFE_OF_A_CLAIM.total_seconds())
+
+    return claimed
 
 
 class TestBatchesThatAreOver:
@@ -125,32 +149,75 @@ class TestBatchesThatAreOver:
 
 
 class TestAttempts:
-    async def test_claims_that_ran_out_never_end_a_digest(
+    async def test_an_outage_that_takes_two_claims_ends_no_digest(
         self, world: DeliveryWorld
     ) -> None:
         await _ready(world, 1)
         await _set_attempts(world, settings.MAX_DELIVERY_ATTEMPTS - 1)
-        now = await world.database.now()
 
-        for _ in range(settings.MAX_DELIVERY_ATTEMPTS + 1):
-            claimed = await world.context().deliveries.claim(
-                "dying",
-                limit=1,
-                seconds=180,
-                max_attempts=settings.MAX_DELIVERY_ATTEMPTS,
-                regular_due_by=now,
-                canary_due_by=now,
-                canary_bound="",
-            )
+        for _ in range(2):
+            assert await _claim_and_die(world) == ["user-0000"]
 
-            assert len(claimed) == 1
-            await world.advance(seconds=_LIFE_OF_A_CLAIM.total_seconds())
-
-        counted = (await world.delivery("user-0000"))["attempts"]
+        held = await world.delivery("user-0000")
         await world.deliver()
 
-        assert counted == settings.MAX_DELIVERY_ATTEMPTS
+        assert held["attempts"] == settings.MAX_DELIVERY_ATTEMPTS
         assert world.recipients == ["user-0000"]
+        assert (await world.delivery("user-0000"))["lost_claims"] == 2
+
+    async def test_a_digest_that_loses_every_claim_ends_when_the_last_ran_out(
+        self, world: DeliveryWorld
+    ) -> None:
+        await _ready(world, 1)
+
+        for _ in range(MAX_LOST_CLAIMS):
+            assert await _claim_and_die(world) == ["user-0000"]
+
+        assert await _claim_and_die(world) == []
+        await world.deliver()
+
+        ended = await world.delivery("user-0000")
+        assert (ended["state"], ended["error"]) == ("failed", "lost_claims")
+        assert (ended["claimed_by"], ended["lost_claims"]) == (None, MAX_LOST_CLAIMS)
+        assert world.recipients == []
+
+    async def test_the_last_claim_is_left_alone_while_it_lasts(
+        self, world: DeliveryWorld
+    ) -> None:
+        await _ready(world, 1)
+
+        for _ in range(MAX_LOST_CLAIMS - 1):
+            await _claim_and_die(world)
+
+        assert await _claim(world) == ["user-0000"]
+        await world.deliver()
+
+        assert (await world.delivery("user-0000"))["state"] == "claimed"
+
+    async def test_a_digest_with_a_lost_claim_is_alone_in_the_next_ones(
+        self, world: DeliveryWorld
+    ) -> None:
+        """Also after it was given back, since it may still be what killed the
+        worker."""
+
+        await _ready(world, 2)
+        assert await _claim_and_die(world) == ["user-0000", "user-0001"]
+        await world.add_user("new")
+        await world.enqueue()
+
+        first, second, third = [await _claim(world) for _ in range(3)]
+
+        await world.database.execute(
+            "UPDATE deliveries SET state = 'queued', claimed_by = NULL, "
+            "available_at = app_now()"
+        )
+
+        again = await _claim(world)
+
+        assert [len(claimed) for claimed in (first, second, again)] == [1, 1, 1]
+        assert sorted(first + second) == ["user-0000", "user-0001"]
+        assert third == ["new"]
+        assert again[0] in first + second
 
     async def test_a_step_that_fails_gives_its_claims_back_uncounted(
         self, world: DeliveryWorld, monkeypatch: pytest.MonkeyPatch

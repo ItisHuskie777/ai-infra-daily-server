@@ -81,8 +81,11 @@ WHERE local_date >= to_char(now() - interval '1 day', 'YYYY-MM-DD')
 GROUP BY state, error ORDER BY count(*) DESC;
 ```
 
-- `failed`: the provider refused the message itself, or the delivery was claimed
+- `failed`: the provider refused the message itself, or the delivery failed
   `MAX_DELIVERY_ATTEMPTS` times. Many with one error point to a fault in the rendering.
+- `failed` with `lost_claims`: four workers died, or lost the database, while they held this
+  digest. From the second time on it was alone in their hands, so it is probably what killed
+  them. Look at how the workers ended (`OOMKilled`, a signal) before you look at the digest.
 - `expired`: nobody sent it in time. The cause is in the sections above.
 - `unknown`: the provider may have it. It counts as sent and is never repeated, because two
   digests are worse than none. Look the batch up at the provider by its idempotency key,

@@ -15,6 +15,10 @@ from app.timestamps import from_iso
 from app.timestamps import to_iso
 
 _OPEN = "state IN ('queued', 'claimed', 'built')"
+# So many workers can one digest cost that kills whoever works on it. An outage of the
+# database or a rollout takes one or two claims, and leaves the digest alive.
+MAX_LOST_CLAIMS = 4
+_LOST_ONE = "CASE WHEN claimed_by IS NULL THEN 0 ELSE 1 END"
 # A mail that has gone out, or may have.
 _HANDED_OVER = "state IN ('sending', 'sent', 'unknown')"
 _CLEARED_PINS = (
@@ -265,25 +269,42 @@ class DeliveryRepository:
         that group. What an earlier claim built stays built.
 
         A claim counts as an attempt until it is given back. One that ran out counts no
-        second time: its worker died or lost the database, which says nothing about the
-        delivery."""
+        second time, but as a lost claim: its worker died or lost the database, and the
+        delivery may be the reason. It is claimed alone from then on, before the
+        others, so that it takes nobody with it."""
 
         group, params = _due(regular_due_by, canary_due_by, canary_bound)
 
+        alone = await self._claim(
+            "(claimed_by IS NOT NULL AND lost_claims < ? "
+            "OR claimed_by IS NULL AND lost_claims > 0 AND attempts < ?) "
+            f"AND {group}",
+            (MAX_LOST_CLAIMS - 1, max_attempts, *params, 1, worker, seconds),
+        )
+
+        if len(alone) > 0:
+            return alone
+
+        return await self._claim(
+            f"claimed_by IS NULL AND lost_claims = 0 AND attempts < ? AND {group}",
+            (max_attempts, *params, limit, worker, seconds),
+        )
+
+    async def _claim(self, condition: str, params: Params) -> list[ClaimedDelivery]:
         rows = await self._db.execute_returning(
             self._db.dialect.claim(
                 table="deliveries",
                 where=f"{_OPEN} AND available_at <= app_now() "
-                "AND expires_at > app_now() "
-                f"AND (attempts < ? OR claimed_by IS NOT NULL) AND {group}",
+                f"AND expires_at > app_now() AND {condition}",
                 order_by="available_at",
                 assignments="state = CASE WHEN edition_id IS NULL THEN 'claimed' "
                 "ELSE 'built' END, claimed_by = ?, claim_epoch = claim_epoch + 1, "
                 "attempts = attempts + CASE WHEN claimed_by IS NULL THEN 1 ELSE 0 END, "
+                f"lost_claims = lost_claims + {_LOST_ONE}, "
                 "available_at = app_now_plus(?), error = NULL",
                 returning=_CLAIM_COLUMNS,
             ),
-            (max_attempts, *params, limit, worker, seconds),
+            params,
         )
 
         return sorted((_claimed(row) for row in rows), key=lambda found: found.id)
@@ -446,22 +467,29 @@ class DeliveryRepository:
         return found
 
     async def end_overdue(self, *, max_attempts: int, limit: int) -> dict[str, int]:
-        """Ends open deliveries whose time is over, whoever holds them, and those that
-        failed too often themselves. Returns how many went into each state."""
+        """Ends open deliveries whose time is over, whoever holds them, those that
+        failed too often themselves, and those whose last claim ran out. Returns how
+        many went into each state."""
 
         rows = await self._db.execute_returning(
             self._db.dialect.claim(
                 table="deliveries",
                 where=f"{_OPEN} AND (expires_at <= app_now() "
-                "OR (attempts >= ? AND claimed_by IS NULL))",
+                "OR (attempts >= ? AND claimed_by IS NULL) "
+                "OR (lost_claims >= ? AND claimed_by IS NOT NULL "
+                "AND available_at <= app_now()))",
                 order_by="available_at",
                 assignments="error = CASE WHEN expires_at <= app_now() "
-                "THEN COALESCE(error, 'too_late') ELSE 'too_many_attempts' END, "
+                "THEN COALESCE(error, 'too_late') "
+                "WHEN claimed_by IS NULL THEN 'too_many_attempts' "
+                "ELSE 'lost_claims' END, "
+                f"lost_claims = lost_claims + CASE WHEN available_at <= app_now() "
+                f"THEN {_LOST_ONE} ELSE 0 END, "
                 "state = CASE WHEN expires_at <= app_now() THEN 'expired' "
                 "ELSE 'failed' END, claimed_by = NULL, finished_at = app_now()",
                 returning="deliveries.state",
             ),
-            (max_attempts, limit),
+            (max_attempts, MAX_LOST_CLAIMS - 1, limit),
         )
 
         counts: dict[str, int] = {}

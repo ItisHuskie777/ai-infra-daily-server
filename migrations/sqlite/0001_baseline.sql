@@ -259,6 +259,8 @@ CREATE TABLE deliveries (
     CHECK (state IN ('queued', 'claimed', 'built', 'sending', 'sent', 'skipped',
       'failed', 'unknown', 'expired', 'cancelled')),
   attempts INTEGER NOT NULL DEFAULT 0,
+  -- Claims that ran out in the hands of a worker. They are no attempts.
+  lost_claims INTEGER NOT NULL DEFAULT 0,
   claim_epoch INTEGER NOT NULL DEFAULT 0,
   claimed_by TEXT,
   available_at TEXT NOT NULL,
