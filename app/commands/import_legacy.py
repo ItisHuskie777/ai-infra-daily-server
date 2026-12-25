@@ -8,6 +8,7 @@ from typing import override
 
 from app import keys
 from app import logging
+from app import reader_groups
 from app import settings
 from app.adapters.sqlite_file import SqliteFile
 from app.commands import _common
@@ -210,6 +211,7 @@ async def _add_user(
             email=email,
             timezone=chosen.timezone,
             delivery_hour=chosen.delivery_hour,
+            jitter_slot=reader_groups.jitter_slot(user_id),
         )
 
         # The insert changes nothing when the address has a user, whoever was first.
