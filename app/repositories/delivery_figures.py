@@ -1,3 +1,4 @@
+from datetime import UTC
 from datetime import datetime
 
 from app.adapters.database import ImplementsDatabase
@@ -105,6 +106,29 @@ class DeliveryFigures:
         )
 
         return None if row is None else _time(row["finished"])
+
+    async def last_maintenance(self) -> datetime | None:
+        row = await self._db.fetch_one(
+            "SELECT MAX(finished_at) AS finished FROM runs "
+            "WHERE kind = 'maintain' AND outcome = 'succeeded'"
+        )
+
+        return None if row is None else _time(row["finished"])
+
+    async def installed_at(self) -> datetime | None:
+        """When the first migration ran. The engines write that time in their own ways,
+        and SQLite leaves out that it is in UTC."""
+
+        row = await self._db.fetch_one(
+            "SELECT MIN(applied_at) AS installed FROM schema_migrations"
+        )
+
+        moment = None if row is None else _time(row["installed"])
+
+        if moment is None or moment.tzinfo is not None:
+            return moment
+
+        return moment.replace(tzinfo=UTC)
 
     async def content_runs_after(self, moment: datetime) -> list[FinishedRun]:
         """The runs that finished after the moment, the oldest first."""

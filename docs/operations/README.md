@@ -20,6 +20,7 @@ Runbooks:
 | --- | --- |
 | [digests-late.md](runbooks/digests-late.md) | Digests are late, waiting or lost |
 | [edition-stale.md](runbooks/edition-stale.md) | No new edition is published |
+| [maintenance-failed.md](runbooks/maintenance-failed.md) | The daily purge does not succeed |
 | [bad-edition.md](runbooks/bad-edition.md) | An edition has something in it that must not go out |
 | [mail-provider.md](runbooks/mail-provider.md) | The provider refuses, readers bounce or complain, login mail waits |
 | [service-unavailable.md](runbooks/service-unavailable.md) | The API or the database is away |

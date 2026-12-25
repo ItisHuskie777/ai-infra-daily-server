@@ -84,6 +84,7 @@ class FiguresLoop:
         now = await self._ctx.database.now()
         await self._read_queues(now)
         await self._read_content(now)
+        await self._read_maintenance(now)
 
         for state in await self._ctx.flags.list_all():
             metrics.FLAG.set(int(state.is_set), name=state.flag.value)
@@ -128,3 +129,11 @@ class FiguresLoop:
         for run in await figures.content_runs_after(self._seen_until):
             _export_run(run)
             self._seen_until = run.finished_at
+
+    async def _read_maintenance(self, now: datetime) -> None:
+        """Where none has succeeded yet, the time counts from the installation: a new
+        one has a day like any other, and one whose job never works is noticed."""
+
+        figures = self._ctx.figures
+        since = await figures.last_maintenance() or await figures.installed_at()
+        metrics.MAINTENANCE_AGE_SECONDS.set(_age(now, since))

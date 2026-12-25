@@ -144,6 +144,16 @@ async def _finish_run(
     )
 
 
+async def _finish_maintenance(world: DeliveryWorld, id: str, outcome: str) -> None:
+    now = to_iso(await world.database.now())
+
+    await world.database.execute(
+        "INSERT INTO runs (id, kind, started_at, finished_at, stage, outcome) "
+        "VALUES (?, 'maintain', ?, ?, 'audit_log', ?)",
+        (id, now, now, outcome),
+    )
+
+
 class TestFigures:
     async def test_the_gauges_show_what_is_in_the_database(
         self, world: DeliveryWorld
@@ -179,6 +189,49 @@ class TestFigures:
 
         assert counted("aid_edition_age_seconds") == math.inf
         assert counted("aid_edition_entries") == 0
+
+    async def test_the_age_of_the_maintenance_is_that_of_the_last_success(
+        self, world: DeliveryWorld
+    ) -> None:
+        await _finish_maintenance(world, "good", "succeeded")
+        await world.advance(hours=24)
+        await _finish_maintenance(world, "bad", "failed")
+        await world.advance(hours=27)
+
+        await FiguresLoop(world.context(), asyncio.Event()).refresh()
+
+        assert counted("aid_maintenance_age_seconds") == pytest.approx(
+            51 * 3_600, abs=5
+        )
+
+    async def test_without_a_success_the_age_counts_from_the_installation(
+        self, world: DeliveryWorld
+    ) -> None:
+        installed = await world.database.now()
+
+        await world.database.execute(
+            "UPDATE schema_migrations SET applied_at = ?",
+            (
+                installed.strftime("%Y-%m-%d %H:%M:%S")
+                if world.database.dialect.name == "sqlite"
+                else installed,
+            ),
+        )
+
+        loop = FiguresLoop(world.context(), asyncio.Event())
+        await world.advance(hours=20)
+        await loop.refresh()
+        first_day = counted("aid_maintenance_age_seconds")
+        await _finish_maintenance(world, "bad", "failed")
+        await world.advance(hours=31)
+
+        await loop.refresh()
+
+        assert first_day == pytest.approx(20 * 3_600, abs=5)
+
+        assert counted("aid_maintenance_age_seconds") == pytest.approx(
+            51 * 3_600, abs=5
+        )
 
     async def test_a_content_run_is_exported_once_with_its_figures(
         self, world: DeliveryWorld

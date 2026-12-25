@@ -448,6 +448,34 @@ class TestRecords:
         assert await left(store, "source_runs", "item_count") == ["59"]
         assert await left(store, "llm_usage", "day") == [rows.date_ago(59)]
 
+    async def test_the_last_maintenance_that_succeeded_stays_while_the_job_fails(
+        self, ctx: MaintenanceContext
+    ) -> None:
+        """Its age is what the alert reads. The purge of runs works here, though the run
+        it belongs to fails in another step."""
+
+        store = ctx.database
+
+        for name, outcome, days in (
+            ("before", "succeeded", 71),
+            ("last", "succeeded", 70),
+            ("failed", "failed", 65),
+        ):
+            await rows.add(
+                store,
+                "runs",
+                id=name,
+                kind="maintain",
+                outcome=outcome,
+                at=ago(days=days),
+            )
+
+        before = await store.now() - retention.RUN_RECORDS
+        deleted = await ctx.retention.delete_runs(before=before, limit=10)
+
+        assert deleted == 2
+        assert await left(store, "runs") == ["last"]
+
     async def test_the_audit_log_stays_for_four_hundred_days(
         self, ctx: MaintenanceContext
     ) -> None:
