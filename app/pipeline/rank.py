@@ -31,18 +31,27 @@ _TOPIC_LINES = tuple(recommend.TOPIC_DESCRIPTIONS.items())
 
 _RANK_BATCH_SIZE = 15
 _ITEMS_PER_EVENT_IN_PROMPT = 5
-_RANK_SYSTEM_PROMPT = (
-    "You rank AI-news events for one reader. Score how much each event matches the "
-    "reader's interest profile, from 0 (irrelevant) to 1 (must read), and give a "
-    "one-sentence rationale. Use the whole range: most events deserve less than 0.6 "
-    "and only a few per batch more than 0.8. Where the profile is sparse, judge by "
-    "how much the event matters to a practitioner who follows AI models, "
-    "infrastructure and tooling. Forum posts that only ask a question, give an "
+# The parts of the instructions that do not depend on whom the events are ranked for.
+SCALE_RULE = (
+    "Use the whole range: most events deserve less than 0.6 "
+    "and only a few per batch more than 0.8. "
+)
+FORUM_RULE = (
+    "Forum posts that only ask a question, give an "
     "opinion, show off a personal setup or ask for help carry no news; score them "
     "below 0.3 unless the discussion reports something new. "
+)
+TAG_RULE = (
     "Also tag each event with one or two topics from the "
     "list given, using the topic keys exactly; put first the topic that says what "
     "kind of news the event is, since it decides the event's category. "
+)
+_RANK_SYSTEM_PROMPT = (
+    "You rank AI-news events for one reader. Score how much each event matches the "
+    "reader's interest profile, from 0 (irrelevant) to 1 (must read), and give a "
+    f"one-sentence rationale. {SCALE_RULE}Where the profile is sparse, judge by "
+    "how much the event matters to a practitioner who follows AI models, "
+    f"infrastructure and tooling. {FORUM_RULE}{TAG_RULE}"
     "Use the research topic only for work in the reader's research field, as its "
     "description says. A paper outside that field is not research: tag it by its "
     "subject and score it below 0.2. " + _untrusted.RULE
