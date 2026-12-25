@@ -1,6 +1,7 @@
 """`aid import-legacy`: from a file of version 3 to an account that a link confirms.
 The files are made with the migrations of version 3, kept beside the fakes."""
 
+import argparse
 import json
 import sqlite3
 from contextlib import closing
@@ -9,9 +10,12 @@ from pathlib import Path
 import pytest
 
 from app import keys
+from app.adapters.database import SqliteDatabase
+from app.commands import _common
 from app.commands import import_legacy
 from app.models import DigestStyle
 from app.models import TechnicalDepth
+from tests.instrumentation import logs
 from tests.web.site import ANN
 from tests.web.site import Site
 
@@ -304,3 +308,22 @@ class TestRefusal:
 
     async def test_an_address_that_is_none(self, site: Site, old: Path) -> None:
         await self._refused(site, old, "ann")
+
+    async def test_a_failure_of_the_database_is_told_without_the_address(
+        self,
+        old: Path,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        """The database of the service was never migrated."""
+
+        empty = SqliteDatabase(str(tmp_path / "empty.sqlite3"))
+        monkeypatch.setattr(_common, "open_database", lambda: empty)
+
+        code = await import_legacy.run(argparse.Namespace(database=old, email=ANN))
+
+        failed = logs.interface_record(caplog, "Import failed.")
+        assert code == 1
+        assert ANN not in capsys.readouterr().out + str(failed)

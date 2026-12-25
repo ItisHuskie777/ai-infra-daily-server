@@ -473,6 +473,40 @@ RECORDS: tuple[Record, ...] = (
         "The embed stage was handed items it had already stored vectors for.",
         "anomaly",
     ),
+    # The daily maintenance and the import of version 3.
+    Record(
+        "app.maintenance.run",
+        "error",
+        "Maintenance step failed.",
+        {
+            "step": "name of the step",
+            "error": "type of the exception",
+            "frames": "where it was raised, without its text",
+        },
+        "A step of `aid maintain` raised. The other steps still run, and the command "
+        "exits with 1.",
+        "anomaly",
+    ),
+    Record(
+        "app.maintenance.run",
+        "warning",
+        "The maintenance run was cancelled.",
+        {},
+        "The process was told to stop; the next run goes on from there.",
+        "anomaly",
+    ),
+    Record(
+        "app.commands.import_legacy",
+        "error",
+        "Import failed.",
+        {
+            "error": "type of the exception",
+            "frames": "where it was raised, without its text",
+        },
+        "`aid import-legacy` raised and stored nothing. The text of the error is left "
+        "out, since it can quote an address.",
+        "anomaly",
+    ),
     Record(
         "app.cli",
         "error",
