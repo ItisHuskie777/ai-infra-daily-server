@@ -15,7 +15,10 @@ _DOT = r"[.\uff0e\uff61]"
 _MARKDOWN_LINK = re.compile(r"!?\[([^\]]*)\]\([^)]*\)")
 _ADDRESS = re.compile(
     rf"{_START}[a-z][a-z0-9+.-]*://[^{_END}]*"
-    rf"|{_START}(?:mailto|tel|javascript|data):[^{_END}]+"
+    rf"|{_START}(?:mailto|javascript):[^{_END}]+"
+    rf"|{_START}tel:\+?\d[^{_END}]*"
+    # With the type of the content: `data:quality` is no address.
+    rf"|{_START}data:[a-z]+/[a-z0-9.+-]+[;,][^{_END}]*"
     rf"|{_START}[a-z0-9._%+-]+@[^{_END}@]+{_DOT}[^{_END}@]+"
     rf"|{_START}www{_DOT}[^{_END}]+",
     re.IGNORECASE,
@@ -34,6 +37,8 @@ _DOMAIN_AFTER_OTHER_SCRIPT = re.compile(
     rf"(?P<rest>(?::\d+)?/[^{_END}]*)?(?![a-z0-9])",
     re.IGNORECASE,
 )
+# No ending of a domain begins with a digit, so the dot of `v2.0` can stay.
+_DOT_BEFORE_LETTER = re.compile(rf"{_DOT}(?!\d)")
 # Four numbers alone are a version; with a port or a path they are a host.
 _NUMERIC_HOST = re.compile(
     rf"(?<![\w.])\d{{1,3}}(?:{_DOT}\d{{1,3}}){{3}}(?::\d+(?:/[^{_END}]*)?|/[^{_END}]*)"
@@ -83,14 +88,13 @@ def _without_domain(match: re.Match[str]) -> str:
     if match["suffix"].lower() in _NOT_REGISTERED and match["rest"] is None:
         return match[0]
 
-    labels = re.split(_DOT, match["name"])
+    if match["rest"] is not None:
+        return ""
 
-    # NOTE: Many products are named like an address (Character.AI). Two words in place
-    # of the dot keep the sentence whole and are a link for no mail client.
-    if match["rest"] is None and len(labels) == 1:
-        return f"{labels[0]} {match['suffix']}"
-
-    return ""
+    # NOTE: Many products and modules are named like an address (Character.AI,
+    # torch.cuda.amp). Words in place of the dots keep the sentence whole and are a link
+    # for no mail client.
+    return f"{_DOT_BEFORE_LETTER.sub(' ', match['name'])} {match['suffix']}"
 
 
 def _without_dot(match: re.Match[str]) -> str:
