@@ -2,6 +2,8 @@
 skipped because someone holds them, deadlocks, and connections that break."""
 
 import asyncio
+import time
+from collections.abc import AsyncGenerator
 from pathlib import Path
 
 import asyncpg
@@ -11,6 +13,7 @@ from app.adapters import postgres
 from app.adapters.database import DatabaseError
 from app.adapters.database import ImplementsDatabase
 from app.adapters.postgres import PostgresDatabase
+from tests.fakes.silent_proxy import SilentProxy
 from tests.instrumentation import logs
 
 pytestmark = pytest.mark.postgres
@@ -261,3 +264,131 @@ class TestFailures:
         outcome = await database.backup(tmp_path / "copy")
 
         assert outcome is DatabaseError.NOT_SUPPORTED
+
+
+@pytest.fixture
+async def proxy(postgres_url: str) -> AsyncGenerator[SilentProxy]:
+    async with SilentProxy(postgres_url).running() as running:
+        yield running
+
+
+async def _backend(database: ImplementsDatabase) -> object:
+    row = await database.fetch_one("SELECT pg_backend_pid() AS pid")
+    assert row is not None
+
+    return row["pid"]
+
+
+async def _is_cut_off(database: ImplementsDatabase, seconds: float) -> bool:
+    """True when a read did not end within the time, as readiness asks for it."""
+
+    try:
+        async with asyncio.timeout(seconds):
+            await _tokens(database)
+    except TimeoutError:
+        return True
+
+    return False
+
+
+class TestSilentServer:
+    """The pool has one connection, so the statement after the silence gets either the
+    lost one or a new one."""
+
+    async def test_a_cancelled_read_ends_at_once_and_its_connection_is_closed(
+        self, proxy: SilentProxy, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        database = PostgresDatabase(proxy.url, pool_max=1)
+        before = await _backend(database)
+        proxy.fall_silent()
+        started = time.monotonic()
+
+        is_cut_off = await _is_cut_off(database, 0.2)
+
+        assert is_cut_off
+        assert time.monotonic() - started < 3
+        proxy.heal()
+
+        async with asyncio.timeout(10):
+            assert await _backend(database) != before
+
+        assert (
+            logs.interface_record(
+                caplog, "A database connection was closed: it could not be cleaned up."
+            )["error"]
+            == "TimeoutError"
+        )
+
+        await database.close()
+
+    async def test_a_cancelled_block_ends_at_once_and_its_connection_is_closed(
+        self, proxy: SilentProxy, database: PostgresDatabase
+    ) -> None:
+        await _add_days(database, 1)
+        through = PostgresDatabase(proxy.url, pool_max=1)
+        before = await _backend(through)
+
+        async def write() -> None:
+            async with asyncio.timeout(0.2), through.atomic():
+                await _add_tokens(through, "0000")
+                proxy.fall_silent()
+                await _tokens(through)
+
+        started = time.monotonic()
+
+        with pytest.raises(TimeoutError):
+            await write()
+
+        assert time.monotonic() - started < 3
+        proxy.heal()
+
+        async with asyncio.timeout(10):
+            assert await _backend(through) != before
+
+        assert await _tokens(database) == {"0000": 0}
+        await through.close()
+
+    async def test_a_cancelled_statement_of_a_live_server_costs_no_connection(
+        self, postgres_url: str
+    ) -> None:
+        database = PostgresDatabase(postgres_url, pool_max=1)
+        before = await _backend(database)
+
+        with pytest.raises(TimeoutError):
+            async with asyncio.timeout(0.2):
+                await database.fetch_one("SELECT pg_sleep(60)")
+
+        assert await _backend(database) == before
+        await database.close()
+
+
+class TestAttempt:
+    async def test_a_lost_connection_is_reported_as_a_value(
+        self,
+        database: PostgresDatabase,
+        rivals: list[PostgresDatabase],
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        async def lose_the_connection() -> None:
+            async with database.atomic():
+                await rivals[0].fetch_all(_END_THE_OTHERS.format(patience=5000))
+                await _tokens(database)
+
+        outcome = await database.attempt(lose_the_connection)
+
+        assert outcome is DatabaseError.FAILED
+        assert await database.attempt(lambda: _tokens(database)) == {}
+
+        assert (
+            logs.interface_record(caplog, "PostgreSQL failed during a unit of work.")
+            == {}
+        )
+
+    async def test_a_fault_of_the_program_goes_on(
+        self, database: PostgresDatabase
+    ) -> None:
+        async def divide() -> float:
+            return 1 / 0
+
+        with pytest.raises(ZeroDivisionError):
+            await database.attempt(divide)

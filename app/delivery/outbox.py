@@ -1,6 +1,3 @@
-# NOTE: Confirmation, login and unsubscribe mails: one message each, from a sender
-# address and a share of the rate of their own. They go out while digests are paused.
-
 import asyncio
 import time
 from datetime import UTC
@@ -101,6 +98,9 @@ def message_for(mail: OutboxMail) -> EmailMessage:
 
 
 class OutboxLoop:
+    """Goes on while digests are paused: the flag is about digests, and nobody could
+    log in or leave otherwise."""
+
     __slots__ = ("_breaker", "_budget", "_ctx", "_purged_at", "_stop")
 
     def __init__(self, ctx: DeliveryContext, stop: asyncio.Event) -> None:
@@ -158,7 +158,8 @@ class OutboxLoop:
 
                 break
 
-            await self._send(mail)
+            with logging.scoped(mail_id=mail.id):
+                await self._send(mail)
 
         return len(claimed) > 0
 
@@ -208,10 +209,7 @@ class OutboxLoop:
         await self._store_end(mail)
 
     async def _store_end(self, mail: OutboxMail) -> None:
-        await sending.stored(
-            lambda: self._ctx.outbox.remove(mail),
-            wait_seconds=self._ctx.timings.idle,
-        )
+        await sending.stored(self._ctx, lambda: self._ctx.outbox.remove(mail))
 
     async def _failed(self, mail: OutboxMail, failure: BatchFailure) -> None:
         now = time.monotonic()

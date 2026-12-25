@@ -16,6 +16,7 @@ from app.delivery._common import DeliveryContext
 from app.delivery.batches import OpenBatch
 from app.delivery.pace import Breaker
 from app.repositories.send_batches import SendBatch
+from app.result import is_error
 
 logger = logging.get_logger(__name__)
 
@@ -31,24 +32,30 @@ _ACCEPTED_WITHIN = timedelta(hours=1)
 _INVALID_MESSAGE = "validation_error"
 
 
-async def stored(action: Callable[[], Awaitable[bool]], *, wait_seconds: float) -> bool:
+async def stored(ctx: DeliveryContext, action: Callable[[], Awaitable[bool]]) -> bool:
     """Stores the outcome of a request. When the database fails, nobody knows whether
     the change took effect, so it is made again: each names the claim, and one that did
-    take effect ended the claim, so the second changes nothing. After the last failure
-    the exception goes on, and the batch is claimed again when its time is up."""
+    take effect ended the claim, so the second changes nothing. False when this call
+    changed nothing it knows of; what is still claimed is claimed again when its time
+    is up."""
 
-    for attempt in range(1, _STORE_ATTEMPTS):
-        try:
-            return await action()
-        except Exception:
-            logger.exception(
+    for attempt in range(1, _STORE_ATTEMPTS + 1):
+        outcome = await ctx.database.attempt(action)
+
+        if not is_error(outcome):
+            return outcome
+
+        if attempt < _STORE_ATTEMPTS:
+            logger.error(
                 "The outcome of a request could not be stored; trying again.",
                 extra={"attempt": attempt},
             )
 
-        await asyncio.sleep(wait_seconds * attempt)
+            await asyncio.sleep(ctx.timings.idle * attempt)
 
-    return await action()
+    logger.error("The outcome of a request is not stored; it will be asked for again.")
+
+    return False
 
 
 def count_answer(outcome: SentBatch | BatchFailure, *, seconds: float) -> None:
@@ -147,7 +154,7 @@ class Sender:
             )
 
     async def _store(self, action: Callable[[], Awaitable[bool]]) -> bool:
-        return await stored(action, wait_seconds=self._ctx.timings.idle)
+        return await stored(self._ctx, action)
 
     async def _sent(self, opened: OpenBatch, answer: SentBatch) -> bool:
         ctx = self._ctx
@@ -176,6 +183,16 @@ class Sender:
         due = [entry.due_at for entry in opened.addressed if entry.due_at is not None]
         metrics.DELIVERIES.increment(len(due), state="sent")
         metrics.DELIVERIES.increment(left, state="unknown")
+
+        logger.info(
+            "Batch sent.",
+            extra={
+                "batch_id": opened.batch.id,
+                "deliveries": len(due),
+                "unknown": left,
+                "attempts": opened.batch.attempts,
+            },
+        )
 
         for due_at in due:
             metrics.DELIVERY_LATENESS_SECONDS.observe(

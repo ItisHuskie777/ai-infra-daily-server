@@ -1,15 +1,20 @@
 """What becomes of a batch for every answer the provider can give."""
 
 import asyncio
+from collections.abc import Sequence
 from datetime import timedelta
 
 import pytest
 
+from app import logging
 from app import settings
 from app.adapters.email import BatchFailure
 from app.adapters.email import EmailError
+from app.adapters.email import EmailMessage
+from app.adapters.email import SentBatch
 from app.delivery import batches
 from app.delivery.digests import DigestLoop
+from app.delivery.sending import Sender
 from app.repositories import EditionControl
 from tests.fakes import delivery
 from tests.fakes.delivery import DeliveryWorld
@@ -39,6 +44,53 @@ async def _ready(world: DeliveryWorld, *users: str) -> None:
 
     await world.add_edition()
     await world.enqueue()
+
+
+class TestAccepted:
+    async def test_a_batch_that_was_sent_is_named_in_the_log(
+        self, world: DeliveryWorld, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """With `deliveries.batch_id` this says what became of one reader's digest."""
+
+        caplog.set_level("INFO")
+        await _ready(world, "ann", "ben")
+        world.email.batches.script(EmailError.TRANSIENT)
+
+        await world.deliver()
+        await world.advance(minutes=6)
+        await world.deliver()
+
+        logged = logs.interface_record(caplog, "Batch sent.")
+        batch_id = (await world.delivery("ann"))["batch_id"]
+
+        assert logged == {
+            "batch_id": batch_id,
+            "deliveries": 2,
+            "unknown": 0,
+            "attempts": 2,
+        }
+
+    async def test_a_line_of_the_mail_adapter_has_the_batch_in_it(
+        self, world: DeliveryWorld, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        await _ready(world, "ann")
+        real = world.email.send_batch
+
+        async def logging_one(
+            messages: Sequence[EmailMessage], *, idempotency_key: str
+        ) -> SentBatch | BatchFailure:
+            logging.get_logger("app.adapters.email").info("Asked.")
+
+            return await real(messages, idempotency_key=idempotency_key)
+
+        monkeypatch.setattr(world.email, "send_batch", logging_one)
+
+        with logs.json_lines() as lines:
+            await world.deliver()
+
+        asked = [line for line in lines if line["message"] == "Asked."]
+        batch_id = (await world.delivery("ann"))["batch_id"]
+        assert [line["batch_id"] for line in asked] == [batch_id]
 
 
 class TestNotAccepted:
@@ -317,7 +369,7 @@ class TestUnclear:
             failures -= 1
 
             if failures >= 0:
-                return bool(1 / 0)
+                raise ConnectionResetError
 
             return await real(*args, **kwargs)  # type: ignore[arg-type]
 
@@ -332,6 +384,67 @@ class TestUnclear:
         )
 
         assert [entry["attempt"] for entry in logged] == [1, 2]
+
+    async def test_a_commit_whose_answer_was_lost_is_not_made_twice(
+        self,
+        world: DeliveryWorld,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        await _ready(world, "ann", "ben")
+        ctx = world.context()
+        real = Sender._sent
+        calls = 0
+
+        async def cut_off(self: Sender, *args: object) -> bool:
+            nonlocal calls
+            calls += 1
+            changed = await real(self, *args)  # type: ignore[arg-type]
+
+            if calls == 1:
+                raise ConnectionResetError
+
+            return changed
+
+        monkeypatch.setattr(Sender, "_sent", cut_off)
+        await world.deliver(ctx)
+        await world.advance(minutes=4)
+        await world.deliver(ctx)
+
+        assert calls == 2
+        assert len(world.email.batches.attempts) == 1
+        assert world.recipients == ["ann", "ben"]
+        assert set((await world.states()).values()) == {"sent"}
+
+    async def test_a_database_that_stays_away_leads_to_a_repeat_under_the_same_key(
+        self,
+        world: DeliveryWorld,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        await _ready(world, "ann")
+        ctx = world.context()
+
+        async def failing(*_: object, **__: object) -> bool:
+            raise ConnectionResetError
+
+        with monkeypatch.context() as patched:
+            patched.setattr(type(ctx.batches), "finish", failing)
+            await world.deliver(ctx)
+
+        lost = (await world.delivery("ann"))["state"]
+        await world.advance(minutes=4)
+        await world.deliver()
+
+        assert lost == "sending"
+        assert (await world.delivery("ann"))["state"] == "sent"
+        assert world.recipients == ["ann"]
+        first, second = world.email.batches.attempts
+        assert first == second
+
+        logs.interface_record(
+            caplog,
+            "The outcome of a request is not stored; it will be asked for again.",
+        )
 
     async def test_a_result_that_is_never_stored_leads_to_a_repeat(
         self,

@@ -1,6 +1,5 @@
 import asyncio
 import time
-from collections.abc import Coroutine
 from collections.abc import Mapping
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -20,6 +19,7 @@ from app.delivery import sending
 from app.delivery._common import DeliveryContext
 from app.delivery._common import pause
 from app.delivery.batches import BuiltDigest
+from app.delivery.batches import OpenBatch
 from app.delivery.build import SummarisedEntry
 from app.delivery.editions import Editions
 from app.delivery.editions import Offers
@@ -152,8 +152,8 @@ class DigestLoop:
 
         return max(0, largest - len(self._in_flight))
 
-    def _launch(self, work: Coroutine[None, None, None]) -> None:
-        task = asyncio.create_task(_guarded(work))
+    def _launch(self, opened: OpenBatch) -> None:
+        task = asyncio.create_task(_send_guarded(self._sender, opened))
         self._in_flight.add(task)
         task.add_done_callback(self._in_flight.discard)
 
@@ -213,7 +213,7 @@ class DigestLoop:
         # A batch has no more messages than the rate allows in half the life of a claim,
         # so the wait needs no renewal.
         if await self._wait_for_budget(len(opened.addressed)):
-            self._launch(self._sender.send(opened))
+            self._launch(opened)
         else:
             await self._ctx.batches.release(opened.batch, delay_seconds=0)
 
@@ -262,7 +262,7 @@ class DigestLoop:
 
             if opened is not None:
                 metrics.DELIVERIES.increment(len(opened.addressed), state="sending")
-                self._launch(self._sender.send(opened))
+                self._launch(opened)
 
         return True
 
@@ -588,9 +588,10 @@ def _in_batches(built: Sequence[BuiltDigest]) -> list[list[BuiltDigest]]:
     return groups
 
 
-async def _guarded(work: Coroutine[None, None, None]) -> None:
-    try:
-        await work
-    except Exception:
-        # The batch stays as it is stored and is claimed again when its time is up.
-        logger.exception("Sending a batch failed; it will be repeated.")
+async def _send_guarded(sender: Sender, opened: OpenBatch) -> None:
+    with logging.scoped(batch_id=opened.batch.id):
+        try:
+            await sender.send(opened)
+        except Exception:
+            # The batch stays as it is stored and is claimed again when its time is up.
+            logger.exception("Sending a batch failed; it will be repeated.")

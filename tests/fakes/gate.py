@@ -42,6 +42,7 @@ import selectors
 from abc import ABC
 from abc import abstractmethod
 from collections.abc import AsyncGenerator
+from collections.abc import Awaitable
 from collections.abc import Callable
 from collections.abc import Coroutine
 from collections.abc import Generator
@@ -640,6 +641,10 @@ class GatedDatabase(ImplementsDatabase):
         else:
             with self._gate.working():
                 await block.__aexit__(None, None, None)
+
+    @override
+    async def attempt[T](self, work: Callable[[], Awaitable[T]]) -> OnSuccess[T]:
+        return await self._inner.attempt(work)
 
     @override
     async def migrate(self, directory: Path) -> OnSuccess[list[str]]:
