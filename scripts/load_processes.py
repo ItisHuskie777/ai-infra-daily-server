@@ -471,6 +471,15 @@ async def read_metrics(service: Service) -> Exposed:
     return exposed
 
 
+def _busy_seconds() -> float:
+    """The processor time of everything on the machine since it started."""
+
+    totals = Path("/proc/stat").read_text("utf-8").splitlines()[0].split()[1:9]
+    user, nice, system, _idle, _waiting, *interrupts = (int(one) for one in totals)
+
+    return (user + nice + system + sum(interrupts)) / os.sysconf("SC_CLK_TCK")
+
+
 class Sampler:
     """Looks at the processes and the connections every two seconds until it is
     stopped."""
@@ -506,7 +515,11 @@ class Sampler:
 
     def _look_at_processes(self) -> None:
         memory = {"postgresql": self._server.memory()}
-        cpu = {"postgresql": self._server.cpu_seconds()}
+
+        cpu = {
+            "whole_machine": _busy_seconds(),
+            "postgresql": self._server.cpu_seconds(),
+        }
 
         for name, service in self._processes.running.items():
             memory[name] = _memory(service.process.pid)

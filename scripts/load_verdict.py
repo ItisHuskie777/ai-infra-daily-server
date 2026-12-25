@@ -16,6 +16,9 @@ from scripts.load_morning import Morning
 _READERS_CHECKED_FOR_REPEATS = 500
 
 
+_BUILD_LIMIT_SECONDS = 0.05
+
+
 async def _judge_database(
     morning: Morning, digests: Sequence[Accepted], *, owed: Mapping[str, Due]
 ) -> None:
@@ -196,6 +199,12 @@ async def _note_builds(morning: Morning) -> None:
             buckets[bound] = buckets.get(bound, 0) + count
 
     builds = buckets.get(float("inf"), 0)
+    slow = load_checks.bucket_quantile(buckets, 0.95)
+
+    if builds == 0 or slow > _BUILD_LIMIT_SECONDS:
+        morning.failures.append(
+            f"the 95th percentile of a build is {slow * 1000:.0f} ms"
+        )
 
     morning.figures["build"] = {
         "builds": int(builds),
@@ -217,7 +226,6 @@ async def judge(
     morning: Morning,
     *,
     left: Mapping[str, Due] | None = None,
-    must_be_on_time: bool = True,
 ) -> None:
     """The conditions of every scenario. `left` are readers who unsubscribed while it
     ran: each may have had the digest or not, which the scenario judges itself."""
@@ -236,7 +244,7 @@ async def judge(
     morning.figures["accepted"] = len(digests)
     share = _note_lateness(morning, digests, owed=owed)
 
-    if must_be_on_time and share < load_checks.ON_TIME_SHARE:
+    if share < load_checks.ON_TIME_SHARE:
         morning.failures.append(f"only {share:.2%} were in time")
 
     await _judge_database(morning, digests, owed=owed)

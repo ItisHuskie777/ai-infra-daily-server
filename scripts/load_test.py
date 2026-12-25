@@ -22,9 +22,10 @@ runs each scenario as the next morning of the same service: `aid deliver` as oft
   links while the digests go out.
 
 Every scenario passes only if the provider's record shows exactly one digest for each
-reader who was due and none for anybody else. The other conditions stand with each
-scenario in `scripts/load_scenarios.py`. A scenario that could not do what it is for,
-such as a fault that never happened, fails too.
+reader who was due and none for anybody else, 99 % of them came within 45 minutes of the
+time they were due, and the 95th percentile of a build is within 50 ms.
+The other conditions stand with each scenario in `scripts/load_scenarios.py`. A scenario
+that could not do what it is for, such as a fault that never happened, fails too.
 
 Where time is shortened, and why the results still hold:
 
@@ -173,6 +174,12 @@ async def _seeded(stage: Stage) -> dict[str, object]:
         load_seed.MAIN_ZONE,
     )
 
+    tables = await connection.fetch(
+        "SELECT relname, pg_total_relation_size(oid) AS bytes FROM pg_class "
+        "WHERE relkind = 'r' AND relnamespace = 'public'::regnamespace "
+        "ORDER BY bytes DESC LIMIT 6"
+    )
+
     await connection.close()
 
     return {
@@ -182,6 +189,9 @@ async def _seeded(stage: Stage) -> dict[str, object]:
         "email_events": row["email_events"],
         "deliveries_mb": round(row["deliveries_bytes"] / 1e6),
         "database_mb": round(row["database_bytes"] / 1e6),
+        "largest_tables_mb": {
+            table["relname"]: round(table["bytes"] / 1e6) for table in tables
+        },
         "entries_of_an_edition": load_seed.ENTRIES,
         "html_fragment_characters_mean": round(row["fragment"]),
         "html_fragment_characters_max": row["largest"],

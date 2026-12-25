@@ -2,6 +2,7 @@
 the conditions of `scripts/load_verdict.py` that all of them have."""
 
 import asyncio
+import os
 import time
 from collections.abc import Awaitable
 from collections.abc import Callable
@@ -170,9 +171,8 @@ async def _faults(morning: Morning) -> None:
 
 
 async def _late(morning: Morning) -> None:
-    """Passes when everybody gets the late edition and nobody anything before it was
-    released. That the digests are in time is reported and is no condition: the edition
-    is held for the canary readers first, which takes most of the 45 minutes."""
+    """Passes when the objective is met all the same, everybody gets the late edition,
+    and nobody anything before it was released."""
 
     stage = morning.stage
     hold = timedelta(minutes=settings.CANARY_HOLD_MINUTES)
@@ -207,7 +207,7 @@ async def _late(morning: Morning) -> None:
     await wait_for(morning, have_canaries, what="the canary readers")
     await skip_to(morning, released_at - timedelta(seconds=2))
     await until_done(morning)
-    await judge(morning, must_be_on_time=False)
+    await judge(morning)
 
     before = {
         line.to
@@ -410,6 +410,7 @@ async def _play(
     has_edition: bool = True,
 ) -> dict[str, object]:
     started = time.monotonic()
+    load_before = os.getloadavg()
 
     morning = await open_morning(
         stage, name, workers=workers, is_limited=is_limited, has_edition=has_edition
@@ -434,6 +435,9 @@ async def _play(
         "failures": morning.failures,
         "seconds": round(time.monotonic() - started, 1),
         "workers": workers,
+        # Other work on the machine shows here, and in the cores of the whole machine.
+        "load_average_before": load_before,
+        "load_average_after": os.getloadavg(),
         **morning.figures,
     }
 
