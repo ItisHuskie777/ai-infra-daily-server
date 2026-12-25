@@ -23,7 +23,7 @@ Write the date and a name beside it, in a copy.
 
 ## Database
 
-- [ ] `SHOW lc_collate` in the database `aid` gives `C`.
+- [ ] `SELECT datcollate FROM pg_database WHERE datname = 'aid'` gives `C`.
 - [ ] `max_connections` is above the sum in [kubernetes.md](kubernetes.md#scaling).
 - [ ] The role `aid_content` is refused by `SELECT 1 FROM users`.
 - [ ] A backup was restored into another server by the procedure in `../privacy.md`, and it
@@ -38,8 +38,13 @@ Write the date and a name beside it, in a copy.
 
       ```bash
       curl -s -o /dev/null "https://digest.example.org/unsubscribe?token=log-probe-1"
-      kubectl -n traefik logs --since=5m --selector app.kubernetes.io/name=traefik | grep log-probe
+      kubectl -n traefik logs --since=5m --tail=-1 \
+        --selector app.kubernetes.io/name=traefik > /tmp/traefik.log
+      grep -c /unsubscribe /tmp/traefik.log   # above 0, or the request is not in these lines
+      grep log-probe /tmp/traefik.log         # nothing
       ```
+
+      Without `--tail=-1`, `kubectl logs` with a selector shows the last ten lines only.
 
 - [ ] The network policies are enforced. From a pod of the API, both of these time out:
 
