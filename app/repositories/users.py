@@ -1,4 +1,3 @@
-import hashlib
 from collections.abc import Sequence
 from datetime import datetime
 from enum import StrEnum
@@ -17,7 +16,6 @@ _COLUMNS = (
     "id, email, status, timezone, delivery_hour, digest_style, interests_json, "
     "interests_version, canary, created_at"
 )
-_JITTER_SLOTS = 60
 
 
 class UserStatus(StrEnum):
@@ -49,12 +47,6 @@ class Preferences(Model):
     interests: Interests
 
 
-def jitter_slot(user_id: str) -> int:
-    digest = hashlib.sha256(user_id.encode()).digest()
-
-    return int.from_bytes(digest[:8]) % _JITTER_SLOTS
-
-
 def to_user(row: Row) -> User:
     return User(
         id=str(row["id"]),
@@ -77,7 +69,13 @@ class UserRepository:
         self._db = db
 
     async def add_pending(
-        self, user_id: str, *, email: str, timezone: str, delivery_hour: int
+        self,
+        user_id: str,
+        *,
+        email: str,
+        timezone: str,
+        delivery_hour: int,
+        jitter_slot: int,
     ) -> None:
         """Changes nothing when the address has a user already."""
 
@@ -92,7 +90,7 @@ class UserRepository:
                 timezone,
                 delivery_hour,
                 DigestStyle.BALANCED,
-                jitter_slot(user_id),
+                jitter_slot,
             ),
         )
 

@@ -18,6 +18,7 @@ groups:
         expr: |
           aid:deliveries_on_time:increase2h / aid:deliveries_ended:increase2h < 0.99
           and aid:deliveries_ended:increase2h > 500
+          unless on () max(max_over_time(aid_delivery_held_by_cap[2h])) == 1
         for: 5m
         labels:
           severity: page
@@ -26,9 +27,13 @@ groups:
           description: "On time: {{ $value | humanizePercentage }}."
           runbook: docs/operations/runbooks/digests-late.md#the-objective-is-missed
 
-      # Warns while the objective can still be met: half of its 45 minutes are gone.
+      # Warns while the objective can still be met: half of its 45 minutes are gone. What
+      # the daily cap holds back is not late; it has an alert of its own. When the UTC day
+      # ends, the workers get 15 minutes to send what waited.
       - alert: AidDigestsWaiting
-        expr: max(aid_delivery_oldest_queued_seconds) > 1200
+        expr: |
+          max(aid_delivery_oldest_queued_seconds) > 1200
+          unless on () max(max_over_time(aid_delivery_held_by_cap[15m])) == 1
         for: 2m
         labels:
           severity: page
@@ -37,8 +42,18 @@ groups:
           description: "Waiting for {{ $value | humanizeDuration }}."
           runbook: docs/operations/runbooks/digests-late.md#digests-are-waiting
 
+      - alert: AidDailyCapReached
+        expr: max(aid_delivery_held_by_cap) == 1
+        for: 5m
+        labels:
+          severity: ticket
+        annotations:
+          summary: The daily cap holds back digests; most of them will expire.
+          runbook: docs/operations/runbooks/digests-late.md#the-daily-cap-is-reached
+
+      # The API has the gauge too, at 0, since both commands share one set of metrics.
       - alert: AidDeliveryWorkerStalled
-        expr: time() - aid_last_tick_timestamp_seconds > 300
+        expr: time() - aid_last_tick_timestamp_seconds{job="aid-deliver"} > 300
         for: 2m
         labels:
           severity: page
@@ -77,13 +92,16 @@ groups:
 
   - name: aid-mail-provider
     rules:
+      # The breaker closes for each new attempt, at the latest after five minutes, and an
+      # attempt that hangs takes one minute. So this asks for how much of the time it was
+      # open and not whether it stayed open.
       - alert: AidBreakerOpen
-        expr: max(aid_breaker_open) == 1
-        for: 10m
+        expr: max(avg_over_time(aid_breaker_open[10m])) > 0.5
+        for: 5m
         labels:
           severity: page
         annotations:
-          summary: A worker has kept away from the mail provider for ten minutes.
+          summary: A worker has kept away from the mail provider for most of the last ten minutes.
           runbook: docs/operations/runbooks/mail-provider.md#the-provider-refuses-or-is-away
 
       - alert: AidProviderRefusesAccess
@@ -168,10 +186,11 @@ groups:
           description: "Age: {{ $value | humanizeDuration }}."
           runbook: docs/operations/runbooks/edition-stale.md#the-edition-is-old
 
+      # A run that lost its lease was first counted as abandoned, and has an alert below.
       - alert: AidContentRunsFailing
         expr: |
           sum(max by (outcome) (
-            increase(aid_content_runs_total{outcome=~"gated|deadline|lease_lost|failed|crashed|abandoned"}[3h])
+            increase(aid_content_runs_total{outcome=~"gated|deadline|failed|crashed|abandoned"}[3h])
           )) >= 2
         for: 5m
         labels:
@@ -219,21 +238,31 @@ groups:
     rules:
       - record: aid:http_errors:ratio5m
         expr: |
-          sum(rate(aid_http_requests_total{status=~"5.."}[5m])) / sum(rate(aid_http_requests_total[5m]))
+          sum(rate(aid_http_requests_total{route!~"/healthz|/readyz|/metrics",status=~"5.."}[5m]))
+            / sum(rate(aid_http_requests_total{route!~"/healthz|/readyz|/metrics"}[5m]))
       - record: aid:http_errors:ratio30m
         expr: |
-          sum(rate(aid_http_requests_total{status=~"5.."}[30m])) / sum(rate(aid_http_requests_total[30m]))
+          sum(rate(aid_http_requests_total{route!~"/healthz|/readyz|/metrics",status=~"5.."}[30m]))
+            / sum(rate(aid_http_requests_total{route!~"/healthz|/readyz|/metrics"}[30m]))
       - record: aid:http_errors:ratio1h
         expr: |
-          sum(rate(aid_http_requests_total{status=~"5.."}[1h])) / sum(rate(aid_http_requests_total[1h]))
+          sum(rate(aid_http_requests_total{route!~"/healthz|/readyz|/metrics",status=~"5.."}[1h]))
+            / sum(rate(aid_http_requests_total{route!~"/healthz|/readyz|/metrics"}[1h]))
       - record: aid:http_errors:ratio6h
         expr: |
-          sum(rate(aid_http_requests_total{status=~"5.."}[6h])) / sum(rate(aid_http_requests_total[6h]))
+          sum(rate(aid_http_requests_total{route!~"/healthz|/readyz|/metrics",status=~"5.."}[6h]))
+            / sum(rate(aid_http_requests_total{route!~"/healthz|/readyz|/metrics"}[6h]))
 
+      # Probes and scrapes are not counted: they succeed while every reader gets an error,
+      # and at night they are most of the requests. Without them two errors can be a large
+      # share, so an alert needs more than five.
+      #
       # 14.4 and 6 times the rate at which 99.9 % over 30 days is just met: 2 % of the
       # month's errors in one hour, and 5 % in six.
       - alert: AidApiErrorsFast
-        expr: aid:http_errors:ratio1h > 0.0144 and aid:http_errors:ratio5m > 0.0144
+        expr: |
+          aid:http_errors:ratio1h > 0.0144 and aid:http_errors:ratio5m > 0.0144
+          and sum(increase(aid_http_requests_total{route!~"/healthz|/readyz|/metrics",status=~"5.."}[1h])) > 5
         for: 2m
         labels:
           severity: page
@@ -243,7 +272,9 @@ groups:
           runbook: docs/operations/runbooks/service-unavailable.md#the-api-answers-with-errors
 
       - alert: AidApiErrorsSlow
-        expr: aid:http_errors:ratio6h > 0.006 and aid:http_errors:ratio30m > 0.006
+        expr: |
+          aid:http_errors:ratio6h > 0.006 and aid:http_errors:ratio30m > 0.006
+          and sum(increase(aid_http_requests_total{route!~"/healthz|/readyz|/metrics",status=~"5.."}[6h])) > 5
         for: 15m
         labels:
           severity: ticket

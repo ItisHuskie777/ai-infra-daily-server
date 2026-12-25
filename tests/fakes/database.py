@@ -1,4 +1,6 @@
 import asyncio
+from collections.abc import Awaitable
+from collections.abc import Callable
 from collections.abc import Iterable
 from collections.abc import Sequence
 from contextlib import AbstractAsyncContextManager
@@ -196,6 +198,10 @@ class FaultyDatabase(ImplementsDatabase):
         """Not a write: the writes inside the block are counted one by one."""
 
         return self._inner.atomic()
+
+    @override
+    async def attempt[T](self, work: Callable[[], Awaitable[T]]) -> OnSuccess[T]:
+        return await self._inner.attempt(work)
 
     @override
     async def migrate(self, directory: Path) -> OnSuccess[list[str]]:

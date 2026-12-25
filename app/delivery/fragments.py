@@ -1,8 +1,3 @@
-# NOTE: The check of the fragments that come out of an edition. They were escaped when
-# they were written, and an email is HTML built from other people's text, so the process
-# that sends it does not take that on trust: a fragment may hold only what the template
-# of an entry holds.
-
 import re
 from html.parser import HTMLParser
 from typing import override
@@ -96,7 +91,10 @@ def _is_allowed_value(name: str, value: str) -> bool:
 
 def problem_with(html: str, text: str) -> str | None:
     """What is wrong with the first part that is not allowed. It is a word from this
-    module and never a piece of the fragment."""
+    module and never a piece of the fragment.
+
+    The fragment was escaped when it was written. An email is HTML built from other
+    people's text, so the process that sends it does not take that on trust."""
 
     # The template writes every other "<" as an entity, so one that starts no tag is a
     # sign that something was not escaped.

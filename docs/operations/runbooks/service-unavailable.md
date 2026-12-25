@@ -9,7 +9,7 @@ Alert `AidApiDown`.
 
 ```bash
 kubectl -n ai-infra-daily get pods -l app.kubernetes.io/name=aid-api
-kubectl -n ai-infra-daily logs -l app.kubernetes.io/name=aid-api --since=10m
+kubectl -n ai-infra-daily logs -l app.kubernetes.io/name=aid-api --since=10m --tail=-1
 kubectl -n ai-infra-daily get events --sort-by=.lastTimestamp | tail -20
 ```
 

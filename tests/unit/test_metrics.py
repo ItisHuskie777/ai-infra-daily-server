@@ -2,6 +2,8 @@
 their labels are the one way in which a value of a request could reach a scraper."""
 
 import re
+import subprocess
+import sys
 
 import pytest
 
@@ -23,6 +25,7 @@ FROZEN = {
     "aid_deliveries_total": {"state"},
     "aid_delivery_queue_depth": {"state"},
     "aid_delivery_oldest_queued_seconds": set(),
+    "aid_delivery_held_by_cap": set(),
     "aid_delivery_lateness_seconds": set(),
     "aid_delivery_build_seconds": set(),
     "aid_email_batches_total": {"outcome"},
@@ -105,3 +108,32 @@ class TestRegistry:
         assert 'aid_delivery_lateness_seconds_bucket{le="2700.0"}' in (
             metrics.render().decode()
         )
+
+
+def test_a_new_process_shows_the_series_of_its_counters_at_zero() -> None:
+    """In a process of its own, since the tests before this one have counted."""
+
+    rendered = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "from app import metrics; print(metrics.render().decode())",
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+
+    for series in (
+        'aid_deliveries_total{state="expired"} 0.0',
+        'aid_content_runs_total{outcome="gated"} 0.0',
+        'aid_lease_lost_total{name="content"} 0.0',
+        'aid_llm_calls_total{outcome="budget_spent",stage="score"} 0.0',
+        'aid_email_batches_total{outcome="quota"} 0.0',
+        'aid_email_events_total{type="bounced_hard"} 0.0',
+    ):
+        assert series in rendered
+
+    assert "aid_http_requests_total{" not in rendered
+    assert "aid_email_provider_responses_total{" not in rendered
+    assert 'other"' not in rendered

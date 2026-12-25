@@ -1,10 +1,5 @@
-# NOTE: Every metric of the service, and the only module that imports the metrics
-# library.
-#
-# A label takes a value from a fixed set. Any other value is counted under "other", so
-# an id, an address or a scanned path can neither leave through `/metrics` nor grow the
-# number of series without bound.
-
+import itertools
+import math
 from collections.abc import Callable
 from collections.abc import Mapping
 from collections.abc import Sequence
@@ -116,11 +111,18 @@ _LATENESS_BUCKETS = (30, 60, 300, 600, 900, 1_800, 2_700, 3_600, 7_200, 21_600)
 _BUILD_BUCKETS = (0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 1)
 _SEND_BUCKETS = (0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60)
 
+# A scraper sees an increase between two values only, so an alert misses the first count
+# of a series that was not there before. A counter therefore has all its series from the
+# start, unless they are as many as those of a counter by HTTP status.
+_MOST_SERIES_AT_START = 100
+
 _REGISTRY = CollectorRegistry(auto_describe=True)
 
 
 class _Labels:
-    """The labels of one metric and the values each may take."""
+    """The labels of one metric and the values each may take. Any other value counts as
+    "other", so an id, an address or a scanned path can neither leave through `/metrics`
+    nor grow the number of series without bound."""
 
     __slots__ = ("allowed",)
 
@@ -144,6 +146,12 @@ class Counter:
         self._metric = prometheus_client.Counter(
             name, text, tuple(labels), registry=_REGISTRY
         )
+
+        series = math.prod(len(values) for values in labels.values())
+
+        if labels and series <= _MOST_SERIES_AT_START:
+            for values in itertools.product(*labels.values()):
+                self._metric.labels(*values)
 
     @property
     def labels(self) -> Mapping[str, frozenset[str]]:
@@ -269,6 +277,10 @@ DELIVERY_QUEUE_DEPTH = Gauge(
 DELIVERY_OLDEST_QUEUED_SECONDS = Gauge(
     "aid_delivery_oldest_queued_seconds",
     "How long the oldest delivery that may be claimed has waited.",
+)
+DELIVERY_HELD_BY_CAP = Gauge(
+    "aid_delivery_held_by_cap",
+    "1 while DELIVERY_DAILY_CAP holds back digests that could be sent.",
 )
 DELIVERY_LATENESS_SECONDS = Histogram(
     "aid_delivery_lateness_seconds",

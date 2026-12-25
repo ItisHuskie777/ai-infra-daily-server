@@ -37,7 +37,7 @@ There is no other way to start a run; the internal port has none. If a scheduled
 
 ## Runs end without an edition
 
-Alert `AidContentRunsFailing`. By the outcome of the run:
+Alert `AidContentRunsFailing`; `lease_lost` has an alert of its own. By the outcome of the run:
 
 | Outcome | Meaning | Action |
 | --- | --- | --- |

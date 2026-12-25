@@ -1,28 +1,100 @@
 from app.adapters.database import ImplementsDatabase
+from app.models import Model
 
-# Every table that holds rows of a user, with what an export shows of it. Hashes of
-# tokens and the text of an unsent link stay out: they are the service's credentials.
-_EXPORTED = {
-    "consents": "text_version, requested_at, confirmed_at, ip",
-    "deliveries": (
-        "local_date, state, subject, placements_json, due_at, created_at, finished_at"
-    ),
-    "email_events": "type, delivery_id, created_at",
-    "login_tokens": "purpose, created_at, expires_at, used_at",
-    "outbox": "kind, email, state, created_at, expires_at",
-    "reactions": (
-        "delivery_id, kind, event_id, source_id, question, answer, signal, created_at"
-    ),
-    "sessions": "created_at, expires_at, last_seen_at",
-    "user_sources": "source_id, weight, muted",
-}
-_ACCOUNT = (
-    "id, email, status, timezone, delivery_hour, digest_style, interests_json, "
-    "created_at, verified_at, updated_at"
-)
-TABLES = frozenset(_EXPORTED)
+# What an export shows of each table that holds rows of a user. Hashes of tokens and the
+# text of an unsent link stay out: they are the service's credentials.
 
-type Rows = list[dict[str, object]]
+
+class ExportedConsent(Model):
+    text_version: str
+    requested_at: str
+    confirmed_at: str | None
+    ip: str | None
+
+
+class ExportedDelivery(Model):
+    local_date: str
+    state: str
+    subject: str | None
+    placements_json: str | None
+    due_at: str
+    created_at: str
+    finished_at: str | None
+
+
+class ExportedEmailEvent(Model):
+    type: str
+    delivery_id: str | None
+    created_at: str
+
+
+class ExportedLoginToken(Model):
+    purpose: str
+    created_at: str
+    expires_at: str
+    used_at: str | None
+
+
+class ExportedMail(Model):
+    kind: str
+    email: str
+    state: str
+    created_at: str
+    expires_at: str
+
+
+class ExportedReaction(Model):
+    delivery_id: str
+    kind: str
+    event_id: str | None
+    source_id: str | None
+    question: str | None
+    answer: str | None
+    signal: str | None
+    created_at: str
+
+
+class ExportedSession(Model):
+    created_at: str
+    expires_at: str
+    last_seen_at: str
+
+
+class ExportedSourceChoice(Model):
+    source_id: str
+    weight: float
+    muted: bool
+
+
+class ExportedAccount(Model):
+    id: str
+    email: str | None
+    status: str
+    timezone: str
+    delivery_hour: int
+    digest_style: str
+    interests_json: str
+    created_at: str
+    verified_at: str | None
+    updated_at: str
+
+
+class AccountExport(Model):
+    """Each field is named after its table."""
+
+    users: tuple[ExportedAccount, ...]
+    consents: tuple[ExportedConsent, ...]
+    deliveries: tuple[ExportedDelivery, ...]
+    email_events: tuple[ExportedEmailEvent, ...]
+    login_tokens: tuple[ExportedLoginToken, ...]
+    outbox: tuple[ExportedMail, ...]
+    reactions: tuple[ExportedReaction, ...]
+    sessions: tuple[ExportedSession, ...]
+    user_sources: tuple[ExportedSourceChoice, ...]
+
+
+# The tables whose rows go with the user.
+TABLES = frozenset(AccountExport.model_fields) - {"users"}
 
 
 class AccountDataRepository:
@@ -33,13 +105,20 @@ class AccountDataRepository:
     def __init__(self, db: ImplementsDatabase) -> None:
         self._db = db
 
-    async def export(self, user_id: str) -> dict[str, Rows]:
-        found = {"users": await self._rows("users", _ACCOUNT, "id", user_id)}
-
-        for table, columns in _EXPORTED.items():
-            found[table] = await self._rows(table, columns, "user_id", user_id)
-
-        return found
+    async def export(self, user_id: str) -> AccountExport:
+        return AccountExport(
+            users=await self._rows("users", ExportedAccount, user_id, key="id"),
+            consents=await self._rows("consents", ExportedConsent, user_id),
+            deliveries=await self._rows("deliveries", ExportedDelivery, user_id),
+            email_events=await self._rows("email_events", ExportedEmailEvent, user_id),
+            login_tokens=await self._rows("login_tokens", ExportedLoginToken, user_id),
+            outbox=await self._rows("outbox", ExportedMail, user_id),
+            reactions=await self._rows("reactions", ExportedReaction, user_id),
+            sessions=await self._rows("sessions", ExportedSession, user_id),
+            user_sources=await self._rows(
+                "user_sources", ExportedSourceChoice, user_id
+            ),
+        )
 
     async def erase(self, user_id: str) -> None:
         """Leaves the row of the user without anything personal, and a digest that is
@@ -55,7 +134,7 @@ class AccountDataRepository:
             (user_id,),
         )
 
-        for table in _EXPORTED:
+        for table in sorted(TABLES):
             unfinished = " AND state <> 'sending'" if table == "deliveries" else ""
 
             await self._db.execute(
@@ -63,10 +142,14 @@ class AccountDataRepository:
                 (user_id,),
             )
 
-    async def _rows(self, table: str, columns: str, key: str, user_id: str) -> Rows:
+    async def _rows[T: Model](
+        self, table: str, row_type: type[T], user_id: str, *, key: str = "user_id"
+    ) -> tuple[T, ...]:
+        columns = ", ".join(row_type.model_fields)
+
         rows = await self._db.fetch_all(
             f"SELECT {columns} FROM {table} WHERE {key} = ? ORDER BY 1, 2",  # nosec B608
             (user_id,),
         )
 
-        return [dict(row) for row in rows]
+        return tuple(row_type.model_validate(dict(row)) for row in rows)

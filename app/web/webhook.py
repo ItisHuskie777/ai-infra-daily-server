@@ -1,12 +1,3 @@
-# NOTE: The events of the mail provider, signed the way Svix signs them.
-#
-# https://docs.svix.com/receiving/verifying-payloads/how-manual (read 2026-12-25): the
-# signature is the base64 HMAC-SHA-256 of `<svix-id>.<svix-timestamp>.<raw body>` under
-# the base64-decoded part of the secret after `whsec_`; the header lists several,
-# separated by spaces, each with its version (`v1,`); a timestamp more than five minutes
-# away is refused. The fields of an event are those of
-# https://resend.com/docs/webhooks/emails/bounced and its neighbours.
-
 import base64
 import binascii
 import hashlib
@@ -75,8 +66,8 @@ class _Data(pydantic.BaseModel):
 
 
 class _Event(pydantic.BaseModel):
-    """Unlike the models of the service it lets unknown fields pass, since the provider
-    adds some."""
+    """https://resend.com/docs/webhooks/emails/bounced and its neighbours. Unlike the
+    models of the service it lets unknown fields pass, since the provider adds some."""
 
     type: str
     data: _Data = _Data()
@@ -124,6 +115,12 @@ def verify(
     secrets: Sequence[str],
     now: datetime,
 ) -> WebhookError | None:
+    """The scheme of Svix, which the provider uses: see
+    https://docs.svix.com/receiving/verifying-payloads/how-manual (read 2026-12-25).
+    The signature is the base64 HMAC-SHA-256 of `<svix-id>.<svix-timestamp>.<raw body>`
+    under the base64-decoded part of the secret after `whsec_`. The header lists
+    several, separated by spaces, each with its version."""
+
     # NOTE: The headers become part of what is signed, so their form is checked first.
     if (
         not 0 < len(message_id) <= _MAX_ID_LENGTH

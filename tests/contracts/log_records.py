@@ -93,6 +93,34 @@ RECORDS: tuple[Record, ...] = (
         "anomaly",
     ),
     Record(
+        "app.adapters.postgres",
+        "warning",
+        "A database connection was closed: it could not be cleaned up.",
+        {"error": "name of the exception"},
+        "The server did not answer when a cancelled statement was to be stopped. The "
+        "pool opens another connection.",
+        "anomaly",
+    ),
+    Record(
+        "app.adapters.postgres",
+        "error",
+        "PostgreSQL failed during a unit of work.",
+        {},
+        "The connection broke or the server refused a statement, and the caller was "
+        "told so by a value.",
+        "anomaly",
+        traceback=True,
+    ),
+    Record(
+        "app.adapters.database",
+        "error",
+        "SQLite failed during a unit of work.",
+        {},
+        "SQLite refused a statement, and the caller was told so by a value.",
+        "anomaly",
+        traceback=True,
+    ),
+    Record(
         "app.adapters.email",
         "error",
         "Email provider refused a batch.",
@@ -621,8 +649,8 @@ RECORDS: tuple[Record, ...] = (
         "error",
         "Sending a batch failed; it will be repeated.",
         {},
-        "The outcome of a request could not be stored. The batch is claimed again "
-        "and repeated under its key.",
+        "Something nobody expected happened while a batch was sent or its outcome was "
+        "stored. The batch is claimed again and repeated under its key.",
         "anomaly",
         traceback=True,
     ),
@@ -705,7 +733,28 @@ RECORDS: tuple[Record, ...] = (
         {"attempt": "number of the attempt that failed"},
         "The database failed after the provider had answered.",
         "anomaly",
-        traceback=True,
+    ),
+    Record(
+        "app.delivery.sending",
+        "error",
+        "The outcome of a request is not stored; it will be asked for again.",
+        {},
+        "The database failed at every attempt to store what the provider answered. The "
+        "batch or the mail is claimed again and repeated under its key.",
+        "anomaly",
+    ),
+    Record(
+        "app.delivery.sending",
+        "info",
+        "Batch sent.",
+        {
+            "batch_id": "id of the batch, which `deliveries.batch_id` names",
+            "deliveries": "number of digests in it",
+            "unknown": "number of members without a message in this attempt",
+            "attempts": "how often the provider was asked",
+        },
+        "The provider accepted a batch and that is stored.",
+        "outcome",
     ),
     Record(
         "app.delivery.watch",

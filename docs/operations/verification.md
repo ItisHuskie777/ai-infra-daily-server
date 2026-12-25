@@ -16,7 +16,7 @@ What has been checked, and where. A line moves only when the check has been run.
 | The manifests build and match the schemas of Kubernetes 1.34 | Locally, CI (kustomize, kubeconform) |
 | The Compose file is valid | Locally, CI (`docker compose config`) |
 | Each command is given what it requires, and only settings it knows, in the manifests and in Compose | Locally, CI (unit test) |
-| Alert rules parse; six situations raise the right alerts or none | Locally, CI (promtool) |
+| Alert rules parse; each alert is raised in a situation made for it | Locally, CI (promtool) |
 | Alerts and dashboard use only metrics and label values that exist; every runbook link has a target | Locally, CI (unit test) |
 | `deploy/postgres/roles.sh` makes the roles, and the migrations and the service run with them | Locally, CI (smoke test) |
 | The pool metrics are true while connections are in use | Locally, CI (`tests/postgres/test_pool_metrics.py`) |

@@ -4,10 +4,12 @@ import math
 import pytest
 
 from app import metrics
+from app import settings
 from app.content_figures import ContentFigures
 from app.content_figures import ContentOutcome
 from app.delivery import watch
 from app.delivery.figures import FiguresLoop
+from app.repositories.content_runs import ContentRunRepository
 from app.repositories.system_flags import SystemFlag
 from app.timestamps import to_iso
 from tests.fakes.delivery import DeliveryWorld
@@ -195,6 +197,66 @@ class TestFigures:
         assert counted("aid_last_content_success_timestamp_seconds") == pytest.approx(
             (await world.database.now()).timestamp(), abs=5
         )
+
+    async def test_a_cap_that_holds_digests_back_is_shown_as_such(
+        self, world: DeliveryWorld, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        await world.add_users(3)
+        await world.add_edition()
+        await world.enqueue()
+        monkeypatch.setattr(settings, "DELIVERY_DAILY_CAP", 1)
+        loop = FiguresLoop(world.context(), asyncio.Event())
+        await loop.refresh()
+        before = counted("aid_delivery_held_by_cap")
+        await world.deliver()
+        await world.advance(minutes=21)
+        await world.deliver()
+
+        await loop.refresh()
+
+        assert len(world.recipients) == 1
+        assert (before, counted("aid_delivery_held_by_cap")) == (0, 1)
+        assert counted("aid_delivery_oldest_queued_seconds") > 1_200
+
+    async def test_a_cap_that_is_used_up_with_nobody_waiting_holds_nothing(
+        self, world: DeliveryWorld, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        await world.add_users(2)
+        await world.add_edition()
+        monkeypatch.setattr(settings, "DELIVERY_DAILY_CAP", 2)
+        await world.morning()
+
+        await FiguresLoop(world.context(), asyncio.Event()).refresh()
+
+        assert len(world.recipients) == 2
+        assert counted("aid_delivery_held_by_cap") == 0
+
+    async def test_a_run_that_lost_its_lease_to_another_is_exported_as_that(
+        self, world: DeliveryWorld
+    ) -> None:
+        runs = ContentRunRepository(world.database)
+        loop = FiguresLoop(world.context(), asyncio.Event())
+        await loop.refresh()
+        lost = counted("aid_lease_lost_total", name="content")
+        await runs.start("slow")
+        await world.advance(seconds=1)
+        await runs.abandon_unfinished()
+        await runs.start("next")
+        await loop.refresh()
+        await world.advance(seconds=1)
+
+        await runs.finish(
+            "slow", ContentFigures(outcome=ContentOutcome.LEASE_LOST), edition_id=None
+        )
+
+        await loop.refresh()
+        await loop.refresh()
+
+        assert counted("aid_lease_lost_total", name="content") == lost + 1
+
+        assert await world.database.fetch_all(
+            "SELECT id, outcome FROM runs ORDER BY id"
+        ) == [{"id": "next", "outcome": None}, {"id": "slow", "outcome": "failed"}]
 
     async def test_a_run_without_figures_counts_by_its_outcome(
         self, world: DeliveryWorld

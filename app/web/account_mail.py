@@ -4,6 +4,7 @@ from enum import StrEnum
 from app import keys
 from app import links
 from app import logging
+from app import reader_groups
 from app import settings
 from app.outbox_payload import OutboxPayload
 from app.repositories.login_tokens import LoginPurpose
@@ -124,11 +125,14 @@ async def request(
         asked = await _count(ctx, f"address:{email}", 1)
 
         if reason is MailReason.SIGN_UP:
+            user_id = ctx.ids.new()
+
             await ctx.users.add_pending(
-                ctx.ids.new(),
+                user_id,
                 email=email,
                 timezone=settings.DEFAULT_TIMEZONE,
                 delivery_hour=settings.DEFAULT_DELIVERY_HOUR,
+                jitter_slot=reader_groups.jitter_slot(user_id),
             )
 
         found = await ctx.users.find_by_email(email)

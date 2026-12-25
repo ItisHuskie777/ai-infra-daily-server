@@ -24,6 +24,8 @@ from app.pipeline import render
 from app.repositories.deliveries import DeliveryPins
 from app.repositories.recipients import Recipient
 
+type Summarised = Mapping[tuple[str, str], SummarisedEntry]
+
 # What the envelope of a message adds to it on the wire: names, quotes and commas.
 _ENVELOPE_BYTES = 200
 _TOPICS = {topic.value: topic for topic in Topic}
@@ -52,9 +54,6 @@ def sections_under_budget(choice: Choice, recipient: Recipient) -> int:
     counts = Counter(placement.entry.section for placement in choice.placements)
 
     return sum(counts[section] < budget for section in DigestSection)
-
-
-type Summarised = Mapping[tuple[str, str], SummarisedEntry]
 
 
 def placed_events(placements_json: str) -> list[tuple[str, str]]:
