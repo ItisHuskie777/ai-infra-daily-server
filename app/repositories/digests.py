@@ -37,6 +37,11 @@ class DigestPlacementRecord(Model):
     topics: tuple[Topic, ...]
 
 
+class RepeatedItem(Model):
+    item_id: str
+    digests: int
+
+
 class ImplementsDigestRepository(ABC):
     @abstractmethod
     async def save(
@@ -66,6 +71,10 @@ class ImplementsDigestRepository(ABC):
 
     @abstractmethod
     async def list_placements(self, digest_id: str) -> list[DigestPlacementRecord]: ...
+
+    @abstractmethod
+    async def items_in_several_sent_digests(self) -> list[RepeatedItem]:
+        """Every item that more than one digest with status `sent` lists, by id."""
 
     @abstractmethod
     async def record_feedback(self, feedback: Feedback) -> OnSuccess[None]:
@@ -184,6 +193,22 @@ class DigestRepository(ImplementsDigestRepository):
         )
 
         return [_to_placement(row) for row in rows]
+
+    @override
+    async def items_in_several_sent_digests(self) -> list[RepeatedItem]:
+        rows = await self._db.fetch_all(
+            "SELECT listed.value AS item_id, COUNT(DISTINCT d.id) AS digests "
+            "FROM digest_events de JOIN digests d ON d.id = de.digest_id, "
+            "json_each(de.item_ids_json) AS listed "
+            "WHERE d.delivery_status = ? GROUP BY listed.value "
+            "HAVING COUNT(DISTINCT d.id) > 1 ORDER BY listed.value",
+            (DeliveryStatus.SENT,),
+        )
+
+        return [
+            RepeatedItem(item_id=str(row["item_id"]), digests=int(str(row["digests"])))
+            for row in rows
+        ]
 
     @override
     async def record_feedback(self, feedback: Feedback) -> OnSuccess[None]:

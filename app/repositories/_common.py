@@ -1,4 +1,6 @@
 import json
+from collections.abc import Iterator
+from collections.abc import Sequence
 from datetime import UTC
 from datetime import datetime
 from typing import override
@@ -36,3 +38,14 @@ def from_json(value: object) -> object:
 
 def placeholders(count: int) -> str:
     return ",".join("?" * count)
+
+
+# SQLite refuses a statement with more bound values than its build allows: 999 in
+# older builds, 32,766 since 3.32. A list of ids is asked for in pieces of this size.
+QUERY_CHUNK = 500
+
+
+def chunks[T](values: Sequence[T]) -> Iterator[Sequence[T]]:
+    """`values` in pieces of at most `QUERY_CHUNK`, in order."""
+    for start in range(0, len(values), QUERY_CHUNK):
+        yield values[start : start + QUERY_CHUNK]

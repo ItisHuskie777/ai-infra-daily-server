@@ -11,6 +11,7 @@ from app import logging
 from app import settings
 from app.adapters.browser import ImplementsBrowser
 from app.context import AbstractContext
+from app.context import ImplementsSourceAdapter
 from app.models import Engagement
 from app.models import ItemKind
 from app.models import Language
@@ -24,7 +25,6 @@ from app.result import is_error
 from app.sources import _social
 from app.sources import normalise
 from app.sources._common import FetchError
-from app.sources._common import ImplementsSourceAdapter
 
 logger = logging.get_logger(__name__)
 

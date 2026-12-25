@@ -1,5 +1,5 @@
 from app import settings
-from app.sources._common import ImplementsSourceAdapter
+from app.context import ImplementsSourceAdapter
 from app.sources.bluesky import BlueskyAdapter
 from app.sources.hn import HackerNewsAdapter
 from app.sources.reddit import RedditAdapter

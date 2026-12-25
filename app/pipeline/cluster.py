@@ -5,6 +5,7 @@ import numpy
 
 from app import logging
 from app import settings
+from app import vectors
 from app.context import AbstractContext
 from app.models import Event
 from app.models import EventWithItems
@@ -249,10 +250,7 @@ async def _closed_events(
     return {event_id for event_id, at in created.items() if at < cutoff}
 
 
-async def cluster_recent_items(ctx: AbstractContext) -> ClusterOutcome:
-    """Groups every unclustered embedded item of the event window into events by
-    vector similarity (FR3.1); the event keeps its centroid item's title until it is
-    summarised."""
+async def _cluster(ctx: AbstractContext) -> ClusterOutcome:
     now = ctx.clock.now()
     window_start = now - timedelta(hours=settings.EVENT_WINDOW_HOURS)
     paper_sources = {
@@ -282,3 +280,13 @@ async def cluster_recent_items(ctx: AbstractContext) -> ClusterOutcome:
     )
 
     return ClusterOutcome(created=tuple(state.created), updated=tuple(state.updated))
+
+
+async def cluster_recent_items(ctx: AbstractContext) -> ClusterOutcome:
+    """Groups every unclustered embedded item of the event window into events by
+    vector similarity (FR3.1); the event keeps its centroid item's title until it is
+    summarised."""
+    # NOTE: One product per item, each small. The run lease keeps a second clustering
+    # from starting inside this block.
+    with vectors.one_thread():
+        return await _cluster(ctx)

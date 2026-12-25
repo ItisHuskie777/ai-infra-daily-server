@@ -87,7 +87,12 @@ def parse_count(raw: Count) -> int | None:
     if isinstance(raw, bool):
         return None
 
-    if isinstance(raw, int | float):
+    # NOTE: An integer is tested apart from a float: one too large for a float makes
+    # `math.isfinite` raise.
+    if isinstance(raw, int):
+        return raw if raw >= 0 else None
+
+    if isinstance(raw, float):
         return round(raw) if math.isfinite(raw) and raw >= 0 else None
 
     if raw is None:
@@ -99,8 +104,11 @@ def parse_count(raw: Count) -> int | None:
         return None
 
     multiplier = _COUNT_MULTIPLIERS.get(match.group(2).lower(), 1)
+    value = float(match.group(1)) * multiplier
 
-    return round(float(match.group(1)) * multiplier)
+    # NOTE: A digit string of several hundred characters reads as infinity, which
+    # cannot be rounded; it is no count.
+    return round(value) if math.isfinite(value) else None
 
 
 def parse_aria_counts(label: str) -> AriaCounts:

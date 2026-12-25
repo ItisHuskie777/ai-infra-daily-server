@@ -1,4 +1,5 @@
 import asyncio
+import time
 from collections.abc import Mapping
 from collections.abc import Sequence
 from datetime import datetime
@@ -6,8 +7,10 @@ from datetime import timedelta
 from typing import override
 
 from app import logging
+from app import redaction
 from app import settings
 from app.context import AbstractContext
+from app.context import ImplementsSourceAdapter
 from app.models import DeliveryStatus
 from app.models import Digest
 from app.models import DigestEventPlacement
@@ -29,10 +32,10 @@ from app.pipeline import schedule
 from app.pipeline import select
 from app.pipeline import summarise
 from app.pipeline import threads
+from app.pipeline import verify
 from app.pipeline.summarise import SummarisedEvent
 from app.result import ServiceError
 from app.result import is_error
-from app.sources import ImplementsSourceAdapter
 from app.sources import fetch_all
 from app.sources import seeds
 
@@ -71,12 +74,47 @@ def _failed(error: ServiceError, digest_id: str | None = None) -> RunOutcome:
     return RunOutcome(status=RunStatus.FAILED, digest_id=digest_id, reason=str(error))
 
 
+class _Stages:
+    """Instrumentation for QA1. The `runs` table keeps only the last stage a run
+    reached; this logs how long each finished stage took, so the time of a run can be
+    broken down. A stage that raised is not logged as finished."""
+
+    __slots__ = ("_ctx", "_run_id", "_stage", "_started")
+
+    def __init__(self, ctx: AbstractContext, run_id: str) -> None:
+        self._ctx = ctx
+        self._run_id = run_id
+        self._stage: str | None = None
+        self._started = 0.0
+
+    async def enter(self, stage: str) -> None:
+        self.leave()
+        await self._ctx.runs.set_stage(self._run_id, stage)
+        self._stage = stage
+        # NOTE: A duration needs a monotonic timer; the context clock is the wall
+        # clock the schedule runs on, and a test may hold it still.
+        self._started = time.perf_counter()
+
+    def leave(self) -> None:
+        if self._stage is None:
+            return
+
+        logger.info(
+            "Stage finished.",
+            extra={
+                "stage": self._stage,
+                "seconds": round(time.perf_counter() - self._started, 4),
+            },
+        )
+        self._stage = None
+
+
 async def _ingest(
-    ctx: AbstractContext, run_id: str, adapters: Adapters
+    ctx: AbstractContext, stages: _Stages, adapters: Adapters
 ) -> tuple[SourceHealth, ...]:
-    await ctx.runs.set_stage(run_id, "seed")
+    await stages.enter("seed")
     seeded = await seeds.seed_default_sources(ctx)
-    await ctx.runs.set_stage(run_id, "fetch")
+    await stages.enter("fetch")
     sources = await ctx.sources.list_enabled()
     fetched = await fetch_all.fetch_all(ctx, sources, adapters=adapters)
     new_ids = await ingest.store_new_items(ctx, fetched.items)
@@ -93,12 +131,12 @@ async def _ingest(
     return fetched.health
 
 
-async def _group_events(ctx: AbstractContext, run_id: str) -> None:
-    await ctx.runs.set_stage(run_id, "embed")
+async def _group_events(ctx: AbstractContext, stages: _Stages) -> None:
+    await stages.enter("embed")
     embedded = await embed.embed_pending_items(ctx)
-    await ctx.runs.set_stage(run_id, "cluster")
+    await stages.enter("cluster")
     clustered = await cluster.cluster_recent_items(ctx)
-    await ctx.runs.set_stage(run_id, "threads")
+    await stages.enter("threads")
     linked = await threads.link_events_to_threads(
         ctx, [*clustered.created, *clustered.updated]
     )
@@ -115,13 +153,13 @@ async def _group_events(ctx: AbstractContext, run_id: str) -> None:
 
 async def _rank_and_select(
     ctx: AbstractContext,
-    run_id: str,
+    stages: _Stages,
     *,
     now: datetime,
     profile: Profile,
     interests: Interests,
 ) -> list[DigestEventPlacement]:
-    await ctx.runs.set_stage(run_id, "rank")
+    await stages.enter("rank")
     since = now - timedelta(hours=settings.EVENT_WINDOW_HOURS)
     events = await ctx.events.list_updated_since(since)
     item_ids = [item.id for event in events for item in event.items]
@@ -134,7 +172,7 @@ async def _rank_and_select(
     ranked = await rank.rank_events(
         ctx, interests, sources, select.fresh_events(events, already_sent, sent_keys)
     )
-    await ctx.runs.set_stage(run_id, "select")
+    await stages.enter("select")
     pinned = await ctx.threads.list_pinned(since=threads.inactive_since(now))
     selected = select.select_for_digest(
         ranked,
@@ -143,10 +181,12 @@ async def _rank_and_select(
         pinned_thread_ids={thread.id for thread in pinned},
         spare=settings.EDITOR_SPARE_PER_CATEGORY,
     )
-    await ctx.runs.set_stage(run_id, "review")
+    await stages.enter("review")
     reviewed = await edit.review(ctx, selected, recent_titles=recent_titles)
-    await ctx.runs.set_stage(run_id, "originals")
+    await stages.enter("originals")
     traced = await originals.attach_originals(ctx, reviewed)
+
+    stages.leave()
 
     return select.trim_to_budget(traced, style=profile.digest_style)
 
@@ -199,6 +239,9 @@ async def _deliver(
         to=profile.email,
         subject=digest.subject,
         html=digest.html,
+        # NOTE: Written from the stored HTML at each send, so a digest that is sent
+        # again after a failure goes out with the same two parts.
+        text=compose.plain_text(digest.html),
         idempotency_key=digest.id,
     )
 
@@ -227,27 +270,29 @@ async def _stages(
     dry_run: bool,
     adapters: Adapters,
 ) -> RunOutcome:
-    health = await _ingest(ctx, run_id, adapters)
-    await _group_events(ctx, run_id)
+    stages = _Stages(ctx, run_id)
+    health = await _ingest(ctx, stages, adapters)
+    await _group_events(ctx, stages)
     placements = await _rank_and_select(
-        ctx, run_id, now=now, profile=profile, interests=interests
+        ctx, stages, now=now, profile=profile, interests=interests
     )
 
     if len(placements) == 0:
         return _skipped("nothing new to send")
 
-    await ctx.runs.set_stage(run_id, "summarise")
+    await stages.enter("summarise")
     events = await summarise.summarise_events(
         ctx,
         placements,
         style=profile.digest_style,
         depth=interests.technical_depth,
     )
+    stages.leave()
 
     if len(events) == 0:
         return _failed(RunError.ALL_SUMMARIES_FAILED)
 
-    await ctx.runs.set_stage(run_id, "compose")
+    await stages.enter("compose")
     digest = _build_digest(
         digest_id=ctx.ids.new(),
         date=date,
@@ -256,6 +301,8 @@ async def _stages(
         events=events,
         health=health,
     )
+
+    stages.leave()
 
     # NOTE: A dry run leaves no digest behind, so previews never mix with real mail.
     if dry_run:
@@ -268,13 +315,15 @@ async def _stages(
             preview_html=digest.html,
         )
 
-    await ctx.runs.set_stage(run_id, "persist")
+    await stages.enter("persist")
     # NOTE: Only summarised events are recorded, so an event whose summary failed is
     # not counted as sent and can appear tomorrow.
     await ctx.digests.save(digest, [event.placement for event in events])
-    await ctx.runs.set_stage(run_id, "deliver")
+    await stages.enter("deliver")
+    delivered = await _deliver(ctx, digest, profile)
+    stages.leave()
 
-    return await _deliver(ctx, digest, profile)
+    return delivered
 
 
 async def _resend_undelivered(
@@ -289,7 +338,9 @@ async def _resend_undelivered(
     if is_error(existing) or existing.delivery_status is DeliveryStatus.SENT:
         return None
 
-    logger.info("Resending today's undelivered digest.", extra={"digest": existing.id})
+    logger.info(
+        "Resending today's undelivered digest.", extra={"digest_id": existing.id}
+    )
 
     return await _deliver(ctx, existing, profile)
 
@@ -400,7 +451,8 @@ async def _run_holding_lease(
             run_id,
             now=ctx.clock.now(),
             outcome=RunStatus.CRASHED,
-            detail=repr(error),
+            # NOTE: Shown by `GET /api/runs` and `aid runs list`.
+            detail=redaction.redact(repr(error)),
             digest_id=None,
         )
 
@@ -416,10 +468,14 @@ async def _run_holding_lease(
         detail=finished.reason,
         digest_id=finished.digest_id,
     )
-    logger.info(
-        "Pipeline run finished.",
-        extra={"outcome": finished.status, "reason": finished.reason},
-    )
+
+    if finished.failed:
+        logger.error("Pipeline run failed.", extra={"reason": finished.reason})
+    else:
+        logger.info(
+            "Pipeline run finished.",
+            extra={"outcome": finished.status, "reason": finished.reason},
+        )
 
     return finished
 
@@ -434,23 +490,56 @@ async def _run(
 ) -> RunOutcome:
     """Every run holds the pipeline lease, so the scheduler, the API and a one-off
     command never build or send the same day's digest twice."""
-    acquired = await ctx.runs.acquire_lease(
-        run_id,
-        now=ctx.clock.now(),
-        duration=timedelta(minutes=settings.RUN_LEASE_MINUTES),
-    )
-
-    if not acquired:
-        logger.warning("Run skipped: another run holds the lease.")
-
-        return _skipped("another run is in progress")
-
+    # NOTE: Taking the lease is a write and then a read of who holds it. The release
+    # covers both, since a read that fails after the write would leave a lease no run
+    # holds; releasing removes only this run's row, so it is safe when the lease was
+    # refused.
     try:
+        acquired = await ctx.runs.acquire_lease(
+            run_id,
+            now=ctx.clock.now(),
+            duration=timedelta(minutes=settings.RUN_LEASE_MINUTES),
+        )
+
+        if not acquired:
+            logger.warning("Run skipped: another run holds the lease.")
+
+            return _skipped("another run is in progress")
+
         return await _run_holding_lease(
             ctx, run_id, force=force, dry_run=dry_run, adapters=adapters
         )
     finally:
         await ctx.runs.release_lease(run_id)
+
+
+async def _report_violations(ctx: AbstractContext, run_id: str) -> None:
+    """Instrumentation for QA7: one record per invariant the stored state breaks once
+    the run is over. It reports and does nothing else; the run's outcome stands."""
+    started = time.perf_counter()
+
+    try:
+        violations = await verify.check_after_run(ctx, run_id=run_id)
+    except Exception:
+        # NOTE: The checks only read, and a read that fails here must not turn a run
+        # that sent its digest into one that raised.
+        logger.exception("Invariant check failed.")
+
+        return
+
+    for violation in violations:
+        logger.error(
+            "Invariant violated.",
+            extra={"invariant": violation.invariant, "detail": violation.detail},
+        )
+
+    logger.info(
+        "Invariants checked.",
+        extra={
+            "violations": len(violations),
+            "seconds": round(time.perf_counter() - started, 4),
+        },
+    )
 
 
 async def run_pipeline(
@@ -467,4 +556,17 @@ async def run_pipeline(
     run_id = run_id or ctx.ids.new()
 
     with logging.scoped(run_id=run_id):
-        return await _run(ctx, run_id, force=force, dry_run=dry_run, adapters=adapters)
+        try:
+            outcome = await _run(
+                ctx, run_id, force=force, dry_run=dry_run, adapters=adapters
+            )
+        except Exception:
+            # NOTE: A crash is when the stored state is most worth a look. A
+            # cancelled run is not checked: the process is being stopped.
+            await _report_violations(ctx, run_id)
+
+            raise
+
+        await _report_violations(ctx, run_id)
+
+        return outcome

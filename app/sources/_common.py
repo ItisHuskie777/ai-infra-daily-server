@@ -1,13 +1,13 @@
-from abc import ABC
-from abc import abstractmethod
+from typing import TypeIs
 from typing import override
 
-from app.context import AbstractContext
-from app.models import Source
-from app.models import SourceItem
-from app.models import SourceKind
+from app import logging
+from app.adapters.http import HttpResponse
 from app.result import OnSuccess
 from app.result import ServiceError
+from app.result import is_error
+
+logger = logging.get_logger(__name__)
 
 
 class FetchError(ServiceError):
@@ -23,16 +23,19 @@ class FetchError(ServiceError):
         return "sources"
 
 
-class ImplementsSourceAdapter(ABC):
-    """One per source kind. `fetch` returns the newest items the source currently
-    exposes, or the reason it cannot run (missing cookie, browser or config) before
-    doing any I/O; the caller caps, dedupes and records health."""
+def answered(response: OnSuccess[HttpResponse]) -> TypeIs[HttpResponse]:
+    """Whether a source's request got an answer the adapter can read. A status
+    outside 2xx is logged here: the fetch error an adapter returns for it does not
+    carry the status, and the status is what tells the operator what to do."""
+    if is_error(response):
+        return False
 
-    @property
-    @abstractmethod
-    def kind(self) -> SourceKind: ...
+    if response.ok:
+        return True
 
-    @abstractmethod
-    async def fetch(
-        self, ctx: AbstractContext, source: Source
-    ) -> OnSuccess[list[SourceItem]]: ...
+    logger.warning(
+        "Source answered with an error status.",
+        extra={"url": response.url, "status": response.status},
+    )
+
+    return False

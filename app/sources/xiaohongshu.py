@@ -11,6 +11,7 @@ import pydantic
 from app import logging
 from app.adapters.browser import ImplementsBrowser
 from app.context import AbstractContext
+from app.context import ImplementsSourceAdapter
 from app.models import Comment
 from app.models import Engagement
 from app.models import ItemKind
@@ -25,7 +26,6 @@ from app.result import is_error
 from app.sources import _social
 from app.sources import normalise
 from app.sources._common import FetchError
-from app.sources._common import ImplementsSourceAdapter
 from app.sources._social import Count
 
 logger = logging.get_logger(__name__)

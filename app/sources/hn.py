@@ -6,6 +6,7 @@ import pydantic
 
 from app import logging
 from app.context import AbstractContext
+from app.context import ImplementsSourceAdapter
 from app.models import Comment
 from app.models import Engagement
 from app.models import HackerNewsConfig
@@ -17,7 +18,7 @@ from app.result import OnSuccess
 from app.result import is_error
 from app.sources import normalise
 from app.sources._common import FetchError
-from app.sources._common import ImplementsSourceAdapter
+from app.sources._common import answered
 
 logger = logging.get_logger(__name__)
 
@@ -171,7 +172,7 @@ class HackerNewsAdapter(ImplementsSourceAdapter):
 
         response = await ctx.http.get(url)
 
-        if is_error(response) or not response.ok:
+        if not answered(response):
             return FetchError.FETCH_FAILED
 
         try:

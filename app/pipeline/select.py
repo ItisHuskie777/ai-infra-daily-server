@@ -260,19 +260,75 @@ def _numbered(placements: Sequence[DigestEventPlacement]) -> list[DigestEventPla
     return numbered
 
 
+def _has_voice(placement: DigestEventPlacement) -> bool:
+    return any(item.kind in _VOICE_KINDS for item in _items.chosen_items(placement))
+
+
+def _in_pinned_thread(placement: DigestEventPlacement) -> bool:
+    thread = placement.event.thread
+
+    return thread is not None and thread.pinned
+
+
+def _cut(
+    entries: Sequence[DigestEventPlacement], budget: int
+) -> list[DigestEventPlacement]:
+    """One category cut back to its budget from the end, passing over pinned threads
+    (FR4.2) and over the voice events its share still needs (FR5.2): the selection put
+    both at the end of the category, where a plain cut would remove them first."""
+    excess = len(entries) - budget
+    minimum_voice = math.ceil(budget * settings.INDIVIDUAL_VOICE_MIN_SHARE)
+    voices = sum(1 for entry in entries if _has_voice(entry))
+    dropped: set[int] = set()
+
+    for index in range(len(entries) - 1, -1, -1):
+        if excess <= 0:
+            break
+
+        entry = entries[index]
+
+        if _in_pinned_thread(entry):
+            continue
+
+        if _has_voice(entry):
+            if voices <= minimum_voice:
+                continue
+
+            voices -= 1
+
+        dropped.add(index)
+        excess -= 1
+
+    # NOTE: With more pinned threads and needed voices than places, the budget wins
+    # over the share; only pinned threads may take a category past its budget.
+    for index in range(len(entries) - 1, -1, -1):
+        if excess <= 0:
+            break
+
+        if index not in dropped and not _in_pinned_thread(entries[index]):
+            dropped.add(index)
+            excess -= 1
+
+    return [entry for index, entry in enumerate(entries) if index not in dropped]
+
+
 def trim_to_budget(
     placements: Sequence[DigestEventPlacement], *, style: DigestStyle
 ) -> list[DigestEventPlacement]:
-    """Cuts each category back to the style's budget, keeping the order given."""
+    """Cuts each category back to the style's budget, keeping the order given, the
+    pinned threads and the share of individual voices."""
     budget = settings.DIGEST_EVENTS_PER_CATEGORY[style]
-    counts: dict[DigestSection, int] = {}
-    kept: list[DigestEventPlacement] = []
+    by_section: dict[DigestSection, list[DigestEventPlacement]] = {}
 
     for placement in placements:
-        count = counts.get(placement.section, 0)
+        by_section.setdefault(placement.section, []).append(placement)
 
-        if count < budget:
-            kept.append(placement)
-            counts[placement.section] = count + 1
+    kept = {
+        placement.event.id
+        for entries in by_section.values()
+        for placement in _cut(entries, budget)
+    }
 
-    return _numbered(kept)
+    return _numbered(
+        [placement for placement in placements if placement.event.id in kept]
+    )
