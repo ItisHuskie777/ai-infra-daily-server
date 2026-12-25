@@ -43,7 +43,7 @@ class TestPostgresMarker:
 
         result = pytester.runpytest_inprocess("-p", "no:cacheprovider")
 
-        result.assert_outcomes(failed=1, skipped=1)
+        assert result.parseoutcomes() == {"failed": 1, "skipped": 1}
 
     def test_a_skipped_test_is_only_skipped_elsewhere(
         self, pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch
@@ -54,7 +54,7 @@ class TestPostgresMarker:
 
         result = pytester.runpytest_inprocess("-p", "no:cacheprovider")
 
-        result.assert_outcomes(skipped=2)
+        assert result.parseoutcomes() == {"skipped": 2}
 
     def test_a_test_that_uses_the_server_without_the_marker_stops_the_run(
         self, pytester: pytest.Pytester
