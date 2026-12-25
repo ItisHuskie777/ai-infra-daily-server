@@ -1,13 +1,8 @@
 from collections.abc import Callable
 from collections.abc import Sequence
-from datetime import date as date_type
 from html.parser import HTMLParser
-from pathlib import Path
 from typing import override
 from urllib.parse import urlencode
-
-from jinja2 import Environment
-from jinja2 import FileSystemLoader
 
 from app import settings
 from app.models import DigestEventPlacement
@@ -21,6 +16,7 @@ from app.models import StoredItem
 from app.models import Thread
 from app.pipeline import _items
 from app.pipeline import feedback_token
+from app.pipeline import render
 from app.pipeline.quiz import Quiz
 from app.pipeline.summarise import SummarisedEvent
 from app.sources import normalise
@@ -28,28 +24,13 @@ from app.sources import normalise
 type LinkSigner = Callable[[str], str]
 """Returns the token for one link, given the scope that link is allowed to act on."""
 
-_DIGEST_NAME = "AI Infra Daily"
-_TEMPLATES = Path(__file__).resolve().parents[2] / "templates"
-_SECTION_TITLES: dict[DigestSection, str] = {
-    DigestSection.MODELS: "Models and releases",
-    DigestSection.RESEARCH: "Research",
-    DigestSection.INFRASTRUCTURE: "Infrastructure",
-    DigestSection.AGENTS: "Agents and tools",
-    DigestSection.BUSINESS: "Business and products",
-    DigestSection.POLICY: "Policy and safety",
-    DigestSection.OTHER: "Other",
-}
-_FEEDBACK_LABELS: dict[FeedbackSignal, str] = {
-    FeedbackSignal.MORE_LIKE_THIS: "more like this",
-    FeedbackSignal.LESS_LIKE_THIS: "less like this",
-    FeedbackSignal.MUTE_SOURCE: "mute source",
-    FeedbackSignal.PIN_THREAD: "pin thread",
-}
+_DIGEST_NAME = render.DIGEST_NAME
+_SECTION_TITLES = render.SECTION_TITLES
 _TEXT_UNSEEN = frozenset({"head", "style", "script"})
 _TEXT_SPACED = frozenset({"h1", "h2", "div"})
 _TEXT_BLOCKS = frozenset({"p", "h3", "li", "ul", "blockquote", "br"})
 _SEPARATORS = " \u00b7"
-_ENVIRONMENT = Environment(loader=FileSystemLoader(_TEMPLATES), autoescape=True)
+_date_label = render.date_label
 
 
 class ComposedDigest(Model):
@@ -165,7 +146,7 @@ def _feedback_links(
 
     return tuple(
         _FeedbackLink(
-            label=_FEEDBACK_LABELS[signal],
+            label=render.FEEDBACK_LABELS[signal],
             url=_feedback_url(base_url, sign, signal, event, primary),
         )
         for signal in signals
@@ -213,12 +194,6 @@ def _event_view(
         ),
         feedback=_feedback_links(base_url, sign, event, primary),
     )
-
-
-def _date_label(date: str) -> str:
-    day = date_type.fromisoformat(date)
-
-    return f"{day.day} {day:%B %Y}"
 
 
 def _subject_for(date: str, title: str | None) -> str:
@@ -360,7 +335,7 @@ def compose_digest_html(
         for section, members in _by_section(events)
     ]
     failed = [source for source in health if not source.ok]
-    html = _ENVIRONMENT.get_template("digest.html.j2").render(
+    html = render.ENVIRONMENT.get_template("digest.html.j2").render(
         digest_name=_DIGEST_NAME,
         subject=subject,
         date_label=_date_label(date),
