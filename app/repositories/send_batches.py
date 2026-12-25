@@ -11,7 +11,16 @@ _COLUMNS = (
     "send_batches.claimed_by, send_batches.claim_epoch, "
     "send_batches.payload_sha256, send_batches.payload"
 )
-_HELD = "id = ? AND claimed_by = ? AND claim_epoch = ? AND state = ?"
+# The operator hides the state from the planner, for the reason `state_in` gives.
+_HELD = "id = ? AND claimed_by = ? AND claim_epoch = ? AND state || '' = ?"
+_CLAIMABLE = "state IN ('pending', 'sending') AND available_at <= app_now()"
+# Batches that must not be asked for: the provider may have forgotten the key, or no
+# digest in them is still in time. The parameter is the time such a key was made.
+_IS_OVER = (
+    "(created_at <= ? OR NOT EXISTS (SELECT 1 FROM deliveries d "
+    "WHERE d.batch_id = send_batches.id AND d.state = 'sending' "
+    "AND d.expires_at > app_now()))"
+)
 
 
 class SendBatch(Model):
@@ -89,27 +98,44 @@ class SendBatchRepository:
 
         return None if row is None else _batch(row)
 
+    async def next_size(self, *, created_after: datetime) -> int:
+        """The messages of the batch that `claim` would take first; 0 without one."""
+
+        row = await self._db.fetch_one(
+            "SELECT (SELECT COUNT(*) FROM deliveries d "  # nosec B608
+            "WHERE d.batch_id = send_batches.id AND d.state = 'sending') AS messages "
+            f"FROM send_batches WHERE {_CLAIMABLE} AND NOT {_IS_OVER} "
+            "ORDER BY available_at LIMIT 1",
+            (to_iso(created_after),),
+        )
+
+        return 0 if row is None else int(str(row["messages"]))
+
     async def claim(
-        self, worker: str, *, limit: int, seconds: float
+        self, worker: str, *, limit: int, seconds: float, created_after: datetime
     ) -> list[SendBatch]:
-        """The state stays, since it says whether the provider may have been asked."""
-
-        return await self._claim(worker, limit=limit, seconds=seconds)
-
-    async def claim_unresolved(
-        self, worker: str, *, limit: int, seconds: float, created_by: datetime
-    ) -> list[SendBatch]:
-        """Batches that must not be asked again: the provider may have forgotten the
-        key, or no digest in them is still in time."""
+        """The state stays, since it says whether the provider may have been asked.
+        What `claim_unresolved` takes is never among them."""
 
         return await self._claim(
             worker,
             limit=limit,
             seconds=seconds,
-            condition=" AND (created_at <= ? OR NOT EXISTS (SELECT 1 FROM deliveries d "
-            "WHERE d.batch_id = send_batches.id AND d.state = 'sending' "
-            "AND d.expires_at > app_now()))",
-            params=(to_iso(created_by),),
+            condition=f"NOT {_IS_OVER}",
+            created=created_after,
+        )
+
+    async def claim_unresolved(
+        self, worker: str, *, limit: int, seconds: float, created_by: datetime
+    ) -> list[SendBatch]:
+        """Batches that must not be asked for again."""
+
+        return await self._claim(
+            worker,
+            limit=limit,
+            seconds=seconds,
+            condition=_IS_OVER,
+            created=created_by,
         )
 
     async def lock(self, batch: SendBatch) -> bool:
@@ -179,20 +205,19 @@ class SendBatchRepository:
         *,
         limit: int,
         seconds: float,
-        condition: str = "",
-        params: Sequence[object] = (),
+        condition: str,
+        created: datetime,
     ) -> list[SendBatch]:
         rows = await self._db.execute_returning(
             self._db.dialect.claim(
                 table="send_batches",
-                where="state IN ('pending', 'sending') "
-                f"AND available_at <= app_now(){condition}",
+                where=f"{_CLAIMABLE} AND {condition}",
                 order_by="available_at",
                 assignments="claimed_by = ?, claim_epoch = claim_epoch + 1, "
                 "attempts = attempts + 1, available_at = app_now_plus(?)",
                 returning=_COLUMNS,
             ),
-            (*params, limit, worker, seconds),
+            (to_iso(created), limit, worker, seconds),
         )
 
         return [_batch(row) for row in rows]

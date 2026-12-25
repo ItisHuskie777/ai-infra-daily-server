@@ -262,7 +262,11 @@ class DeliveryRepository:
         canary_bound: str,
     ) -> list[ClaimedDelivery]:
         """Takes what is due by the moment given for each group; None takes nothing of
-        that group. What an earlier claim built stays built."""
+        that group. What an earlier claim built stays built.
+
+        A claim counts as an attempt until it is given back. One that ran out counts no
+        second time: its worker died or lost the database, which says nothing about the
+        delivery."""
 
         group, params = _due(regular_due_by, canary_due_by, canary_bound)
 
@@ -270,11 +274,13 @@ class DeliveryRepository:
             self._db.dialect.claim(
                 table="deliveries",
                 where=f"{_OPEN} AND available_at <= app_now() "
-                f"AND expires_at > app_now() AND attempts < ? AND {group}",
+                "AND expires_at > app_now() "
+                f"AND (attempts < ? OR claimed_by IS NOT NULL) AND {group}",
                 order_by="available_at",
                 assignments="state = CASE WHEN edition_id IS NULL THEN 'claimed' "
                 "ELSE 'built' END, claimed_by = ?, claim_epoch = claim_epoch + 1, "
-                "attempts = attempts + 1, available_at = app_now_plus(?), error = NULL",
+                "attempts = attempts + CASE WHEN claimed_by IS NULL THEN 1 ELSE 0 END, "
+                "available_at = app_now_plus(?), error = NULL",
                 returning=_CLAIM_COLUMNS,
             ),
             (max_attempts, *params, limit, worker, seconds),
@@ -316,11 +322,11 @@ class DeliveryRepository:
         """Also renews the claim."""
 
         changed = await self._db.execute(
-            "UPDATE deliveries SET state = 'built', edition_id = ?, "
+            "UPDATE deliveries SET state = 'built', edition_id = ?, "  # nosec B608
             "placements_json = ?, subject = ?, link_kid = ?, link_expires_at = ?, "
             "render_version = ?, available_at = app_now_plus(?) "
             "WHERE id = ? AND claimed_by = ? AND claim_epoch = ? "
-            "AND state IN ('claimed', 'built')",
+            f"AND {_common.state_in('claimed', 'built')}",
             (
                 pins.edition_id,
                 pins.placements_json,
@@ -387,7 +393,7 @@ class DeliveryRepository:
             deliveries,
             "state = 'sending', batch_id = ?, claimed_by = NULL",
             (batch_id,),
-            before="'built'",
+            before=("built",),
         )
 
     async def users_with_recent_digest(
@@ -441,13 +447,13 @@ class DeliveryRepository:
 
     async def end_overdue(self, *, max_attempts: int, limit: int) -> dict[str, int]:
         """Ends open deliveries whose time is over, whoever holds them, and those that
-        were claimed too often. Returns how many went into each state."""
+        failed too often themselves. Returns how many went into each state."""
 
         rows = await self._db.execute_returning(
             self._db.dialect.claim(
                 table="deliveries",
                 where=f"{_OPEN} AND (expires_at <= app_now() "
-                "OR (attempts >= ? AND available_at <= app_now()))",
+                "OR (attempts >= ? AND claimed_by IS NULL))",
                 order_by="available_at",
                 assignments="error = CASE WHEN expires_at <= app_now() "
                 "THEN COALESCE(error, 'too_late') ELSE 'too_many_attempts' END, "
@@ -551,14 +557,14 @@ class DeliveryRepository:
         assignments: str,
         params: Params,
         *,
-        before: str = "'claimed', 'built'",
+        before: Sequence[str] = ("claimed", "built"),
     ) -> list[str]:
         changed: list[str] = []
 
         for fence, fence_params in _fences(deliveries):
             rows = await self._db.execute_returning(
                 f"UPDATE deliveries SET {assignments} "  # nosec B608
-                f"WHERE state IN ({before}) AND {fence} RETURNING id",
+                f"WHERE {_common.state_in(*before)} AND {fence} RETURNING id",
                 (*params, *fence_params),
             )
 
