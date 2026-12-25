@@ -18,6 +18,7 @@ from app.maintenance.run import Work
 from tests.fakes import rows
 from tests.fakes.rows import ago
 from tests.fakes.rows import left
+from tests.instrumentation import logs
 
 
 async def _last_run(ctx: MaintenanceContext) -> dict[str, object]:
@@ -97,12 +98,15 @@ class TestRun:
         assert [n for n, step in figures.steps.items() if not step.is_done] == ["users"]
         assert await left(ctx.database, "audit_log") == []
         assert (await _last_run(ctx))["outcome"] == "failed"
-        failed = [r for r in caplog.records if r.message == "Maintenance step failed."]
-        assert [vars(record)["step"] for record in failed] == ["users"]
-        assert "private words" not in str([vars(record) for record in failed])
+        failed = logs.interface_record(caplog, "Maintenance step failed.")
+        assert failed["step"] == "users"
+        assert "private words" not in str(failed)
 
     async def test_a_cancelled_run_gives_the_lease_back_and_says_so(
-        self, ctx: MaintenanceContext, monkeypatch: pytest.MonkeyPatch
+        self,
+        ctx: MaintenanceContext,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
     ) -> None:
         started = asyncio.Event()
 
@@ -119,6 +123,7 @@ class TestRun:
         with pytest.raises(asyncio.CancelledError):
             await task
 
+        logs.interface_record(caplog, "The maintenance run was cancelled.")
         record = await _last_run(ctx)
         assert (record["outcome"], record["stage"]) == ("cancelled", "users")
 

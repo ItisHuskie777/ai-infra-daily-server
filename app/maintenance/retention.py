@@ -27,6 +27,9 @@ _ROWS = 1_000
 # A user takes rows of eight tables along, and an edition some thousand entries.
 _USERS = 100
 _EDITIONS = 3
+# Whether an edition shows an event is looked up in all entries of the kept editions,
+# which takes most of a millisecond.
+_EVENTS = 100
 # These hold a text and a vector of several kilobytes each.
 _TEXTS = 200
 # Readers whose deliveries are looked at in one transaction.
@@ -191,7 +194,7 @@ async def content_rows(
 
     async def page(after: str) -> Page:
         found = await ctx.retention.list_loose_items(
-            before=before, after=after, limit=_ROWS
+            before=before, after=after, limit=_EVENTS
         )
 
         dated = [
@@ -202,14 +205,14 @@ async def content_rows(
 
         return Page(
             rows=await ctx.retention.delete_loose_items(dated, before=before),
-            after=found[-1].id if len(found) == _ROWS else None,
+            after=found[-1].id if len(found) == _EVENTS else None,
         )
 
     await batches.walk(page)
 
     await batches.drain(
         lambda limit: ctx.retention.delete_empty_events(before=before, limit=limit),
-        size=_ROWS,
+        size=_EVENTS,
     )
 
     await batches.drain(
