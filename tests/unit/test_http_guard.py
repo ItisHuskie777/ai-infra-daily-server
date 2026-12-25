@@ -12,8 +12,8 @@ from starlette.types import Scope
 from starlette.types import Send
 
 from app import settings
-from app.api.middleware import BodyLimit
-from app.api.middleware import SecurityHeaders
+from app.http_guard import BodyLimit
+from app.http_guard import SecurityHeaders
 
 LIMIT = settings.MAX_REQUEST_BYTES
 

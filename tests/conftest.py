@@ -1,6 +1,7 @@
 import asyncio
 import os
 from collections.abc import AsyncGenerator
+from collections.abc import Generator
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -37,10 +38,42 @@ settings.register_profile(
     "fast", max_examples=50, derandomize=True, database=None, **_SHARED
 )
 settings.register_profile("ci", max_examples=200, **_EXPLORING, **_SHARED)
-settings.register_profile(
-    "nightly", max_examples=2000, stateful_step_count=50, **_EXPLORING, **_SHARED
-)
+settings.register_profile("nightly", max_examples=2000, **_EXPLORING, **_SHARED)
 settings.load_profile(os.environ.get("HYPOTHESIS_PROFILE", "fast"))
+
+
+def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
+    """A test that needs the server says so, or `-m "not postgres"` would run it."""
+
+    unmarked = [
+        item.nodeid
+        for item in items
+        if "postgres_server" in getattr(item, "fixturenames", ())
+        and item.get_closest_marker("postgres") is None
+    ]
+
+    if unmarked:
+        raise pytest.UsageError(f"not marked `postgres`: {', '.join(unmarked)}")
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_makereport(
+    item: pytest.Item,
+) -> Generator[None, pytest.TestReport, pytest.TestReport]:
+    """PostgreSQL is the engine of the service, so on CI a skipped test of it is a
+    failure and not a letter in the output."""
+
+    report = yield
+
+    if (
+        report.skipped
+        and "CI" in os.environ
+        and item.get_closest_marker("postgres") is not None
+    ):
+        report.outcome = "failed"
+        report.longrepr = "A PostgreSQL test was skipped on CI."
+
+    return report
 
 
 _OPENED: list[SqliteDatabase] = []

@@ -10,10 +10,10 @@ from urllib.parse import urlencode
 
 import pytest
 
+from app import keys
 from app import redaction
 from app import settings
 from app.adapters.database import SqliteDatabase
-from app.keys import Keyring
 from tests.instrumentation import secrets
 from tests.instrumentation.secrets import Watch
 
@@ -159,7 +159,8 @@ class TestTheSearch:
         assert secrets.find(text) == []
 
     def test_a_signed_link_token_is_not_the_signing_secret(self) -> None:
-        token = Keyring(settings.SECRET_KEYS).sign("unsubscribe", "user-1")
+        ring = keys.keyring(settings.SECRET_KEYS, keys.KeyPurpose.LINK)
+        token = keys.mac(ring[0], "user-1")
 
         assert secrets.find(token) == []
 

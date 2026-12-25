@@ -71,7 +71,6 @@ def test_a_rule_and_a_level_are_ones_the_contract_knows() -> None:
     assert {record.rule for record in RECORDS} <= {
         "anomaly",
         "outcome",
-        "owner",
         "instrument",
     }
 

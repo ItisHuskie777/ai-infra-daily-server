@@ -5,8 +5,6 @@ A record is listed here when someone acts on it or something reads it:
 - `anomaly`: it is logged at warning level or above. Something failed, was refused or
   was replaced by a fallback, and the operator may have to do something about it.
 - `outcome`: it says how a run ended or what was sent, whatever its level.
-- `owner`: it records a change the owner made from outside a run, through a link in
-  the email or through the owner API.
 - `instrument`: a test reads it to observe something the database does not show.
 
 For these records the level, the message and the names and values of the fields are
@@ -92,17 +90,6 @@ RECORDS: tuple[Record, ...] = (
         "Database connections were still in use at closing.",
         {},
         "The process ends while a statement runs; its connection is cut.",
-        "anomaly",
-    ),
-    Record(
-        "app.adapters.email",
-        "error",
-        "Email provider rejected the message.",
-        {
-            "status": "HTTP status of the provider's answer",
-            "body": "first 500 characters of the answer",
-        },
-        "The email provider answered a send with a status outside 2xx.",
         "anomaly",
     ),
     Record(
@@ -220,138 +207,7 @@ RECORDS: tuple[Record, ...] = (
         "The model stopped because the reply reached the token limit.",
         "anomaly",
     ),
-    Record(
-        "app.adapters.llm",
-        "warning",
-        "No LLM API key configured; model calls will fail.",
-        {},
-        "The context is built while `DEEPSEEK_API_KEY` is empty.",
-        "anomaly",
-    ),
     # The API process.
-    Record(
-        "app.api.app",
-        "error",
-        "API stopped: database migration failed.",
-        {},
-        "The API could not migrate the database at start and exits with 1.",
-        "anomaly",
-    ),
-    Record(
-        "app.api.app",
-        "warning",
-        "Cancelling the in-flight run for shutdown.",
-        {},
-        "The API shuts down while a manual run is going.",
-        "anomaly",
-    ),
-    Record(
-        "app.api.app",
-        "error",
-        "API not started: a secret is too short.",
-        {
-            "names": "names of the settings that are too short, never their values",
-            "minimum_length": "the length a secret must have",
-        },
-        "`aid serve` finds `OWNER_TOKEN` or `FEEDBACK_SECRET` set and shorter than "
-        "the minimum, and exits with 1.",
-        "anomaly",
-    ),
-    Record(
-        "app.api.app",
-        "warning",
-        "PUBLIC_BASE_URL is plain HTTP on a network address: the link tokens and "
-        "the owner token would cross the network unencrypted.",
-        {},
-        "`aid serve` starts with a `PUBLIC_BASE_URL` that is `http://` on a host "
-        "other than loopback.",
-        "anomaly",
-    ),
-    Record(
-        "app.api.auth",
-        "warning",
-        "Owner API request refused.",
-        {},
-        "A request to the owner API has no token, a wrong token, or the owner API "
-        "is switched off. `docs/deployment.md` tells the operator to look for it.",
-        "anomaly",
-    ),
-    Record(
-        "app.api.routes",
-        "info",
-        "Manual run started.",
-        {"run_id": "id of the run that was started"},
-        "`POST /api/runs` accepted a run.",
-        "outcome",
-    ),
-    Record(
-        "app.api.routes",
-        "info",
-        "Manual run finished.",
-        {
-            "digest_id": "id of the digest that was sent, or None",
-            "reason": "`sent`, `dry run`, the reason the run was skipped, or the "
-            "error it failed with",
-        },
-        "A run started through the API returned an outcome.",
-        "outcome",
-    ),
-    Record(
-        "app.api.routes",
-        "warning",
-        "Manual run cancelled.",
-        {"task": "name of the task, `run-` and the run id"},
-        "A run started through the API was cancelled, which happens at shutdown.",
-        "anomaly",
-    ),
-    Record(
-        "app.api.routes",
-        "error",
-        "Manual run crashed.",
-        {
-            "task": "name of the task, `run-` and the run id",
-            "error": "`repr` of the exception",
-        },
-        "A run started through the API raised.",
-        "anomaly",
-    ),
-    Record(
-        "app.api.routes",
-        "info",
-        "Dry run preview written.",
-        {"path": "the file the preview was written to"},
-        "A dry run started through the API built a digest.",
-        "outcome",
-    ),
-    Record(
-        "app.api.routes",
-        "warning",
-        "Email link refused.",
-        {
-            "link": "`feedback` or `quiz`",
-            "reason": "`invalid`, `expired`, `unknown_target`, `already_applied` or "
-            "`failed`; never the token",
-        },
-        "A link from the email was posted and did nothing. `already_applied` is a "
-        "second use of a link, which the owner is told changed nothing.",
-        "anomaly",
-    ),
-    Record(
-        "app.api.routes",
-        "info",
-        "Source patched.",
-        {"source_id": "id of the source that was changed"},
-        "`PATCH /api/sources/{id}` changed a source.",
-        "owner",
-    ),
-    Record(
-        "app.api.routes",
-        "info",
-        "Preferences updated.",
-        {},
-        "`PUT /api/preferences` stored a profile or interests.",
-        "owner",
-    ),
     # Pipeline stages.
     Record(
         "app.pipeline.cluster",
@@ -389,7 +245,7 @@ RECORDS: tuple[Record, ...] = (
         "The cluster stage finished.",
         "instrument",
     ),
-    # The content run of version 4.
+    # The content run.
     Record(
         "app.commands.content",
         "error",
@@ -458,14 +314,6 @@ RECORDS: tuple[Record, ...] = (
         "anomaly",
     ),
     Record(
-        "app.pipeline.edit",
-        "warning",
-        "Editor review failed; keeping the selection.",
-        {"error": "the model error"},
-        "The model call of the review stage failed; the selection goes on unchanged.",
-        "anomaly",
-    ),
-    Record(
         "app.pipeline.embed",
         "error",
         "Items did not leave the unembedded set after being stored; stopping.",
@@ -484,48 +332,6 @@ RECORDS: tuple[Record, ...] = (
         traceback=True,
     ),
     Record(
-        "app.pipeline.run",
-        "error",
-        "Invariant check failed.",
-        {},
-        "The check of the stored state at the end of a run raised. The run's outcome "
-        "stands.",
-        "anomaly",
-        traceback=True,
-    ),
-    Record(
-        "app.pipeline.run",
-        "error",
-        "Invariant violated.",
-        {
-            "invariant": "id of the invariant, I2 to I6",
-            "detail": "the rows that break it",
-        },
-        "The stored state breaks an invariant once a run is over; one record per "
-        "violation. `aid verify` prints the same.",
-        "anomaly",
-    ),
-    Record(
-        "app.pipeline.links",
-        "error",
-        "Applying feedback failed.",
-        {"error": "the feedback error"},
-        "A valid feedback link could not be applied.",
-        "anomaly",
-    ),
-    Record(
-        "app.pipeline.links",
-        "info",
-        "Feedback recorded.",
-        {
-            "signal": "`more_like_this`, `less_like_this`, `mute_source` or "
-            "`pin_thread`",
-            "event_id": "id of the event the link was about, or None",
-        },
-        "A feedback link was applied.",
-        "owner",
-    ),
-    Record(
         "app.pipeline.originals",
         "warning",
         "Tracing an original failed.",
@@ -533,18 +339,6 @@ RECORDS: tuple[Record, ...] = (
         "The model call that picks the original of an article failed; the article "
         "is kept as it is.",
         "anomaly",
-    ),
-    Record(
-        "app.pipeline.quiz",
-        "info",
-        "Quiz answer recorded.",
-        {
-            "digest_id": "id of the digest the question was in",
-            "question": "which question",
-            "answer": "the answer chosen",
-        },
-        "A quiz link was applied.",
-        "owner",
     ),
     Record(
         "app.pipeline.rank",
@@ -575,124 +369,7 @@ RECORDS: tuple[Record, ...] = (
     ),
     # The run.
     Record(
-        "app.pipeline.run",
-        "info",
-        "Stage finished.",
-        {
-            "stage": "name of the stage",
-            "seconds": "how long it took, four decimals",
-        },
-        "A stage of a run ended without raising.",
-        "instrument",
-    ),
-    Record(
-        "app.pipeline.run",
-        "error",
-        "Digest delivery failed.",
-        {"error": "the email error"},
-        "The email adapter returned an error for a digest; the digest stays stored "
-        "as failed and the next hourly run sends it again.",
-        "anomaly",
-    ),
-    Record(
-        "app.pipeline.run",
-        "info",
-        "Digest sent.",
-        {
-            "digest_id": "id of the digest",
-            "message_id": "id the email provider gave the message",
-        },
-        "The email adapter accepted a digest.",
-        "outcome",
-    ),
-    Record(
-        "app.pipeline.run",
-        "info",
-        "Dry run: digest built, not sent.",
-        {"digest_id": "id the digest would have had; it is not stored"},
-        "A dry run reached the end of the compose stage.",
-        "outcome",
-    ),
-    Record(
-        "app.pipeline.run",
-        "info",
-        "Resending today's undelivered digest.",
-        {"digest_id": "id of the stored digest"},
-        "A run finds a digest of the same local day that was stored and not sent.",
-        "outcome",
-    ),
-    Record(
-        "app.pipeline.run",
-        "info",
-        "Run skipped by schedule.",
-        {"reason": "`before_delivery_hour` or `already_sent_today`"},
-        "A run that was not forced starts when no digest is due.",
-        "outcome",
-    ),
-    Record(
-        "app.pipeline.run",
-        "warning",
-        "Run refused: no delivery email configured.",
-        {},
-        "A digest is due, or the run is forced, and the profile has no address.",
-        "anomaly",
-    ),
-    Record(
-        "app.pipeline.run",
-        "warning",
-        "Run skipped: today's delivery attempts are used up.",
-        {"failures": "number of failed runs since the start of the local day"},
-        "A run that was not forced starts after the day's limit of failed runs.",
-        "anomaly",
-    ),
-    Record(
-        "app.pipeline.run",
-        "warning",
-        "Pipeline run cancelled.",
-        {},
-        "A run was cancelled after it had started, for example by SIGTERM.",
-        "anomaly",
-    ),
-    Record(
-        "app.pipeline.run",
-        "error",
-        "Pipeline run crashed.",
-        {},
-        "A run raised after it had started.",
-        "anomaly",
-        traceback=True,
-    ),
-    Record(
-        "app.pipeline.run",
-        "info",
-        "Pipeline run finished.",
-        {
-            "outcome": "`sent`, `skipped` or `dry_run`",
-            "reason": "`sent`, `dry run`, or why the run was skipped",
-        },
-        "A run that had started ended without failing.",
-        "outcome",
-    ),
-    Record(
-        "app.pipeline.run",
-        "error",
-        "Pipeline run failed.",
-        {"reason": "the error the run failed with"},
-        "A run that had started ended as failed: every summary failed, or the "
-        "digest could not be delivered. A dry run that failed is logged here too, "
-        "though the `runs` table records it as a dry run.",
-        "anomaly",
-    ),
-    Record(
-        "app.pipeline.run",
-        "warning",
-        "Run skipped: another run holds the lease.",
-        {},
-        "A run starts while another run holds the pipeline lease.",
-        "anomaly",
-    ),
-    Record(
-        "app.pipeline.schedule",
+        "app.delivery.calendar",
         "warning",
         "Unknown timezone; using UTC.",
         {"timezone": "the name that was not found"},
@@ -720,14 +397,6 @@ RECORDS: tuple[Record, ...] = (
         "anomaly",
     ),
     Record(
-        "app.pipeline.summarise",
-        "warning",
-        "Event summary failed; event skipped.",
-        {"event_id": "id of the event", "error": "the summarise error"},
-        "An event is left out of the digest because it has no summary.",
-        "anomaly",
-    ),
-    Record(
         "app.pipeline.threads",
         "warning",
         "Event to link was not found.",
@@ -745,14 +414,6 @@ RECORDS: tuple[Record, ...] = (
         },
         "An event names a thread that no longer exists.",
         "anomaly",
-    ),
-    Record(
-        "app.pipeline.threads",
-        "info",
-        "Thread pin changed.",
-        {"thread_id": "id of the thread", "pinned": "the new state"},
-        "The owner pinned or unpinned a thread.",
-        "owner",
     ),
     # Sources.
     Record(
@@ -1084,20 +745,19 @@ LEFT_OUT: tuple[tuple[str, str], ...] = (
         "Counts at the end of a stage or of a source adapter, at info level",
         "`Sources fetched.`, `Events grouped.`, `Scored events.` and the like "
         "narrate progress. What they count is stored: `source_runs` has the items "
-        "per source, and the digest has what was selected. `Clustered recent "
+        "per source, and the edition has what was selected. `Clustered recent "
         "items.` is the exception, because a test reads its count of "
         "near-duplicates.",
     ),
     (
         "Steps of a stage, at info level",
-        "`Traced an article to its original.`, `Matched event to pinned thread.`, "
-        "`Reddit rate limit reached; retrying once.` and the like say that a "
-        "normal step happened. The result of the step is in the digest.",
+        "`Traced an article to its original.`, "
+        "`Content stage finished.` and the like say that a "
+        "normal step happened. The result of the step is in the edition.",
     ),
     (
         "Start-up and housekeeping, at info level",
-        "`API started.`, `Loading the embedding model.`, `Applied database "
-        "migrations.` and `Database backed up.`. The command line prints the "
-        "migrations, and the backup is a file the operator can list.",
+        "`API started.`, `Loading the embedding model.` and `Applied database "
+        "migrations.`. The command line prints the migrations.",
     ),
 )

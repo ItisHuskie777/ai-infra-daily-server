@@ -1,13 +1,14 @@
 """The clustering stage multiplies the matrix of all vectors by one vector once per
 item. On a machine with many cores the linear-algebra library spreads each product
 over all of them, which for thousands of small products costs several times the work
-(27 s in the timed runs of `tests/performance` where one thread takes 4 s). The stage
+(27 s in a timed run where one thread took 4 s). The stage
 must hold the library to one thread while it runs and give the limit back after.
 
 The number of threads cannot be seen in the stage's output, so the test reads it
 from inside the stage: the clock here notes the library's limit whenever the service
 asks for the time, which clustering does once at its start and once per new event."""
 
+import dataclasses
 from datetime import datetime
 from typing import override
 
@@ -15,7 +16,6 @@ import pytest
 import threadpoolctl
 
 from app.adapters.clock import ImplementsClock
-from app.context import Context
 from app.pipeline import cluster
 from tests.fakes.adapters import make_item
 from tests.fakes.database import InjectedFault
@@ -54,18 +54,7 @@ async def test_clustering_holds_the_linear_algebra_library_to_one_thread(
     world: World,
 ) -> None:
     clock = _SamplingClock(world.clock)
-
-    ctx = Context(
-        http=world.http,
-        llm=world.llm,
-        embeddings=world.embeddings,
-        browser=None,
-        email=world.email,
-        clock=clock,
-        database=world.database,
-        ids=world.ids,
-        adapters=world.adapters,
-    )
+    ctx = dataclasses.replace(world.ctx, clock=clock)
 
     items = [
         make_item("alpha", f"post-{index}", published_at=world.clock.now())

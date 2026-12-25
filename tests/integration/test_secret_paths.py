@@ -221,6 +221,7 @@ class TestAnExceptionWithASecretInItsText:
     ) -> None:
         caplog.set_level(logging.DEBUG)
         cookie = settings.X_COOKIE.split("; ")[0]
+
         beta = Source(
             id="beta",
             name="beta",
@@ -230,6 +231,7 @@ class TestAnExceptionWithASecretInItsText:
             weight=1.0,
             config=RssConfig(url="https://beta.example.org/feed"),
         )
+
         world.adapter.explode("beta", RuntimeError(f"Invalid cookie fields: {cookie}"))
 
         await fetch_all.fetch_all(world.ctx, [beta], adapters=world.adapters)

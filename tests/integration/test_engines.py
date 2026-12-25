@@ -40,7 +40,7 @@ class TestStatements:
         await _add(store, "a", "b", "c")
 
         assert (
-            await store.execute("UPDATE threads SET pinned = 1 WHERE id > ?", ("a",))
+            await store.execute("UPDATE threads SET day_count = 9 WHERE id > ?", ("a",))
             == 2
         )
 
@@ -188,19 +188,19 @@ class TestClaim:
         self, store: ImplementsDatabase
     ) -> None:
         await _add(store, "a", "b", "c", "d")
-        await store.execute("UPDATE threads SET pinned = 1 WHERE id = 'a'")
+        await store.execute("UPDATE threads SET day_count = 9 WHERE id = 'a'")
 
         statement = store.dialect.claim(
             table="threads",
-            where="pinned = ?",
+            where="day_count = ?",
             order_by="id",
-            assignments="pinned = 1, title = ?",
+            assignments="day_count = 9, title = ?",
             returning="id, title",
         )
 
-        first = await store.execute_returning(statement, (0, 2, "taken"))
-        second = await store.execute_returning(statement, (0, 2, "taken"))
-        third = await store.execute_returning(statement, (0, 2, "taken"))
+        first = await store.execute_returning(statement, (1, 2, "taken"))
+        second = await store.execute_returning(statement, (1, 2, "taken"))
+        third = await store.execute_returning(statement, (1, 2, "taken"))
 
         assert sorted(str(row["id"]) for row in first) == ["b", "c"]
         assert second == [{"id": "d", "title": "taken"}]
