@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 
+from app.adapters import postgres
 from app.adapters.database import DatabaseError
 from app.adapters.postgres import PostgresDatabase
 from tests.fakes import stores
@@ -49,6 +50,30 @@ class TestTogether:
         )
 
         assert sorted(outcomes, key=len) == [[], ["0001_slow.sql"]]
+        await first.close()
+        await second.close()
+
+    async def test_a_migration_waits_longer_than_other_statements_may(
+        self, empty_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        limits = {
+            "lock_timeout": "50ms",
+            "idle_in_transaction_session_timeout": "100ms",
+        }
+
+        monkeypatch.setattr(postgres, "_SESSION", postgres._SESSION | limits)
+        slow = "CREATE TABLE once (v TEXT); SELECT pg_sleep(0.5);"
+        (tmp_path / "0001_slow.sql").write_text(slow, encoding="utf-8")
+        first, second = PostgresDatabase(empty_url), PostgresDatabase(empty_url)
+
+        outcomes = await asyncio.gather(
+            first.migrate(tmp_path), second.migrate(tmp_path)
+        )
+
+        assert sorted(outcomes, key=len) == [[], ["0001_slow.sql"]]
+        # The limit is back for what comes after.
+        shown = await first.fetch_one("SHOW lock_timeout")
+        assert shown == {"lock_timeout": "50ms"}
         await first.close()
         await second.close()
 

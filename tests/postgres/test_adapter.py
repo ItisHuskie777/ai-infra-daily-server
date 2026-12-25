@@ -208,6 +208,41 @@ class TestFailures:
 
         assert await _tokens(database) == {"0000": 0}
 
+    async def test_every_connection_has_limits_that_outlive_its_return(
+        self, database: PostgresDatabase
+    ) -> None:
+        async with database.atomic():
+            pass
+
+        row = await database.fetch_one(
+            "SELECT current_setting('idle_in_transaction_session_timeout') AS idle, "
+            "current_setting('lock_timeout') AS lock, "
+            "current_setting('tcp_keepalives_idle') AS alive"
+        )
+
+        assert row == {"idle": "30s", "lock": "10s", "alive": "30"}
+
+    async def test_a_block_that_the_server_ended_leaves_the_pool_usable(
+        self, postgres_url: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        limit = {"idle_in_transaction_session_timeout": "50ms"}
+        monkeypatch.setattr(postgres, "_SESSION", postgres._SESSION | limit)
+        database = PostgresDatabase(postgres_url, pool_max=1)
+        await _add_days(database, 1)
+
+        for _ in range(3):
+            with pytest.raises((asyncpg.PostgresError, asyncpg.InterfaceError)):
+                async with database.atomic():
+                    await _add_tokens(database, "0000")
+                    # smell: the server ends what is idle for longer than its limit
+                    await asyncio.sleep(0.5)
+                    await _add_tokens(database, "0000")
+
+        await _add_tokens(database, "0000")
+
+        assert await _tokens(database) == {"0000": 1}
+        await database.close()
+
     async def test_a_server_that_does_not_answer_is_tried_until_the_patience_ends(
         self, unused_tcp_port: int, caplog: pytest.LogCaptureFixture
     ) -> None:
