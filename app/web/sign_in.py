@@ -38,6 +38,7 @@ class SignInError(ServiceError):
 
 class SignedIn(Model):
     session_token: str
+    user_id: str
     email: str
 
 
@@ -113,7 +114,7 @@ async def open_session(
         "Signed in.", extra={"user_id": link.user_id, "purpose": link.purpose.value}
     )
 
-    return SignedIn(session_token=session_token, email=link.email)
+    return SignedIn(session_token=session_token, user_id=link.user_id, email=link.email)
 
 
 async def find_session(ctx: WebContext, token: str) -> Session | None:

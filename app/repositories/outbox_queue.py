@@ -44,3 +44,8 @@ class OutboxQueueRepository:
                 user_id,
             ),
         )
+
+    async def drop(self, outbox_id: str) -> None:
+        """Takes back a mail that was added in the same `atomic` block."""
+
+        await self._db.execute("DELETE FROM outbox WHERE id = ?", (outbox_id,))

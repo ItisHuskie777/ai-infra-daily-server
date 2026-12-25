@@ -23,3 +23,13 @@ class RateLimitRepository:
         )
 
         return int(str(rows[0]["count"]))
+
+    async def find(self, bucket_hmac: str, *, window: datetime) -> int:
+        """The count so far. It holds nothing and waits for nobody."""
+
+        row = await self._db.fetch_one(
+            "SELECT count FROM rate_limits WHERE bucket_hmac = ? AND window_start = ?",
+            (bucket_hmac, to_iso(window)),
+        )
+
+        return 0 if row is None else int(str(row["count"]))
