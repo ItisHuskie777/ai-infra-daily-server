@@ -64,6 +64,21 @@ class TestAtomic:
         assert seen_inside == {"0000": 1, "0001": 1}
         assert await _tokens(database) == {"0000": 1, "0001": 1}
 
+    async def test_a_block_inside_a_block_does_not_let_writes_out_of_the_outer_one(
+        self, database: PostgresDatabase
+    ) -> None:
+        await _add_days(database, 1)
+
+        with pytest.raises(asyncpg.UniqueViolationError):
+            async with database.atomic():
+                async with database.atomic():
+                    await _add_tokens(database, "0000")
+
+                await _add_tokens(database, "0000")
+                await _add_days(database, 1)
+
+        assert await _tokens(database) == {"0000": 0}
+
     async def test_a_cancelled_block_changes_nothing_and_frees_its_connection(
         self, postgres_url: str
     ) -> None:

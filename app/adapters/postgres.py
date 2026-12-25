@@ -210,6 +210,16 @@ class PostgresDatabase(ImplementsDatabase):
     async def atomic(self) -> AsyncGenerator[None]:
         task = asyncio.current_task()
         assert task is not None
+        block = self._blocks.get(task)
+
+        if block is not None:
+            # Blocks do not nest, and SQLite refuses it. Here a second connection
+            # would let the writes that follow leave the outer block.
+            async with block.transaction():
+                yield
+
+            return
+
         pool, connection = await self._acquire()
 
         try:
