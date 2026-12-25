@@ -613,7 +613,8 @@ class TestPostJson:
         client = HttpxClient(
             httpx.AsyncClient(
                 transport=httpx.MockTransport(handler), follow_redirects=False
-            )
+            ),
+            post_origins=("https://api.example",),
         )
 
         response = await client.post_json("https://api.example/emails", {})
