@@ -158,7 +158,7 @@ def _fences(
 
     by_id = {delivery.id: delivery for delivery in deliveries}
 
-    for ids in _common.id_lists(list(by_id)):
+    for ids in _common.id_lists(sorted(by_id)):
         values = ", ".join(["(?, ?, CAST(? AS INTEGER))"] * len(ids))
         params: list[object] = []
 
@@ -411,30 +411,40 @@ class DeliveryRepository:
             (),
         )
 
-    async def take_back_built(self, edition_id: str) -> None:
-        """Digests of an edition that was withdrawn are built again. A claim gives back
-        the attempt it counted: the withdrawal is not the fault of the delivery.
+    async def take_back_built(self, edition_ids: Sequence[str]) -> None:
+        """Digests of editions that were changed are built again. A claim gives back
+        the attempt it counted: the change is not the fault of the delivery.
 
         NOTE: Unlike a change by a key, this one needs the index of open rows, since
         no index has the edition. So its condition on `state` is written plainly."""
 
-        await self._db.execute(
-            f"UPDATE deliveries SET state = 'queued', {_CLEARED_PINS}, "  # nosec B608
-            "attempts = CASE WHEN claimed_by IS NULL THEN attempts "
-            "ELSE attempts - 1 END, "
-            "claimed_by = NULL, available_at = app_now() "
-            "WHERE state = 'built' AND edition_id = ?",
-            (edition_id,),
+        await self._db.execute_returning(
+            self._db.dialect.change_in_order(
+                table="deliveries",
+                where="state = 'built' AND edition_id "
+                f"IN ({_common.placeholders(len(edition_ids))})",
+                assignments=f"state = 'queued', {_CLEARED_PINS}, "
+                "attempts = CASE WHEN claimed_by IS NULL THEN attempts "
+                "ELSE attempts - 1 END, "
+                "claimed_by = NULL, available_at = app_now()",
+            ),
+            tuple(edition_ids),
         )
 
     async def cancel_open(self, user_id: str) -> int:
         """A digest that is already with the provider cannot be called back."""
 
-        return await self._db.execute(
-            "UPDATE deliveries SET state = 'cancelled', finished_at = app_now() "  # nosec B608
-            f"WHERE user_id = ? AND {_common.state_in('queued', 'claimed', 'built')}",
+        cancelled = await self._db.execute_returning(
+            self._db.dialect.change_in_order(
+                table="deliveries",
+                where="user_id = ? "
+                f"AND {_common.state_in('queued', 'claimed', 'built')}",
+                assignments="state = 'cancelled', finished_at = app_now()",
+            ),
             (user_id,),
         )
+
+        return len(cancelled)
 
     async def put_in_batch(
         self, deliveries: Sequence[ClaimedDelivery], batch_id: str
@@ -622,9 +632,12 @@ class DeliveryRepository:
 
         for fence, fence_params in _fences(deliveries):
             rows = await self._db.execute_returning(
-                f"UPDATE deliveries SET {assignments} "  # nosec B608
-                f"WHERE {_common.state_in(*before)} AND {fence} RETURNING id",
-                (*params, *fence_params),
+                self._db.dialect.change_in_order(
+                    table="deliveries",
+                    where=f"{_common.state_in(*before)} AND {fence}",
+                    assignments=assignments,
+                ),
+                (*fence_params, *params),
             )
 
             changed.extend(str(row["id"]) for row in rows)

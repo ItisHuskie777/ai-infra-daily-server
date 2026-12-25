@@ -31,7 +31,8 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON
   sources, source_runs, items, events, threads, event_summaries, editions,
   edition_entries, edition_pairs, runs, leases, llm_usage, pool_keywords,
   system_flags, users, consents, login_tokens, sessions, rate_limits, suppressions,
-  user_sources, deliveries, send_batches, outbox, reactions, email_events
+  user_sources, deliveries, send_batches, outbox, reactions, email_events,
+  withdrawn_events
 TO aid_app;
 GRANT SELECT, INSERT ON audit_log TO aid_app;
 
@@ -40,7 +41,7 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON
   sources, source_runs, items, events, threads, event_summaries, editions,
   edition_entries, edition_pairs, pool_reviews, runs, leases, llm_usage
 TO aid_content;
-GRANT SELECT ON system_flags, pool_keywords TO aid_content;
+GRANT SELECT ON system_flags, pool_keywords, withdrawn_events TO aid_content;
 
 -- The daily maintenance: the purge, and the count of the keywords of the readers. What
 -- goes with a user or an edition by a foreign key needs no right here, since the owner

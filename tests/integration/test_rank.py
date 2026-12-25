@@ -62,7 +62,10 @@ async def _rank(world: World) -> list[RankedEvent]:
 
     sources = {source.id: source for source in await world.ctx.sources.list_all()}
 
-    return [entry.event for entry in await editorial.score_window(world.ctx, sources)]
+    return [
+        entry.event
+        for entry in await editorial.score_window(world.ctx, sources, withdrawn=())
+    ]
 
 
 def _sheet(scores: dict[str, float], topics: tuple[str, ...] = ("models",)) -> Reply:

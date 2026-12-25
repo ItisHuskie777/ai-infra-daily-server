@@ -370,7 +370,7 @@ def _ranking(failing_batch: int | None = None) -> Scenario[Observation]:
         sources = {source.id: source for source in await world.ctx.sources.list_all()}
 
         with gate.holding():
-            ranked = await editorial.score_window(world.ctx, sources)
+            ranked = await editorial.score_window(world.ctx, sources, withdrawn=())
 
         assert len(world.llm.calls_for(SCORE_SHEET)) == 5
 

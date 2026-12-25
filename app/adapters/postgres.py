@@ -33,7 +33,9 @@ type _Connection = PoolConnectionProxy[asyncpg.Record]
 
 logger = logging.get_logger(__name__)
 
-POSTGRES = Dialect(name="postgres", skip_locked="FOR UPDATE SKIP LOCKED")
+POSTGRES = Dialect(
+    name="postgres", skip_locked="FOR UPDATE SKIP LOCKED", for_update="FOR UPDATE"
+)
 
 _CONNECT_TIMEOUT_SECONDS = 10.0
 _CLOSE_PATIENCE_SECONDS = 10.0

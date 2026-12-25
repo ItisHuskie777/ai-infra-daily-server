@@ -1,4 +1,5 @@
 import hashlib
+from collections.abc import Collection
 from collections.abc import Sequence
 from datetime import datetime
 from datetime import timedelta
@@ -97,11 +98,13 @@ def _topics_of(
 
 
 async def score_window(
-    ctx: StageContext, sources: dict[str, Source]
+    ctx: StageContext, sources: dict[str, Source], *, withdrawn: Collection[str]
 ) -> list[ScoredEvent]:
-    """Every event of the window, best first."""
+    """Every event of the window, best first, without the withdrawn ones and without
+    the items of sources that are switched off."""
 
     now = ctx.clock.now()
+    switched_off = {source.id for source in sources.values() if not source.enabled}
 
     stored = await ctx.events.list_updated_since(
         now - timedelta(hours=settings.EVENT_WINDOW_HOURS)
@@ -110,7 +113,14 @@ async def score_window(
     events = [
         allowed
         for event in stored
-        if (allowed := link_policy.allowed_items(event)) is not None
+        if event.id not in withdrawn
+        and (
+            shown := link_policy.only_items(
+                event, lambda item: item.source_id not in switched_off
+            )
+        )
+        is not None
+        and (allowed := link_policy.allowed_items(shown)) is not None
     ]
 
     paper_sources = {

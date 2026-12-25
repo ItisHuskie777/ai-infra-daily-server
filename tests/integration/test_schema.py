@@ -54,6 +54,7 @@ _TABLES = {
     "threads",
     "user_sources",
     "users",
+    "withdrawn_events",
 }
 _USER_OWNED = {
     "login_tokens",

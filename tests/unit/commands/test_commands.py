@@ -19,7 +19,8 @@ ADMIN_COMMANDS = [
     "edition hold e1",
     "edition release e1",
     "edition revoke e1",
-    "event unpublish e1 v1",
+    "event unpublish v1",
+    "event republish v1",
     "user suspend a@example.org",
     "user unsuspend a@example.org",
     "user unsuppress a@example.org",
@@ -169,7 +170,7 @@ class TestAdmin:
             for path in found
         )
 
-        assert len(found) == 17
+        assert len(found) == 18
         assert all("--actor" in leaf.format_usage() for leaf in found.values())
 
     @pytest.mark.parametrize("actor", ["", "  ", "ops\nforged line"])
