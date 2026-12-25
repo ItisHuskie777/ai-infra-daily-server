@@ -236,10 +236,31 @@ class TestEventWithdrawal:
         result = await _control(world, "republish_event", "event-3")
 
         assert result == ("event-3",)
+        assert await _control(world, "still_withdrawn", "event-3") == ("event-5",)
 
         assert await world.context().editions.unpublished_events("edition") == {
             "event-5"
         }
+
+    async def test_an_event_that_two_withdrawals_took_out_needs_both_undone(
+        self, world: DeliveryWorld
+    ) -> None:
+        await world.add_edition()
+        await _add_item(world, "item-3", "event-5")
+        await _add_item(world, "item-7", "event-5")
+        withdrawn = await _control(world, "unpublish_event", "event-3")
+        await _control(world, "unpublish_event", "event-7")
+
+        first = await _control(world, "republish_event", "event-3")
+        named = await _control(world, "still_withdrawn", "event-3")
+        out = await world.context().editions.unpublished_events("edition")
+        await _control(world, "republish_event", "event-7")
+
+        assert withdrawn == ("event-3", "event-5")
+        assert first == ("event-3",)
+        assert named == ("event-7",)
+        assert out == {"event-3", "event-5", "event-7"}
+        assert await world.context().editions.unpublished_events("edition") == set()
 
 
 class TestFragments:

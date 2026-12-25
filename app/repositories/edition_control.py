@@ -7,6 +7,7 @@ from app.repositories import leases
 from app.repositories import withdrawals
 from app.repositories.deliveries import DeliveryRepository
 from app.repositories.withdrawals import EntrySources
+from app.repositories.withdrawals import WithdrawalRepository
 from app.result import OnSuccess
 from app.result import ServiceError
 
@@ -64,17 +65,10 @@ class EditionControl:
         entries = await withdrawals.entries_of(self._db)
         others = await self._told_with(event_id, entries)
 
-        await self._db.execute(
-            "INSERT INTO withdrawn_events (event_id, withdrawn_with, withdrawn_at) "
-            "VALUES (?, ?, app_now()) ON CONFLICT (event_id) "
-            "DO UPDATE SET withdrawn_with = excluded.withdrawn_with",
-            (event_id, event_id),
-        )
-
         await self._db.execute_many(
             "INSERT INTO withdrawn_events (event_id, withdrawn_with, withdrawn_at) "
-            "VALUES (?, ?, app_now()) ON CONFLICT (event_id) DO NOTHING",
-            [(other, event_id) for other in others],
+            "VALUES (?, ?, app_now()) ON CONFLICT DO NOTHING",
+            [(withdrawn, event_id) for withdrawn in (event_id, *others)],
         )
 
         await self._mark(entries)
@@ -83,7 +77,8 @@ class EditionControl:
 
     async def republish_event(self, event_id: str) -> OnSuccess[tuple[str, ...]]:
         """Undoes `unpublish_event`, for the events that were withdrawn with this one
-        too. Editions that are still in use have the event again."""
+        too, unless another named event keeps them out. Editions that are still in use
+        have the event again."""
 
         await leases.stop_content_writes(self._db)
 
@@ -101,8 +96,30 @@ class EditionControl:
             )
 
         await self._mark(await withdrawals.entries_of(self._db))
+        still = await WithdrawalRepository(self._db).event_ids()
 
-        return tuple(sorted(str(row["event_id"]) for row in rows))
+        return tuple(sorted({str(row["event_id"]) for row in rows} - still))
+
+    async def still_withdrawn(self, event_id: str) -> tuple[str, ...]:
+        """The events an operator named that still keep an entry of this event out of
+        the editions, since it tells the same story."""
+
+        told_with = await self._told_with(
+            event_id, await withdrawals.entries_of(self._db)
+        )
+
+        named: set[str] = set()
+
+        for ids in _common.id_lists(told_with):
+            rows = await self._db.fetch_all(
+                "SELECT DISTINCT withdrawn_with FROM withdrawn_events "  # nosec B608
+                f"WHERE event_id IN ({_common.placeholders(len(ids))})",
+                ids,
+            )
+
+            named.update(str(row["withdrawn_with"]) for row in rows)
+
+        return tuple(sorted(named))
 
     async def _is_event(self, event_id: str) -> bool:
         found = await self._db.fetch_one(

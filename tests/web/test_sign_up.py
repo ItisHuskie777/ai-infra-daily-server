@@ -1,6 +1,8 @@
 import hashlib
 import json
 from collections.abc import Sequence
+from datetime import UTC
+from datetime import datetime
 from html import unescape
 from typing import override
 
@@ -16,6 +18,7 @@ from app.repositories.suppressions import SuppressionReason
 from app.repositories.system_flags import SystemFlag
 from app.web import access
 from app.web import account
+from app.web import account_mail
 from app.web import privacy
 from app.web import sign_in
 from tests.fakes.database import FaultyDatabase
@@ -397,6 +400,26 @@ class TestLimits:
         await site.ask(own, "/login", ANN)
         await site.ask(site.browser(peer="192.0.2.77"), "/login", ANN)
         assert await _mails_of(site, "login") == before + 8
+
+    async def test_the_first_hour_of_a_day_counts_no_mail_twice(
+        self, site: Site, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(
+            account_mail, "_hour", lambda _: datetime(2027, 1, 1, tzinfo=UTC)
+        )
+
+        monkeypatch.setattr(settings, "SIGNUP_MAILS_PER_ADDRESS_PER_DAY", 3)
+        member = await site.member(ANN)
+        before = await _mails_of(site, "login")
+
+        for _ in range(3):
+            await site.ask(member, "/login", ANN)
+
+        # None of them is counted as one of a stranger.
+        for _ in range(3):
+            await site.ask(site.browser(peer="198.51.100.9"), "/login", ANN)
+
+        assert await _mails_of(site, "login") == before + 6
 
     async def test_a_browser_whose_mails_are_spent_is_a_stranger_like_any_other(
         self, site: Site, monkeypatch: pytest.MonkeyPatch

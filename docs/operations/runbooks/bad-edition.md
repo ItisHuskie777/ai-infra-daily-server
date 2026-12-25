@@ -48,8 +48,8 @@ can join several events that tell one story, and those go together. If that was 
 aid admin event republish <event> --actor <name>
 ```
 
-That undoes all of them, except an event that was also unpublished by its own id. Digests
-already sent today are not sent again.
+That undoes all of them, except an event that another unpublished one keeps out. The command
+then names the events to republish as well. Digests already sent today are not sent again.
 
 The whole edition:
 

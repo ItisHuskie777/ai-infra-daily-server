@@ -123,7 +123,7 @@ Name one pod, since `deploy/aid-api` can mean another one each time:
 
 ```bash
 pod=$(kubectl -n ai-infra-daily get pods -l app.kubernetes.io/name=aid-api \
-  -o jsonpath='{.items[0].metadata.name}')
+  --field-selector=status.phase=Running -o jsonpath='{.items[0].metadata.name}')
 kubectl -n ai-infra-daily exec -i "$pod" -- sh -c 'cat > /tmp/v3.sqlite3' < v3-import.sqlite3
 kubectl -n ai-infra-daily exec "$pod" -- \
   aid import-legacy /tmp/v3.sqlite3 --email reader@example.org
