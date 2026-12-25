@@ -16,6 +16,7 @@ from app.content import pool
 from app.content import review
 from app.content import source_policy
 from app.content import summaries
+from app.content import withheld
 from app.content.context import ContentContext
 from app.content.gate import EditionQuality
 from app.content_figures import ContentFigures
@@ -33,6 +34,7 @@ from app.pipeline import rank
 from app.pipeline import select
 from app.pipeline import threads
 from app.repositories import FencedLease
+from app.repositories import leases
 from app.repositories.editions import EditionDraft
 from app.result import OnSuccess
 from app.result import is_error
@@ -40,7 +42,7 @@ from app.sources import fetch_all
 
 logger = logging.get_logger(__name__)
 
-_LEASE = "content"
+_LEASE = leases.CONTENT
 _LEASE_DURATION = timedelta(seconds=90)
 
 
@@ -196,7 +198,7 @@ async def _traced(
 ) -> list[DigestEventPlacement]:
     """Entries that keep the text they have are not looked up again."""
 
-    stored = await ctx.summaries.list_for([entry.event.id for entry in placements])
+    stored = await withheld.usable_texts(ctx, placements)
 
     def is_wanted(placement: DigestEventPlacement) -> bool:
         texts = stored.get(placement.event.id, ())
@@ -207,7 +209,7 @@ async def _traced(
 
     return [
         select.reordered(allowed)
-        for entry in traced
+        for entry in await withheld.without_held_back(ctx, placements, traced)
         if (allowed := link_policy.allowed_entry(entry)) is not None
     ]
 
@@ -215,7 +217,7 @@ async def _traced(
 async def _texts(
     ctx: ContentContext, run: _Run, placements: list[DigestEventPlacement]
 ) -> dict[str, summaries.StoredSummary]:
-    stored = await ctx.summaries.list_for([entry.event.id for entry in placements])
+    stored = await withheld.usable_texts(ctx, placements)
     reused, missing = summaries.split_by_need(placements, stored)
     written = await summaries.write_missing(ctx, missing)
     run.reused = len(reused)
@@ -278,7 +280,11 @@ async def _make_edition(ctx: ContentContext, run: _Run) -> _Assembled | ContentO
 
     await run.enter(ContentStage.SCORE)
     sources = {source.id: source for source in await ctx.sources.list_all()}
-    window = await editorial.score_window(ctx, sources)
+
+    window = await editorial.score_window(
+        ctx, sources, withdrawn=await ctx.withdrawals.event_ids()
+    )
+
     await run.enter(ContentStage.POOL)
 
     chosen = pool.build(

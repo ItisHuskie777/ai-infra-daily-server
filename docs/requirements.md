@@ -66,7 +66,8 @@ each reader's own.
   two steps at most. One that links no original stays as it is.
 - FR5.10 An edition that is too thin, or made without the model for too large a part, is not
   published. The previous one stays.
-- FR5.11 An operator can hold or revoke an edition, or take one event out of it.
+- FR5.11 An operator can hold or revoke an edition, or take one event out of every edition,
+  made or to be made, and undo that.
 
 ## FR6 Texts
 

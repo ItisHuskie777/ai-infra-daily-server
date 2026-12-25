@@ -27,9 +27,9 @@ async def _built(world: DeliveryWorld, *users: str) -> None:
     assert set((await world.states()).values()) == {"built"}
 
 
-async def _control(world: DeliveryWorld, action: str, *ids: str) -> OnSuccess[None]:
+async def _control(world: DeliveryWorld, action: str, id: str) -> OnSuccess[object]:
     async with world.database.atomic():
-        return await getattr(EditionControl(world.database), action)(*ids)
+        return await getattr(EditionControl(world.database), action)(id)
 
 
 async def _event_ids(world: DeliveryWorld, user: str) -> str:
@@ -67,11 +67,11 @@ class TestWithdrawal:
         await _built(world, "ann")
         assert '"event-3"' in await _event_ids(world, "ann")
 
-        result = await _control(world, "unpublish_event", "edition", "event-3")
+        result = await _control(world, "unpublish_event", "event-3")
 
         await world.deliver()
 
-        assert result is None
+        assert result == ("event-3",)
         ann = await world.delivery("ann")
         assert (ann["state"], ann["edition_id"]) == ("sent", "edition")
         assert '"event-3"' not in str(ann["placements_json"])
@@ -131,9 +131,115 @@ class TestWithdrawal:
         )
 
         assert (
-            await _control(world, "unpublish_event", "edition", "event-99")
+            await _control(world, "unpublish_event", "event-99")
             is EditionControlError.NOT_FOUND
         )
+
+        assert (
+            await _control(world, "republish_event", "event-99")
+            is EditionControlError.NOT_FOUND
+        )
+
+        assert (
+            await _control(world, "republish_event", "event-3")
+            is EditionControlError.WRONG_STATE
+        )
+
+
+async def _add_item(world: DeliveryWorld, item_id: str, event_id: str) -> None:
+    await world.database.execute(
+        "INSERT INTO sources (id, name, kind, category, language, config_json, "
+        "created_at, updated_at) VALUES ('s', 'S', 'rss', 'media', 'en', '{}', "
+        "app_now(), app_now()) ON CONFLICT (id) DO NOTHING"
+    )
+
+    await world.database.execute(
+        "INSERT INTO items (id, source_id, kind, url, canonical_url, title, text, "
+        "language, published_at, first_seen_at, event_id) "
+        "VALUES (?, 's', 'media', ?, ?, 'T', '', 'en', app_now(), app_now(), ?)",
+        (item_id, f"https://example.org/{item_id}", item_id, event_id),
+    )
+
+
+class TestEventWithdrawal:
+    async def test_the_edition_of_the_other_readers_loses_the_event_too(
+        self, world: DeliveryWorld
+    ) -> None:
+        """The report comes from a canary reader, about an edition that the others do
+        not have yet."""
+
+        await world.add_user("ann")
+        await world.add_edition("old", age=timedelta(hours=2))
+        await world.add_edition("new", age=timedelta(minutes=5))
+
+        await _control(world, "unpublish_event", "event-3")
+        await world.morning()
+
+        ann = await world.delivery("ann")
+        assert (ann["state"], ann["edition_id"]) == ("sent", "old")
+        assert '"event-3"' not in str(ann["placements_json"])
+        assert '"event-4"' in str(ann["placements_json"])
+
+    async def test_the_edition_used_after_a_revocation_has_no_withdrawn_event(
+        self, world: DeliveryWorld
+    ) -> None:
+        await world.add_user("ann")
+        await world.add_edition("old", age=timedelta(hours=2))
+        await world.add_edition("new")
+
+        await _control(world, "unpublish_event", "event-3")
+        await _control(world, "revoke", "new")
+        await world.morning()
+
+        ann = await world.delivery("ann")
+        assert (ann["state"], ann["edition_id"]) == ("sent", "old")
+        assert '"event-3"' not in str(ann["placements_json"])
+
+    async def test_an_entry_with_an_item_of_the_event_goes_with_it(
+        self, world: DeliveryWorld
+    ) -> None:
+        """The entry of event 5 also shows an item of event 3, as after a merge."""
+
+        await world.add_user("ann")
+        await world.add_edition()
+        await _add_item(world, "item-5", "event-3")
+
+        result = await _control(world, "unpublish_event", "event-3")
+        await world.morning()
+
+        assert result == ("event-3", "event-5")
+        placements = await _event_ids(world, "ann")
+        assert '"event-3"' not in placements
+        assert '"event-5"' not in placements
+
+    async def test_a_republished_event_is_sent_again(
+        self, world: DeliveryWorld
+    ) -> None:
+        await _built(world, "ann")
+        await _add_item(world, "item-5", "event-3")
+        await _control(world, "unpublish_event", "event-3")
+
+        result = await _control(world, "republish_event", "event-3")
+        await world.deliver()
+
+        assert result == ("event-3", "event-5")
+        assert '"event-3"' in await _event_ids(world, "ann")
+
+    async def test_an_event_withdrawn_by_name_does_not_come_back_with_another(
+        self, world: DeliveryWorld
+    ) -> None:
+        await world.add_edition()
+        await _add_item(world, "item-5", "event-3")
+        await _control(world, "unpublish_event", "event-3")
+        await _control(world, "unpublish_event", "event-5")
+
+        result = await _control(world, "republish_event", "event-3")
+
+        assert result == ("event-3",)
+
+        assert await world.context().editions.unpublished_events("edition") == {
+            "event-5"
+        }
 
 
 class TestFragments:

@@ -24,9 +24,11 @@ AUDIT_LOG = timedelta(days=400)
 _OUTBOX_SECONDS = 3_600.0
 
 _ROWS = 1_000
-# A user takes rows of eight tables along, and an edition some thousand entries.
+# A user takes rows of eight tables along, and an edition some thousand entries. An
+# operator who withdraws an event locks many editions in order; one at a time here
+# cannot meet that in a deadlock.
 _USERS = 100
-_EDITIONS = 3
+_EDITIONS = 1
 # Whether an edition shows an event is looked up in all entries of the kept editions,
 # which takes most of a millisecond.
 _EVENTS = 100

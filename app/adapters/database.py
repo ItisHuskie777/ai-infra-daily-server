@@ -56,6 +56,8 @@ class Dialect:
     name: str
     # Ends a SELECT that picks rows to work on; empty on SQLite, which has one writer.
     skip_locked: str
+    # Ends a SELECT that locks its rows in the order it names; empty on SQLite too.
+    for_update: str
 
     def claim(
         self,
@@ -79,8 +81,21 @@ class Dialect:
             f"WHERE {table}.{key} = claimable.claimable_key RETURNING {returning}"
         )
 
+    def change_in_order(self, *, table: str, where: str, assignments: str) -> str:
+        """Changes rows in the order of their ids, and returns the ids. Two such
+        statements that meet on the same rows wait for each other, while plain updates
+        lock them in any order and can end in a deadlock. The parameters are those of
+        `where`, then those of `assignments`."""
 
-SQLITE = Dialect(name="sqlite", skip_locked="")
+        return (
+            "WITH chosen AS MATERIALIZED (SELECT id AS chosen_id "  # nosec B608
+            f"FROM {table} WHERE {where} ORDER BY id {self.for_update}) "
+            f"UPDATE {table} SET {assignments} FROM chosen "
+            f"WHERE {table}.id = chosen.chosen_id RETURNING {table}.id"
+        )
+
+
+SQLITE = Dialect(name="sqlite", skip_locked="", for_update="")
 
 
 class ImplementsDatabase(ABC):

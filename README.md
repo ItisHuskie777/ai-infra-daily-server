@@ -109,7 +109,7 @@ The operator commands take `--actor NAME`:
 | --- | --- |
 | `pause FLAG`, `resume FLAG` | Stops or starts `delivery_paused`, `publish_paused` or `signup_paused` |
 | `edition hold`, `release`, `revoke` | Stops using an edition for a while, uses it again, or stops for good |
-| `event unpublish` | Takes one event out of an edition |
+| `event unpublish`, `republish` | Takes one event out of every edition, or puts it back |
 | `user suspend`, `unsuspend` | Stops all digests to a reader, or lets them sign in again |
 | `user unsuppress` | Lets an address that bounced or complained get mail again |
 | `user canary`, `export`, `delete` | Gives a reader each edition first, prints or deletes their data |
