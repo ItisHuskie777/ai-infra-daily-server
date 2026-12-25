@@ -63,17 +63,13 @@ from app.adapters.database import Dialect
 from app.adapters.database import ImplementsDatabase
 from app.adapters.database import Params
 from app.adapters.database import Row
-from app.adapters.email import BatchFailure
-from app.adapters.email import EmailMessage
-from app.adapters.email import SentBatch
 from app.adapters.http import HttpResponse
-from app.context import AbstractContext
+from app.context import StageContext
 from app.models import Source
 from app.models import SourceItem
 from app.result import OnSuccess
 from app.vectors import Vector
 from tests.fakes.adapters import ScriptedAdapter
-from tests.fakes.email import RecordingEmail
 from tests.fakes.embeddings import HashEmbeddings
 from tests.fakes.http import TableHttp
 from tests.fakes.llm import ScriptedLlm
@@ -447,7 +443,7 @@ class GatedAdapter(ScriptedAdapter):
 
     @override
     async def fetch(
-        self, ctx: AbstractContext, source: Source
+        self, ctx: StageContext, source: Source
     ) -> OnSuccess[list[SourceItem]]:
         await self._gate.passage(f"fetch:{source.id}")
 
@@ -509,36 +505,6 @@ class GatedEmbeddings(HashEmbeddings):
         await self._gate.passage(f"embed:{len(texts)}")
 
         return await super().embed(texts)
-
-
-class GatedEmail(RecordingEmail):
-    __slots__ = ("_gate",)
-
-    def __init__(self, gate: Gate) -> None:
-        super().__init__()
-        self._gate = gate
-
-    @override
-    async def send(
-        self, *, to: str, subject: str, html: str, text: str, idempotency_key: str
-    ) -> OnSuccess[str]:
-        await self._gate.passage(f"email:{idempotency_key}")
-
-        return await super().send(
-            to=to,
-            subject=subject,
-            html=html,
-            text=text,
-            idempotency_key=idempotency_key,
-        )
-
-    @override
-    async def send_batch(
-        self, messages: Sequence[EmailMessage], *, idempotency_key: str
-    ) -> SentBatch | BatchFailure:
-        await self._gate.passage(f"email-batch:{idempotency_key}")
-
-        return await super().send_batch(messages, idempotency_key=idempotency_key)
 
 
 def _statement(sql: str) -> str:
@@ -645,8 +611,3 @@ class GatedDatabase(ImplementsDatabase):
     async def migrate(self, directory: Path) -> OnSuccess[list[str]]:
         with self._gate.working():
             return await self._inner.migrate(directory)
-
-    @override
-    async def backup(self, path: Path) -> OnSuccess[None]:
-        with self._gate.working():
-            return await self._inner.backup(path)

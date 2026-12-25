@@ -9,7 +9,6 @@ from app.models import SOURCE_WEIGHT_MAX
 from app.models import SOURCE_WEIGHT_MIN
 from app.models import FeedbackSignal
 from app.models import Model
-from app.models import Profile
 from app.models import QuizQuestion
 from app.pipeline import quiz
 from app.pipeline import recommend
@@ -160,7 +159,6 @@ async def _learn_from_feedback(
 
             return _Learned(preferences=_preferences_of(user), message=_CONFIRMATION)
         case _:
-            # NOTE: Version 4 has no pins of one reader, and no email offers one.
             return ReactionError.INVALID
 
 
@@ -171,13 +169,8 @@ def _learn_from_answer(user: User, reaction: Reaction) -> OnSuccess[_Learned]:
     outcome = quiz.resolve_answer(
         reaction.question,
         reaction.answer or "",
-        Profile(
-            email=user.email or "",
-            timezone=user.timezone,
-            delivery_hour=user.delivery_hour,
-            digest_style=user.digest_style,
-        ),
-        user.interests,
+        digest_style=user.digest_style,
+        interests=user.interests,
     )
 
     if is_error(outcome):
@@ -187,7 +180,7 @@ def _learn_from_answer(user: User, reaction: Reaction) -> OnSuccess[_Learned]:
         preferences=Preferences(
             timezone=user.timezone,
             delivery_hour=user.delivery_hour,
-            digest_style=outcome.profile.digest_style,
+            digest_style=outcome.digest_style,
             interests=outcome.interests,
         ),
         message=outcome.message,

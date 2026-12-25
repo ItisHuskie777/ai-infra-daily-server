@@ -36,9 +36,7 @@ CREATE TABLE threads (
   title TEXT NOT NULL,
   first_seen_at TEXT NOT NULL,
   last_seen_at TEXT NOT NULL,
-  day_count INTEGER NOT NULL DEFAULT 1,
-  pinned INTEGER NOT NULL DEFAULT 0 CHECK (pinned IN (0, 1)),
-  pinned_query TEXT
+  day_count INTEGER NOT NULL DEFAULT 1
 );
 CREATE INDEX threads_last_seen ON threads (last_seen_at);
 
@@ -46,7 +44,6 @@ CREATE TABLE events (
   id TEXT NOT NULL PRIMARY KEY,
   thread_id TEXT REFERENCES threads (id),
   title TEXT NOT NULL,
-  summary TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
   centroid_item_id TEXT,
@@ -91,6 +88,14 @@ CREATE TABLE event_summaries (
   title_key TEXT NOT NULL,
   created_at TEXT NOT NULL,
   PRIMARY KEY (event_id, signature)
+);
+
+-- One row: which entries of the pool the last review found to be one story.
+CREATE TABLE pool_reviews (
+  id TEXT NOT NULL PRIMARY KEY CHECK (id = 'latest'),
+  fingerprint TEXT NOT NULL,
+  same_story_json TEXT NOT NULL,
+  reviewed_at TEXT NOT NULL
 );
 
 CREATE TABLE editions (
@@ -329,10 +334,10 @@ CREATE TABLE reactions (
   event_id TEXT,
   source_id TEXT,
   question TEXT
-    CHECK (question IN ('topics', 'fewer_topics', 'length', 'depth')),
+    CHECK (question IN ('topics', 'fewer_topics', 'length')),
   answer TEXT,
   signal TEXT
-    CHECK (signal IN ('more_like_this', 'less_like_this', 'mute_source', 'pin_thread')),
+    CHECK (signal IN ('more_like_this', 'less_like_this', 'mute_source')),
   created_at TEXT NOT NULL
 );
 CREATE UNIQUE INDEX reactions_once ON reactions (

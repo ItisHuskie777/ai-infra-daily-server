@@ -262,12 +262,6 @@ class PostgresDatabase(ImplementsDatabase):
 
         return applied
 
-    @override
-    async def backup(self, path: Path) -> OnSuccess[None]:
-        """A copy of a PostgreSQL database is made by `pg_dump` or by the platform."""
-
-        return DatabaseError.NOT_SUPPORTED
-
     async def _run[T](
         self,
         work: Callable[[_Connection], Awaitable[T]],

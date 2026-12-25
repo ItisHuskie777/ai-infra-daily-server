@@ -8,15 +8,12 @@ from app import settings
 from app.content.clean_text import clean_text
 from app.content.context import ContentContext
 from app.models import DigestEventPlacement
-from app.models import DigestStyle
 from app.models import StoredItem
-from app.models import TechnicalDepth
 from app.pipeline import _items
 from app.pipeline import render
 from app.pipeline import select
 from app.pipeline import summarise
 from app.pipeline.summarise import EventSummary
-from app.pipeline.summarise import Extras
 from app.repositories.event_summaries import StoredSummary
 from app.repositories.event_summaries import SummaryPayload
 from app.repositories.event_summaries import SummaryTake
@@ -91,9 +88,7 @@ async def _write(
     written = await summarise.summarise_event(
         ctx,
         placement,
-        style=DigestStyle.BALANCED,
-        depth=TechnicalDepth.PRACTICAL,
-        extras=Extras(key_claims=0, takes=_MAX_TAKES if settings.TAKES_ENABLED else 0),
+        max_takes=_MAX_TAKES if settings.TAKES_ENABLED else 0,
     )
 
     if is_error(written):

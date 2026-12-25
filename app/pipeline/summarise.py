@@ -1,4 +1,3 @@
-import asyncio
 import re
 from collections.abc import Sequence
 from typing import override
@@ -7,16 +6,13 @@ from pydantic import BaseModel
 from pydantic import Field
 
 from app import logging
-from app import settings
 from app.context import StageContext
 from app.models import Comment
 from app.models import DigestEventPlacement
-from app.models import DigestStyle
 from app.models import ItemKind
 from app.models import Language
 from app.models import Model
 from app.models import StoredItem
-from app.models import TechnicalDepth
 from app.pipeline import _items
 from app.pipeline import _style
 from app.pipeline import _untrusted
@@ -36,40 +32,9 @@ _SYSTEM_PROMPT = (
     "headlines and summaries. " + _untrusted.RULE
 )
 
-# Summary length targets in English words; Chinese targets are twice this in characters.
-_LENGTH_TARGETS: dict[DigestStyle, int] = {
-    DigestStyle.BRIEF: 60,
-    DigestStyle.BALANCED: 120,
-    DigestStyle.DEEP: 220,
-}
-_COMPACT_LENGTH_TARGETS: dict[DigestStyle, int] = {
-    DigestStyle.BRIEF: 30,
-    DigestStyle.BALANCED: 50,
-    DigestStyle.DEEP: 80,
-}
+# In English words; a Chinese summary may have twice this in characters.
+_LENGTH_TARGET = 50
 _CHARACTERS_PER_WORD_CAP = 12
-_MAX_KEY_CLAIMS: dict[DigestStyle, int] = {
-    DigestStyle.BRIEF: 3,
-    DigestStyle.BALANCED: 5,
-    DigestStyle.DEEP: 6,
-}
-_MAX_TAKES: dict[TechnicalDepth, int] = {
-    TechnicalDepth.HIGH_LEVEL: 3,
-    TechnicalDepth.PRACTICAL: 4,
-    TechnicalDepth.DEEP: 5,
-}
-_DEPTH_GUIDANCE: dict[TechnicalDepth, str] = {
-    TechnicalDepth.HIGH_LEVEL: (
-        "Write for a busy reader: outcomes and implications, no implementation detail."
-    ),
-    TechnicalDepth.PRACTICAL: (
-        "Write for a practitioner: name concrete capabilities, numbers and what to try."
-    ),
-    TechnicalDepth.DEEP: (
-        "Write for a researcher or infrastructure engineer: architecture, benchmarks, "
-        "trade-offs."
-    ),
-}
 
 
 class SummariseError(ServiceError):
@@ -91,21 +56,8 @@ class Take(Model):
 class EventSummary(Model):
     title: str
     summary: str
-    key_claims: tuple[str, ...]
     takes: tuple[Take, ...]
     language: Language
-
-
-class SummarisedEvent(Model):
-    placement: DigestEventPlacement
-    summary: EventSummary
-
-
-class Extras(Model):
-    """The most key claims and quoted takes a summary may carry."""
-
-    key_claims: int
-    takes: int
 
 
 class _QuoteSource(Model):
@@ -126,7 +78,6 @@ class _ModelTake(BaseModel):
 class _ModelSummary(BaseModel):
     title: str = Field(min_length=1)
     summary: str = Field(min_length=1)
-    key_claims: list[str] = Field(default_factory=list)
     takes: list[_ModelTake] = Field(default_factory=list)
 
 
@@ -172,45 +123,21 @@ def _describe_item(item: StoredItem) -> str:
     return "\n".join(lines)
 
 
-def _length_target(style: DigestStyle) -> int:
-    if settings.DIGEST_COMPACT:
-        return _COMPACT_LENGTH_TARGETS[style]
-
-    return _LENGTH_TARGETS[style]
-
-
-def _max_key_claims(style: DigestStyle) -> int:
-    return 0 if settings.DIGEST_COMPACT else _MAX_KEY_CLAIMS[style]
-
-
-def _max_takes(depth: TechnicalDepth) -> int:
-    return 0 if settings.DIGEST_COMPACT else _MAX_TAKES[depth]
-
-
-def _length_instruction(style: DigestStyle, language: Language) -> str:
-    target = _length_target(style)
-
+def _length_instruction(language: Language) -> str:
     if language is Language.ZH:
         return (
-            f"The summary is one paragraph of at most {target * 2} Chinese characters."
+            "The summary is one paragraph of at most "
+            f"{_LENGTH_TARGET * 2} Chinese characters."
         )
 
-    return f"The summary is one paragraph of at most {target} words."
+    return f"The summary is one paragraph of at most {_LENGTH_TARGET} words."
 
 
-def _describe_extras(extras: Extras) -> str:
-    if extras.key_claims == 0 and extras.takes == 0:
-        return "Return empty lists for key_claims and takes."
+def _takes_instruction(max_takes: int) -> str:
+    if max_takes == 0:
+        return "Return an empty list for takes."
 
-    return f"At most {extras.key_claims} key claims and {extras.takes} takes."
-
-
-def _extras_instruction(style: DigestStyle, depth: TechnicalDepth) -> str:
-    return _describe_extras(_extras_for(style, depth))
-
-
-def _extras_for(style: DigestStyle, depth: TechnicalDepth) -> Extras:
-    return Extras(key_claims=_max_key_claims(style), takes=_max_takes(depth))
+    return f"At most {max_takes} takes."
 
 
 def _build_prompt(
@@ -218,9 +145,7 @@ def _build_prompt(
     items: Sequence[StoredItem],
     language: Language,
     *,
-    style: DigestStyle,
-    depth: TechnicalDepth,
-    extras_instruction: str,
+    max_takes: int,
 ) -> str:
     coverage = [item for item in items if item.kind in _items.REPORT_KINDS]
     voices = [item for item in items if item.kind not in _items.REPORT_KINDS]
@@ -238,22 +163,22 @@ def _build_prompt(
             f"Newest report: {_untrusted.fence(newest.title)}",
             "",
             "Rules:",
-            f"- Write the title, summary and key claims in {output_language}.",
+            f"- Write the title and the summary in {output_language}.",
             "- Language policy: an event is written in the language of its primary "
             "source, English or Chinese, and any other language in English. Items "
             "in another language are translations or reactions; take facts from "
             "the primary source first.",
             "- The summary is neutral and factual and opens with what happened. "
-            "Never comment on the sources themselves or on what they leave out. Key "
-            "claims are short statements made by the sources.",
+            "Never comment on the sources themselves or on what they leave out.",
             '- "takes" quotes individual commentary and comments that add a distinct '
             "viewpoint. Each quote MUST be copied verbatim from the input text "
             "below, in its original language, never translated or paraphrased. "
             "Omit takes rather than invent them. Label each take's stance with one "
             "or two English words (for example supportive, sceptical, neutral).",
-            f"- {_DEPTH_GUIDANCE[depth]}",
-            f"- {_length_instruction(style, language)}",
-            f"- {extras_instruction}",
+            "- Write for a practitioner: name concrete capabilities, numbers and what "
+            "to try.",
+            f"- {_length_instruction(language)}",
+            f"- {_takes_instruction(max_takes)}",
             "",
             _style.RULES_ZH if language is Language.ZH else _style.RULES_EN,
             "",
@@ -323,9 +248,9 @@ def _verify_takes(
     return verified
 
 
-def _cap_summary(text: str, style: DigestStyle) -> str:
+def _cap_summary(text: str) -> str:
     flat = text.strip()
-    cap = _length_target(style) * _CHARACTERS_PER_WORD_CAP
+    cap = _LENGTH_TARGET * _CHARACTERS_PER_WORD_CAP
 
     if len(flat) <= cap:
         return flat
@@ -353,33 +278,15 @@ async def summarise_event(
     ctx: StageContext,
     placement: DigestEventPlacement,
     *,
-    style: DigestStyle,
-    depth: TechnicalDepth,
-    extras: Extras | None = None,
+    max_takes: int,
 ) -> OnSuccess[EventSummary]:
-    """Without `extras` the style and the depth decide how many there are."""
-
     items = _select_items(placement)
 
     if not items:
         return SummariseError.EMPTY_EVENT
 
     language = summary_language_for(items)
-    instruction = _extras_instruction(style, depth)
-
-    if extras is None:
-        extras = _extras_for(style, depth)
-    else:
-        instruction = _describe_extras(extras)
-
-    prompt = _build_prompt(
-        placement,
-        items,
-        language,
-        style=style,
-        depth=depth,
-        extras_instruction=instruction,
-    )
+    prompt = _build_prompt(placement, items, language, max_takes=max_takes)
 
     generated = await ctx.llm.complete_json(
         system=_SYSTEM_PROMPT, user=prompt, schema=_ModelSummary, temperature=0.3
@@ -402,46 +309,9 @@ async def summarise_event(
             extra={"event_id": placement.event.id, "dropped": dropped},
         )
 
-    claims = [claim.strip() for claim in generated.key_claims if claim.strip() != ""]
-
     return EventSummary(
         title=_style.tidy_headline(generated.title, language)[:_MAX_TITLE_LENGTH],
-        summary=_cap_summary(_style.tidy(generated.summary, language), style),
-        key_claims=tuple(claims[: extras.key_claims]),
-        takes=tuple(takes[: extras.takes]),
+        summary=_cap_summary(_style.tidy(generated.summary, language)),
+        takes=tuple(takes[:max_takes]),
         language=language,
     )
-
-
-async def summarise_events(
-    ctx: StageContext,
-    placements: Sequence[DigestEventPlacement],
-    *,
-    style: DigestStyle,
-    depth: TechnicalDepth,
-) -> list[SummarisedEvent]:
-    """Summarises the placements side by side and keeps their order. An event whose
-    summary failed is left out, so it is not recorded as sent and can appear in the
-    next digest."""
-
-    semaphore = asyncio.Semaphore(settings.SUMMARY_CONCURRENCY)
-
-    async def summarised(placement: DigestEventPlacement) -> OnSuccess[EventSummary]:
-        async with semaphore:
-            return await summarise_event(ctx, placement, style=style, depth=depth)
-
-    summaries = await asyncio.gather(*(summarised(entry) for entry in placements))
-    events: list[SummarisedEvent] = []
-
-    for placement, summary in zip(placements, summaries, strict=True):
-        if is_error(summary):
-            logger.warning(
-                "Event summary failed; event skipped.",
-                extra={"event_id": placement.event.id, "error": str(summary)},
-            )
-
-            continue
-
-        events.append(SummarisedEvent(placement=placement, summary=summary))
-
-    return events

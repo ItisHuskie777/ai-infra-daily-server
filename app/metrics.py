@@ -11,8 +11,6 @@ from collections.abc import Sequence
 import prometheus_client
 from prometheus_client import CollectorRegistry
 
-from app.models import RunStatus
-
 OTHER = "other"
 CONTENT_TYPE = prometheus_client.CONTENT_TYPE_LATEST
 
@@ -39,7 +37,6 @@ ROUTES = (
     "/readyz",
     "/metrics",
     "/internal/flags",
-    "/internal/content-run",
 )
 METHODS = ("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
 STATUSES = tuple(str(status) for status in range(100, 600))
@@ -66,11 +63,11 @@ CONTENT_OUTCOMES = (
     "lease_held",
     "lease_lost",
     "deadline",
-    RunStatus.DRY_RUN.value,
-    RunStatus.FAILED.value,
-    RunStatus.CANCELLED.value,
-    RunStatus.CRASHED.value,
-    RunStatus.ABANDONED.value,
+    "dry_run",
+    "failed",
+    "cancelled",
+    "crashed",
+    "abandoned",
 )
 LLM_OUTCOMES = ("ok", "failed", "budget_spent")
 TOKEN_KINDS = ("prompt", "completion")
@@ -93,6 +90,7 @@ DEFER_REASONS = (
     "quota",
     "breaker_open",
     "batch_dissolved",
+    "daily_cap",
 )
 BATCH_OUTCOMES = (
     "sent",

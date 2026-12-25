@@ -12,7 +12,7 @@ from datetime import timedelta
 from app.adapters import clock
 from app.adapters import ids
 from app.adapters.clock import SystemClock
-from app.adapters.ids import RandomIds
+from app.adapters.ids import TimeOrderedIds
 
 
 class TestSystemClock:
@@ -28,16 +28,23 @@ class TestSystemClock:
         assert isinstance(clock.default(), SystemClock)
 
 
-class TestRandomIds:
-    def test_an_id_is_a_canonical_uuid4(self) -> None:
+class TestTimeOrderedIds:
+    def test_an_id_is_a_canonical_uuid7(self) -> None:
         value = ids.default().new()
 
         parsed = uuid.UUID(value)
 
         assert str(parsed) == value
-        assert parsed.version == 4
+        assert parsed.version == 7
+
+    def test_ids_sort_in_the_order_they_were_made(self) -> None:
+        source = TimeOrderedIds()
+
+        made = [source.new() for _ in range(1000)]
+
+        assert made == sorted(made)
 
     def test_a_thousand_ids_are_distinct(self) -> None:
-        source = RandomIds()
+        source = TimeOrderedIds()
 
         assert len({source.new() for _ in range(1000)}) == 1000

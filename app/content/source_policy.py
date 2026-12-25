@@ -77,13 +77,12 @@ def create_adapters(
 
 
 def default_sources() -> list[Source]:
-    """The seeds without the private timelines. Reddit starts disabled: it needs
-    credentials, and an operator who has them enables it."""
+    """Reddit starts disabled: it needs credentials, and an operator who has them
+    enables it."""
 
     return [
         source.model_copy(update={"enabled": False})
         if isinstance(source.config, RedditConfig)
         else source
         for source in seeds.DEFAULT_SOURCES
-        if not _reads_a_private_timeline(source)
     ]

@@ -1,4 +1,4 @@
-# NOTE: The email of version 4, in two steps that never meet a model or a database.
+# NOTE: The email of a digest, in two steps that never meet a model or a database.
 #
 # `render_entry_fragment` runs once per entry when an edition is assembled. A link that
 # belongs to one reader is left as the placeholder `aid-link:<signal>`, a scheme that
@@ -47,7 +47,6 @@ FEEDBACK_LABELS: dict[FeedbackSignal, str] = {
     FeedbackSignal.MORE_LIKE_THIS: "more like this",
     FeedbackSignal.LESS_LIKE_THIS: "less like this",
     FeedbackSignal.MUTE_SOURCE: "mute source",
-    FeedbackSignal.PIN_THREAD: "pin thread",
 }
 ENVIRONMENT = Environment(
     loader=FileSystemLoader(Path(__file__).resolve().parents[2] / "templates"),

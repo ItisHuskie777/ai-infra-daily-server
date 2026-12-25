@@ -20,7 +20,7 @@ _SECURITY_HEADERS: tuple[tuple[bytes, bytes], ...] = (
 class BodyLimit:
     """Refuses a request whose body is over the limit or has no declared length.
 
-    FastAPI reads and parses the body before it checks the owner token, so without this
+    FastAPI reads and parses the body before it checks who asks, so without this
     an anonymous caller could make the process buffer whatever it sends. The server
     holds a body to its declared length, so checking the header is enough."""
 

@@ -28,11 +28,6 @@ class SourceRun(Model):
     item_count: int
 
 
-class SourceWeight(Model):
-    source_id: str
-    weight: float
-
-
 class ImplementsSourceRepository(ABC):
     @abstractmethod
     async def list_all(self) -> list[Source]: ...
@@ -44,17 +39,10 @@ class ImplementsSourceRepository(ABC):
     async def find_by_id(self, source_id: str) -> OnSuccess[Source]: ...
 
     @abstractmethod
-    async def weights_outside(
-        self, *, minimum: float, maximum: float
-    ) -> list[SourceWeight]:
-        """The stored weights outside the range, by source id. Read without building
-        a `Source`, which refuses such a weight."""
-
-    @abstractmethod
     async def seed(self, sources: Sequence[Source], *, now: datetime) -> int:
         """Inserts the sources that do not exist yet and returns how many. Existing rows
         take the seed's name, category, language and config, while `enabled` and
-        `weight`, the two fields the owner edits, are left as they are."""
+        `weight`, the two fields an operator edits, are left as they are."""
 
     @abstractmethod
     async def set_enabled(
@@ -68,9 +56,6 @@ class ImplementsSourceRepository(ABC):
 
     @abstractmethod
     async def record_run(self, run: SourceRun) -> None: ...
-
-    @abstractmethod
-    async def prune_runs_before(self, before: datetime) -> int: ...
 
 
 class SourceRepository(ImplementsSourceRepository):
@@ -103,20 +88,6 @@ class SourceRepository(ImplementsSourceRepository):
             return StoreError.NOT_FOUND
 
         return _to_source(row)
-
-    @override
-    async def weights_outside(
-        self, *, minimum: float, maximum: float
-    ) -> list[SourceWeight]:
-        rows = await self._db.fetch_all(
-            "SELECT id, weight FROM sources WHERE weight < ? OR weight > ? ORDER BY id",
-            (minimum, maximum),
-        )
-
-        return [
-            SourceWeight(source_id=str(row["id"]), weight=float(str(row["weight"])))
-            for row in rows
-        ]
 
     @override
     async def seed(self, sources: Sequence[Source], *, now: datetime) -> int:
@@ -190,12 +161,6 @@ class SourceRepository(ImplementsSourceRepository):
                 run.detail,
                 run.item_count,
             ),
-        )
-
-    @override
-    async def prune_runs_before(self, before: datetime) -> int:
-        return await self._db.execute(
-            "DELETE FROM source_runs WHERE started_at < ?", (to_iso(before),)
         )
 
 

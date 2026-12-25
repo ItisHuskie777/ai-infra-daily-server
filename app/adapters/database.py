@@ -18,7 +18,6 @@ from typing import override
 import aiosqlite
 
 from app import logging
-from app import settings
 from app.adapters import clock as system_clock
 from app.adapters.clock import ImplementsClock
 from app.result import OnSuccess
@@ -39,7 +38,6 @@ _SET_UP_RETRY_SECONDS = 0.01
 
 class DatabaseError(ServiceError):
     MIGRATION_FAILED = "migration_failed"
-    NOT_SUPPORTED = "not_supported"
 
     @override
     def service(self) -> str:
@@ -134,11 +132,6 @@ class ImplementsDatabase(ABC):
     async def migrate(self, directory: Path) -> OnSuccess[list[str]]:
         """Applies every `*.sql` file not yet recorded, in name order, each in its own
         transaction; returns the names applied. Safe to run from several processes."""
-
-    @abstractmethod
-    async def backup(self, path: Path) -> OnSuccess[None]:
-        """Writes a consistent copy of the live database to `path`, where the engine
-        can do that from a connection."""
 
 
 class SqliteDatabase(ImplementsDatabase):
@@ -287,16 +280,6 @@ class SqliteDatabase(ImplementsDatabase):
             logger.info("Applied database migrations.", extra={"names": applied})
 
         return applied
-
-    @override
-    async def backup(self, path: Path) -> OnSuccess[None]:
-        connection = await self._connected()
-        await asyncio.to_thread(lambda: path.parent.mkdir(parents=True, exist_ok=True))
-
-        async with self._lock:
-            await connection.execute("VACUUM INTO ?", (str(path),))
-
-        return None
 
     def _now_text(self, seconds: float = 0.0) -> str:
         """Runs on the thread of the connection."""
@@ -452,7 +435,3 @@ async def _apply_migration(
     await connection.commit()
 
     return True
-
-
-def default() -> ImplementsDatabase:
-    return SqliteDatabase(settings.DATABASE_PATH)

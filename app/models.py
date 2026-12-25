@@ -49,39 +49,14 @@ class DigestStyle(StrEnum):
     DEEP = "deep"
 
 
-class TechnicalDepth(StrEnum):
-    HIGH_LEVEL = "high-level"
-    PRACTICAL = "practical"
-    DEEP = "deep"
-
-
-class RunStatus(StrEnum):
-    """How a pipeline run ended, as the `runs` table records it."""
-
-    SKIPPED = "skipped"
-    DRY_RUN = "dry_run"
-    SENT = "sent"
-    FAILED = "failed"
-    CANCELLED = "cancelled"
-    CRASHED = "crashed"
-    ABANDONED = "abandoned"
-
-
-class DeliveryStatus(StrEnum):
-    PENDING = "pending"
-    SENT = "sent"
-    FAILED = "failed"
-
-
 class FeedbackSignal(StrEnum):
     MORE_LIKE_THIS = "more_like_this"
     LESS_LIKE_THIS = "less_like_this"
     MUTE_SOURCE = "mute_source"
-    PIN_THREAD = "pin_thread"
 
 
 class Topic(StrEnum):
-    """Fixed taxonomy every event is tagged with; the owner's taste is a weight per
+    """Fixed taxonomy every event is tagged with; a reader's taste is a weight per
     topic, learned from feedback and quiz answers."""
 
     MODELS = "models"
@@ -101,10 +76,10 @@ class QuizQuestion(StrEnum):
     TOPICS = "topics"
     FEWER_TOPICS = "fewer_topics"
     LENGTH = "length"
-    DEPTH = "depth"
 
 
-# One range for every way a source weight can change: feedback, the API and the CLI.
+# One range for every way a source weight can change: a link in an email, the pages and
+# the API.
 SOURCE_WEIGHT_MIN = 0.2
 SOURCE_WEIGHT_MAX = 2.0
 
@@ -241,8 +216,6 @@ class Thread(Model):
     first_seen_at: datetime
     last_seen_at: datetime
     day_count: int
-    pinned: bool
-    pinned_query: str | None
 
 
 class EventWithItems(Event):
@@ -262,14 +235,12 @@ class EventScore(Model):
 class RankedEvent(EventWithItems):
     relevance_score: float
     rationale: str
-    thread: Thread | None
     topics: tuple[Topic, ...] = ()
 
 
 class DigestEventPlacement(Model):
     event: RankedEvent
     section: DigestSection
-    position: int
     item_ids: tuple[str, ...]
 
 
@@ -281,41 +252,10 @@ class SourceHealth(Model):
     item_count: int
 
 
-class Digest(Model):
-    id: str
-    date: str
-    style: DigestStyle
-    subject: str
-    html: str
-    health: tuple[SourceHealth, ...]
-    delivery_status: DeliveryStatus
-    delivery_error: str | None
-    created_at: datetime
-
-
-class Feedback(Model):
-    created_at: datetime
-    digest_id: str | None
-    event_id: str | None
-    item_id: str | None
-    source_id: str | None
-    signal: FeedbackSignal
-
-
-class Profile(Model):
-    email: str
-    timezone: str
-    delivery_hour: int = Field(ge=0, le=23)
-    digest_style: DigestStyle
-
-
 class Interests(Model):
     topics: tuple[str, ...] = ()
     keywords_include: tuple[str, ...] = ()
     keywords_exclude: tuple[str, ...] = ()
-    followed_authors: tuple[str, ...] = ()
-    preferred_sources: tuple[str, ...] = ()
     blocked_sources: tuple[str, ...] = ()
-    technical_depth: TechnicalDepth = TechnicalDepth.PRACTICAL
     # A missing topic counts as 1.0; above favours it, below holds it back.
     topic_weights: dict[Topic, float] = Field(default_factory=dict)

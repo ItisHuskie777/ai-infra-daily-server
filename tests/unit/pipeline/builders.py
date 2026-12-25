@@ -15,7 +15,6 @@ from app.models import ItemKind
 from app.models import Language
 from app.models import RankedEvent
 from app.models import StoredItem
-from app.models import Thread
 from app.models import Topic
 
 NOON = datetime(2026, 11, 2, 12, 0, tzinfo=UTC)
@@ -58,25 +57,6 @@ def stored_item(
     )
 
 
-def thread(
-    name: str,
-    *,
-    pinned: bool = False,
-    day_count: int = 1,
-    last_seen_at: datetime = NOON,
-    title: str | None = None,
-) -> Thread:
-    return Thread(
-        id=f"thr-{name}",
-        title=title or f"Thread {name}",
-        first_seen_at=last_seen_at,
-        last_seen_at=last_seen_at,
-        day_count=day_count,
-        pinned=pinned,
-        pinned_query=None,
-    )
-
-
 def event_with_items(
     name: str,
     items: Sequence[StoredItem],
@@ -101,13 +81,12 @@ def ranked_event(
     *,
     score: float = 0.5,
     topics: Sequence[Topic] = (Topic.MODELS,),
-    in_thread: Thread | None = None,
 ) -> RankedEvent:
     members = [stored_item(f"{name}-item")] if items is None else list(items)
 
     return RankedEvent(
         id=f"evt-{name}",
-        thread_id=None if in_thread is None else in_thread.id,
+        thread_id=None,
         title=f"Event {name}",
         created_at=NOON,
         updated_at=NOON,
@@ -115,7 +94,6 @@ def ranked_event(
         items=tuple(members),
         relevance_score=score,
         rationale="built for a test",
-        thread=in_thread,
         topics=tuple(topics),
     )
 
@@ -124,13 +102,11 @@ def placement(
     event: RankedEvent,
     *,
     section: DigestSection = DigestSection.MODELS,
-    position: int = 0,
     item_ids: Sequence[str] | None = None,
 ) -> DigestEventPlacement:
     return DigestEventPlacement(
         event=event,
         section=section,
-        position=position,
         item_ids=tuple(item.id for item in event.items)
         if item_ids is None
         else tuple(item_ids),

@@ -34,10 +34,6 @@ _FIELD_RULE = (
     "its description says. A paper outside that field is not research: tag it by its "
     "subject and score it below 0.2. "
 )
-_ANY_RESEARCH = "papers and studies: new methods, results and evaluations"
-_FIELD_RESEARCH = (
-    f"papers and studies in the publication's research field: {settings.RESEARCH_FIELD}"
-)
 
 
 class ScoredEvent(Model):
@@ -48,7 +44,7 @@ class ScoredEvent(Model):
 
 
 def rubric() -> Rubric:
-    has_field = settings.RESEARCH_FIELD_ENABLED
+    has_field = settings.RESEARCH_FIELD != ""
 
     system_prompt = (
         f"{_INTRODUCTION}{rank.SCALE_RULE}{rank.FORUM_RULE}{rank.TAG_RULE}"
@@ -56,11 +52,13 @@ def rubric() -> Rubric:
     )
 
     preface = ("Editorial brief:", settings.EDITORIAL_BRIEF)
+    topics = dict(recommend.TOPIC_DESCRIPTIONS)
 
-    topics = {
-        **recommend.TOPIC_DESCRIPTIONS,
-        Topic.RESEARCH: _FIELD_RESEARCH if has_field else _ANY_RESEARCH,
-    }
+    if has_field:
+        topics[Topic.RESEARCH] = (
+            "papers and studies in the publication's research field: "
+            f"{settings.RESEARCH_FIELD}"
+        )
 
     material = [system_prompt, *preface, *(f"{key}: {topics[key]}" for key in topics)]
 
@@ -92,7 +90,7 @@ def editorial_score(
 def _topics_of(
     event: EventWithItems, topics: tuple[Topic, ...], paper_sources: set[str]
 ) -> tuple[Topic, ...] | None:
-    if not settings.RESEARCH_FIELD_ENABLED:
+    if settings.RESEARCH_FIELD == "":
         return topics
 
     return rank.topics_in_field(event, topics, paper_sources)
@@ -149,7 +147,6 @@ async def score_window(
                         **event.model_dump(),
                         relevance_score=score,
                         rationale=judgement.rationale,
-                        thread=None,
                         topics=topics,
                     ),
                     relevance=judgement.relevance,

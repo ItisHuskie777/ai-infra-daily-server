@@ -10,6 +10,8 @@ from pathlib import Path
 from typing import Literal
 from urllib.parse import urlsplit
 
+from app.version import VERSION
+
 type Command = Literal[
     "serve",
     "deliver",
@@ -18,7 +20,6 @@ type Command = Literal[
     "migrate",
     "admin",
     "import-legacy",
-    "legacy",
 ]
 type Network = IPv4Network | IPv6Network
 
@@ -33,17 +34,7 @@ _LOG_LEVELS = frozenset({"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"})
 # NOTE: No setting is read in a way that fails at import. One image runs every command
 # and each process is given only the secrets it needs, so a value that is absent or
 # malformed is noted here, and `require` reports it to the commands that use it.
-_ABSENT: set[str] = set()
 _INVALID: dict[str, str] = {}
-
-
-def _legacy(name: str) -> str:
-    """A version 3 setting. It must be present, and empty can be a valid choice."""
-
-    if name not in os.environ:
-        _ABSENT.add(name)
-
-    return os.environ.get(name, "")
 
 
 def _text(name: str, default: str = "") -> str:
@@ -109,24 +100,6 @@ def _networks(name: str) -> tuple[Network, ...]:
     return tuple(networks)
 
 
-# Settings of the version 3 commands (`aid run`, `aid prefs` and the others that keep a
-# SQLite file). They go away with those commands.
-DATABASE_PATH = _legacy("DATABASE_PATH")
-DEEPSEEK_API_KEY = _legacy("DEEPSEEK_API_KEY")
-DEEPSEEK_BASE_URL = _legacy("DEEPSEEK_BASE_URL")
-OWNER_EMAIL = _legacy("OWNER_EMAIL")
-EMAIL_FROM = _legacy("EMAIL_FROM")
-TIMEZONE = _legacy("TIMEZONE")
-DELIVERY_HOUR = _integer("DELIVERY_HOUR", 8, low=0, high=23)
-DIGEST_STYLE = _legacy("DIGEST_STYLE")
-OWNER_TOKEN = _legacy("OWNER_TOKEN")
-FEEDBACK_SECRET = _legacy("FEEDBACK_SECRET")
-
-# Read by both versions.
-LLM_MODEL = _legacy("LLM_MODEL")
-EMBEDDING_MODEL = _legacy("EMBEDDING_MODEL")
-RESEND_API_KEY = _legacy("RESEND_API_KEY")
-PUBLIC_BASE_URL = _legacy("PUBLIC_BASE_URL").rstrip("/")
 API_HOST = _text("API_HOST", "127.0.0.1")
 API_PORT = _integer("API_PORT", 8000, low=1, high=65_535)
 # An empty cookie means nobody has connected that platform: its sources are off.
@@ -143,8 +116,7 @@ MIN_SECRET_LENGTH = 20
 # The largest request the API reads; its own requests are a few hundred bytes.
 MAX_REQUEST_BYTES = 65_536
 
-# Database. An empty DATABASE_URL also means that the commands both versions have
-# (migrate, serve, maintain) run their version 3 form.
+PUBLIC_BASE_URL = _text("PUBLIC_BASE_URL").rstrip("/")
 DATABASE_URL = _text("DATABASE_URL")
 DATABASE_POOL_MIN = _integer("DATABASE_POOL_MIN", 1, low=0, high=1_000)
 DATABASE_POOL_MAX = _integer("DATABASE_POOL_MAX", 10, low=1, high=1_000)
@@ -152,6 +124,8 @@ DATABASE_POOL_MAX = _integer("DATABASE_POOL_MAX", 10, low=1, high=1_000)
 # Model provider and the content run.
 LLM_API_KEY = _text("LLM_API_KEY")
 LLM_BASE_URL = _text("LLM_BASE_URL").rstrip("/")
+LLM_MODEL = _text("LLM_MODEL")
+EMBEDDING_MODEL = _text("EMBEDDING_MODEL")
 # Tokens per UTC day over all runs; the model stages stop when they are spent.
 LLM_DAILY_TOKEN_BUDGET = _integer(
     "LLM_DAILY_TOKEN_BUDGET", 5_000_000, low=1, high=10**12
@@ -169,8 +143,9 @@ EDITORIAL_BRIEF = _text(
     "releases, inference, training, hardware, agents and tools, open source, research "
     "with practical consequences, and the business and policy news that affects them.",
 )
-# Off: the Research section takes any paper. On: only work in RESEARCH_FIELD.
-RESEARCH_FIELD_ENABLED = _switch("RESEARCH_FIELD_ENABLED", default=False)
+# Empty: the Research section takes any paper. Set: only work in this field, which is
+# described to the model in these words.
+RESEARCH_FIELD = _text("RESEARCH_FIELD")
 # Quoted readers' and authors' comments, word for word.
 TAKES_ENABLED = _switch("TAKES_ENABLED", default=False)
 # No entry means that no domain is blocked.
@@ -219,6 +194,7 @@ CANARY_HOLD_MINUTES = _integer("CANARY_HOLD_MINUTES", 30, low=0, high=1_440)
 CANARY_LEAD_MINUTES = _integer("CANARY_LEAD_MINUTES", 30, low=0, high=1_440)
 
 # Email.
+RESEND_API_KEY = _text("RESEND_API_KEY")
 EMAIL_PROVIDER_BASE_URL = _text(
     "EMAIL_PROVIDER_BASE_URL", "https://api.resend.com"
 ).rstrip("/")
@@ -273,10 +249,6 @@ DEFAULT_TIMEZONE = _text("DEFAULT_TIMEZONE", "UTC")
 DEFAULT_DELIVERY_HOUR = _integer("DEFAULT_DELIVERY_HOUR", 8, low=0, high=23)
 
 MIGRATIONS_DIRECTORY = Path(__file__).resolve().parent.parent / "migrations"
-BACKUP_DIRECTORY = Path(DATABASE_PATH).parent / "backups"
-BACKUPS_KEPT = 7
-# Items older than this lose their text and vector; run history is kept twice as long.
-RETENTION_DAYS = 30
 
 MAX_ITEMS_PER_SOURCE = 40
 SOURCE_FETCH_CONCURRENCY = 8
@@ -305,8 +277,6 @@ INDIVIDUAL_VOICE_MIN_SHARE = 0.3
 # fill places that nothing better takes.
 COMMUNITY_EVENTS_PER_CATEGORY = 3
 EVENTS_PER_SOURCE_PER_CATEGORY = 2
-# Extra events per category the editor review may merge or drop before the cut.
-EDITOR_SPARE_PER_CATEGORY = 4
 # Tracing a Chinese article back to what it was translated from: the linked pages read
 # per article, the articles tried per event, and the steps followed along a chain (a
 # translation of a report of an announcement is two steps).
@@ -329,69 +299,20 @@ THIN_CONTENT_CHARACTERS = 200
 THIN_CONTENT_FACTOR = 0.4
 # Events this close to one already chosen repeat a story; they are held back.
 REDUNDANCY_SIMILARITY_THRESHOLD = 0.66
-DIVERSIFY_POOL_SIZE = 300
 # Events per category; a category with less news shows what it has.
 DIGEST_EVENTS_PER_CATEGORY = {"brief": 10, "balanced": 15, "deep": 20}
 SUMMARY_CONCURRENCY = 5
 RANK_CONCURRENCY = 4
-# A run normally takes 15-20 minutes; a lease older than this belongs to a dead run.
-RUN_LEASE_MINUTES = 90
-# Failed delivery attempts per local day before the run stops retrying until tomorrow.
-MAX_DAILY_DELIVERY_ATTEMPTS = 3
 # A story already sent comes back only with this many new items, or a new report from a
 # primary source or the media.
 FOLLOW_UP_MIN_NEW_ITEMS = 2
-# The owner's research field (the NDTagentic reading list and the RANForge project).
-# The Research category carries only work in this field; papers on anything else are
-# left out of the digest.
-RESEARCH_FIELD = (
-    "agentic AI and LLM agents for Open RAN (O-RAN) and 6G networks: intent-based and "
-    "intent-driven network control, intent decomposition, xApp and rApp design and "
-    "conflict management, automated RAN configuration and RU/DU bring-up, network "
-    "digital twins, and explainable or neuro-symbolic reinforcement learning for RAN "
-    "control"
-)
-# Cues for the keyword fallback when the model is unavailable; matched as substrings,
-# so short tokens that occur inside common words ("ric", "rapp") are left out.
-RESEARCH_FIELD_KEYWORDS = (
-    "o-ran",
-    "open ran",
-    "6g",
-    "xapp",
-    "radio access network",
-    "base station",
-    "gnb",
-    "network slicing",
-    "digital twin",
-    "intent-based",
-    "intent-driven",
-    "intent decomposition",
-    "neuro-symbolic",
-)
 # Events scoring below this are off-topic (for example unrelated front-page stories).
 MIN_RECOMMENDATION_SCORE = 0.05
-# Compact digests carry a title and a short summary per event; the full layout adds
-# key claims, quoted takes and the mute and pin links.
-DIGEST_COMPACT = True
 FEEDBACK_TOKEN_DAYS = 14
-USER_AGENT = "ai-infra-daily/3.0 (personal digest; contact via repository)"
+# Says what the service is; a site that wants it to stop can tell it by this name.
+USER_AGENT = f"ai-infra-daily/{VERSION} (news digest; contact via repository)"
 
-_LEGACY = (
-    "DATABASE_PATH",
-    "DEEPSEEK_API_KEY",
-    "DEEPSEEK_BASE_URL",
-    "LLM_MODEL",
-    "EMBEDDING_MODEL",
-    "OWNER_EMAIL",
-    "RESEND_API_KEY",
-    "EMAIL_FROM",
-    "TIMEZONE",
-    "DIGEST_STYLE",
-    "PUBLIC_BASE_URL",
-    "OWNER_TOKEN",
-    "FEEDBACK_SECRET",
-)
-# What a version 4 command cannot start without.
+# What a command cannot start without.
 REQUIRED: dict[Command, tuple[str, ...]] = {
     "migrate": ("DATABASE_URL",),
     "serve": (
@@ -473,7 +394,7 @@ OPTIONAL: dict[Command, tuple[str, ...]] = {
         "CONTENT_RUN_DEADLINE_MINUTES",
         "LLM_STAGE_DEADLINE_MINUTES",
         "EDITORIAL_BRIEF",
-        "RESEARCH_FIELD_ENABLED",
+        "RESEARCH_FIELD",
         "TAKES_ENABLED",
         "LINK_DOMAIN_BLOCKLIST",
         "COOKIE_SOURCES_APPROVED",
@@ -734,17 +655,11 @@ def require(command: Command) -> tuple[str, ...]:
     """What keeps `command` from starting, one line each; none means it can start. A
     line names settings and never quotes a value, since many of them are secrets."""
 
-    if command == "legacy":
-        used: tuple[str, ...] = (*_LEGACY, "DELIVERY_HOUR", "API_PORT", "LOG_LEVEL")
-        missing = [name for name in _LEGACY if name in _ABSENT]
-        combined: list[str] = []
-    else:
-        used = (*REQUIRED[command], *OPTIONAL[command])
-        missing = [name for name in REQUIRED[command] if globals()[name] in ("", ())]
-        combined = _combination_problems(command)
+    used = (*REQUIRED[command], *OPTIONAL[command])
+    missing = [name for name in REQUIRED[command] if globals()[name] in ("", ())]
 
     return (
         *(f"{name} is not set" for name in missing),
         *(f"{name} {_INVALID[name]}" for name in used if name in _INVALID),
-        *combined,
+        *_combination_problems(command),
     )

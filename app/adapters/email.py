@@ -11,7 +11,6 @@ from app.adapters.http import HttpError
 from app.adapters.http import HttpResponse
 from app.adapters.http import ImplementsHttp
 from app.models import Model
-from app.result import OnSuccess
 from app.result import ServiceError
 from app.result import is_error
 
@@ -27,10 +26,7 @@ _QUOTA_ERRORS = frozenset({"daily_quota_exceeded", "monthly_quota_exceeded"})
 
 
 class EmailError(ServiceError):
-    NETWORK = "network"
-    REJECTED = "rejected"
     NOT_CONFIGURED = "not_configured"
-    # The outcomes of `send_batch`.
     TRANSIENT = "transient"
     THROTTLED = "throttled"
     QUOTA = "quota"
@@ -91,14 +87,6 @@ class ImplementsEmail(ABC):
         """Sends 1 to `MAX_BATCH_MESSAGES` messages, all or none. An error value alone
         cannot carry the time to wait, so a failure is a model and not an
         `EmailError`."""
-
-    @abstractmethod
-    async def send(
-        self, *, to: str, subject: str, html: str, text: str, idempotency_key: str
-    ) -> OnSuccess[str]:
-        """Returns the provider's message id. A repeated key is not sent twice, so a
-        retry after a timeout that the provider did accept cannot duplicate the mail.
-        `text` is the plain-text part, for a reader or a client without HTML."""
 
 
 class _ProviderId(pydantic.BaseModel):
@@ -181,19 +169,17 @@ def _sent_batch(body: bytes, count: int) -> SentBatch:
 
 
 class ResendEmail(ImplementsEmail):
-    __slots__ = ("_api_key", "_base_url", "_http", "_sender")
+    __slots__ = ("_api_key", "_base_url", "_http")
 
     def __init__(
         self,
         http: ImplementsHttp,
         *,
         api_key: str,
-        sender: str,
         base_url: str = RESEND_BASE_URL,
     ) -> None:
         self._http = http
         self._api_key = api_key
-        self._sender = sender
         self._base_url = base_url
 
     @override
@@ -251,59 +237,10 @@ class ResendEmail(ImplementsEmail):
 
         return failure
 
-    @override
-    async def send(
-        self, *, to: str, subject: str, html: str, text: str, idempotency_key: str
-    ) -> OnSuccess[str]:
-        if self._api_key == "":
-            return EmailError.NOT_CONFIGURED
-
-        response = await self._http.post_json(
-            f"{self._base_url}/emails",
-            {
-                "from": self._sender,
-                "to": [to],
-                "subject": subject,
-                "html": html,
-                "text": text,
-            },
-            headers={
-                "authorization": f"Bearer {self._api_key}",
-                "idempotency-key": idempotency_key,
-            },
-            timeout_seconds=30.0,
-        )
-
-        if is_error(response):
-            return EmailError.NETWORK
-
-        if not response.ok:
-            logger.error(
-                "Email provider rejected the message.",
-                extra={"status": response.status, "body": response.text[:500]},
-            )
-
-            return EmailError.REJECTED
-
-        return _message_id(response.text)
-
-
-def _message_id(body: str) -> str:
-    marker = '"id":"'
-    start = body.find(marker)
-
-    if start == -1:
-        return ""
-
-    start += len(marker)
-
-    return body[start : body.find('"', start)]
-
 
 def default(http: ImplementsHttp) -> ImplementsEmail:
     return ResendEmail(
         http,
         api_key=settings.RESEND_API_KEY,
-        sender=settings.EMAIL_FROM,
         base_url=settings.EMAIL_PROVIDER_BASE_URL,
     )

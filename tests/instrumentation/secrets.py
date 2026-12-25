@@ -1,33 +1,23 @@
 """QA6a: looking for the service's secrets in everything the service puts out.
 
 `tests/test.env` gives every secret setting a canary: a value that occurs nowhere
-else, so that finding it in a log record, an email, a response, a stored row or the
-preview file proves a leak and a search that finds nothing has something to miss.
+else, so that finding it in a log record, an email, a response or a stored row proves a
+leak and a search that finds nothing has something to miss.
 
-Each secret setting lets its holder do something as the owner or the service:
+Each secret setting lets its holder do something as the service:
 
-- `DEEPSEEK_API_KEY`, the API key of the model provider: spends the owner's credit.
-- `RESEND_API_KEY`, the API key of the email provider: sends mail as the owner's
-  domain.
-- `OWNER_TOKEN`, the bearer token of the owner API: changes sources and preferences
-  and starts runs.
-- `FEEDBACK_SECRET`, the signing key of the link tokens: forges any link of any
-  digest.
-- `XIAOHONGSHU_COOKIE` and `X_COOKIE`, the session cookies of the owner's accounts:
-  act as the owner on the platform.
-- `LLM_API_KEY` and `REDDIT_CLIENT_SECRET`, the version 4 credentials of the model
-  provider and of Reddit.
+- `DATABASE_URL`: reads and changes everything that is stored.
+- `LLM_API_KEY` and `RESEND_API_KEY`: spend the credit of the model provider, and send
+  mail as the service's domains.
 - `SECRET_KEYS` and `EMAIL_HMAC_KEYS`: forge email links and CSRF tokens, and tell
   which address a stored hash belongs to.
 - `RESEND_WEBHOOK_SECRETS`: forges bounce reports. `OPERATOR_TOKENS`: pauses delivery.
+- `XIAOHONGSHU_COOKIE`, `X_COOKIE` and `REDDIT_CLIENT_SECRET`: act as the accounts the
+  sources are read with.
 
-`DATABASE_URL` is one as well. It is not set in the test run, so it has no canary; its
-redaction is tested in `tests/unit/test_redaction.py`.
+The other settings are not: addresses, names, a path.
 
-The other settings are not: addresses, names, an hour, a path. `OWNER_EMAIL` is
-personal and is in every email by design.
-
-A token signed with `FEEDBACK_SECRET` is not the secret, and the emails are full of
+A token signed with one of `SECRET_KEYS` is not the secret, and the emails are full of
 them. A canary in what a client sent is not a leak when the response repeats it to
 that client (a confirm page shows the fields of its link), so the response check
 takes the request and sets aside the canaries already in it.
@@ -55,10 +45,8 @@ from app import settings
 from app.adapters.database import ImplementsDatabase
 
 SECRET_SETTINGS = (
-    "DEEPSEEK_API_KEY",
+    "DATABASE_URL",
     "RESEND_API_KEY",
-    "OWNER_TOKEN",
-    "FEEDBACK_SECRET",
     "XIAOHONGSHU_COOKIE",
     "X_COOKIE",
     "LLM_API_KEY",
@@ -70,9 +58,17 @@ SECRET_SETTINGS = (
 )
 # A setting whose name has one of these words is taken to be a secret until this
 # module says otherwise; `tests/unit/test_secrets.py` compares.
-SECRET_WORDS = ("KEY", "TOKEN", "SECRET", "COOKIE", "PASSWORD", "CREDENTIAL")
-# The reference of an approval, which is logged, and a list of public words.
-NOT_SECRET = frozenset({"COOKIE_SOURCES_APPROVED", "RESEARCH_FIELD_KEYWORDS"})
+SECRET_WORDS = (
+    "DATABASE_URL",
+    "KEY",
+    "TOKEN",
+    "SECRET",
+    "COOKIE",
+    "PASSWORD",
+    "CREDENTIAL",
+)
+# The reference of an approval, which is logged.
+NOT_SECRET = frozenset({"COOKIE_SOURCES_APPROVED"})
 _CANARY = re.compile(r"canary-[a-z0-9-]+")
 
 
@@ -87,7 +83,7 @@ def canaries() -> dict[str, str]:
         parts = _CANARY.findall(value)
 
         if len(parts) <= 1:
-            found[name] = value
+            found[name] = parts[0] if parts else value
         else:
             found.update({f"{name}[{index}]": part for index, part in enumerate(parts)})
 
@@ -160,8 +156,7 @@ def _flat(value: object) -> str:
 
 
 class Watch:
-    """Collects what was found, with where. A test, or the fixture that watches
-    every system and API test, asks for `findings` at the end."""
+    """Collects what was found, with where. A test asks for `findings` at the end."""
 
     def __init__(self) -> None:
         self.findings: list[str] = []

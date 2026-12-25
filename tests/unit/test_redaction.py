@@ -85,28 +85,28 @@ class TestRedact:
     def test_a_secret_that_contains_another_is_replaced_whole(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        monkeypatch.setattr(settings, "OWNER_TOKEN", "shared-secret-0123456789")
+        monkeypatch.setattr(settings, "LLM_API_KEY", "shared-secret-0123456789")
 
         monkeypatch.setattr(
-            settings, "FEEDBACK_SECRET", "shared-secret-0123456789-longer"
+            settings, "REDDIT_CLIENT_SECRET", "shared-secret-0123456789-longer"
         )
 
         assert redaction.redact("x shared-secret-0123456789-longer y") == (
-            "x [FEEDBACK_SECRET] y"
+            "x [REDDIT_CLIENT_SECRET] y"
         )
 
     def test_a_secret_is_found_inside_a_json_string_that_escaped_it(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        monkeypatch.setattr(settings, "OWNER_TOKEN", 'quote"and\\slash-0123456789')
+        monkeypatch.setattr(settings, "LLM_API_KEY", 'quote"and\\slash-0123456789')
 
         assert redaction.redact('{"token": "quote\\"and\\\\slash-0123456789"}') == (
-            '{"token": "[OWNER_TOKEN]"}'
+            '{"token": "[LLM_API_KEY]"}'
         )
 
     def test_an_encoded_secret_is_not_found(self) -> None:
         """The stated limit: the secret is replaced as the settings write it."""
 
-        encoded = settings.OWNER_TOKEN.encode().hex()
+        encoded = settings.LLM_API_KEY.encode().hex()
 
         assert redaction.redact(encoded) == encoded

@@ -9,8 +9,8 @@ from fastapi import Response
 
 from app import metrics
 from app import settings
-from app.api.middleware import BodyLimit
-from app.api.middleware import SecurityHeaders
+from app.http_guard import BodyLimit
+from app.http_guard import SecurityHeaders
 
 _START_SECONDS = 10.0
 _POLL_SECONDS = 0.05

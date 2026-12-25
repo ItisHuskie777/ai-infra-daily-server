@@ -20,7 +20,7 @@ from app.adapters.email import EmailError
 from app.adapters.email import EmailMessage
 from app.adapters.email import ImplementsEmail
 from app.adapters.email import SentBatch
-from app.adapters.ids import RandomIds
+from app.adapters.ids import TimeOrderedIds
 from app.adapters.postgres import PostgresDatabase
 from app.delivery._common import DeliveryContext
 from app.delivery._common import Timings
@@ -145,7 +145,7 @@ class DeliveryWorld:
             worker=worker,
             database=database or self.database,
             email=email or self.email,
-            ids=RandomIds(),
+            ids=TimeOrderedIds(),
             keyrings=keyrings(),
             timings=timings,
         )
