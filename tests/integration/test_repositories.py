@@ -613,6 +613,7 @@ class TestSources:
 
     async def test_editing_an_unknown_source_is_not_found(self, world: World) -> None:
         now = world.clock.now()
+        before = await world.ctx.sources.list_all()
 
         assert (
             await world.ctx.sources.set_enabled("nope", enabled=True, now=now)
@@ -623,7 +624,8 @@ class TestSources:
             is StoreError.NOT_FOUND
         )
         assert await world.ctx.sources.find_by_id("nope") is StoreError.NOT_FOUND
-        assert world.database.writes == 0
+        # An edit is one conditional statement, so it is sent and changes no row.
+        assert await world.ctx.sources.list_all() == before
 
     async def test_an_edit_changes_one_source_only(self, world: World) -> None:
         now = world.clock.now()

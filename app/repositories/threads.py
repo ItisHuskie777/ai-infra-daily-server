@@ -92,7 +92,8 @@ class ThreadRepository(ImplementsThreadRepository):
     @override
     async def list_active(self, *, since: datetime) -> list[Thread]:
         rows = await self._db.fetch_all(
-            "SELECT * FROM threads WHERE last_seen_at >= ? ORDER BY last_seen_at DESC",
+            "SELECT * FROM threads WHERE last_seen_at >= ? "
+            "ORDER BY last_seen_at DESC, id",
             (to_iso(since),),
         )
 
@@ -102,7 +103,7 @@ class ThreadRepository(ImplementsThreadRepository):
     async def list_pinned(self, *, since: datetime) -> list[Thread]:
         rows = await self._db.fetch_all(
             "SELECT * FROM threads WHERE pinned = 1 AND last_seen_at >= ? "
-            "ORDER BY last_seen_at DESC",
+            "ORDER BY last_seen_at DESC, id",
             (to_iso(since),),
         )
 

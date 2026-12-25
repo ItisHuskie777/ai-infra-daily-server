@@ -69,6 +69,9 @@ class ImplementsSourceRepository(ABC):
     @abstractmethod
     async def record_run(self, run: SourceRun) -> None: ...
 
+    @abstractmethod
+    async def prune_runs_before(self, before: datetime) -> int: ...
+
 
 class SourceRepository(ImplementsSourceRepository):
     __slots__ = ("_db",)
@@ -126,11 +129,11 @@ class SourceRepository(ImplementsSourceRepository):
             "ON CONFLICT(id) DO UPDATE SET name = excluded.name, kind = excluded.kind, "
             "category = excluded.category, language = excluded.language, "
             "config_json = excluded.config_json, updated_at = excluded.updated_at "
-            "WHERE sources.name IS NOT excluded.name "
-            "OR sources.kind IS NOT excluded.kind "
-            "OR sources.category IS NOT excluded.category "
-            "OR sources.language IS NOT excluded.language "
-            "OR sources.config_json IS NOT excluded.config_json",
+            "WHERE sources.name IS DISTINCT FROM excluded.name "
+            "OR sources.kind IS DISTINCT FROM excluded.kind "
+            "OR sources.category IS DISTINCT FROM excluded.category "
+            "OR sources.language IS DISTINCT FROM excluded.language "
+            "OR sources.config_json IS DISTINCT FROM excluded.config_json",
             [
                 (
                     source.id,
@@ -154,33 +157,23 @@ class SourceRepository(ImplementsSourceRepository):
     async def set_enabled(
         self, source_id: str, *, enabled: bool, now: datetime
     ) -> OnSuccess[None]:
-        found = await self.find_by_id(source_id)
-
-        if isinstance(found, StoreError):
-            return found
-
-        await self._db.execute(
+        changed = await self._db.execute(
             "UPDATE sources SET enabled = ?, updated_at = ? WHERE id = ?",
             (int(enabled), to_iso(now), source_id),
         )
 
-        return None
+        return StoreError.NOT_FOUND if changed == 0 else None
 
     @override
     async def set_weight(
         self, source_id: str, *, weight: float, now: datetime
     ) -> OnSuccess[None]:
-        found = await self.find_by_id(source_id)
-
-        if isinstance(found, StoreError):
-            return found
-
-        await self._db.execute(
+        changed = await self._db.execute(
             "UPDATE sources SET weight = ?, updated_at = ? WHERE id = ?",
             (weight, to_iso(now), source_id),
         )
 
-        return None
+        return StoreError.NOT_FOUND if changed == 0 else None
 
     @override
     async def record_run(self, run: SourceRun) -> None:
@@ -196,6 +189,12 @@ class SourceRepository(ImplementsSourceRepository):
                 run.detail,
                 run.item_count,
             ),
+        )
+
+    @override
+    async def prune_runs_before(self, before: datetime) -> int:
+        return await self._db.execute(
+            "DELETE FROM source_runs WHERE started_at < ?", (to_iso(before),)
         )
 
 

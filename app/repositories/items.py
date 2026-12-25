@@ -16,6 +16,7 @@ from app.models import StoredItem
 from app.repositories._common import chunks
 from app.repositories._common import from_iso
 from app.repositories._common import from_json
+from app.repositories._common import id_lists
 from app.repositories._common import placeholders
 from app.repositories._common import to_iso
 from app.repositories._common import to_json
@@ -24,7 +25,7 @@ from app.vectors import Vector
 _COMMENTS = TypeAdapter(tuple[Comment, ...])
 _ENGAGEMENT = TypeAdapter(Engagement)
 # NOTE: The security scanner flags every statement built with an f-string (B608).
-# Each one in this file puts only `_COLUMNS`, a constant, or a list of question marks
+# Each one in this file puts only `_COLUMNS`, a constant, or lists of question marks
 # into the text, and every value is bound. The lines are marked one by one, so a new
 # statement built from anything else is flagged.
 
@@ -106,11 +107,11 @@ class ItemRepository(ImplementsItemRepository):
 
         existing: set[str] = set()
 
-        for chunk in chunks([item.id for item in items]):
+        for chunk in id_lists([item.id for item in items]):
             rows = await self._db.fetch_all(
                 "SELECT id FROM items "  # nosec B608
                 f"WHERE id IN ({placeholders(len(chunk))})",
-                tuple(chunk),
+                chunk,
             )
             existing.update(str(row["id"]) for row in rows)
 
@@ -124,38 +125,24 @@ class ItemRepository(ImplementsItemRepository):
             seen.add(item.id)
             new.append(item)
 
-        await self._db.execute_many(
-            "INSERT INTO items (id, source_id, kind, url, canonical_url, title, "
-            "author, language, published_at, first_seen_at, text, engagement_json, "
-            "comments_json, tags_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) "
-            # NOTE: Two tasks of one run can store the same new item side by side
-            # (the originals stage does); the second insert is then a no-op instead
-            # of a constraint error that ends the run.
-            "ON CONFLICT(id) DO NOTHING",
-            [
-                (
-                    item.id,
-                    item.source_id,
-                    item.kind,
-                    item.url,
-                    item.canonical_url,
-                    item.title,
-                    item.author,
-                    item.language,
-                    to_iso(item.published_at),
-                    to_iso(first_seen_at),
-                    item.text,
-                    None
-                    if item.engagement is None
-                    else item.engagement.model_dump_json(),
-                    _COMMENTS.dump_json(item.comments).decode(),
-                    to_json(list(item.tags)),
-                )
-                for item in new
-            ],
-        )
+        inserted: set[str] = set()
 
-        return [item.id for item in new]
+        for piece in chunks(new):
+            rows = await self._db.execute_returning(
+                "INSERT INTO items (id, source_id, kind, url, canonical_url, title, "  # nosec B608
+                "author, language, published_at, first_seen_at, text, "
+                "engagement_json, comments_json, tags_json) "
+                f"VALUES {','.join([f'({placeholders(14)})'] * len(piece))} "
+                # NOTE: Two tasks of one run can store the same new item side by side
+                # (the originals stage does); the second insert is then a no-op
+                # instead of a constraint error that ends the run, and only the first
+                # one reports the item as new.
+                "ON CONFLICT (id) DO NOTHING RETURNING id",
+                [value for item in piece for value in _values(item, first_seen_at)],
+            )
+            inserted.update(str(row["id"]) for row in rows)
+
+        return [item.id for item in new if item.id in inserted]
 
     @override
     async def find_by_ids(self, ids: Sequence[str]) -> list[StoredItem]:
@@ -164,11 +151,11 @@ class ItemRepository(ImplementsItemRepository):
 
         by_id: dict[str, StoredItem] = {}
 
-        for chunk in chunks(ids):
+        for chunk in id_lists(ids):
             rows = await self._db.fetch_all(
                 f"SELECT {_COLUMNS} FROM items "  # nosec B608
                 f"WHERE id IN ({placeholders(len(chunk))})",
-                tuple(chunk),
+                chunk,
             )
             by_id.update((str(row["id"]), to_stored_item(row)) for row in rows)
 
@@ -178,7 +165,7 @@ class ItemRepository(ImplementsItemRepository):
     async def list_unembedded(self, *, limit: int) -> list[StoredItem]:
         rows = await self._db.fetch_all(
             f"SELECT {_COLUMNS} FROM items WHERE embedding IS NULL "  # nosec B608
-            "ORDER BY published_at DESC LIMIT ?",
+            "ORDER BY published_at DESC, source_id, id LIMIT ?",
             (limit,),
         )
 
@@ -200,7 +187,8 @@ class ItemRepository(ImplementsItemRepository):
     ) -> list[EmbeddedItem]:
         rows = await self._db.fetch_all(
             f"SELECT {_COLUMNS}, embedding FROM items "  # nosec B608
-            "WHERE length(embedding) > 0 AND published_at >= ? ORDER BY published_at",
+            "WHERE length(embedding) > 0 AND published_at >= ? "
+            "ORDER BY published_at, source_id, id",
             (to_iso(published_after),),
         )
 
@@ -222,7 +210,7 @@ class ItemRepository(ImplementsItemRepository):
     async def list_by_event(self, event_id: str) -> list[StoredItem]:
         rows = await self._db.fetch_all(
             f"SELECT {_COLUMNS} FROM items "  # nosec B608
-            "WHERE event_id = ? ORDER BY published_at",
+            "WHERE event_id = ? ORDER BY published_at, source_id, id",
             (event_id,),
         )
 
@@ -277,10 +265,31 @@ class ItemRepository(ImplementsItemRepository):
     @override
     async def prune_before(self, published_before: datetime) -> int:
         return await self._db.execute(
-            "UPDATE items SET text = '', comments_json = '[]', embedding = X'' "
+            "UPDATE items SET text = '', comments_json = '[]', embedding = ? "
             "WHERE published_at < ? AND (text != '' OR length(embedding) > 0)",
-            (to_iso(published_before),),
+            (b"", to_iso(published_before)),
         )
+
+
+def _values(item: SourceItem, first_seen_at: datetime) -> tuple[object, ...]:
+    engagement = item.engagement
+
+    return (
+        item.id,
+        item.source_id,
+        item.kind,
+        item.url,
+        item.canonical_url,
+        item.title,
+        item.author,
+        item.language,
+        to_iso(item.published_at),
+        to_iso(first_seen_at),
+        item.text,
+        None if engagement is None else engagement.model_dump_json(),
+        _COMMENTS.dump_json(item.comments).decode(),
+        to_json(list(item.tags)),
+    )
 
 
 def to_stored_item(row: Row) -> StoredItem:
