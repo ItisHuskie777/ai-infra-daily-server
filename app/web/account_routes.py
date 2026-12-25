@@ -188,6 +188,9 @@ async def link_sent() -> HTMLResponse:
         "If the address can be used here, a mail with a link is on its way. The link "
         "works for 15 minutes, once, and in this browser only.",
         "Nothing after a few minutes? Look in the spam folder, then ask again.",
+        "An address that has refused our mail, or reported it as spam, gets none, not "
+        "even this one. Write to us at the address below to use, export or delete such "
+        "an account.",
     )
 
 

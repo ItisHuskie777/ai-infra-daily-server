@@ -67,6 +67,11 @@ The service does not use it, and nothing in this repository can switch it off or
 | To erase | "Delete" in the account, or `aid admin user delete <email> --actor <name>` |
 | To object | The unsubscribe link in every digest, the button of the mail client, or the form |
 
+A reader whose address bounced, or who reported a digest as spam, gets no mail at all, the login
+link included, and so cannot reach the account unless still logged in. The page after a login
+request says so to everybody and names the support address. An operator then exports or deletes
+the account with the commands above.
+
 What stays after deletion is the keyed hash of the address if it had bounced or complained, and
 the entry in the audit log, which has the id only. Copies in backups stay until the backup is
 deleted.

@@ -242,6 +242,19 @@ class TestEqualAnswers:
 
         assert len(seen) == 1
 
+    async def test_the_page_tells_everybody_why_a_mail_may_not_come(
+        self, site: Site
+    ) -> None:
+        await _with_every_state(site)
+        browser = site.browser()
+        await site.ask(browser, "/login", "suppressed@example.org")
+
+        page = await browser.get("/signup/sent")
+
+        assert await site.value("SELECT count(*) FROM outbox") == 0
+        assert "reported it as spam, gets none" in page.text
+        assert f"mailto:{settings.SUPPORT_EMAIL}" in page.text
+
     @pytest.mark.parametrize(
         ("path", "mailed"),
         [
