@@ -69,26 +69,14 @@ def leaves(
 
 
 class TestDispatch:
-    @pytest.mark.usefixtures("configured")
     @pytest.mark.parametrize(
-        ("line", "name"),
+        "line",
         [
-            ("maintain", "maintain"),
-            ("import-legacy old.sqlite3 --email a@example.org", "import-legacy"),
+            "deliver",
+            "content",
+            "admin pause delivery_paused --actor ops",
+            "import-legacy old.sqlite3 --email a@example.org",
         ],
-    )
-    def test_a_command_not_written_yet_says_so_and_exits_with_1(
-        self,
-        line: str,
-        name: str,
-        monkeypatch: pytest.MonkeyPatch,
-        capsys: pytest.CaptureFixture[str],
-    ) -> None:
-        assert exit_code(monkeypatch, line.split()) == 1
-        assert capsys.readouterr().out == f"aid {name}: not implemented yet\n"
-
-    @pytest.mark.parametrize(
-        "line", ["deliver", "content", "admin pause delivery_paused --actor ops"]
     )
     def test_a_command_without_its_settings_exits_with_3_and_names_them(
         self,
