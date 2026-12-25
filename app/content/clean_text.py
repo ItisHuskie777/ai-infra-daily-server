@@ -27,6 +27,26 @@ _DOMAIN = re.compile(
     r"(?![a-z0-9])",
     re.IGNORECASE,
 )
+# The same after a letter, a mark or a joiner outside ASCII: the name can imitate one in
+# ASCII, and where it begins cannot be told in a language without spaces.
+_DOMAIN_AFTER_OTHER_SCRIPT = re.compile(
+    rf"(?<=[^\x00-\x7f\s]){_DOT}(?P<suffix>xn--[a-z0-9-]+|[a-z]{{2,}})"
+    rf"(?P<rest>(?::\d+)?/[^{_END}]*)?(?![a-z0-9])",
+    re.IGNORECASE,
+)
+# Four numbers alone are a version; with a port or a path they are a host.
+_NUMERIC_HOST = re.compile(
+    rf"(?<![\w.])\d{{1,3}}(?:{_DOT}\d{{1,3}}){{3}}(?::\d+(?:/[^{_END}]*)?|/[^{_END}]*)"
+)
+# Characters that look like a dot and that a client may read as one.
+_AS_DOT = str.maketrans({"\u2024": ".", "\ufe52": "."})
+# Browsers take the Chinese full stop for a dot too. A space after it is no harm.
+_FULL_STOP_IN_ASCII = re.compile(r"(?<=[a-z0-9])\u3002(?=[a-z0-9])", re.IGNORECASE)
+# Joiners belong into words of some scripts and into emoji, never beside these.
+_JOINER_IN_ASCII = re.compile(
+    r"(?<=[a-z0-9.\uff0e\uff61])[\u200c\u200d]+|[\u200c\u200d]+(?=[a-z0-9.\uff0e\uff61])",
+    re.IGNORECASE,
+)
 # A dot before a letter outside ASCII: a domain in another script, or no address at all.
 _DOT_BEFORE_OTHER_SCRIPT = re.compile(rf"(?<=\w){_DOT}(?=[^\W\d_a-zA-Z])")
 # Endings that name a file or a project and that no registry sells, so no mail client
@@ -73,10 +93,21 @@ def _without_domain(match: re.Match[str]) -> str:
     return ""
 
 
+def _without_dot(match: re.Match[str]) -> str:
+    if match["suffix"].lower() in _NOT_REGISTERED and match["rest"] is None:
+        return match[0]
+
+    return f" {match['suffix']}"
+
+
 def _without_addresses(line: str) -> str:
+    line = _JOINER_IN_ASCII.sub("", line)
     line = _MARKDOWN_LINK.sub(r"\1", line)
     line = _ADDRESS.sub("", line)
+    line = _NUMERIC_HOST.sub("", line)
     line = _DOMAIN.sub(_without_domain, line)
+    line = _DOMAIN_AFTER_OTHER_SCRIPT.sub(_without_dot, line)
+    line = _FULL_STOP_IN_ASCII.sub("\u3002 ", line)
     line = _DOT_BEFORE_OTHER_SCRIPT.sub(" ", line)
     line = _EMPTY_BRACKETS.sub("", line)
 
@@ -89,10 +120,11 @@ def clean_text(text: str) -> str:
     strangers, and an address one of them put into its text would reach every reader
     under the name of the digest."""
 
-    line = render.clean_line(text)
+    line = render.clean_line(text).translate(_AS_DOT)
 
     # NOTE: Until nothing changes, since what is left on both sides of a removed part
-    # can be an address of its own. Every pass makes the line shorter or takes out dots.
+    # can be an address of its own. Every pass makes the line shorter, takes out dots or
+    # parts a full stop from what follows it.
     while (cleaned := _without_addresses(line)) != line:
         line = cleaned
 
