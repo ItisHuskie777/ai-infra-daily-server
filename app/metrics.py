@@ -5,6 +5,7 @@
 # an id, an address or a scanned path can neither leave through `/metrics` nor grow the
 # number of series without bound.
 
+from collections.abc import Callable
 from collections.abc import Mapping
 from collections.abc import Sequence
 
@@ -173,6 +174,12 @@ class Gauge:
         checked = self._labels.checked(labels)
         metric = self._metric.labels(**checked) if checked else self._metric
         metric.set(value)
+
+    def read_from(self, source: Callable[[], float]) -> None:
+        """Asks for the value at each scrape, for what changes too often to be set. It
+        may be asked on another thread."""
+
+        self._metric.set_function(source)
 
 
 class Histogram:

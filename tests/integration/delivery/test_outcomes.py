@@ -486,7 +486,9 @@ class TestRefused:
         await loop.step()
         await loop.finish()
         pending = [batch["state"] for batch in await world.batches()]
-        await EditionControl(world.database).hold("edition")
+
+        async with world.database.atomic():
+            await EditionControl(world.database).hold("edition")
 
         await delivery.drain(loop)
 

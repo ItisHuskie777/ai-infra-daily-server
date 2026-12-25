@@ -241,6 +241,9 @@ class DigestLoop:
         await self._note_deferred(offers)
 
         if await batches.is_cap_reached(self._ctx, now=now):
+            noted = await self._ctx.deliveries.mark_capped(limit=_SWEEP_LIMIT)
+            metrics.DELIVERY_DEFERRED.increment(noted, reason="daily_cap")
+
             return False
 
         claimed = await self._claim(offers)

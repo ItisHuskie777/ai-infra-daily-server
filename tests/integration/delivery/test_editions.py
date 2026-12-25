@@ -7,6 +7,7 @@ import pytest
 from app.adapters.email import EmailError
 from app.repositories import EditionControl
 from app.repositories import EditionControlError
+from app.result import OnSuccess
 from tests.fakes.delivery import DATE
 from tests.fakes.delivery import DeliveryWorld
 from tests.instrumentation import logs
@@ -26,6 +27,11 @@ async def _built(world: DeliveryWorld, *users: str) -> None:
     assert set((await world.states()).values()) == {"built"}
 
 
+async def _control(world: DeliveryWorld, action: str, *ids: str) -> OnSuccess[None]:
+    async with world.database.atomic():
+        return await getattr(EditionControl(world.database), action)(*ids)
+
+
 async def _event_ids(world: DeliveryWorld, user: str) -> str:
     return str((await world.delivery(user))["placements_json"])
 
@@ -37,7 +43,7 @@ class TestWithdrawal:
     ) -> None:
         await _built(world, "ann")
 
-        result = await getattr(EditionControl(world.database), action)("edition")
+        result = await _control(world, action, "edition")
         taken_back = await world.delivery("ann")
         await world.deliver()
 
@@ -61,9 +67,7 @@ class TestWithdrawal:
         await _built(world, "ann")
         assert '"event-3"' in await _event_ids(world, "ann")
 
-        result = await EditionControl(world.database).unpublish_event(
-            "edition", "event-3"
-        )
+        result = await _control(world, "unpublish_event", "edition", "event-3")
 
         await world.deliver()
 
@@ -84,7 +88,7 @@ class TestWithdrawal:
         world.email.batches.lose_reply()
         await world.deliver()
 
-        await EditionControl(world.database).revoke("edition")
+        await _control(world, "revoke", "edition")
         await world.advance(minutes=6)
         await world.deliver()
 
@@ -95,12 +99,11 @@ class TestWithdrawal:
     async def test_a_released_edition_is_sent_again(self, world: DeliveryWorld) -> None:
         await world.add_user("ann")
         await world.add_edition()
-        control = EditionControl(world.database)
-        await control.hold("edition")
+        await _control(world, "hold", "edition")
         await world.morning()
         held = await world.states()
 
-        result = await control.release("edition")
+        result = await _control(world, "release", "edition")
         await world.deliver()
 
         assert result is None
@@ -109,16 +112,26 @@ class TestWithdrawal:
 
     async def test_what_does_not_apply_is_refused(self, world: DeliveryWorld) -> None:
         await world.add_edition()
-        control = EditionControl(world.database)
-
-        assert await control.release("edition") is EditionControlError.WRONG_STATE
-        assert await control.hold("other") is EditionControlError.NOT_FOUND
-        assert await control.revoke("edition") is None
-        assert await control.hold("edition") is EditionControlError.WRONG_STATE
-        assert await control.release("edition") is EditionControlError.WRONG_STATE
 
         assert (
-            await control.unpublish_event("edition", "event-99")
+            await _control(world, "release", "edition")
+            is EditionControlError.WRONG_STATE
+        )
+
+        assert await _control(world, "hold", "other") is EditionControlError.NOT_FOUND
+        assert await _control(world, "revoke", "edition") is None
+
+        assert (
+            await _control(world, "hold", "edition") is EditionControlError.WRONG_STATE
+        )
+
+        assert (
+            await _control(world, "release", "edition")
+            is EditionControlError.WRONG_STATE
+        )
+
+        assert (
+            await _control(world, "unpublish_event", "edition", "event-99")
             is EditionControlError.NOT_FOUND
         )
 

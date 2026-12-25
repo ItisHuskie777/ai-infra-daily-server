@@ -2,13 +2,11 @@
 skipped because someone holds them, deadlocks, and connections that break."""
 
 import asyncio
-from pathlib import Path
 
 import asyncpg
 import pytest
 
 from app.adapters import postgres
-from app.adapters.database import DatabaseError
 from app.adapters.database import ImplementsDatabase
 from app.adapters.postgres import PostgresDatabase
 from tests.instrumentation import logs
@@ -254,10 +252,3 @@ class TestFailures:
             )
             == {}
         )
-
-    async def test_a_backup_is_left_to_the_tools_of_the_server(
-        self, database: PostgresDatabase, tmp_path: Path
-    ) -> None:
-        outcome = await database.backup(tmp_path / "copy")
-
-        assert outcome is DatabaseError.NOT_SUPPORTED

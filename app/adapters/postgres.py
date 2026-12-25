@@ -130,6 +130,16 @@ class PostgresDatabase(ImplementsDatabase):
     def dialect(self) -> Dialect:
         return POSTGRES
 
+    @property
+    def open_connections(self) -> int:
+        return 0 if self._pool is None else self._pool.get_size()
+
+    @property
+    def connections_in_use(self) -> int:
+        pool = self._pool
+
+        return 0 if pool is None else pool.get_size() - pool.get_idle_size()
+
     @override
     async def connect(self) -> None:
         pool, connection = await self._acquire()

@@ -21,6 +21,7 @@ _CONTENT_WRITES = {
     "items",
     "leases",
     "llm_usage",
+    "pool_reviews",
     "runs",
     "source_runs",
     "sources",
@@ -122,7 +123,7 @@ class TestAppRole:
         every = await _tables(database, "postgres", "SELECT")
         written = await _tables(database, "aid_app", "DELETE")
 
-        assert every - written == {"audit_log", "schema_migrations"}
+        assert every - written == {"audit_log", "pool_reviews", "schema_migrations"}
 
         with pytest.raises(asyncpg.InsufficientPrivilegeError):
             await as_role("aid_app").execute("CREATE TABLE mine (v TEXT)")
