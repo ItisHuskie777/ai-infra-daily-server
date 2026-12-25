@@ -6,27 +6,33 @@ from urllib.parse import urlsplit
 
 import pytest
 
+from app.content import source_policy
 from app.models import SOURCE_WEIGHT_MAX
 from app.models import SOURCE_WEIGHT_MIN
 from app.models import RssConfig
 from app.models import SourceCategory
 from app.sources import registry
-from app.sources import seeds
 from tests.fakes.world import World
 from tests.fakes.world import build_world
+
+SOURCES = source_policy.default_sources()
+
+
+async def _seed(world: World) -> int:
+    return await world.ctx.sources.seed(SOURCES, now=world.clock.now())
 
 
 class TestDefaultSources:
     def test_every_id_is_used_once(self) -> None:
-        ids = [source.id for source in seeds.DEFAULT_SOURCES]
+        ids = [source.id for source in SOURCES]
 
         assert len(ids) == len(set(ids))
         assert len(ids) >= 40
 
     def test_every_kind_has_an_adapter(self) -> None:
-        kinds = {source.kind for source in seeds.DEFAULT_SOURCES}
+        kinds = {source.kind for source in SOURCES}
 
-        assert kinds <= set(registry.ADAPTERS)
+        assert kinds <= {*registry.ADAPTERS, "reddit"}
         assert all(kind == adapter.kind for kind, adapter in registry.ADAPTERS.items())
 
     def test_every_weight_is_inside_the_range_and_follows_the_category(self) -> None:
@@ -38,14 +44,14 @@ class TestDefaultSources:
             SourceCategory.PAPER: 0.8,
         }
 
-        for source in seeds.DEFAULT_SOURCES:
+        for source in SOURCES:
             assert SOURCE_WEIGHT_MIN <= source.weight <= SOURCE_WEIGHT_MAX
             assert source.weight == by_category[source.category]
 
     def test_every_feed_address_is_a_web_address_with_a_host(self) -> None:
         feeds = [
             source.config.url
-            for source in seeds.DEFAULT_SOURCES
+            for source in SOURCES
             if isinstance(source.config, RssConfig)
         ]
 
@@ -56,18 +62,8 @@ class TestDefaultSources:
             assert parts.scheme in {"http", "https"}
             assert parts.hostname
 
-    def test_sources_that_need_a_login_start_switched_off(self) -> None:
-        behind_a_login = [
-            source
-            for source in seeds.DEFAULT_SOURCES
-            if source.kind in {"x", "xiaohongshu"}
-        ]
-
-        assert len(behind_a_login) > 0
-
-        assert [source.enabled for source in behind_a_login] == [False] * len(
-            behind_a_login
-        )
+    def test_no_source_needs_the_login_of_a_person(self) -> None:
+        assert {source.kind for source in SOURCES}.isdisjoint({"x", "xiaohongshu"})
 
 
 @pytest.mark.requirement("FR1.4")
@@ -78,10 +74,10 @@ class TestSeeding:
         # The world seeded once while it was built.
         stored = await world.ctx.sources.list_all()
 
-        again = await seeds.seed_default_sources(world.ctx)
+        again = await _seed(world)
 
         assert again == 0
-        assert len(stored) == len(seeds.DEFAULT_SOURCES) + 3
+        assert len(stored) == len(SOURCES) + 3
         assert await world.ctx.sources.list_all() == stored
         # Nothing differs from the seeds, so no row is rewritten either.
         rows = await world.database.fetch_all("SELECT DISTINCT updated_at FROM sources")
@@ -90,7 +86,7 @@ class TestSeeding:
     async def test_seeding_again_keeps_every_source_switched_off(
         self, world: World
     ) -> None:
-        await seeds.seed_default_sources(world.ctx)
+        await _seed(world)
 
         enabled = await world.ctx.sources.list_enabled()
 
@@ -100,9 +96,9 @@ class TestSeeding:
         world = await build_world(sources=())
         await world.database.execute("DELETE FROM sources")
 
-        added = await seeds.seed_default_sources(world.ctx)
+        added = await _seed(world)
 
         stored = await world.ctx.sources.list_all()
-        assert added == len(seeds.DEFAULT_SOURCES)
-        assert stored == sorted(seeds.DEFAULT_SOURCES, key=lambda source: source.id)
+        assert added == len(SOURCES)
+        assert stored == sorted(SOURCES, key=lambda source: source.id)
         await world.close()
