@@ -308,7 +308,8 @@ def _event_id(index: int) -> str:
 
 def _sheet_for(failing_batch: int | None) -> Callable[[str], Reply]:
     """Scores from the event id, in seven steps, so that many events tie and the
-    order of the result rests on the tie-break. The batch that holds the first event
+    order of the result rests on the tie-break. None is near zero, since those are asked
+    about again. The batch that holds the first event
     of `failing_batch` gets an error instead."""
 
     def handler(user: str) -> Reply:
@@ -321,7 +322,7 @@ def _sheet_for(failing_batch: int | None) -> Callable[[str], Reply]:
             "scores": [
                 {
                     "event_id": event_id,
-                    "relevance": (int(event_id[-4:], 16) % 7) / 6,
+                    "relevance": (1 + int(event_id[-4:], 16) % 7) / 7,
                     "rationale": f"because {event_id[-2:]}",
                     "topics": ["models"],
                 }
