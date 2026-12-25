@@ -2,9 +2,11 @@ import asyncio
 from collections.abc import Iterable
 from collections.abc import Sequence
 from contextlib import AbstractAsyncContextManager
+from datetime import datetime
 from pathlib import Path
 from typing import override
 
+from app.adapters.database import Dialect
 from app.adapters.database import ImplementsDatabase
 from app.adapters.database import Params
 from app.adapters.database import Row
@@ -22,8 +24,8 @@ class ProcessKilled(BaseException):
 
 class FaultyDatabase(ImplementsDatabase):
     """Passes everything to a real database and counts the writes (`execute`,
-    `execute_many`, `transaction`). The test picks the n-th write from now and what
-    happens there instead of the write:
+    `execute_returning`, `execute_many`, `transaction`). The test picks the n-th write
+    from now and what happens there instead of the write:
 
     - `fail_at(n)` raises `InjectedFault`, an ordinary exception;
     - `cancel_at(n)` raises `asyncio.CancelledError`;
@@ -137,6 +139,11 @@ class FaultyDatabase(ImplementsDatabase):
 
             raise InjectedFault(f"read {self.reads} failed")
 
+    @property
+    @override
+    def dialect(self) -> Dialect:
+        return self._inner.dialect
+
     @override
     async def connect(self) -> None:
         await self._inner.connect()
@@ -157,6 +164,12 @@ class FaultyDatabase(ImplementsDatabase):
         await self._inner.execute_many(sql, rows)
 
     @override
+    async def execute_returning(self, sql: str, params: Params = ()) -> list[Row]:
+        self._before_write(sql)
+
+        return await self._inner.execute_returning(sql, params)
+
+    @override
     async def fetch_one(self, sql: str, params: Params = ()) -> Row | None:
         self._before_read(sql)
 
@@ -167,6 +180,10 @@ class FaultyDatabase(ImplementsDatabase):
         self._before_read(sql)
 
         return await self._inner.fetch_all(sql, params)
+
+    @override
+    async def now(self) -> datetime:
+        return await self._inner.now()
 
     @override
     async def transaction(self, statements: Sequence[tuple[str, Params]]) -> None:
@@ -183,5 +200,5 @@ class FaultyDatabase(ImplementsDatabase):
         return await self._inner.migrate(directory)
 
     @override
-    async def backup(self, path: Path) -> None:
-        await self._inner.backup(path)
+    async def backup(self, path: Path) -> OnSuccess[None]:
+        return await self._inner.backup(path)

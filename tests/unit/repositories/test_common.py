@@ -21,6 +21,7 @@ from app.repositories._common import StoreError
 from app.repositories._common import chunks
 from app.repositories._common import from_iso
 from app.repositories._common import from_json
+from app.repositories._common import id_lists
 from app.repositories._common import placeholders
 from app.repositories._common import to_iso
 from app.repositories._common import to_json
@@ -164,3 +165,17 @@ class TestChunks:
 
         assert [value for piece in pieces for value in piece] == values
         assert all(0 < len(piece) <= QUERY_CHUNK for piece in pieces)
+
+
+class TestIdLists:
+    @given(count=st.integers(0, 2 * QUERY_CHUNK + 1))
+    def test_every_id_is_asked_for_in_lists_of_a_few_lengths(self, count: int) -> None:
+        ids = [f"id-{number}" for number in range(count)]
+
+        lists = list(id_lists(ids))
+
+        assert list(dict.fromkeys(id_ for each in lists for id_ in each)) == ids
+        assert {len(each) for each in lists} <= {1, 10, 50, QUERY_CHUNK}
+
+    def test_a_list_is_filled_up_with_its_last_id(self) -> None:
+        assert list(id_lists(["a", "b"])) == [("a", *["b"] * 9)]
