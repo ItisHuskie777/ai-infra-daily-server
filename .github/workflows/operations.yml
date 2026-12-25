@@ -1,0 +1,226 @@
+name: Operations
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# The jobs only read the repository.
+permissions:
+  contents: read
+
+concurrency:
+  group: operations-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The switch for the steps that need the version 4 commands, which are stubs until the
+  # integration. Set it to "true" in the change that finishes them; from then on the
+  # smoke test and the start of the runtime image can fail this workflow.
+  VERSION_4_COMMANDS_READY: "false"
+
+jobs:
+  manifests:
+    name: manifests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      KUBERNETES_VERSION: 1.34.0
+    steps:
+      # Actions are pinned to a commit; a tag can be moved to different code.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      # Released versions with the checksums their projects publish. For a new version,
+      # take both from the release page.
+      - name: Tools
+        run: |
+          fetch() {
+            curl -sSfL --retry 3 -o "$1" "$2"
+            echo "$3  $1" | sha256sum --check --strict -
+          }
+
+          mkdir -p "$RUNNER_TEMP/download" "$RUNNER_TEMP/tools"
+          cd "$RUNNER_TEMP/download"
+          fetch kustomize.tar.gz \
+            https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2Fv5.8.3/kustomize_v5.8.3_linux_amd64.tar.gz \
+            cb9e31198d3f63b44848bd0afc4c8efc56e6cfef9c93a4a39a211940e6decd61
+          fetch kubeconform.tar.gz \
+            https://github.com/yannh/kubeconform/releases/download/v0.8.0/kubeconform-linux-amd64.tar.gz \
+            9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883
+          fetch prometheus.tar.gz \
+            https://github.com/prometheus/prometheus/releases/download/v3.17.0/prometheus-3.17.0.linux-amd64.tar.gz \
+            9a73a05033c76ccec9dba2285eabdd897d347186908fa79417356f915fdb9427
+          fetch hadolint \
+            https://github.com/hadolint/hadolint/releases/download/v2.17.0/hadolint-linux-x86_64 \
+            f6b18723466c74b16396a3d9a7018a7822592978a7246ddb6f4e2de1357706b3
+          tar -xzf kustomize.tar.gz -C "$RUNNER_TEMP/tools" kustomize
+          tar -xzf kubeconform.tar.gz -C "$RUNNER_TEMP/tools" kubeconform
+          tar -xzf prometheus.tar.gz -C "$RUNNER_TEMP/tools" --strip-components=1 \
+            prometheus-3.17.0.linux-amd64/promtool
+          install -m 755 hadolint "$RUNNER_TEMP/tools/hadolint"
+          echo "$RUNNER_TEMP/tools" >> "$GITHUB_PATH"
+
+      - name: Kubernetes manifests match the schemas
+        run: |
+          set -o pipefail
+
+          for overlay in deploy/k8s/overlays/*/app deploy/k8s/overlays/*/migrate; do
+            echo "$overlay"
+            kustomize build "$overlay" \
+              | kubeconform -strict -summary -kubernetes-version "$KUBERNETES_VERSION"
+          done
+
+          kubeconform -strict -summary -kubernetes-version "$KUBERNETES_VERSION" \
+            deploy/k8s/secrets.example.yaml
+
+      # The variables have no default, so each gets a value that means nothing.
+      - name: Compose file
+        run: |
+          grep -oE '\$\{[A-Z_]+:\?' compose.v4.yaml | tr -d '${:?' | sort -u \
+            | sed 's/$/=placeholder/' > "$RUNNER_TEMP/compose.txt"
+          docker compose -f compose.v4.yaml --env-file "$RUNNER_TEMP/compose.txt" \
+            --profile fake config -q
+
+      - name: Alert rules
+        run: |
+          promtool check rules --lint=all --lint-fatal deploy/monitoring/alerts.yaml
+          promtool check config deploy/monitoring/prometheus.yaml
+          promtool test rules deploy/monitoring/alerts.test.yaml
+
+      - name: Dockerfile and shell scripts
+        run: |
+          hadolint deploy/v4.Dockerfile
+          shellcheck deploy/every.sh deploy/postgres/roles.sh
+
+  runtime-image:
+    name: runtime image
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Build
+        run: docker build -f deploy/v4.Dockerfile --target runtime -t aid-runtime .
+
+      - name: It runs as an ordinary user
+        run: test "$(docker image inspect --format '{{.Config.User}}' aid-runtime)" = 10001:10001
+
+      - name: It holds no tests, scripts, installer, model library or browser
+        run: |
+          docker run --rm --read-only --tmpfs /tmp --network none --cap-drop ALL \
+            aid-runtime python -c '
+          import importlib.util
+          import pathlib
+          import shutil
+
+          root = pathlib.Path("/srv/aid")
+          found = [name for name in ("tests", "scripts", ".env", ".git") if (root / name).exists()]
+          found += [name for name in ("fastembed", "onnxruntime", "playwright") if importlib.util.find_spec(name)]
+          found += [name for name in ("uv", "chromium") if shutil.which(name)]
+          raise SystemExit(f"found {found}" if found else 0)
+          '
+
+      # Fails until `app` stops importing the model library and the browser at start.
+      - name: The command line starts on a read-only file system
+        if: env.VERSION_4_COMMANDS_READY == 'true'
+        run: |
+          docker run --rm --read-only --tmpfs /tmp --network none --cap-drop ALL \
+            aid-runtime aid --help
+
+  content-image:
+    name: content image
+    # It holds a model of 2 GB. Building it on every push would cost more than it tells.
+    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Build
+        run: docker build -f deploy/v4.Dockerfile --target content -t aid-content .
+
+      - name: It runs as an ordinary user
+        run: test "$(docker image inspect --format '{{.Config.User}}' aid-content)" = 10001:10001
+
+      - name: It holds no browser unless one is asked for
+        run: |
+          docker run --rm --user 0 --network none aid-content sh -c '
+            test ! -e /opt/playwright &&
+            test -z "$(find / -xdev -type f \( -name chrome -o -name "chrome-headless-shell" -o -name chromium \))"
+          '
+
+      - name: The command line starts and the model loads, read-only and without a network
+        run: |
+          docker run --rm --read-only --tmpfs /tmp --network none --cap-drop ALL \
+            aid-content aid --help
+          docker run --rm --read-only --tmpfs /tmp --network none --cap-drop ALL \
+            aid-content python -c '
+          import asyncio
+
+          from app.adapters import embeddings
+
+          vectors = asyncio.run(embeddings.default().embed(["one", "two"]))
+          raise SystemExit(0 if [len(v) for v in vectors] == [1024, 1024] else 1)
+          '
+
+  smoke:
+    name: smoke test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      AID_MIGRATOR_PASSWORD: test-migrator
+      AID_APP_PASSWORD: test-app
+      AID_CONTENT_PASSWORD: test-content
+      AID_MAINTAIN_PASSWORD: test-maintain
+    services:
+      postgres:
+        image: postgres:16.16@sha256:8c56a5f8982cf54400049fdfa1887ac6c3894f9a3c2e1c96646a69a7b9751084
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+        with:
+          enable-cache: true
+
+      - name: Database and roles
+        env:
+          PGHOST: 127.0.0.1
+          PGPASSWORD: postgres
+        run: |
+          deploy/postgres/roles.sh
+          test "$(psql -U postgres -d aid -tAc \
+            "SELECT datcollate FROM pg_database WHERE datname = 'aid'")" = C
+
+      - name: Install
+        run: uv sync --all-groups --locked
+
+      - name: One digest, exactly once
+        if: env.VERSION_4_COMMANDS_READY == 'true'
+        run: >
+          uv run python -m scripts.smoke_test
+          --migrator-url "postgresql://aid_migrator:$AID_MIGRATOR_PASSWORD@127.0.0.1:5432/aid"
+          --app-url "postgresql://aid_app:$AID_APP_PASSWORD@127.0.0.1:5432/aid"
+
+      - name: The smoke test is switched off
+        if: env.VERSION_4_COMMANDS_READY != 'true'
+        run: >
+          echo "::warning::The smoke test did not run. Set VERSION_4_COMMANDS_READY in
+          this workflow once the version 4 commands exist."

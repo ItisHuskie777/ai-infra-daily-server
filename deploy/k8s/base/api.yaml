@@ -1,0 +1,127 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: aid-api
+  labels: &labels
+    app.kubernetes.io/name: aid-api
+spec:
+  replicas: 3
+  selector:
+    matchLabels: *labels
+  strategy:
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: aid-api
+        app.kubernetes.io/part-of: ai-infra-daily
+    spec:
+      serviceAccountName: aid-api
+      terminationGracePeriodSeconds: 45
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: *labels
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: api
+          image: aid-runtime
+          args: ["aid", "serve"]
+          envFrom:
+            - configMapRef:
+                name: aid-serve
+            - secretRef:
+                name: aid-serve
+          ports:
+            - name: http
+              containerPort: 8000
+            - name: internal
+              containerPort: 9090
+          startupProbe:
+            httpGet: &live
+              path: /healthz
+              port: http
+            periodSeconds: 2
+            failureThreshold: 30
+          livenessProbe:
+            httpGet: *live
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
+          # Not ready without a database whose schema this version knows.
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 3
+          lifecycle:
+            # The proxies stop sending requests before the server stops taking them.
+            preStop:
+              sleep:
+                seconds: 10
+          resources:
+            requests:
+              cpu: 250m
+              memory: 256Mi
+            limits:
+              # Room for one `aid admin` command beside the server.
+              memory: 768Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: aid-api
+spec:
+  selector:
+    app.kubernetes.io/name: aid-api
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+---
+# For Prometheus, which asks each pod. No ingress may name this service.
+apiVersion: v1
+kind: Service
+metadata:
+  name: aid-api-internal
+spec:
+  clusterIP: None
+  selector:
+    app.kubernetes.io/name: aid-api
+  ports:
+    - name: internal
+      port: 9090
+      targetPort: internal
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: aid-api
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: aid-api

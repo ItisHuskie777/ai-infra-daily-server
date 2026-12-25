@@ -1,0 +1,37 @@
+# Every value here is a placeholder. docs/operations/kubernetes.md goes through them.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: ai-infra-daily
+resources:
+  - ../../../base
+components:
+  - ../images
+configMapGenerator:
+  - name: aid-serve
+    behavior: merge
+    literals:
+      - PUBLIC_BASE_URL=https://digest.example.org
+      # The addresses of the ingress controller's pods.
+      - TRUSTED_PROXIES=192.0.2.0/24
+  - name: aid-deliver
+    behavior: merge
+    literals:
+      - PUBLIC_BASE_URL=https://digest.example.org
+      - DELIVERY_DAILY_CAP=500
+patches:
+  - target:
+      kind: Ingress
+    patch: |
+      - op: replace
+        path: /spec/rules/0/host
+        value: digest.example.org
+      - op: replace
+        path: /spec/tls/0/hosts/0
+        value: digest.example.org
+  - target:
+      kind: NetworkPolicy
+      name: allow-database
+    patch: |
+      - op: replace
+        path: /spec/egress/0/to/0/ipBlock/cidr
+        value: 192.0.2.10/32

@@ -1,0 +1,18 @@
+# The part of a Prometheus configuration this service needs: the jobs `aid-api` and
+# `aid-deliver`, by which the alert rules find the pods. Both ask each pod itself.
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+rule_files:
+  - alerts.yaml
+scrape_configs:
+  - job_name: aid-api
+    dns_sd_configs:
+      - names: [aid-api-internal.ai-infra-daily.svc.cluster.local]
+        type: A
+        port: 9090
+  - job_name: aid-deliver
+    dns_sd_configs:
+      - names: [aid-deliver-internal.ai-infra-daily.svc.cluster.local]
+        type: A
+        port: 9090

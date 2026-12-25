@@ -1,0 +1,96 @@
+# Digests are late, waiting or lost
+
+Readers get their digest late or not at all. The clock of the objective is 45 minutes from
+the reader's due time; after `DELIVERY_CUTOFF_HOURS` (6) a digest expires and is not sent.
+
+The commands below use this shorthand:
+
+```bash
+aid() { kubectl -n ai-infra-daily exec deploy/aid-api -- aid "$@"; }
+```
+
+## First look
+
+Open the dashboard "Morning delivery" and read the top row from right to left.
+
+1. **Paused** is on: go to [Delivery is paused](mail-provider.md#delivery-is-paused).
+2. **Age of the edition** is over six hours: workers hold digests back on purpose, for up to
+   `EDITION_DEFER_MINUTES` (60), and then use the last edition younger than 24 hours. Go to
+   [edition-stale.md](edition-stale.md).
+3. `aid_breaker_open` is 1, or batches end other than `sent`: go to
+   [mail-provider.md](mail-provider.md#the-provider-refuses-or-is-away).
+4. None of these: the workers or the database are slow. Go on here.
+
+## The objective is missed
+
+Alert `AidDigestObjectiveMissed`. Less than 99 % of the digests that ended in the last two
+hours reached the provider in time. Find out which kind of end it was:
+
+```promql
+sum by (state) (increase(aid_deliveries_total[2h]))
+```
+
+- Mostly `sent`: they were late. See [Digests are waiting](#digests-are-waiting) for why.
+- `expired`, `failed` or `unknown`: see
+  [below](#deliveries-end-failed-expired-or-unknown).
+
+What is late is not lost. Do not restart workers that make progress.
+
+## Digests are waiting
+
+Alert `AidDigestsWaiting`. Something that may be sent has waited for 20 minutes.
+
+- Compare what is sent per second with the rate: `EMAIL_SENDS_PER_SECOND` less
+  `TRANSACTIONAL_SHARE`. If they are equal, the queue is only long. It will be empty after
+  open deliveries divided by that rate; if that is too late, the provider has to agree to a
+  higher rate before the setting is raised.
+- If less is sent, look at whether both workers run and tick
+  ([below](#a-worker-is-stalled-or-gone)), whether `replicas` equals `DELIVERY_WORKERS`, and
+  how long a batch takes at the provider.
+- If `aid_delivery_build_seconds` or the database is slow, go to
+  [service-unavailable.md](service-unavailable.md#the-database-is-slow-or-away).
+- If `DELIVERY_DAILY_CAP` is reached, the rest of the day is held back by design. Raise it
+  only as [rollout.md](../rollout.md#stages) says.
+
+## A worker is stalled or gone
+
+Alerts `AidDeliveryWorkerStalled` and `AidDeliveryWorkersDown`.
+
+```bash
+kubectl -n ai-infra-daily get pods -l app.kubernetes.io/name=aid-deliver
+kubectl -n ai-infra-daily describe pod -l app.kubernetes.io/name=aid-deliver
+kubectl -n ai-infra-daily logs -l app.kubernetes.io/name=aid-deliver --since=15m
+```
+
+- Exit code 3 is the configuration: the log names each setting that is missing or wrong.
+- `OOMKilled`: raise the memory limit and note the size of the edition for the review.
+- Running, but no tick: often the database does not answer. If it does, delete that one pod.
+  Another worker takes over its deliveries when their claim ends, and a batch that was on
+  its way is repeated under the same key, which the provider recognises.
+
+Do not add replicas without changing `DELIVERY_WORKERS` too.
+
+## Deliveries end failed, expired or unknown
+
+Alert `AidDeliveriesFailing`. The column `error` says why:
+
+```sql
+SELECT state, error, count(*) FROM deliveries
+WHERE local_date >= to_char(now() - interval '1 day', 'YYYY-MM-DD')
+  AND state IN ('failed', 'expired', 'unknown')
+GROUP BY state, error ORDER BY count(*) DESC;
+```
+
+- `failed`: the provider refused the message itself, or the delivery was claimed
+  `MAX_DELIVERY_ATTEMPTS` times. Many with one error point to a fault in the rendering.
+- `expired`: nobody sent it in time. The cause is in the sections above.
+- `unknown`: the provider may have it. It counts as sent and is never repeated, because two
+  digests are worse than none. Look the batch up at the provider by its idempotency key,
+  which is the `batch_id`.
+
+A digest that ended is not sent again. There is no command for it: tomorrow's digest has the
+stories the reader missed, as long as they are still in the edition.
+
+## Afterwards
+
+Note when it began, how many digests were late or lost, and what would have shown it earlier.

@@ -1,0 +1,60 @@
+# The links in the emails carry their tokens in the query string, so the paths that take
+# them have an ingress of their own, without an access log. The annotation is Traefik's
+# (v3). Another controller ignores it: replace it in the overlay, and prove the result
+# with the check in docs/operations/go-live.md before a token reaches the log. The
+# service counts and logs these requests itself, by route and without the query.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: aid-links
+  annotations:
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    traefik.ingress.kubernetes.io/router.observability.accesslogs: "false"
+spec:
+  ingressClassName: traefik
+  tls:
+    - hosts: [digest.example.org]
+      secretName: aid-tls
+  rules:
+    - host: digest.example.org
+      http:
+        paths:
+          - &link
+            path: /confirm
+            pathType: Prefix
+            backend: &api
+              service:
+                name: aid-api
+                port:
+                  name: http
+          - <<: *link
+            path: /login
+          - <<: *link
+            path: /unsubscribe
+          - <<: *link
+            path: /feedback
+          - <<: *link
+            path: /quiz
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: aid-api
+  annotations:
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+spec:
+  ingressClassName: traefik
+  tls:
+    - hosts: [digest.example.org]
+      secretName: aid-tls
+  rules:
+    - host: digest.example.org
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: aid-api
+                port:
+                  name: http

@@ -1,0 +1,119 @@
+# Kubernetes
+
+The manifests are in `deploy/k8s`, built with kustomize:
+
+| Directory | Contents |
+| --- | --- |
+| `base` | API, delivery workers, content and purge jobs, ingress, network policies |
+| `migrate` | The migration Job, run to its end before each release |
+| `overlays/<name>/images` | The images of the release, named once for both parts |
+| `overlays/<name>/app`, `overlays/<name>/migrate` | What is applied |
+| `secrets.example.yaml` | The names of the secrets; in no kustomization |
+
+Every host, address and digest in the overlays is a placeholder.
+
+## What the cluster has to provide
+
+- Kubernetes 1.30 or later, for the `sleep` hook.
+- A network plugin that enforces NetworkPolicy. Without one the policies do nothing.
+- An ingress controller. The annotations are those of Traefik 3 in a namespace named
+  `traefik`; for another one, change the annotations, the class and the policy
+  `allow-ingress-controller`.
+- Prometheus in a namespace named `monitoring`, with the label
+  `app.kubernetes.io/name: prometheus` on its pods. `deploy/monitoring/prometheus.yaml`
+  has the two scrape jobs; the alert rules depend on their names.
+- A certificate in the secret `aid-tls`.
+- PostgreSQL 16 outside these manifests, with backups and a standby.
+
+## First installation
+
+1. Make the roles and the database on the PostgreSQL server with
+   `deploy/postgres/roles.sh`.
+2. Build and push both images, and write their digests into `overlays/production/images`:
+
+   ```bash
+   docker build -f deploy/v4.Dockerfile --target runtime -t registry.example.org/aid-runtime .
+   docker build -f deploy/v4.Dockerfile --target content -t registry.example.org/aid-content .
+   ```
+
+3. In `overlays/production/app`, replace the host, `TRUSTED_PROXIES` and the address of the
+   database, and add the remaining settings that are placeholders in `base`: the senders,
+   `COMPANY_ADDRESS`, `SUPPORT_EMAIL`, `PRIVACY_URL`, `SIGNUP_ALLOWED_DOMAINS`,
+   `LLM_BASE_URL` and `LLM_MODEL`.
+4. Create the namespace, then the secrets named in `secrets.example.yaml`:
+
+   ```bash
+   kubectl apply -f deploy/k8s/base/namespace.yaml
+   ```
+
+5. Continue as for a release.
+
+## Release
+
+Releases stay out of the delivery window; see [rollout.md](rollout.md#the-delivery-window).
+
+```bash
+kubectl -n ai-infra-daily delete job aid-migrate --ignore-not-found
+kubectl apply -k deploy/k8s/overlays/production/migrate
+kubectl -n ai-infra-daily wait --for=condition=complete --timeout=30m job/aid-migrate
+kubectl diff -k deploy/k8s/overlays/production/app
+kubectl apply -k deploy/k8s/overlays/production/app
+kubectl -n ai-infra-daily rollout status deployment/aid-api
+kubectl -n ai-infra-daily rollout status deployment/aid-deliver
+```
+
+`wait` also ends when the time is up, so read the logs of the job if it fails. Do not go on
+after a failed migration: the running version keeps working on the old schema.
+
+The delivery workers are stopped before the new ones start (`Recreate`), because both
+together would send above the agreed rate. Nothing is sent in between, and digests that
+are due wait.
+
+## Rolling back
+
+Put the previous digests back into `overlays/production/images` and apply `app`. Do not run
+the migration of the older version. Migrations only go forward and are written so that the
+previous release works on the new schema; `/readyz` stays unready if that is not so.
+
+A new secret does not restart pods. After changing one:
+
+```bash
+kubectl -n ai-infra-daily rollout restart deployment/aid-api deployment/aid-deliver
+```
+
+## Operator commands
+
+They run in a pod of the API, which has the database role they need:
+
+```bash
+kubectl -n ai-infra-daily exec deploy/aid-api -- \
+  aid admin pause delivery_paused --actor "$(whoami)"
+```
+
+`--actor` is written to the audit log. If no pod of the API runs, use `deploy/aid-deliver`.
+Whoever may `exec` into this namespace can do everything the service can, so restrict it.
+
+## Scaling
+
+`replicas` of `aid-deliver` and `DELIVERY_WORKERS` have to be equal, since each worker
+sends its share of `EMAIL_SENDS_PER_SECOND`. With fewer workers than the setting says, the
+rate is not used; with more, it is exceeded.
+
+At 50 messages per second, of which a tenth is kept for login mail, 50,000 digests take
+between 18 and 19 minutes to hand over by arithmetic. The provider's own limit counts
+requests, and one request holds up to 100 messages.
+
+Database connections with the values in `base`:
+
+| Process | Pods | Pool | Connections |
+| --- | --- | --- | --- |
+| API, one more during a release | 4 | 10 | 40 |
+| Delivery workers | 2 | 10 | 20 |
+| Content run, with one for its lease | 1 | 5 | 6 |
+| Purge | 1 | 2 | 2 |
+| Migration | 1 | 1 | 1 |
+| One operator command | 1 | 10 | 10 |
+| Sum | | | 79 |
+
+PostgreSQL allows 100 connections unless `max_connections` is raised. A few belong to
+superusers, and backups and monitoring need some too.

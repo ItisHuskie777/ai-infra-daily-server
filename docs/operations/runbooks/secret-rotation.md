@@ -1,0 +1,88 @@
+# Replacing a secret
+
+On schedule, when somebody with access leaves, or after a leak. Stay out of the
+[delivery window](../rollout.md#the-delivery-window), unless it is a leak.
+
+A changed secret does not restart pods. After each step that says "restart":
+
+```bash
+kubectl -n ai-infra-daily rollout restart deployment/aid-api deployment/aid-deliver
+kubectl -n ai-infra-daily rollout status deployment/aid-api
+kubectl -n ai-infra-daily rollout status deployment/aid-deliver
+```
+
+The jobs read their secrets at their next start.
+
+## SECRET_KEYS
+
+Signs the links in emails and the tokens that protect forms. In `aid-serve` and `aid-deliver`,
+always the same list. The first entry signs, and all are accepted.
+
+1. Generate a key with `openssl rand -hex 32` and add it **at the end** of the list in both
+   secrets. Restart. Now every pod accepts it.
+2. Move it to the front in both. Restart. Now it signs.
+3. Keep the old key. Feedback and quiz links stop working after days, but unsubscribe links do
+   not expire, and an old email has to be able to unsubscribe its reader.
+
+After a leak, remove the old key in step 2. The links in all emails sent so far stop working,
+the unsubscribe links too; those readers have the form on `/unsubscribe`, and the button in
+their mail client fails until the next digest. Whoever has the key can forge such links, which
+can unsubscribe a reader or answer in their name, but give no session and no address.
+
+Sessions do not depend on this key.
+
+## EMAIL_HMAC_KEYS
+
+The key under which addresses are stored in the list of people who must not get mail. In
+`aid-serve` and `aid-deliver`. Add a new one in the same two steps.
+
+**Never remove an old key.** The entries made with it could no longer be found, and people who
+complained would get mail again. The entries cannot be converted, because the addresses are not
+stored. After a leak, whoever has both the key and the table can test whether an address is in
+it; protect the table and decide with whoever is responsible for data protection.
+
+## RESEND_API_KEY
+
+In `aid-deliver`. One value.
+
+1. Make a second key at the provider that may only send, for the same domains.
+2. Put it into the secret and restart `aid-deliver`.
+3. See that batches end `sent`, then delete the old key at the provider.
+
+After a leak, delete the old key first. Digests wait until the new one is in place. Look at the
+provider's log for mail that this service did not send.
+
+## RESEND_WEBHOOK_SECRETS
+
+In `aid-serve`. All entries are accepted. Add the new one and restart, change it at the
+provider, wait until events are counted again, then remove the old one and restart. After a
+leak, somebody could have reported false bounces: look at the entries in `suppressions` since
+then.
+
+## OPERATOR_TOKENS
+
+In `aid-serve`, at most two. Replace the one that is not in use, restart, move the callers to
+it, and then replace the other. `audit_log` has the number of the token for each call.
+
+## Passwords of the database roles
+
+Each role has one password, so there is a short gap in which new connections fail; open ones
+go on.
+
+1. Set it with `\password aid_app` in `psql`, which sends no plain text to the server's log.
+2. Put the new address into every secret that uses the role (`aid_app`: `aid-serve` and
+   `aid-deliver`), and restart.
+
+If the gap cannot be accepted, make a second login role that is a member of the first, move the
+secrets to it, and remove the first login later.
+
+## LLM_API_KEY
+
+In `aid-content`. Make a second key, replace it, wait for the next run to publish, and delete the
+old one. The model provider sees public articles and no reader.
+
+## Afterwards
+
+Write down which secret was replaced, when, by whom and why, but no value. After a leak, find
+out how it happened before the next one goes the same way, and ask whoever is responsible for
+data protection whether it has to be reported.

@@ -1,0 +1,137 @@
+# promtool test rules deploy/monitoring/alerts.test.yaml
+rule_files:
+  - alerts.yaml
+evaluation_interval: 1m
+
+tests:
+  - name: a morning on time raises no alert about digests
+    interval: 1m
+    input_series:
+      - series: aid_deliveries_total{job="aid-deliver",instance="a",state="sent"}
+        values: 0+100x60
+      - series: aid_deliveries_total{job="aid-deliver",instance="a",state="skipped"}
+        values: 0+50x60
+      - series: aid_delivery_lateness_seconds_bucket{job="aid-deliver",instance="a",le="2700.0"}
+        values: 0+100x60
+      - series: aid_email_events_total{job="aid-api",instance="b",type="delivered"}
+        values: 0+100x60
+      - series: aid_email_events_total{job="aid-api",instance="b",type="bounced_hard"}
+        values: 0+1x60
+    alert_rule_test:
+      - eval_time: 60m
+        alertname: AidDigestObjectiveMissed
+        exp_alerts: []
+      - eval_time: 60m
+        alertname: AidProviderEventsMissing
+        exp_alerts: []
+      - eval_time: 60m
+        alertname: AidBouncesOrComplaintsRising
+        exp_alerts: []
+
+  - name: late, failed and bounced digests raise their alerts
+    interval: 1m
+    input_series:
+      - series: aid_deliveries_total{job="aid-deliver",instance="a",state="sent"}
+        values: 0+95x60
+      - series: aid_deliveries_total{job="aid-deliver",instance="b",state="expired"}
+        values: 0+5x60
+      - series: aid_delivery_lateness_seconds_bucket{job="aid-deliver",instance="a",le="2700.0"}
+        values: 0+95x60
+      - series: aid_email_events_total{job="aid-api",instance="c",type="bounced_hard"}
+        values: 0+4x60
+    promql_expr_test:
+      - expr: aid:deliveries_on_time:increase2h / aid:deliveries_ended:increase2h
+        eval_time: 60m
+        exp_samples:
+          - labels: "{}"
+            value: 0.95
+    alert_rule_test:
+      - eval_time: 60m
+        alertname: AidDigestObjectiveMissed
+        exp_alerts:
+          - exp_labels:
+              severity: page
+            exp_annotations:
+              summary: Less than 99 % of the digests of the last two hours were on time.
+              description: "On time: 95%."
+              runbook: docs/operations/runbooks/digests-late.md#the-objective-is-missed
+      - eval_time: 60m
+        alertname: AidDeliveriesFailing
+        exp_alerts:
+          - exp_labels:
+              severity: ticket
+            exp_annotations:
+              summary: Over 50 digests in an hour ended without being sent for certain.
+              description: "In the last hour: 300."
+              runbook: docs/operations/runbooks/digests-late.md#deliveries-end-failed-expired-or-unknown
+      - eval_time: 60m
+        alertname: AidBouncesOrComplaintsRising
+        exp_alerts:
+          - exp_labels:
+              severity: ticket
+            exp_annotations:
+              summary: Bounces or complaints are half way to the limit that pauses delivery.
+              runbook: docs/operations/runbooks/mail-provider.md#delivery-is-paused
+
+  - name: a silent webhook and workers that are gone are noticed
+    interval: 1m
+    input_series:
+      - series: aid_deliveries_total{job="aid-deliver",instance="a",state="sent"}
+        values: 0+100x60
+      - series: up{job="aid-deliver",instance="a"}
+        values: 1x40 0x60
+      - series: up{job="aid-api",instance="b"}
+        values: 1x100
+    alert_rule_test:
+      - eval_time: 60m
+        alertname: AidProviderEventsMissing
+        exp_alerts:
+          - exp_labels:
+              severity: ticket
+            exp_annotations:
+              summary: Digests were sent, and the provider's webhook reported nothing.
+              runbook: docs/operations/runbooks/mail-provider.md#the-webhook-is-silent
+      - eval_time: 40m
+        alertname: AidDeliveryWorkersDown
+        exp_alerts: []
+      - eval_time: 60m
+        alertname: AidDeliveryWorkersDown
+        exp_alerts:
+          - exp_labels:
+              severity: page
+            exp_annotations:
+              summary: Prometheus reaches no delivery worker.
+              runbook: docs/operations/runbooks/digests-late.md#a-worker-is-stalled-or-gone
+      - eval_time: 60m
+        alertname: AidApiDown
+        exp_alerts: []
+
+  - name: runs that every worker reports are counted once
+    interval: 1m
+    input_series:
+      - series: aid_content_runs_total{job="aid-deliver",instance="a",outcome="failed"}
+        values: 0x60 1x120
+      - series: aid_content_runs_total{job="aid-deliver",instance="b",outcome="failed"}
+        values: 0x60 1x120
+    alert_rule_test:
+      - eval_time: 120m
+        alertname: AidContentRunsFailing
+        exp_alerts: []
+
+  - name: an API that fails is noticed in minutes
+    interval: 1m
+    input_series:
+      - series: aid_http_requests_total{job="aid-api",instance="b",route="/login",method="POST",status="200"}
+        values: 0+95x60
+      - series: aid_http_requests_total{job="aid-api",instance="b",route="/login",method="POST",status="500"}
+        values: 0+5x60
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: AidApiErrorsFast
+        exp_alerts:
+          - exp_labels:
+              severity: page
+            exp_annotations:
+              summary: The API fails so often that the month's error budget is gone in two days.
+              description: "Failing: 5%."
+              runbook: docs/operations/runbooks/service-unavailable.md#the-api-answers-with-errors
