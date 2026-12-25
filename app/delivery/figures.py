@@ -1,6 +1,3 @@
-# NOTE: Fills the gauges from the database, and exports what the content runs stored:
-# such a run is a job that is gone before anybody reads its metrics.
-
 import asyncio
 import math
 from datetime import datetime
@@ -10,6 +7,7 @@ import pydantic
 from app import logging
 from app import metrics
 from app.content_figures import ContentFigures
+from app.delivery import batches
 from app.delivery._common import DeliveryContext
 from app.delivery._common import pause
 from app.repositories.delivery_figures import FinishedRun
@@ -97,10 +95,14 @@ class FiguresLoop:
         for state in metrics.OPEN_DELIVERY_STATES:
             metrics.DELIVERY_QUEUE_DEPTH.set(counts.get(state, 0), state=state)
 
-        metrics.DELIVERY_OLDEST_QUEUED_SECONDS.set(
-            _age(now, await figures.oldest_claimable())
+        oldest = await figures.oldest_claimable()
+        metrics.DELIVERY_OLDEST_QUEUED_SECONDS.set(_age(now, oldest))
+
+        is_held = oldest is not None and await batches.is_cap_reached(
+            self._ctx, now=now
         )
 
+        metrics.DELIVERY_HELD_BY_CAP.set(int(is_held))
         waiting = await figures.waiting_mail()
         metrics.OUTBOX_DEPTH.set(waiting.count)
         metrics.OUTBOX_OLDEST_SECONDS.set(_age(now, waiting.oldest_at))

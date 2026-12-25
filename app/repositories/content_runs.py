@@ -20,8 +20,9 @@ class ImplementsContentRunRepository(ABC):
     async def finish(
         self, run_id: str, figures: ContentFigures, *, edition_id: str | None
     ) -> None:
-        """Changes nothing once the run has an end: a run that lost its lease was
-        already recorded as abandoned by the holder that took over."""
+        """Changes nothing once the run has an end of its own. The holder that takes
+        over a lease records the run before it as abandoned, dead or not; one that is
+        alive replaces that here, and counts as finished now."""
 
     @abstractmethod
     async def record_skipped(self, run_id: str, figures: ContentFigures) -> None:
@@ -59,8 +60,14 @@ class ContentRunRepository(ImplementsContentRunRepository):
     ) -> None:
         await self._db.execute(
             "UPDATE runs SET finished_at = app_now(), outcome = ?, detail = ?, "
-            "edition_id = ? WHERE id = ? AND finished_at IS NULL",
-            (figures.outcome.status, figures.model_dump_json(), edition_id, run_id),
+            "edition_id = ? WHERE id = ? AND (finished_at IS NULL OR outcome = ?)",
+            (
+                figures.outcome.status,
+                figures.model_dump_json(),
+                edition_id,
+                run_id,
+                ContentRunStatus.ABANDONED,
+            ),
         )
 
     @override

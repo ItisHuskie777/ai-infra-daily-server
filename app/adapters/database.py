@@ -4,6 +4,8 @@ import time
 from abc import ABC
 from abc import abstractmethod
 from collections.abc import AsyncGenerator
+from collections.abc import Awaitable
+from collections.abc import Callable
 from collections.abc import Iterable
 from collections.abc import Mapping
 from collections.abc import Sequence
@@ -40,6 +42,8 @@ _SET_UP_RETRY_SECONDS = 0.01
 class DatabaseError(ServiceError):
     MIGRATION_FAILED = "migration_failed"
     NOT_SUPPORTED = "not_supported"
+    # Whether a write of the work took effect is not known.
+    FAILED = "failed"
 
     @override
     def service(self) -> str:
@@ -129,6 +133,11 @@ class ImplementsDatabase(ABC):
         for another task that uses the database. A constraint error inside ends the
         block: PostgreSQL refuses every later statement, so the error is not caught
         there. Blocks do not nest."""
+
+    @abstractmethod
+    async def attempt[T](self, work: Callable[[], Awaitable[T]]) -> OnSuccess[T]:
+        """Does the work, and reports a failure of the database as `FAILED`. Any other
+        exception is a fault of the program and goes on."""
 
     @abstractmethod
     async def migrate(self, directory: Path) -> OnSuccess[list[str]]:
@@ -257,6 +266,15 @@ class SqliteDatabase(ImplementsDatabase):
                 yield
             finally:
                 self._atomic_task = None
+
+    @override
+    async def attempt[T](self, work: Callable[[], Awaitable[T]]) -> OnSuccess[T]:
+        try:
+            return await work()
+        except sqlite3.Error, OSError:
+            logger.exception("SQLite failed during a unit of work.")
+
+            return DatabaseError.FAILED
 
     @override
     async def migrate(self, directory: Path) -> OnSuccess[list[str]]:

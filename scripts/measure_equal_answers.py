@@ -35,7 +35,10 @@ async def _prepare(ctx: WebContext, kind: str, email: str) -> None:
         return
 
     user_id = ctx.ids.new()
-    await ctx.users.add_pending(user_id, email=email, timezone="UTC", delivery_hour=8)
+
+    await ctx.users.add_pending(
+        user_id, email=email, timezone="UTC", delivery_hour=8, jitter_slot=0
+    )
 
     if kind != "pending":
         await ctx.users.activate(user_id)

@@ -20,8 +20,17 @@ without knowing why harms the sending domain, and the provider may close the acc
 
 - Bounces: does one domain stand out in the provider's log? A company domain that refuses
   everything is a blocklist or a filter there; talk to its administrators. Many unknown
-  addresses mean that people who left are still subscribed: remove them with
-  `aid admin users deprovision --file <file> --actor <name>`.
+  addresses mean that people who left are still subscribed. Put their addresses into a file,
+  one in each line, copy it into a pod, since the command reads it there, and remove them:
+
+  ```bash
+  pod=$(kubectl -n ai-infra-daily get pods -l app.kubernetes.io/name=aid-api \
+    --field-selector=status.phase=Running -o jsonpath='{.items[0].metadata.name}')
+  kubectl -n ai-infra-daily exec -i "$pod" -- sh -c 'cat > /tmp/left.txt' < left.txt
+  kubectl -n ai-infra-daily exec "$pod" -- \
+    aid admin users deprovision --file /tmp/left.txt --actor <name>
+  kubectl -n ai-infra-daily exec "$pod" -- rm /tmp/left.txt
+  ```
 - Complaints: look at what readers got that day, whether the unsubscribe link works, and
   whether many people were signed up at once who had not asked for it.
 
@@ -36,8 +45,8 @@ Watch the ratios for the next hour. If the workers pause again, leave it.
 
 ## The provider refuses or is away
 
-Alert `AidBreakerOpen`. The workers stopped claiming, because the provider answered with 429 or
-5xx, or not at all. They try again by themselves, and no attempt of a digest is used up.
+Alert `AidBreakerOpen`. The workers stopped claiming for most of the last ten minutes, because the
+provider answered with 429 or 5xx, or not at all. They try again by themselves, and no attempt of a digest is used up.
 
 - See `aid_email_provider_responses_total` by status, and the provider's status page.
 - 429 without an incident: something else uses the same account, `EMAIL_SENDS_PER_SECOND` is

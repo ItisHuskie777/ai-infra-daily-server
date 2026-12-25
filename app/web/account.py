@@ -32,10 +32,9 @@ async def delete(ctx: WebContext, user_id: str, *, actor: str = _SELF) -> bool:
 
 
 async def export(ctx: WebContext, user: User) -> dict[str, object]:
-    return {
-        "exported_at": ctx.clock.now().isoformat(),
-        **await ctx.account_data.export(user.id),
-    }
+    data = await ctx.account_data.export(user.id)
+
+    return {"exported_at": ctx.clock.now().isoformat(), **data.model_dump(mode="json")}
 
 
 async def unsubscribe(ctx: WebContext, user_id: str) -> None:

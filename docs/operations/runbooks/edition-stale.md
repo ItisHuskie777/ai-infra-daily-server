@@ -37,7 +37,7 @@ If a scheduled run is active, the second one finds the lease taken and ends.
 
 ## Runs end without an edition
 
-Alert `AidContentRunsFailing`. By the outcome of the run:
+Alert `AidContentRunsFailing`; `lease_lost` has an alert of its own. By the outcome of the run:
 
 | Outcome | Meaning | Action |
 | --- | --- | --- |

@@ -19,5 +19,15 @@ class RandomIds(ImplementsIds):
         return str(uuid.uuid4())
 
 
+class TimeOrderedIds(ImplementsIds):
+    """The rows of the accounts are read in the order in which they were made."""
+
+    __slots__ = ()
+
+    @override
+    def new(self) -> str:
+        return str(uuid.uuid7())
+
+
 def default() -> ImplementsIds:
     return RandomIds()

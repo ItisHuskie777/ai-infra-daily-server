@@ -7,6 +7,7 @@ from datetime import date
 import pytest
 
 from app.adapters.postgres import PostgresDatabase
+from app.content_figures import ContentFigures
 from app.content_figures import ContentOutcome
 from app.repositories.llm_usage import LlmUsageRepository
 from tests.fakes import stores
@@ -62,11 +63,19 @@ async def test_a_paused_holder_cannot_publish_over_its_successor(
     assert published.figures.outcome is ContentOutcome.PUBLISHED
     assert late.figures.outcome is ContentOutcome.LEASE_LOST
     assert await successor.editions() == [(published.edition_id, "published")]
-    rows = await successor.rows("SELECT id, outcome FROM runs ORDER BY id")
+    rows = await successor.rows("SELECT id, outcome, detail FROM runs ORDER BY id")
 
-    assert rows == [
-        {"id": late.run_id, "outcome": "abandoned"},
-        {"id": published.run_id, "outcome": "published"},
+    # The successor recorded the first run as abandoned; the run itself knows better.
+    assert [
+        (
+            row["id"],
+            row["outcome"],
+            ContentFigures.model_validate_json(str(row["detail"])).outcome,
+        )
+        for row in rows
+    ] == [
+        (late.run_id, "failed", ContentOutcome.LEASE_LOST),
+        (published.run_id, "published", ContentOutcome.PUBLISHED),
     ]
 
 
