@@ -1,0 +1,74 @@
+{% extends "base.html.j2" %}
+{% block content %}
+{% if error %}
+<p class="error" role="alert">{{ error }}</p>
+{% endif %}
+{% if is_saved %}
+<p class="done" role="status">Your preferences are saved.</p>
+{% endif %}
+<form method="post" action="/preferences">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<input type="hidden" name="version" value="{{ version }}">
+<h2>Delivery</h2>
+<label for="timezone">Timezone</label>
+<select id="timezone" name="timezone">
+{% for name in timezones %}
+<option value="{{ name }}"{% if name == preferences.timezone %} selected{% endif %}>{{ name }}</option>
+{% endfor %}
+</select>
+<label for="delivery_hour">Hour of the day</label>
+<select id="delivery_hour" name="delivery_hour">
+{% for hour in range(24) %}
+<option value="{{ hour }}"{% if hour == preferences.delivery_hour %} selected{% endif %}>{{ "%02d:00"|format(hour) }}</option>
+{% endfor %}
+</select>
+<label for="digest_style">Length</label>
+<select id="digest_style" name="digest_style">
+{% for value, name in styles %}
+<option value="{{ value }}"{% if value == preferences.digest_style %} selected{% endif %}>{{ name }}</option>
+{% endfor %}
+</select>
+<h2>Interests</h2>
+<label for="keywords_include">Show more about</label>
+<textarea id="keywords_include" name="keywords_include" rows="5" aria-describedby="keywords_hint">{{ preferences.interests.keywords_include|join("\n") }}</textarea>
+<label for="keywords_exclude">Show less about</label>
+<textarea id="keywords_exclude" name="keywords_exclude" rows="5" aria-describedby="keywords_hint">{{ preferences.interests.keywords_exclude|join("\n") }}</textarea>
+<p class="hint" id="keywords_hint">One word or phrase on each line, at most {{ max_entries }}. Your answers in the email add words here.</p>
+<h2>Topics</h2>
+<table>
+<thead><tr><th scope="col">Topic</th><th scope="col">How much</th></tr></thead>
+<tbody>
+{% for topic in topics %}
+<tr>
+<th scope="row"><label class="inline" for="topic-{{ topic.id }}">{{ topic.name }}</label></th>
+<td><select id="topic-{{ topic.id }}" name="topic:{{ topic.id }}">
+{% for value, name in topic.choices %}
+<option value="{{ value }}"{% if value == topic.weight %} selected{% endif %}>{{ name }}</option>
+{% endfor %}
+</select></td>
+</tr>
+{% endfor %}
+</tbody>
+</table>
+{% if sources %}
+<h2>Sources</h2>
+<table>
+<thead><tr><th scope="col">Source</th><th scope="col">How much</th><th scope="col">Off</th></tr></thead>
+<tbody>
+{% for source in sources %}
+<tr>
+<th scope="row" id="source-{{ loop.index }}">{{ source.name }}</th>
+<td><select name="weight:{{ source.id }}" aria-label="How much of {{ source.name }}">
+{% for value, name in source.choices %}
+<option value="{{ value }}"{% if value == source.weight %} selected{% endif %}>{{ name }}</option>
+{% endfor %}
+</select></td>
+<td><input type="checkbox" name="muted:{{ source.id }}" value="yes" aria-label="Switch off {{ source.name }}"{% if source.muted %} checked{% endif %}></td>
+</tr>
+{% endfor %}
+</tbody>
+</table>
+{% endif %}
+<button type="submit">Save</button>
+</form>
+{% endblock %}

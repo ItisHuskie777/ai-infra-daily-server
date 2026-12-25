@@ -1,5 +1,4 @@
 from collections.abc import Sequence
-from typing import Literal
 from typing import override
 
 from app import logging
@@ -14,16 +13,15 @@ from app.models import Interests
 from app.models import Model
 from app.models import Source
 from app.models import Topic
-from app.pipeline import _keywords
 from app.pipeline import recommend
+from app.pipeline import taste
 from app.pipeline import threads
+from app.pipeline.taste import Direction
 from app.result import OnSuccess
 from app.result import ServiceError
 from app.result import is_error
 
 logger = logging.get_logger(__name__)
-
-type _Direction = Literal["more", "less"]
 
 
 class FeedbackError(ServiceError):
@@ -42,7 +40,7 @@ class FeedbackOutcome(Model):
 
 
 class _Preference(Model):
-    direction: _Direction
+    direction: Direction
     sources: tuple[Source, ...]
     title: str | None
     topics: tuple[Topic, ...] = ()
@@ -66,14 +64,6 @@ type _Action = _Preference | _Mute | _Pin
 
 def _clamp_weight(weight: float) -> float:
     return min(SOURCE_WEIGHT_MAX, max(SOURCE_WEIGHT_MIN, round(weight, 3)))
-
-
-def _without_keywords(
-    current: Sequence[str], keywords: Sequence[str]
-) -> tuple[str, ...]:
-    removed = set(keywords)
-
-    return tuple(keyword for keyword in current if keyword.lower() not in removed)
 
 
 async def _placed_topics(ctx: AbstractContext, feedback: Feedback) -> tuple[Topic, ...]:
@@ -104,7 +94,7 @@ async def _preference(
     feedback: Feedback,
     event: EventWithItems | None,
     source: Source | None,
-    direction: _Direction,
+    direction: Direction,
 ) -> OnSuccess[_Preference]:
     if event is not None:
         return _Preference(
@@ -196,31 +186,6 @@ async def _adjust_weights(
     return changes
 
 
-def _with_preference(
-    interests: Interests, title: str | None, direction: _Direction
-) -> Interests:
-    if direction == "more":
-        include = _keywords.extract_keywords(title or "", interests.keywords_include)
-
-        return interests.model_copy(
-            update={
-                "keywords_include": (*interests.keywords_include, *include),
-                "keywords_exclude": _without_keywords(
-                    interests.keywords_exclude, include
-                ),
-            }
-        )
-
-    exclude = _keywords.extract_keywords(title or "", interests.keywords_exclude)
-
-    return interests.model_copy(
-        update={
-            "keywords_exclude": (*interests.keywords_exclude, *exclude),
-            "keywords_include": _without_keywords(interests.keywords_include, exclude),
-        }
-    )
-
-
 async def _apply_preference(
     ctx: AbstractContext, action: _Preference, interests: Interests
 ) -> FeedbackOutcome:
@@ -230,7 +195,7 @@ async def _apply_preference(
     )
     changes = await _adjust_weights(ctx, action.sources, delta)
     step = settings.TOPIC_WEIGHT_STEP if more else -settings.TOPIC_WEIGHT_STEP
-    preferred = _with_preference(interests, action.title, action.direction)
+    preferred = taste.with_preference(interests, action.title, action.direction)
 
     return FeedbackOutcome(
         interests=preferred.model_copy(

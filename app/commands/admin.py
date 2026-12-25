@@ -1,12 +1,57 @@
 import argparse
+import asyncio
+import json
+from collections.abc import Callable
+from datetime import UTC
+from datetime import date
+from datetime import datetime
 from pathlib import Path
+from typing import Protocol
 
+from app import keys
+from app import logging
 from app import metrics
+from app.adapters import http
+from app.adapters.database import ImplementsDatabase
 from app.commands import _common
+from app.models import BlueskyConfig
 from app.models import Language
+from app.models import RssConfig
+from app.models import Source
 from app.models import SourceCategory
+from app.models import XConfig
+from app.models import XiaohongshuConfig
+from app.repositories.system_flags import SystemFlag
+from app.repositories.users import User
+from app.repositories.users import UserStatus
+from app.result import OnSuccess
+from app.result import is_error
+from app.web import account
+from app.web import context
+from app.web import privacy
+from app.web.context import WebContext
 
 type _Actions = argparse._SubParsersAction[argparse.ArgumentParser]
+
+logger = logging.get_logger(__name__)
+
+
+class ControlsEditions(Protocol):
+    """What `app/repositories/edition_control.py` of the delivery package offers."""
+
+    async def hold(self, edition_id: str) -> OnSuccess[None]: ...
+
+    async def release(self, edition_id: str) -> OnSuccess[None]: ...
+
+    async def revoke(self, edition_id: str) -> OnSuccess[None]: ...
+
+    async def unpublish_event(
+        self, edition_id: str, event_id: str
+    ) -> OnSuccess[None]: ...
+
+
+# TODO: Set to `EditionControl` when the delivery package is merged.
+EDITION_CONTROL: Callable[[ImplementsDatabase], ControlsEditions] | None = None
 
 
 def _actor(text: str) -> str:
@@ -61,7 +106,13 @@ def _configure_users(areas: _Actions) -> None:
     users = _group(areas, "users", "act on many users")
     deprovision = _add(users, "deprovision", "delete the accounts of a list")
     deprovision.add_argument(
-        "--file", required=True, type=Path, help="one address per line"
+        "--file", required=True, type=Path, help="one address or user id per line"
+    )
+    deleted = _add(
+        users, "deleted", "print the ids of the accounts deleted since a day"
+    )
+    deleted.add_argument(
+        "--since", required=True, type=date.fromisoformat, metavar="YYYY-MM-DD"
     )
 
 
@@ -100,5 +151,293 @@ def configure(parser: argparse.ArgumentParser) -> None:
     _configure_sources(areas)
 
 
+def _failed(text: str) -> int:
+    print(text)
+
+    return _common.FAILED
+
+
+def _done(text: str) -> int:
+    print(text)
+
+    return _common.OK
+
+
+async def _change_flag(ctx: WebContext, args: argparse.Namespace) -> int:
+    flag = SystemFlag(args.flag)
+    is_set = args.area == "pause"
+
+    async with ctx.database.atomic():
+        await ctx.system_flags.change(flag, is_set=is_set, actor=args.actor)
+        await ctx.audit_log.add(
+            ctx.ids.new(), actor=args.actor, action=f"flag.{args.area}", target=flag
+        )
+
+    return _done(f"{flag} is {'set' if is_set else 'clear'}")
+
+
+async def _change_edition(ctx: WebContext, args: argparse.Namespace) -> int:
+    if EDITION_CONTROL is None:
+        return _failed("edition control is not part of this build yet")
+
+    control = EDITION_CONTROL(ctx.database)
+
+    match args.action:
+        case "hold":
+            changed = await control.hold(args.edition)
+        case "release":
+            changed = await control.release(args.edition)
+        case "revoke":
+            changed = await control.revoke(args.edition)
+        case _:
+            changed = await control.unpublish_event(args.edition, args.event)
+
+    if is_error(changed):
+        return _failed(f"edition {args.edition}: {changed}")
+
+    # NOTE: The control has a transaction of its own, and blocks do not nest, so the
+    # entry follows the change.
+    await ctx.audit_log.add(
+        ctx.ids.new(),
+        actor=args.actor,
+        action=f"{args.area}.{args.action}",
+        target=args.edition,
+        detail={"event_id": args.event} if args.area == "event" else {},
+    )
+
+    return _done(f"edition {args.edition}: {args.action} done")
+
+
+async def _find(ctx: WebContext, name: str) -> User | None:
+    """By address or, without an "@", by id."""
+    if "@" not in name:
+        return await ctx.users.find_by_id(name)
+
+    address = keys.normalise_email(name)
+
+    return None if is_error(address) else await ctx.users.find_by_email(address)
+
+
+async def _suspend(ctx: WebContext, user: User, actor: str) -> int:
+    async with ctx.database.atomic():
+        changed = await ctx.users.change_status(
+            user.id,
+            UserStatus.SUSPENDED,
+            only_from=(
+                UserStatus.PENDING,
+                UserStatus.ACTIVE,
+                UserStatus.UNSUBSCRIBED,
+            ),
+        )
+        await ctx.deliveries.cancel_open(user.id)
+        await ctx.sessions.delete_all_of(user.id)
+
+        if changed:
+            await ctx.audit_log.add(
+                ctx.ids.new(), actor=actor, action="user.suspend", target=user.id
+            )
+
+    return _done(f"user {user.id} is suspended")
+
+
+async def _set_canary(ctx: WebContext, user: User, actor: str, *, canary: bool) -> int:
+    async with ctx.database.atomic():
+        await ctx.users.set_canary(user.id, canary=canary)
+        await ctx.audit_log.add(
+            ctx.ids.new(),
+            actor=actor,
+            action="user.canary",
+            target=user.id,
+            detail={"canary": canary},
+        )
+
+    return _done(f"user {user.id} canary: {'on' if canary else 'off'}")
+
+
+async def _export(ctx: WebContext, user: User, actor: str) -> int:
+    await ctx.audit_log.add(
+        ctx.ids.new(), actor=actor, action="user.export", target=user.id
+    )
+    exported = await account.export(ctx, user)
+
+    return _done(json.dumps(exported, indent=2, ensure_ascii=False))
+
+
+async def _change_user(ctx: WebContext, args: argparse.Namespace) -> int:
+    user = await _find(ctx, args.email)
+
+    if user is None:
+        return _failed("no such user")
+
+    match args.action:
+        case "suspend":
+            return await _suspend(ctx, user, args.actor)
+        case "canary":
+            return await _set_canary(ctx, user, args.actor, canary=not args.off)
+        case "export":
+            return await _export(ctx, user, args.actor)
+        case _:
+            await account.delete(ctx, user.id, actor=args.actor)
+
+            return _done(f"user {user.id} is deleted")
+
+
+async def _deprovision(ctx: WebContext, args: argparse.Namespace) -> int:
+    path: Path = args.file
+
+    if not await asyncio.to_thread(path.is_file):
+        return _failed("no such file")
+
+    text = await asyncio.to_thread(path.read_text, encoding="utf-8-sig")
+    entries = [
+        (number, line.strip())
+        for number, line in enumerate(text.splitlines(), start=1)
+        if line.strip() != ""
+    ]
+    deleted = 0
+    unknown: list[str] = []
+
+    for number, name in entries:
+        user = await _find(ctx, name)
+
+        if user is None:
+            unknown.append(str(number))
+        elif await account.delete(ctx, user.id, actor=args.actor):
+            deleted += 1
+
+    print(f"deleted {deleted} of {len(entries)} account(s)")
+
+    # NOTE: Lines and not addresses, since this is often the output of a job.
+    if unknown:
+        print(f"no account for line(s): {', '.join(unknown)}")
+
+    return _common.OK
+
+
+async def _list_deleted(ctx: WebContext, args: argparse.Namespace) -> int:
+    """For a restore: the ids go into a file that `users deprovision` reads. The audit
+    log is in the database, so the list has to be taken before the restore."""
+    since = datetime.combine(args.since, datetime.min.time(), tzinfo=UTC)
+
+    for user_id in await ctx.audit_log.targets_since(account.DELETED, since):
+        print(user_id)
+
+    return _common.OK
+
+
+async def _change_users(ctx: WebContext, args: argparse.Namespace) -> int:
+    if args.action == "deleted":
+        return await _list_deleted(ctx, args)
+
+    return await _deprovision(ctx, args)
+
+
+def _source(args: argparse.Namespace) -> Source | None:
+    try:
+        return Source.model_validate(
+            {
+                "id": args.id,
+                "name": args.name,
+                "category": args.category,
+                "language": args.language,
+                "enabled": False,
+                "weight": 1.0,
+                "config": json.loads(args.config),
+            }
+        )
+    except ValueError:
+        # NOTE: Both parsers raise; their errors are kinds of ValueError.
+        return None
+
+
+async def _source_problem(source: Source) -> str | None:
+    match source.config:
+        case XConfig(mode="home") | XiaohongshuConfig(mode="following"):
+            return "the timeline of a personal account cannot be a source"
+        case RssConfig(url=url) if not await http.is_public_url(url):
+            return "the address is not a web address on the public internet"
+        case BlueskyConfig(feed_uri=str(uri)) if not uri.startswith("at://"):
+            return "a feed of Bluesky has an at:// address"
+        case _:
+            return None
+
+
+async def _add_source(ctx: WebContext, args: argparse.Namespace) -> int:
+    source = _source(args)
+
+    if source is None:
+        return _failed("the source or its configuration is not valid")
+
+    problem = await _source_problem(source)
+
+    if problem is not None:
+        return _failed(problem)
+
+    async with ctx.database.atomic():
+        added = await ctx.operator_sources.add(
+            source, terms_reference=args.terms_reference
+        )
+
+        if added:
+            await ctx.audit_log.add(
+                ctx.ids.new(), actor=args.actor, action="source.add", target=source.id
+            )
+
+    if not added:
+        return _failed(f"source {source.id} exists already")
+
+    return _done(f"source {source.id} added, switched off")
+
+
+async def _switch_source(ctx: WebContext, args: argparse.Namespace) -> int:
+    async with ctx.database.atomic():
+        changed = await ctx.sources.set_enabled(
+            args.id, enabled=args.action == "enable", now=ctx.clock.now()
+        )
+
+        if not is_error(changed):
+            await ctx.audit_log.add(
+                ctx.ids.new(),
+                actor=args.actor,
+                action=f"source.{args.action}",
+                target=args.id,
+            )
+
+    if is_error(changed):
+        return _failed(f"source {args.id}: {changed}")
+
+    return _done(f"source {args.id}: {args.action} done")
+
+
+async def execute(ctx: WebContext, args: argparse.Namespace) -> int:
+    match args.area:
+        case "pause" | "resume":
+            return await _change_flag(ctx, args)
+        case "edition" | "event":
+            return await _change_edition(ctx, args)
+        case "user":
+            return await _change_user(ctx, args)
+        case "users":
+            return await _change_users(ctx, args)
+        case _ if args.action == "add":
+            return await _add_source(ctx, args)
+        case _:
+            return await _switch_source(ctx, args)
+
+
 async def run(args: argparse.Namespace) -> int:
-    return _common.not_implemented("admin")
+    database = _common.open_database()
+
+    try:
+        return await execute(context.default(database), args)
+    except Exception as error:
+        # NOTE: Not left to the command line, which logs the text of the error: that of
+        # a database can quote an address.
+        logger.error(
+            "Operator command failed.",
+            extra={"error": type(error).__name__, "frames": privacy.frames(error)},
+        )
+
+        return _failed("the command failed; see the log")
+    finally:
+        await database.close()

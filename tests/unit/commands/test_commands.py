@@ -25,6 +25,7 @@ ADMIN_COMMANDS = [
     "user delete a@example.org",
     "user export a@example.org",
     "users deprovision --file leavers.txt",
+    "users deleted --since 2026-12-01",
     "source add s1 --name S --category media --language en --config {}",
     "source enable s1",
     "source disable s1",
@@ -71,12 +72,10 @@ class TestDispatch:
     @pytest.mark.parametrize(
         ("line", "name"),
         [
-            ("serve", "serve"),
             ("deliver", "deliver"),
             ("content", "content"),
             ("content --once --dry-run", "content"),
             ("maintain", "maintain"),
-            ("admin pause delivery_paused --actor ops", "admin"),
             ("import-legacy old.sqlite3 --email a@example.org", "import-legacy"),
         ],
     )
@@ -187,7 +186,7 @@ class TestAdmin:
             any(f"admin {line}".startswith(path) for line in ADMIN_COMMANDS)
             for path in found
         )
-        assert len(found) == 14
+        assert len(found) == 15
         assert all("--actor" in leaf.format_usage() for leaf in found.values())
 
     @pytest.mark.parametrize("actor", ["", "  ", "ops\nforged line"])
@@ -207,6 +206,7 @@ class TestAdmin:
             "admin",
             "admin pause everything --actor ops",
             "admin user --actor ops",
+            "admin users deleted --since yesterday --actor ops",
             "config",
             "config check --command run",
             "import-legacy old.sqlite3",

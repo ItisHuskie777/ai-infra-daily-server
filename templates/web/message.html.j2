@@ -1,0 +1,14 @@
+{% extends "base.html.j2" %}
+{% block content %}
+{% for paragraph in paragraphs %}
+<p>{{ paragraph }}</p>
+{% endfor %}
+{% if button %}
+<form method="post" action="{{ button.action }}">
+{% for name, value in button.fields.items() %}
+<input type="hidden" name="{{ name }}" value="{{ value }}">
+{% endfor %}
+<button type="submit">{{ button.label }}</button>
+</form>
+{% endif %}
+{% endblock %}

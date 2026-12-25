@@ -1,0 +1,349 @@
+import hashlib
+import json
+from collections.abc import Sequence
+from typing import override
+
+import pytest
+
+from app import keys
+from app import settings
+from app.adapters.database import ImplementsDatabase
+from app.adapters.database import Params
+from app.adapters.database import Row
+from app.repositories.suppressions import SuppressionReason
+from app.repositories.system_flags import SystemFlag
+from app.web import account_mail
+from app.web import privacy
+from tests.fakes.database import FaultyDatabase
+from tests.instrumentation import logs
+from tests.web.site import ANN
+from tests.web.site import BOB
+from tests.web.site import ORIGIN
+from tests.web.site import Site
+from tests.web.site import open_site
+from tests.web.watch import Lines
+
+_STATES = ("unknown", "pending", "active", "unsubscribed", "suspended", "suppressed")
+
+
+class StatementLog(FaultyDatabase):
+    """Keeps the text of every statement."""
+
+    def __init__(self, inner: ImplementsDatabase) -> None:
+        super().__init__(inner)
+        self.statements: list[str] = []
+
+    @override
+    async def execute(self, sql: str, params: Params = ()) -> int:
+        self.statements.append(sql)
+
+        return await super().execute(sql, params)
+
+    @override
+    async def execute_returning(self, sql: str, params: Params = ()) -> list[Row]:
+        self.statements.append(sql)
+
+        return await super().execute_returning(sql, params)
+
+    @override
+    async def fetch_one(self, sql: str, params: Params = ()) -> Row | None:
+        self.statements.append(sql)
+
+        return await super().fetch_one(sql, params)
+
+
+async def _with_every_state(site: Site) -> None:
+    """One address for each state an address can be in, named after it."""
+    for state in _STATES[1:]:
+        status = "active" if state == "suppressed" else state
+        email = f"{state}@example.org"
+        await site.ctx.users.add_pending(
+            state, email=email, timezone="UTC", delivery_hour=8
+        )
+        await site.store.execute(
+            "UPDATE users SET status = ? WHERE id = ?", (status, state)
+        )
+
+    await site.ctx.suppressions.add(
+        # Under the older key: a lookup tries all of them.
+        keys.mac(site.ctx.keys.email[1], "suppressed@example.org"),
+        SuppressionReason.COMPLAINT,
+    )
+
+
+class TestSignUp:
+    async def test_a_confirmed_sign_up_makes_an_active_user_with_a_consent(
+        self, site: Site
+    ) -> None:
+        browser = site.browser()
+
+        asked = await site.ask(browser, "/signup", "Ann@Example.org")
+        pending = await site.value("SELECT status FROM users")
+        opened = await browser.get(await site.mail(ANN))
+        entered = await site.follow(browser, await site.mail(ANN))
+
+        consent = await site.store.fetch_one("SELECT * FROM consents")
+        assert (asked.status_code, asked.headers["location"]) == (303, "/signup/sent")
+        assert pending == "pending"
+        assert ANN in opened.text
+        assert entered.headers["location"] == "/preferences"
+        assert await site.value("SELECT status FROM users") == "active"
+        assert consent is not None
+        assert consent["text_version"] == account_mail.CONSENT_TEXT_VERSION
+        assert consent["ip"] == "203.0.113.7"
+        assert consent["confirmed_at"] is not None
+
+    async def test_the_consent_text_has_the_version_it_is_stored_with(self) -> None:
+        """A changed text needs a new version; then change both values here."""
+        digest = hashlib.sha256(account_mail.CONSENT_TEXT.encode()).hexdigest()
+
+        assert (account_mail.CONSENT_TEXT_VERSION, digest[:12]) == (
+            "2026-12",
+            "10ff330a4358",
+        )
+
+    @pytest.mark.parametrize(
+        ("email", "status"),
+        [("not an address", 400), ("eve@elsewhere.example", 400), ("", 400)],
+    )
+    async def test_a_bad_or_foreign_address_is_told_so_and_stores_nothing(
+        self, site: Site, email: str, status: int
+    ) -> None:
+        answer = await site.ask(site.browser(), "/signup", email)
+
+        assert answer.status_code == status
+        assert 'role="alert"' in answer.text
+        assert await site.value("SELECT count(*) FROM users") == 0
+
+    async def test_a_star_opens_sign_up_to_every_domain(
+        self, site: Site, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(settings, "SIGNUP_ALLOWED_DOMAINS", ("*",))
+
+        answer = await site.ask(site.browser(), "/signup", "eve@elsewhere.example")
+
+        assert answer.status_code == 303
+
+    async def test_while_sign_up_is_paused_nobody_is_added_and_login_works(
+        self, site: Site
+    ) -> None:
+        await site.member(BOB)
+        await site.ctx.system_flags.change(
+            SystemFlag.SIGNUP_PAUSED, is_set=True, actor="ops"
+        )
+
+        assert (await site.ask(site.browser(), "/signup", ANN)).status_code == 503
+        assert (await site.ask(site.browser(), "/login", BOB)).status_code == 303
+        assert await site.value("SELECT count(*) FROM users") == 1
+
+    async def test_an_unsubscribed_reader_can_start_again_with_a_new_consent(
+        self, site: Site
+    ) -> None:
+        await site.member()
+        await site.store.execute("UPDATE users SET status = 'unsubscribed'")
+
+        await site.member()
+
+        assert await site.value("SELECT status FROM users") == "active"
+        assert await site.value("SELECT count(*) FROM consents") == 2
+
+
+class TestEqualAnswers:
+    @pytest.mark.parametrize("path", ["/signup", "/login", "/unsubscribe"])
+    async def test_every_address_gets_the_same_answer_for_the_same_work(
+        self, store: ImplementsDatabase, path: str
+    ) -> None:
+        """The work is the list of statements: equal texts in an equal order, inside
+        one transaction that writes. The timing is measured by
+        `scripts/measure_equal_answers.py`."""
+        watched = StatementLog(store)
+
+        async with open_site(watched) as site:
+            await _with_every_state(site)
+            seen: set[tuple[object, ...]] = set()
+
+            for state in _STATES:
+                watched.statements.clear()
+                answer = await site.ask(site.browser(), path, f"{state}@example.org")
+                seen.add(
+                    (
+                        answer.status_code,
+                        answer.text,
+                        answer.headers.get("location"),
+                        len(answer.headers.get("set-cookie", "")),
+                        tuple(watched.statements),
+                    )
+                )
+
+        assert len(seen) == 1
+
+    @pytest.mark.parametrize(
+        ("path", "mailed"),
+        [
+            (
+                "/signup",
+                {
+                    # An unknown address becomes a pending user, who has to confirm.
+                    "unknown": "confirm",
+                    "pending": "confirm",
+                    "active": "login",
+                    "unsubscribed": "confirm",
+                },
+            ),
+            (
+                "/login",
+                {"pending": "confirm", "active": "login", "unsubscribed": "login"},
+            ),
+            ("/unsubscribe", {"active": "unsubscribe"}),
+        ],
+    )
+    async def test_only_an_address_that_may_get_mail_gets_it(
+        self, site: Site, path: str, mailed: dict[str, str]
+    ) -> None:
+        await _with_every_state(site)
+
+        for state in _STATES:
+            await site.ask(site.browser(), path, f"{state}@example.org")
+
+        rows = await site.store.fetch_all("SELECT email, kind FROM outbox")
+        found = {str(row["email"]).partition("@")[0]: row["kind"] for row in rows}
+        assert found == mailed
+        assert await site.value("SELECT count(*) FROM login_tokens") == (
+            0 if path == "/unsubscribe" else len(mailed)
+        )
+
+
+class TestLimits:
+    async def test_the_fourth_mail_of_an_hour_to_one_address_is_dropped_in_silence(
+        self, site: Site
+    ) -> None:
+        answers = [await site.ask(site.browser(), "/signup", ANN) for _ in range(5)]
+
+        assert {answer.status_code for answer in answers} == {303}
+        assert await site.value("SELECT count(*) FROM outbox") == 3
+
+    async def test_a_dropped_request_leaves_the_last_link_working(
+        self, site: Site
+    ) -> None:
+        """Otherwise anyone could keep a reader out by asking in their name."""
+        browser = site.browser()
+
+        for _ in range(3):
+            await site.ask(browser, "/signup", ANN)
+
+        await site.ask(site.browser(), "/signup", ANN)
+        await site.ask(browser, "/login", ANN)
+
+        entered = await site.follow(browser, await site.mail(ANN))
+        assert entered.headers["location"] == "/preferences"
+
+    async def test_the_limit_of_all_mail_holds_for_every_route_together(
+        self,
+        site: Site,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        monkeypatch.setattr(settings, "SIGNUP_MAILS_PER_HOUR", 2)
+        await site.member()
+
+        for number in range(3):
+            answer = await site.ask(
+                site.browser(), "/signup", f"reader{number}@example.org"
+            )
+            assert answer.status_code == 303
+
+        await site.ask(site.browser(), "/login", ANN)
+        await site.ask(site.browser(), "/unsubscribe", ANN)
+
+        assert await site.value("SELECT count(*) FROM outbox") == 2
+        assert logs.interface_records(
+            caplog, "Hourly limit of account mail reached."
+        ) == [{"limit": 2}]
+
+    async def test_unknown_addresses_do_not_use_up_the_limit_of_all_mail(
+        self, site: Site, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(settings, "SIGNUP_MAILS_PER_HOUR", 1)
+
+        for number in range(3):
+            await site.ask(site.browser(), "/login", f"nobody{number}@example.org")
+
+        await site.ask(site.browser(), "/signup", ANN)
+
+        assert await site.value("SELECT count(*) FROM outbox") == 1
+
+    async def test_a_client_over_its_limit_is_refused_before_the_database(
+        self, store: ImplementsDatabase, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(settings, "SIGNUP_REQUESTS_PER_IP_PER_HOUR", 2)
+        watched = StatementLog(store)
+
+        async with open_site(watched) as site:
+            browser = site.browser()
+            await site.ask(browser, "/login", ANN)
+            await site.ask(browser, "/unsubscribe", ANN)
+            watched.statements.clear()
+
+            answers = [
+                await site.ask(browser, path, ANN)
+                for path in ("/signup", "/login", "/unsubscribe")
+            ]
+
+        assert [answer.status_code for answer in answers] == [429] * 3
+        assert answers[0].headers["retry-after"] == "3600"
+        assert watched.statements == []
+
+    async def test_the_buckets_hold_no_address(self, site: Site) -> None:
+        await site.ask(site.browser(), "/signup", ANN)
+
+        rows = await site.store.fetch_all("SELECT bucket_hmac FROM rate_limits")
+
+        assert len(rows) == 2
+        assert all(len(str(row["bucket_hmac"])) == 64 for row in rows)
+
+
+class TestLog:
+    async def test_an_address_is_a_keyed_hash_and_every_record_has_the_request_id(
+        self, site: Site, log: Lines
+    ) -> None:
+        answer = await site.ask(site.browser(), "/signup", ANN)
+
+        records = [json.loads(line) for line in log.lines if '"app.' in line]
+        asked = [
+            entry for entry in records if entry["message"] == "Account mail requested."
+        ]
+        assert asked[0]["address_hash"] == privacy.pseudonym(site.ctx.keys, ANN)
+        assert _ids(records) == {answer.headers["x-request-id"]}
+
+    async def test_an_unexpected_error_is_a_page_without_values(
+        self, store: ImplementsDatabase, log: Lines, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        faulty = FaultyDatabase(store)
+
+        async with open_site(faulty) as site:
+            faulty.fail_at(1)
+            answer = await site.ask(site.browser(), "/signup", ANN)
+
+        assert answer.status_code == 500
+        assert "Something went wrong" in answer.text
+        assert answer.headers["x-frame-options"] == "DENY"
+        assert (
+            logs.interface_record(caplog, "Request failed.")["error"] == "InjectedFault"
+        )
+        assert "write 1 failed" not in "\n".join(log.lines)
+
+
+def _ids(records: Sequence[dict[str, object]]) -> set[object]:
+    return {record["request_id"] for record in records if "request_id" in record}
+
+
+async def test_origin_is_needed(site: Site) -> None:
+    for headers in ({}, {"origin": "null"}, {"origin": "https://evil.example"}):
+        for path in ("/signup", "/login", "/unsubscribe", "/confirm"):
+            answer = await site.browser().post(
+                path, data={"email": ANN}, headers=headers
+            )
+            assert answer.status_code == 403
+
+    assert ORIGIN["origin"] == settings.PUBLIC_BASE_URL
+    assert await site.value("SELECT count(*) FROM users") == 0

@@ -260,6 +260,11 @@ async def _read_capped(response: httpx.Response) -> bytes | None:
     return b"".join(chunks)
 
 
+async def is_public_url(url: str) -> bool:
+    """Whether `get` would connect to the host now. It asks again at every fetch."""
+    return len(await _public_addresses(url)) > 0
+
+
 async def _public_addresses(url: str) -> tuple[str, ...]:
     """The addresses the host resolves to, or none when the URL is not a web link, does
     not resolve, or resolves to any address that is not on the public internet."""
