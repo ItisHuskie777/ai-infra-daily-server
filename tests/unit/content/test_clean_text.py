@@ -5,9 +5,10 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from app.content.clean_text import clean_text
+from app.pipeline import render
 
 _LINKABLE = re.compile(
-    r"[a-z]://|www\.|[a-z0-9]\.(?:com|net|io)(?![a-z0-9])", re.IGNORECASE
+    r"[a-z]://|www\.|[^\s.]\.(?:com|net|io)(?![a-z0-9])", re.IGNORECASE
 )
 _PIECES = [
     "evil",
@@ -29,6 +30,10 @@ _PIECES = [
     "\u3002",
     "\u200b",
     "\u202e",
+    "\u200d",
+    "\u0440",
+    "\u0301",
+    "\u2024",
     "a1",
     "-",
     "_",
@@ -43,7 +48,7 @@ _PIECES = [
         ("Go to evil.com/login.", "Go to"),
         ("Write to a@evil.com today", "Write to today"),
         ("Node.js (www.evil.io) is out", "Node.js is out"),
-        ("At login.evil.co.uk now", "At now"),
+        ("At login.evil.co.uk now", "At login evil co uk now"),
         ("\u8bbf\u95eeevil.com\u67e5\u770b", "\u8bbf\u95eeevil com\u67e5\u770b"),
         ("\u5230https://evil.com/x\uff0c\u7136\u540e", "\u5230\uff0c\u7136\u540e"),
         ("evil\uff0ecom", "evil com"),
@@ -51,7 +56,29 @@ _PIECES = [
         ("e\u200bvil.com", "evil com"),
         ("Two\nlines", "Two lines"),
         ("https://evil.com/", ""),
+        # Letters of another script, also those that look like ASCII.
+        (
+            "Reset it at \u0430\u0440\u0440\u04cf\u0435.com/login",
+            "Reset it at \u0430\u0440\u0440\u04cf\u0435 com",
+        ),
+        ("\u0430\u0440\u0440\u04cf\u0435.com", "\u0430\u0440\u0440\u04cf\u0435 com"),
+        ("\u8bf7\u770b\u4f8b\u5b50.com/a", "\u8bf7\u770b\u4f8b\u5b50 com"),
+        ("m\u00fc\u00fc.com", "m\u00fc\u00fc com"),
+        ("evi\u0301.com/x", "evi\u0301 com"),
+        ("\u00e9\u00e9.evil.com", "\u00e9\u00e9 evil com"),
+        ("evil\u200d.com/x now", "now"),
+        ("evil.\u200dcom", "evil com"),
+        ("evil\u2024com", "evil com"),
+        ("evil\u3002com", "evil\u3002 com"),
+        ("Go to 1.2.3.4/login now", "Go to now"),
+        ("Go to 1.2.3.4:8080 now", "Go to now"),
+        ("Open data:text/html;base64,PGI+ now", "Open now"),
+        ("Call tel:+441314960000 or javascript:alert`1` now", "Call or now"),
         # What looks like an address and is a name, a number or an abbreviation.
+        ("PyTorch drops torch.cuda.amp today", "PyTorch drops torch cuda amp today"),
+        ("In torch.nn.functional.", "In torch nn functional."),
+        ("See vllm.engine.arg_utils", "See vllm engine arg_utils"),
+        ("From v1.0.rc to v1.0", "From v1.0 rc to v1.0"),
         ("Character.AI ships v2.5", "Character AI ships v2.5"),
         ("llama.cpp and vLLM 0.6.3", "llama.cpp and vLLM 0.6.3"),
         ("GPT-4.5 costs $1.5M, e.g. in the U.S. today",) * 2,
@@ -59,6 +86,33 @@ _PIECES = [
 )
 def test_no_address_is_left(text: str, cleaned: str) -> None:
     assert clean_text(text) == cleaned
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "\u6a21\u578bQwen v2.5\u53d1\u5e03\uff0c\u63d0\u53471.5\u500d",
+        "\u4f7f\u7528Node.js\u5f00\u53d1\u3002\u914d\u7f6e\u89c1config.yaml",
+        "\u4fee\u6539\u6a21\u578b.json\u548cllama.cpp",
+        "\u7248\u672c10.0.0.1\u53d1\u5e03",
+        "Driver 1.2.3.4 fixes vLLM 0.6.3 and Qwen2.5-72B",
+        "Caf\u00e9 M\u00fcller raises \u20ac1.5M, i.e. more than in 2024",
+        "\u0646\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645",
+        "A \U0001f469\u200d\U0001f4bb writes",
+        "Why training data:quality matters, and data:train/test splits",
+    ],
+)
+def test_an_ordinary_headline_stays_as_it_is(text: str) -> None:
+    assert clean_text(text) == text
+    assert render.subject_for("2026-12-25", clean_text(text)).endswith(text)
+
+
+def test_names_that_look_like_addresses_stay_readable_in_the_subject() -> None:
+    headline = clean_text("Character.AI \u4e0e Node.js v2.5: \u0430\u0440.com/login")
+
+    assert render.subject_for("2026-12-25", headline).endswith(
+        ": Character AI \u4e0e Node.js v2.5: \u0430\u0440 com"
+    )
 
 
 def test_an_address_put_together_by_the_cleaning_is_removed_too() -> None:

@@ -27,11 +27,14 @@ _is_configured = False
 class _JsonFormatter(_LoggingFormatter):
     @override
     def format(self, record: _LoggingRecord) -> str:
+        error = None if record.exc_info is None else record.exc_info[1]
+
         payload: dict[str, object] = {
             "time": datetime.fromtimestamp(record.created, tz=UTC).isoformat(),
             "level": record.levelname,
             "logger": record.name,
-            "message": record.getMessage(),
+            # asyncio writes an exception that nobody retrieved into the message too.
+            "message": redaction.without_values(record.getMessage(), error),
             **_context.get({}),
         }
 
@@ -40,7 +43,9 @@ class _JsonFormatter(_LoggingFormatter):
                 payload[key] = value
 
         if record.exc_info is not None:
-            payload["exception"] = self.formatException(record.exc_info)
+            payload["exception"] = redaction.without_values(
+                self.formatException(record.exc_info), error
+            )
 
         # NOTE: The whole line, since a secret can come in the message of a library,
         # in a field or in a traceback, and none of the three is written here.

@@ -10,16 +10,20 @@ from collections.abc import AsyncGenerator
 from collections.abc import Sequence
 from datetime import UTC
 from datetime import datetime
+from typing import Any
 
 import httpx
 import pytest
 
 from app import settings
 from app.adapters.postgres import PostgresDatabase
+from app.repositories.outbox_queue import OutboxQueueRepository
 from app.web import access
 from app.web import account
 from app.web import account_mail
 from app.web import preferences
+from app.web import sign_in
+from app.web.account_mail import KnownBrowser
 from app.web.account_mail import MailReason
 from app.web.preferences import PreferenceError
 from tests.fakes import stores
@@ -84,12 +88,17 @@ class TestLoginLink:
             nonce = browser.cookies[access.LOGIN_COOKIE]
 
             answers = await _post(
-                sites, "/confirm", cookie=(access.LOGIN_COOKIE, nonce), token=token
+                sites,
+                "/confirm",
+                cookie=(access.LOGIN_COOKIE, nonce),
+                token=token,
+                consent=sign_in.CONSENT_TEXT_VERSION,
             )
 
             codes = sorted(answer.status_code for answer in answers)
             assert codes == [303] + [400] * 7
             assert await site.value("SELECT count(*) FROM sessions") == number
+            assert await site.value("SELECT count(*) FROM consents") == number
 
     async def test_a_deletion_at_the_same_moment_leaves_no_session(
         self, sites: list[Site]
@@ -133,12 +142,13 @@ class TestSignUp:
 
         assert {answer.status_code for answer in answers} == {303}
         assert await sites[0].value("SELECT count(*) FROM users") == 1
-        assert await sites[0].value("SELECT count(*) FROM login_tokens") == 1
 
-        assert (
-            await sites[0].value("SELECT count(*) FROM outbox")
-            == settings.SIGNUP_MAILS_PER_ADDRESS_PER_HOUR
-        )
+        # One token for each mail, since each browser has a link of its own.
+        for table in ("outbox", "login_tokens"):
+            assert (
+                await sites[0].value(f"SELECT count(*) FROM {table}")
+                == settings.SIGNUP_MAILS_PER_ADDRESS_PER_HOUR
+            )
 
     async def test_the_limit_of_all_mail_is_exact(
         self, sites: list[Site], monkeypatch: pytest.MonkeyPatch
@@ -157,6 +167,78 @@ class TestSignUp:
 
         assert await sites[0].value("SELECT count(*) FROM outbox") == 10
         assert await sites[0].value("SELECT count(*) FROM users") == 24
+
+
+class TestLocks:
+    async def test_a_request_that_hangs_holds_up_no_other_address(
+        self, sites: list[Site], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Also of the same client: a company can share one."""
+
+        held = asyncio.Event()
+        go_on = asyncio.Event()
+        slow = sites[0].ctx.outbox
+        add = OutboxQueueRepository.add
+
+        async def hanging(
+            self: OutboxQueueRepository, *args: Any, **kwargs: Any
+        ) -> None:
+            if self is slow:
+                held.set()
+                await go_on.wait()
+
+            await add(self, *args, **kwargs)
+
+        monkeypatch.setattr(OutboxQueueRepository, "add", hanging)
+
+        answers: list[object] = []
+
+        for reason in MailReason:
+            held.clear()
+            go_on.clear()
+
+            async with asyncio.TaskGroup() as group:
+                group.create_task(
+                    account_mail.request(
+                        sites[0].ctx, reason=reason, email=ANN, ip="", nonce="n"
+                    )
+                )
+
+                await held.wait()
+
+                async with asyncio.timeout(5):
+                    for other in MailReason:
+                        answers.append(
+                            await account_mail.request(
+                                sites[1].ctx,
+                                reason=other,
+                                email=f"{reason}@example.org",
+                                ip="",
+                                nonce="n",
+                            )
+                        )
+
+                go_on.set()
+
+        assert answers == [None] * 9
+
+    async def test_requests_of_all_kinds_at_once_do_not_deadlock(
+        self, sites: list[Site]
+    ) -> None:
+        asked = [
+            account_mail.request(
+                site.ctx,
+                reason=reason,
+                email=f"reader{(turn + number) % 3}@example.org",
+                ip=f"192.0.2.{number % 2}",
+                nonce=f"{turn}-{number}",
+                browser=KnownBrowser(id=f"b{number}", user_id="gone"),
+            )
+            for turn, site in enumerate(sites)
+            for number, reason in enumerate([*MailReason] * 4)
+        ]
+
+        assert await asyncio.gather(*asked) == [None] * len(asked)
 
 
 class TestAnswers:
@@ -298,9 +380,11 @@ class TestLoad:
         self, sites: list[Site], monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """A whole company behind one address, through the default limit of requests.
-        The limit of mail is raised: its default lets 2,000 out in an hour."""
+        The limits of mail are raised: their defaults let 2,000 out in an hour, and
+        1,000 of them for one client."""
 
         monkeypatch.setattr(settings, "SIGNUP_MAILS_PER_HOUR", 5_000)
+        monkeypatch.setattr(settings, "SIGNUP_ADDRESSES_PER_IP_PER_HOUR", 5_000)
         browsers = [site.browser() for site in sites]
 
         async def sign_up(turn: int) -> set[int]:
@@ -321,7 +405,8 @@ class TestLoad:
 
         assert codes == [{303}] * len(sites)
         assert await sites[0].value("SELECT count(*) FROM outbox") == 5_000
-        assert await sites[0].value("SELECT count(*) FROM consents") == 5_000
+        # Nobody has agreed to anything yet.
+        assert await sites[0].value("SELECT count(*) FROM consents") == 0
 
     async def test_one_process_admits_as_many_requests_of_one_address(
         self, sites: list[Site]

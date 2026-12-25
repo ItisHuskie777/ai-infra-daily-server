@@ -71,10 +71,13 @@ def _configure_editions(areas: _Actions) -> None:
     ):
         _add(editions, action, text).add_argument("edition")
 
-    events = _group(areas, "event", "take one event out of an edition")
-    unpublish = _add(events, "unpublish", "leave the event out of digests from now on")
-    unpublish.add_argument("edition")
-    unpublish.add_argument("event")
+    events = _group(areas, "event", "take one event out of every edition")
+
+    for action, text in (
+        ("unpublish", "leave the event out of every digest from now on"),
+        ("republish", "undo that"),
+    ):
+        _add(events, action, text).add_argument("event")
 
 
 def _configure_users(areas: _Actions) -> None:
@@ -178,10 +181,8 @@ async def _apply_to_edition(
             return await control.hold(args.edition)
         case "release":
             return await control.release(args.edition)
-        case "revoke":
-            return await control.revoke(args.edition)
         case _:
-            return await control.unpublish_event(args.edition, args.event)
+            return await control.revoke(args.edition)
 
 
 async def _change_edition(ctx: WebContext, args: argparse.Namespace) -> int:
@@ -194,13 +195,37 @@ async def _change_edition(ctx: WebContext, args: argparse.Namespace) -> int:
                 actor=args.actor,
                 action=f"{args.area}.{args.action}",
                 target=args.edition,
-                detail={"event_id": args.event} if args.area == "event" else {},
             )
 
     if is_error(changed):
         return _failed(f"edition {args.edition}: {changed}")
 
     return _done(f"edition {args.edition}: {args.action} done")
+
+
+async def _change_event(ctx: WebContext, args: argparse.Namespace) -> int:
+    control = ctx.edition_control
+
+    async with ctx.database.atomic():
+        changed = await (
+            control.unpublish_event(args.event)
+            if args.action == "unpublish"
+            else control.republish_event(args.event)
+        )
+
+        if not is_error(changed):
+            await ctx.audit_log.add(
+                ctx.ids.new(),
+                actor=args.actor,
+                action=f"event.{args.action}",
+                target=args.event,
+                detail={"events": list(changed)},
+            )
+
+    if is_error(changed):
+        return _failed(f"event {args.event}: {changed}")
+
+    return _done(f"{args.action} done for: {', '.join(changed)}")
 
 
 async def _find(ctx: WebContext, name: str) -> User | None:
@@ -240,7 +265,8 @@ async def _suspend(ctx: WebContext, user: User, actor: str) -> int:
 async def _unsuspend(ctx: WebContext, user: User, actor: str) -> int:
     async with ctx.database.atomic():
         # NOTE: Not active. An unsubscription or a bounce during the suspension changed
-        # nothing, so mail starts again when the user confirms it at the next sign-in.
+        # nothing, and a sign-in starts no mail: the user signs up again and agrees to
+        # it on the page that the link opens.
         changed = await ctx.users.change_status(
             user.id, UserStatus.UNSUBSCRIBED, only_from=(UserStatus.SUSPENDED,)
         )
@@ -253,7 +279,9 @@ async def _unsuspend(ctx: WebContext, user: User, actor: str) -> int:
     if not changed:
         return _failed(f"user {user.id} is not suspended")
 
-    return _done(f"user {user.id} may sign in again, which starts the digests")
+    return _done(
+        f"user {user.id} may sign in; the digests start when they sign up again"
+    )
 
 
 async def _unsuppress(ctx: WebContext, args: argparse.Namespace) -> int:
@@ -472,7 +500,9 @@ async def execute(ctx: WebContext, args: argparse.Namespace) -> int:
         case "pause" | "resume":
             return await _change_flag(ctx, args)
         case "edition" | "event":
-            return await _change_edition(ctx, args)
+            change = _change_edition if args.area == "edition" else _change_event
+
+            return await change(ctx, args)
         case "user":
             return await _change_user(ctx, args)
         case "users":

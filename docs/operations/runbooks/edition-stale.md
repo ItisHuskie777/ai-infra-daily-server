@@ -6,6 +6,12 @@ they wait up to an hour for a newer one, and an edition older than 24 hours is n
 
 So a failed run is no emergency. Four in a row before the delivery hour are.
 
+The commands below use this shorthand:
+
+```bash
+aid() { kubectl -n ai-infra-daily exec deploy/aid-api -- aid "$@"; }
+```
+
 ## The edition is old
 
 Alerts `AidEditionAgeing` (three hours) and `AidEditionStale` (four and a half).

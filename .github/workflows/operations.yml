@@ -128,7 +128,10 @@ jobs:
   content-image:
     name: content image
     # It holds a model of 2 GB. Building it on every push would cost more than it tells.
-    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+    # A pull request that changes the image gets the label.
+    if: >-
+      github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+      || contains(github.event.pull_request.labels.*.name, 'content-image')
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:

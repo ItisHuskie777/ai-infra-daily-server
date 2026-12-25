@@ -16,6 +16,9 @@ first content run has added the sources:
 aid import-legacy /path/to/version-3.db --email reader@example.org
 ```
 
+[docs/operations/kubernetes.md](docs/operations/kubernetes.md#taking-over-the-preferences-of-version-3)
+shows how the file gets into a pod or a container.
+
 It reads the SQLite file and changes nothing in it. It makes an account for the address with the
 timezone, the delivery hour, the length of the digest, the topics, keywords and weights, and
 the sources that were muted or weighted, and sends the usual mail to confirm the address.

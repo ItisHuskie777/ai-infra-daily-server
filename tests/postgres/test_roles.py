@@ -75,6 +75,7 @@ class TestContentRole:
         assert readable == _CONTENT_WRITES | {
             "system_flags",
             "pool_keywords",
+            "withdrawn_events",
             "schema_migrations",
         }
 

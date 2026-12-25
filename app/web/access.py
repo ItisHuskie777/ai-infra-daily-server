@@ -14,15 +14,21 @@ from app.result import OnSuccess
 from app.result import ServiceError
 from app.web import client_address
 from app.web import sign_in
+from app.web import tokens
+from app.web.account_mail import KnownBrowser
 from app.web.context import WebContext
 
 # The prefix makes a browser refuse the cookie unless it is Secure, for this host alone
 # and for the whole site, so a sibling domain cannot plant one.
 SESSION_COOKIE = "__Host-session"
 LOGIN_COOKIE = "__Host-login"
+KNOWN_BROWSER_COOKIE = "__Host-known"
 CSRF_HEADER = "x-csrf-token"
 _SESSION_SECONDS = 30 * 24 * 3_600
 _LOGIN_SECONDS = 15 * 60
+_KNOWN_BROWSER_SECONDS = 365 * 24 * 3_600
+# The id of the browser, the user and the proof.
+_KNOWN_BROWSER_PARTS = 3
 _BEARER = "bearer "
 _DEFAULT_PORTS = {"http": 80, "https": 443}
 
@@ -69,6 +75,27 @@ def is_own_origin(request: Request) -> bool:
 
 def csrf_token(keyrings: Keyrings, session: Session) -> str:
     return keys.mac(keyrings.csrf[0], session.token_hash)
+
+
+def _known_browser_message(browser: KnownBrowser, email: str) -> str:
+    return "\n".join(("known browser", browser.id, browser.user_id, email))
+
+
+def known_browser(ctx: WebContext, request: Request, email: str) -> KnownBrowser | None:
+    """What the browser proves about the address. It opens nothing; it only keeps the
+    owner's requests for a link apart from those of strangers. The account can be gone
+    by now, which only a look at the user tells."""
+
+    given = request.cookies.get(KNOWN_BROWSER_COOKIE, "").split(".")
+
+    if len(given) != _KNOWN_BROWSER_PARTS:
+        return None
+
+    browser_id, user_id, proof = given
+    browser = KnownBrowser(id=browser_id, user_id=user_id)
+    message = _known_browser_message(browser, email)
+
+    return browser if keys.mac_matches(ctx.keys.rate_limit, message, proof) else None
 
 
 def address_of(request: Request) -> str:
@@ -163,6 +190,25 @@ def set_session(response: Response, token: str) -> None:
 
 def set_login_nonce(response: Response, nonce: str) -> None:
     _set_cookie(response, LOGIN_COOKIE, nonce, seconds=_LOGIN_SECONDS)
+
+
+def set_known_browser(
+    response: Response, ctx: WebContext, *, user_id: str, email: str
+) -> None:
+    browser = KnownBrowser(id=tokens.new(), user_id=user_id)
+    proof = keys.mac(ctx.keys.rate_limit[0], _known_browser_message(browser, email))
+
+    _set_cookie(
+        response,
+        KNOWN_BROWSER_COOKIE,
+        f"{browser.id}.{user_id}.{proof}",
+        seconds=_KNOWN_BROWSER_SECONDS,
+    )
+
+
+def forget_browser(response: Response) -> None:
+    clear_session(response)
+    _set_cookie(response, KNOWN_BROWSER_COOKIE, "", seconds=0)
 
 
 def clear_session(response: Response) -> None:

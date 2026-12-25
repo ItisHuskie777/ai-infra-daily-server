@@ -234,6 +234,18 @@ groups:
           summary: Publishing has been paused for an hour, so the edition ages.
           runbook: docs/operations/runbooks/bad-edition.md#publishing-is-paused
 
+      # The job runs once a day, so two runs in a row have not succeeded. Until the first
+      # success the age counts from the installation.
+      - alert: AidMaintenanceStale
+        expr: max(aid_maintenance_age_seconds) > 180000
+        for: 10m
+        labels:
+          severity: ticket
+        annotations:
+          summary: No daily maintenance has succeeded for over 50 hours.
+          description: "Since the last success or the installation: {{ $value | humanizeDuration }}."
+          runbook: docs/operations/runbooks/maintenance-failed.md#the-maintenance-has-not-succeeded
+
   - name: aid-api
     rules:
       - record: aid:http_errors:ratio5m

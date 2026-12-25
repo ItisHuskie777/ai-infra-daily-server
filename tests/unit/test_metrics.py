@@ -40,6 +40,7 @@ FROZEN = {
     "aid_lease_lost_total": {"name"},
     "aid_last_tick_timestamp_seconds": set(),
     "aid_last_content_success_timestamp_seconds": set(),
+    "aid_maintenance_age_seconds": set(),
     "aid_keywords_not_admitted": set(),
     "aid_delivery_deferred_total": {"reason"},
     "aid_breaker_open": set(),

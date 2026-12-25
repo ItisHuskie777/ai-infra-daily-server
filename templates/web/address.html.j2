@@ -9,8 +9,8 @@
 <form method="post" action="{{ action }}">
 <label for="email">Email address</label>
 <input type="email" id="email" name="email" value="{{ email }}" required maxlength="254" autocomplete="email"{% if error %} aria-invalid="true" aria-describedby="problem"{% endif %}>
-{% if consent %}
-<p class="hint">{{ consent }} Read the <a href="{{ privacy_url }}">privacy notice</a>.</p>
+{% if hint %}
+<p class="hint">{{ hint }} Read the <a href="{{ privacy_url }}">privacy notice</a>.</p>
 {% endif %}
 <div><button type="submit">{{ label }}</button></div>
 </form>

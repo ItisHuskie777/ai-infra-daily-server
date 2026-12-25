@@ -18,6 +18,12 @@ _OPEN = "state IN ('queued', 'claimed', 'built')"
 # So many workers can one digest cost that kills whoever works on it. An outage of the
 # database or a rollout takes one or two claims, and leaves the digest alive.
 MAX_LOST_CLAIMS = 4
+# From so many lost claims on a digest is claimed alone. The first is mostly the fault
+# of an outage, which takes one from every digest that was being worked on. Requests
+# with one message each would then hold up everybody and exceed the provider's limit.
+_ALONE_FROM = 2
+# The error of a digest that ended by it.
+LOST_CLAIMS = "lost_claims"
 _LOST_ONE = "CASE WHEN claimed_by IS NULL THEN 0 ELSE 1 END"
 # A mail that has gone out, or may have.
 _HANDED_OVER = "state IN ('sending', 'sent', 'unknown')"
@@ -96,6 +102,12 @@ class ClaimedDelivery(Model):
     pins: DeliveryPins | None
 
 
+class EndedDelivery(Model):
+    id: str
+    state: str
+    error: str
+
+
 class BatchMember(Model):
     id: str
     user_id: str
@@ -158,7 +170,7 @@ def _fences(
 
     by_id = {delivery.id: delivery for delivery in deliveries}
 
-    for ids in _common.id_lists(list(by_id)):
+    for ids in _common.id_lists(sorted(by_id)):
         values = ", ".join(["(?, ?, CAST(? AS INTEGER))"] * len(ids))
         params: list[object] = []
 
@@ -257,24 +269,34 @@ class DeliveryRepository:
 
         A claim counts as an attempt until it is given back. One that ran out counts no
         second time, but as a lost claim: its worker died or lost the database, and the
-        delivery may be the reason. It is claimed alone from then on, before the
-        others, so that it takes nobody with it."""
+        delivery may be the reason. After the second one it is claimed alone, before the
+        others. So a digest that kills its worker costs those claimed with it two claims
+        at most, and the last ones before `MAX_LOST_CLAIMS` are its own."""
 
         group, params = _due(regular_due_by, canary_due_by, canary_bound)
 
         alone = await self._claim(
-            "(claimed_by IS NOT NULL AND lost_claims < ? "
-            "OR claimed_by IS NULL AND lost_claims > 0 AND attempts < ?) "
-            f"AND {group}",
-            (MAX_LOST_CLAIMS - 1, max_attempts, *params, 1, worker, seconds),
+            f"lost_claims + {_LOST_ONE} >= ? "
+            "AND (claimed_by IS NOT NULL AND lost_claims < ? "
+            f"OR claimed_by IS NULL AND attempts < ?) AND {group}",
+            (
+                _ALONE_FROM,
+                MAX_LOST_CLAIMS - 1,
+                max_attempts,
+                *params,
+                1,
+                worker,
+                seconds,
+            ),
         )
 
         if len(alone) > 0:
             return alone
 
         return await self._claim(
-            f"claimed_by IS NULL AND lost_claims = 0 AND attempts < ? AND {group}",
-            (max_attempts, *params, limit, worker, seconds),
+            f"lost_claims + {_LOST_ONE} < ? "
+            f"AND (claimed_by IS NOT NULL OR attempts < ?) AND {group}",
+            (_ALONE_FROM, max_attempts, *params, limit, worker, seconds),
         )
 
     async def _claim(self, condition: str, params: Params) -> list[ClaimedDelivery]:
@@ -411,30 +433,40 @@ class DeliveryRepository:
             (),
         )
 
-    async def take_back_built(self, edition_id: str) -> None:
-        """Digests of an edition that was withdrawn are built again. A claim gives back
-        the attempt it counted: the withdrawal is not the fault of the delivery.
+    async def take_back_built(self, edition_ids: Sequence[str]) -> None:
+        """Digests of editions that were changed are built again. A claim gives back
+        the attempt it counted: the change is not the fault of the delivery.
 
         NOTE: Unlike a change by a key, this one needs the index of open rows, since
         no index has the edition. So its condition on `state` is written plainly."""
 
-        await self._db.execute(
-            f"UPDATE deliveries SET state = 'queued', {_CLEARED_PINS}, "  # nosec B608
-            "attempts = CASE WHEN claimed_by IS NULL THEN attempts "
-            "ELSE attempts - 1 END, "
-            "claimed_by = NULL, available_at = app_now() "
-            "WHERE state = 'built' AND edition_id = ?",
-            (edition_id,),
+        await self._db.execute_returning(
+            self._db.dialect.change_in_order(
+                table="deliveries",
+                where="state = 'built' AND edition_id "
+                f"IN ({_common.placeholders(len(edition_ids))})",
+                assignments=f"state = 'queued', {_CLEARED_PINS}, "
+                "attempts = CASE WHEN claimed_by IS NULL THEN attempts "
+                "ELSE attempts - 1 END, "
+                "claimed_by = NULL, available_at = app_now()",
+            ),
+            tuple(edition_ids),
         )
 
     async def cancel_open(self, user_id: str) -> int:
         """A digest that is already with the provider cannot be called back."""
 
-        return await self._db.execute(
-            "UPDATE deliveries SET state = 'cancelled', finished_at = app_now() "  # nosec B608
-            f"WHERE user_id = ? AND {_common.state_in('queued', 'claimed', 'built')}",
+        cancelled = await self._db.execute_returning(
+            self._db.dialect.change_in_order(
+                table="deliveries",
+                where="user_id = ? "
+                f"AND {_common.state_in('queued', 'claimed', 'built')}",
+                assignments="state = 'cancelled', finished_at = app_now()",
+            ),
             (user_id,),
         )
+
+        return len(cancelled)
 
     async def put_in_batch(
         self, deliveries: Sequence[ClaimedDelivery], batch_id: str
@@ -497,10 +529,11 @@ class DeliveryRepository:
 
         return found
 
-    async def end_overdue(self, *, max_attempts: int, limit: int) -> dict[str, int]:
+    async def end_overdue(
+        self, *, max_attempts: int, limit: int
+    ) -> list[EndedDelivery]:
         """Ends open deliveries whose time is over, whoever holds them, those that
-        failed too often themselves, and those whose last claim ran out. Returns how
-        many went into each state."""
+        failed too often themselves, and those whose last claim ran out."""
 
         rows = await self._db.execute_returning(
             self._db.dialect.claim(
@@ -513,23 +546,17 @@ class DeliveryRepository:
                 assignments="error = CASE WHEN expires_at <= app_now() "
                 "THEN COALESCE(error, 'too_late') "
                 "WHEN claimed_by IS NULL THEN 'too_many_attempts' "
-                "ELSE 'lost_claims' END, "
+                f"ELSE '{LOST_CLAIMS}' END, "
                 f"lost_claims = lost_claims + CASE WHEN available_at <= app_now() "
                 f"THEN {_LOST_ONE} ELSE 0 END, "
                 "state = CASE WHEN expires_at <= app_now() THEN 'expired' "
                 "ELSE 'failed' END, claimed_by = NULL, finished_at = app_now()",
-                returning="deliveries.state",
+                returning="deliveries.id, deliveries.state, deliveries.error",
             ),
             (max_attempts, MAX_LOST_CLAIMS - 1, limit),
         )
 
-        counts: dict[str, int] = {}
-
-        for row in rows:
-            state = str(row["state"])
-            counts[state] = counts.get(state, 0) + 1
-
-        return counts
+        return [EndedDelivery.model_validate(dict(row)) for row in rows]
 
     # The deliveries of a batch. The caller has locked the batch in the same block and
     # found that it holds it, which is the fence for these.
@@ -622,9 +649,12 @@ class DeliveryRepository:
 
         for fence, fence_params in _fences(deliveries):
             rows = await self._db.execute_returning(
-                f"UPDATE deliveries SET {assignments} "  # nosec B608
-                f"WHERE {_common.state_in(*before)} AND {fence} RETURNING id",
-                (*params, *fence_params),
+                self._db.dialect.change_in_order(
+                    table="deliveries",
+                    where=f"{_common.state_in(*before)} AND {fence}",
+                    assignments=assignments,
+                ),
+                (*fence_params, *params),
             )
 
             changed.extend(str(row["id"]) for row in rows)

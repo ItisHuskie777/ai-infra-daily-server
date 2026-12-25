@@ -42,6 +42,13 @@ _UNUSED_ACCOUNT = (
     "AND NOT EXISTS (SELECT 1 FROM deliveries d WHERE d.user_id = users.id "
     "AND d.state IN ('queued', 'claimed', 'built', 'sending'))"
 )
+_LAST_RUN = (
+    "COALESCE((SELECT n.id FROM runs n "
+    "WHERE n.kind = '{kind}' AND n.outcome = '{outcome}' "
+    "ORDER BY n.finished_at DESC, n.id DESC LIMIT 1), '')"
+)
+_LAST_PUBLICATION = _LAST_RUN.format(kind="content", outcome="published")
+_LAST_MAINTENANCE = _LAST_RUN.format(kind="maintain", outcome="succeeded")
 
 
 class OldItem(Model):
@@ -54,7 +61,10 @@ class RetentionRepository:
     """What the daily purge removes. Each method is one short transaction over at most
     `limit` rows, or over the readers of one range, and returns how many rows it
     changed. Every condition is asked of the row again when it is deleted, since it may
-    have changed after it was chosen."""
+    have changed after it was chosen.
+
+    Other repositories keep to one table; a purge crosses all of them by nature, since
+    whether a row may go depends on the rows that name it."""
 
     __slots__ = ("_db",)
 
@@ -271,14 +281,14 @@ class RetentionRepository:
         )
 
     async def delete_runs(self, *, before: datetime, limit: int) -> int:
-        """The last publication stays, however old: the alert on its age reads it."""
+        """The last publication and the last maintenance that succeeded stay, however
+        old: the figures of their age are read from them."""
 
         return await self._delete(
             "runs",
             "id",
-            "started_at < ? AND id <> COALESCE((SELECT n.id FROM runs n "
-            "WHERE n.kind = 'content' AND n.outcome = 'published' "
-            "ORDER BY n.finished_at DESC, n.id DESC LIMIT 1), '')",
+            f"started_at < ? AND id <> {_LAST_PUBLICATION} "  # nosec B608
+            f"AND id <> {_LAST_MAINTENANCE}",
             (to_iso(before),),
             limit=limit,
         )

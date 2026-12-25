@@ -26,6 +26,11 @@ logger = logging.get_logger(__name__)
 
 _RANK_BATCH_SIZE = 15
 _ITEMS_PER_EVENT_IN_PROMPT = 5
+# When a batch has this many events that are as good as thrown away, they alone are
+# asked about again, in parts of this size, and those answers are believed. A title that
+# has the others thrown away and scores itself high is then not among them. One that
+# scores itself low too reaches two others, which it could do without being noticed.
+_SMALL_BATCH_SIZE = 3
 # The parts of the instructions that do not depend on whom the events are ranked for.
 SCALE_RULE = (
     "Use the whole range: most events deserve less than 0.6 "
@@ -175,6 +180,21 @@ def _heuristic_topics(text: str) -> tuple[Topic, ...]:
     return tuple(topic for _, topic in ordered[:_MAX_TOPICS_PER_EVENT])
 
 
+def _doubtful(
+    events: Sequence[EventWithItems], scores: Mapping[str, Judgement]
+) -> list[EventWithItems]:
+    """One title in a batch can tell the model to score others zero. They can also be
+    papers that deserve no better, so these events are only asked about again."""
+
+    worthless = [
+        event
+        for event in events
+        if scores[event.id].relevance <= settings.MIN_RECOMMENDATION_SCORE
+    ]
+
+    return worthless if len(worthless) >= _SMALL_BATCH_SIZE else []
+
+
 async def _score_batch(
     ctx: StageContext,
     rubric: Rubric,
@@ -196,6 +216,8 @@ async def _score_batch(
 
         return {event.id: _heuristic_score(event) for event in events}
 
+    asked = {event.id for event in events}
+
     scores = {
         score.event_id: Judgement(
             relevance=_clamped(score.relevance),
@@ -203,6 +225,7 @@ async def _score_batch(
             topics=_known_topics(score.topics),
         )
         for score in generated.scores
+        if score.event_id in asked
     }
 
     for event in events:
@@ -254,13 +277,22 @@ async def judge(
         async with semaphore:
             return await _score_batch(ctx, rubric, batch, sources)
 
-    batches = [
-        pending[start : start + _RANK_BATCH_SIZE]
-        for start in range(0, len(pending), _RANK_BATCH_SIZE)
-    ]
+    async def score_all(
+        waiting: Sequence[EventWithItems], *, size: int
+    ) -> list[Sequence[EventWithItems]]:
+        batches = [
+            waiting[start : start + size] for start in range(0, len(waiting), size)
+        ]
 
-    for fresh in await asyncio.gather(*(scored(batch) for batch in batches)):
-        scores.update(fresh)
+        for fresh in await asyncio.gather(*(scored(batch) for batch in batches)):
+            scores.update(fresh)
+
+        return batches
+
+    batches = await score_all(pending, size=_RANK_BATCH_SIZE)
+    doubtful = [event for batch in batches for event in _doubtful(batch, scores)]
+    # NOTE: These answers replace the first and are not doubted, so this ends here.
+    await score_all(doubtful, size=_SMALL_BATCH_SIZE)
 
     await ctx.events.save_scores(
         {
@@ -277,7 +309,11 @@ async def judge(
 
     logger.info(
         "Scored events.",
-        extra={"events": len(events), "reused": len(events) - len(pending)},
+        extra={
+            "events": len(events),
+            "reused": len(events) - len(pending),
+            "asked_again": len(doubtful),
+        },
     )
 
     return scores

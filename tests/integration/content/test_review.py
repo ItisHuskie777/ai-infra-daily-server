@@ -6,8 +6,11 @@ import pytest
 from app.adapters.llm import LlmError
 from app.content import review
 from app.models import DigestEventPlacement
+from app.models import SourceItem
 from tests.fakes import llm as fake_llm
 from tests.fakes.content_world import ContentWorld
+from tests.fakes.embeddings import planted
+from tests.fakes.embeddings import unit
 from tests.unit.pipeline.builders import placement
 from tests.unit.pipeline.builders import ranked_event
 from tests.unit.pipeline.builders import stored_item
@@ -28,6 +31,48 @@ def _questions(content: ContentWorld) -> int:
 
 
 POOL = [_entry("a", score=0.9), _entry("b", score=0.8), _entry("c", score=0.7)]
+
+
+@pytest.fixture(autouse=True)
+async def vectors(content: ContentWorld) -> None:
+    """The first two entries tell one story, and the third another."""
+
+    items = [entry.event.items[0] for entry in POOL]
+
+    await content.ctx.items.insert_new(
+        [
+            SourceItem(**item.model_dump(include=set(SourceItem.model_fields)))
+            for item in items
+        ],
+        first_seen_at=content.clock.now(),
+    )
+
+    await content.ctx.items.store_embeddings(
+        list(
+            zip(
+                [item.id for item in items],
+                [unit(0), planted(0.7), unit(2)],
+                strict=True,
+            )
+        )
+    )
+
+
+async def test_a_stored_answer_does_not_get_around_the_check(
+    content: ContentWorld,
+) -> None:
+    """The model puts all three together, in this run and out of the store."""
+
+    content.llm.on(fake_llm.GROUPS, fake_llm.always({"same_story": [[0, 1, 2]]}))
+
+    first = await review.merge_same_story(content.ctx, POOL)
+    again = await review.merge_same_story(content.ctx, POOL)
+
+    stored = await content.ctx.reviews.latest()
+    assert stored is not None
+    assert stored.same_story == (("evt-a", "evt-b", "evt-c"),)
+    assert _names(first) == _names(again) == ["evt-a", "evt-c"]
+    assert _questions(content) == 1
 
 
 async def test_an_unchanged_pool_is_reviewed_once_and_merged_every_time(

@@ -47,8 +47,10 @@ takes a shorter list, in [operations/compose.md](operations/compose.md).
 | Setting | What it does | Default | Read by |
 | --- | --- | --- | --- |
 | `SIGNUP_ALLOWED_DOMAINS` | Domains whose addresses may sign up. List, or `*` alone for everybody | **Required** | serve |
-| `SIGNUP_MAILS_PER_HOUR` | Login and confirmation mails per hour, for the whole service | `2000` | serve |
-| `SIGNUP_MAILS_PER_ADDRESS_PER_HOUR` | The same for one address | `3` | serve |
+| `SIGNUP_MAILS_PER_HOUR` | Account mails per hour for the whole service, counted apart for sign-up, login, login from a browser the reader has used before, and unsubscribing | `2000` | serve |
+| `SIGNUP_MAILS_PER_ADDRESS_PER_HOUR` | What one client may ask for in the name of one address, counted apart for sign-up, login and unsubscribing. A browser the reader has used before has as many logins of its own, and after them those of any client | `3` | serve |
+| `SIGNUP_MAILS_PER_ADDRESS_PER_DAY` | What all clients together may ask for in the name of one address. Also the logins of one known browser in a day, and of all known browsers of an address in an hour | `10` | serve |
+| `SIGNUP_ADDRESSES_PER_IP_PER_HOUR` | Different addresses per hour from one client. A company that signs up faster from behind one address needs this and `SIGNUP_MAILS_PER_HOUR` raised | `1000` | serve |
 | `SIGNUP_REQUESTS_PER_IP_PER_HOUR` | Requests per hour from one client address. A company behind NAT shares one | `10000` | serve |
 | `SUPPORT_EMAIL` | Address shown on the pages | **Required** | serve |
 | `PRIVACY_URL` | Address of the privacy notice | **Required** | serve |

@@ -74,6 +74,7 @@ async def _measure(ctx: WebContext, reason: MailReason) -> dict[str, list[float]
 
 async def _run(address: str) -> None:
     settings.SIGNUP_MAILS_PER_HOUR = 1_000_000
+    settings.SIGNUP_ADDRESSES_PER_IP_PER_HOUR = 1_000_000
     database = PostgresDatabase(address)
     migrated = await database.migrate(_MIGRATIONS / "postgres")
 

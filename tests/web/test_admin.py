@@ -85,11 +85,18 @@ class TestUsers:
 
         assert await _run(site, f"user unsuspend {ANN}") == 0
 
-        undone = await site.value("SELECT status FROM users")
+        browser = site.browser(peer="192.0.2.44")
+        await site.ask(browser, "/login", ANN)
+        await site.follow(browser, await site.mail(ANN))
+
+        # A login is no consent.
+        assert await site.value("SELECT status FROM users") == "unsubscribed"
+        assert await site.value("SELECT count(*) FROM consents") == 1
+
         await site.member()
 
-        assert undone == "unsubscribed"
         assert await site.value("SELECT status FROM users") == "active"
+        assert await site.value("SELECT count(*) FROM consents") == 2
 
         assert await _audit(site) == [
             ("ops", "user.suspend", user_id),
@@ -350,28 +357,34 @@ class TestEditions:
     async def test_each_change_is_audited_and_a_refusal_is_not(
         self, site: Site
     ) -> None:
+        await site.add_story("v1")
         await site.add_edition("e1", event_id="v1")
 
         assert await _run(site, "edition hold e1") == 0
         assert await _run(site, "edition hold e1") == 1
         assert await _run(site, "edition release e1") == 0
-        assert await _run(site, "event unpublish e1 v1") == 0
-        assert await _run(site, "event unpublish e1 v9") == 1
+        assert await _run(site, "event unpublish v1") == 0
+        assert await _run(site, "event unpublish v9") == 1
+        assert await self._states(site) == ("published", 1)
+        assert await _run(site, "event republish v1") == 0
+        assert await _run(site, "event republish v1") == 1
         assert await _run(site, "edition revoke e1") == 0
 
-        assert await self._states(site) == ("revoked", 1)
+        assert await self._states(site) == ("revoked", 0)
 
         assert await _audit(site) == [
             ("ops", "edition.hold", "e1"),
             ("ops", "edition.release", "e1"),
-            ("ops", "event.unpublish", "e1"),
+            ("ops", "event.unpublish", "v1"),
+            ("ops", "event.republish", "v1"),
             ("ops", "edition.revoke", "e1"),
         ]
 
-    @pytest.mark.parametrize("line", ["edition revoke e1", "event unpublish e1 v1"])
+    @pytest.mark.parametrize("line", ["edition revoke e1", "event unpublish v1"])
     async def test_a_change_whose_entry_cannot_be_written_does_not_happen(
         self, site: Site, monkeypatch: pytest.MonkeyPatch, line: str
     ) -> None:
+        await site.add_story("v1")
         await site.add_edition("e1", event_id="v1")
 
         async def refuse(*_: object, **__: object) -> None:

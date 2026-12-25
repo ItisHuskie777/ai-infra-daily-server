@@ -33,7 +33,9 @@ type _Connection = PoolConnectionProxy[asyncpg.Record]
 
 logger = logging.get_logger(__name__)
 
-POSTGRES = Dialect(name="postgres", skip_locked="FOR UPDATE SKIP LOCKED")
+POSTGRES = Dialect(
+    name="postgres", skip_locked="FOR UPDATE SKIP LOCKED", for_update="FOR UPDATE"
+)
 
 _CONNECT_TIMEOUT_SECONDS = 10.0
 _CLOSE_PATIENCE_SECONDS = 10.0
@@ -330,9 +332,15 @@ class PostgresDatabase(ImplementsDatabase):
 
             try:
                 return await work(connection)
-            except again_after:
+            except again_after as error:
                 if attempt == _ATTEMPTS:
                     raise
+
+                # The text of the error can quote a value of the statement.
+                logger.warning(
+                    "A database statement failed; trying again.",
+                    extra={"error": type(error).__name__, "attempt": attempt},
+                )
             finally:
                 await _release(pool, connection)
 

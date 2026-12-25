@@ -26,6 +26,9 @@ aid admin source enable example-blog --actor NAME
 `--terms-reference` says where the terms of use were checked. It is stored with the source and
 changes nothing by itself. A source at a private address is refused.
 
+`aid admin source disable` stops the fetching, and the next edition uses none of the items that
+are stored.
+
 A reader mutes a source or gives it a weight in the preferences. That concerns this reader's
 digest only.
 

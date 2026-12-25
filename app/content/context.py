@@ -42,6 +42,8 @@ from app.repositories.pool_keywords import ImplementsPoolKeywordRepository
 from app.repositories.pool_keywords import PoolKeywordRepository
 from app.repositories.pool_reviews import ImplementsPoolReviewRepository
 from app.repositories.pool_reviews import PoolReviewRepository
+from app.repositories.withdrawals import ImplementsWithdrawalRepository
+from app.repositories.withdrawals import WithdrawalRepository
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,6 +71,7 @@ class ContentContext:
     runs: ImplementsContentRunRepository
     keywords: ImplementsPoolKeywordRepository
     reviews: ImplementsPoolReviewRepository
+    withdrawals: ImplementsWithdrawalRepository
     leases: ImplementsLeaseRepository
 
     @classmethod
@@ -115,6 +118,7 @@ class ContentContext:
             runs=ContentRunRepository(database),
             keywords=PoolKeywordRepository(database),
             reviews=PoolReviewRepository(database),
+            withdrawals=WithdrawalRepository(database),
             leases=LeaseRepository(database),
         )
 

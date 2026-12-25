@@ -14,12 +14,11 @@ Write the date and a name beside it, in a copy.
 
 ## Software
 
-- [ ] The smoke test is switched on and passes in CI for this commit
-      (`.github/workflows/operations.yml`).
+- [ ] The job "smoke test" of `.github/workflows/operations.yml` passed for this commit.
 - [ ] The load test met its criteria, and the capacity document has the result.
 - [ ] Both images were scanned for known vulnerabilities by the registry or a scanner.
 - [ ] `aid config check --command serve` prints `ok` in a pod of the API, and so does the
-      check of `deliver` and `content` in theirs.
+      check of `deliver`, `content` and `maintain` in theirs.
 
 ## Database
 
@@ -68,8 +67,9 @@ Write the date and a name beside it, in a copy.
 - [ ] A test alert reached the person on call and named its runbook.
 - [ ] The dashboard shows figures for a whole morning.
 - [ ] A probe from outside the cluster checks `/healthz` and the page `/unsubscribe`.
-- [ ] Failed jobs (`aid-content`, `aid-maintain`, `aid-migrate`) are noticed. The rules here
-      see a missing edition but not a failed purge; that needs kube-state-metrics.
+- [ ] A failed migration is noticed by whoever releases. The rules here see a missing edition
+      and a maintenance that has not succeeded for 50 hours, but not a failed job as such;
+      that needs kube-state-metrics.
 
 ## Mail
 

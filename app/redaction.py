@@ -12,6 +12,8 @@
 # that was encoded on the way (base64, percent-encoding).
 
 import json
+import re
+from collections.abc import Iterator
 from urllib.parse import unquote
 
 from app import settings
@@ -33,6 +35,13 @@ _LISTS = (
 _COOKIES = ("XIAOHONGSHU_COOKIE", "X_COOKIE")
 # A shorter cookie value ("1", "en") is a word of ordinary text and no secret.
 _MIN_LENGTH = 8
+
+
+# The package whose exceptions quote values of the statement: the row that breaks a
+# constraint, and so an address, or an argument of the wrong type.
+_DATABASE_DRIVER = "asyncpg"
+# What such an exception says about the schema alone.
+_SCHEMA_FACTS = ("sqlstate", "table_name", "column_name", "constraint_name")
 
 
 def _database_secrets() -> list[tuple[str, str]]:
@@ -72,5 +81,49 @@ def redact(text: str) -> str:
     for value, name in _secrets():
         text = text.replace(value, f"[{name}]")
         text = text.replace(json.dumps(value, ensure_ascii=False)[1:-1], f"[{name}]")
+
+    return text
+
+
+def _related(
+    error: BaseException | None, seen: dict[int, BaseException]
+) -> Iterator[BaseException]:
+    """The exception and all that its traceback can show."""
+
+    if error is None or id(error) in seen:
+        return
+
+    seen[id(error)] = error
+    yield error
+    yield from _related(error.__cause__, seen)
+    yield from _related(error.__context__, seen)
+
+    if isinstance(error, BaseExceptionGroup):
+        for member in error.exceptions:
+            yield from _related(member, seen)
+
+
+def without_values(text: str, error: BaseException | None) -> str:
+    """The traceback of `error`, or a message that has its `repr`, with the names of the
+    schema in the place of what the database driver wrote."""
+
+    for related in _related(error, {}):
+        lines = str(related).splitlines()
+
+        if type(related).__module__.partition(".")[0] != _DATABASE_DRIVER or not lines:
+            continue
+
+        facts = [
+            f"{name}={value}"
+            for name in _SCHEMA_FACTS
+            if (value := getattr(related, name, None)) is not None
+        ]
+
+        # NOTE: The traceback of a group puts a margin before every line.
+        written = r"[\s|]*".join(re.escape(line) for line in lines)
+        shown = " ".join(["[not shown]", *facts])
+        name = type(related).__name__
+        text = text.replace(repr(related), f"{name}({shown})")
+        text = shown.join(re.split(written, text))
 
     return text

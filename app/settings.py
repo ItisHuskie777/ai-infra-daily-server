@@ -235,9 +235,21 @@ TRUSTED_PROXIES = _networks("TRUSTED_PROXIES")
 SIGNUP_ALLOWED_DOMAINS = tuple(
     domain.lower() for domain in _list("SIGNUP_ALLOWED_DOMAINS")
 )
+# For sign-up, login, login from a browser known to the reader, and unsubscribing, each
+# by itself; so are the three limits below.
 SIGNUP_MAILS_PER_HOUR = _integer("SIGNUP_MAILS_PER_HOUR", 2_000, low=1, high=1_000_000)
+# What one client may ask for in the name of one address.
 SIGNUP_MAILS_PER_ADDRESS_PER_HOUR = _integer(
     "SIGNUP_MAILS_PER_ADDRESS_PER_HOUR", 3, low=1, high=100
+)
+# What all clients together may.
+SIGNUP_MAILS_PER_ADDRESS_PER_DAY = _integer(
+    "SIGNUP_MAILS_PER_ADDRESS_PER_DAY", 10, low=1, high=1_000
+)
+# Half of all mail, so that one client cannot use it up. A company that signs up from
+# one address faster than this needs both raised.
+SIGNUP_ADDRESSES_PER_IP_PER_HOUR = _integer(
+    "SIGNUP_ADDRESSES_PER_IP_PER_HOUR", 1_000, low=1, high=1_000_000
 )
 # A whole company can share one address behind NAT.
 SIGNUP_REQUESTS_PER_IP_PER_HOUR = _integer(
@@ -360,6 +372,8 @@ OPTIONAL: dict[Command, tuple[str, ...]] = {
         "TRUSTED_PROXIES",
         "SIGNUP_MAILS_PER_HOUR",
         "SIGNUP_MAILS_PER_ADDRESS_PER_HOUR",
+        "SIGNUP_MAILS_PER_ADDRESS_PER_DAY",
+        "SIGNUP_ADDRESSES_PER_IP_PER_HOUR",
         "SIGNUP_REQUESTS_PER_IP_PER_HOUR",
         "SOFT_BOUNCE_LIMIT",
         "DEFAULT_TIMEZONE",

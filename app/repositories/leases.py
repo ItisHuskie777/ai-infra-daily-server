@@ -56,6 +56,24 @@ class ImplementsLeaseRepository(ABC):
         no takeover can come between this check and the writes that follow it."""
 
 
+# Only a content run holds it.
+CONTENT = "content"
+
+
+async def stop_content_writes(db: ImplementsDatabase) -> None:
+    """MUST be the first statement of an `atomic` block. Until its end no content run
+    writes under its fence, so what the block changes comes before the publication of an
+    edition or after it. The lease stays with its holder. The row is made when there was
+    no run yet, as the first run would make it."""
+
+    await db.execute(
+        "INSERT INTO leases (name, holder, epoch, expires_at) "
+        "VALUES (?, NULL, 0, app_now()) "
+        "ON CONFLICT (name) DO UPDATE SET epoch = leases.epoch",
+        (CONTENT,),
+    )
+
+
 class LeaseRepository(ImplementsLeaseRepository):
     __slots__ = ("_db",)
 

@@ -308,7 +308,8 @@ def _event_id(index: int) -> str:
 
 def _sheet_for(failing_batch: int | None) -> Callable[[str], Reply]:
     """Scores from the event id, in seven steps, so that many events tie and the
-    order of the result rests on the tie-break. The batch that holds the first event
+    order of the result rests on the tie-break. None is near zero, since those are asked
+    about again. The batch that holds the first event
     of `failing_batch` gets an error instead."""
 
     def handler(user: str) -> Reply:
@@ -321,7 +322,7 @@ def _sheet_for(failing_batch: int | None) -> Callable[[str], Reply]:
             "scores": [
                 {
                     "event_id": event_id,
-                    "relevance": (int(event_id[-4:], 16) % 7) / 6,
+                    "relevance": (1 + int(event_id[-4:], 16) % 7) / 7,
                     "rationale": f"because {event_id[-2:]}",
                     "topics": ["models"],
                 }
@@ -370,7 +371,7 @@ def _ranking(failing_batch: int | None = None) -> Scenario[Observation]:
         sources = {source.id: source for source in await world.ctx.sources.list_all()}
 
         with gate.holding():
-            ranked = await editorial.score_window(world.ctx, sources)
+            ranked = await editorial.score_window(world.ctx, sources, withdrawn=())
 
         assert len(world.llm.calls_for(SCORE_SHEET)) == 5
 

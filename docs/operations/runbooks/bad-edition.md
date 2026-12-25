@@ -33,11 +33,23 @@ A reader's own delivery names its edition too: `deliveries.edition_id`.
 
 ## Take it back
 
-One story:
+One story, by the event id from the query above:
 
 ```bash
-aid admin event unpublish <edition> <event> --actor <name>
+aid admin event unpublish <event> --actor <name>
 ```
+
+Use this for a story, even if you also withdraw the edition. It works for every edition at
+once, the older ones and those still to be made, so no edition has to be named. When the
+command has returned, no new batch has the event. It prints the events it took out: an entry
+can join several events that tell one story, and those go together. If that was a mistake:
+
+```bash
+aid admin event republish <event> --actor <name>
+```
+
+That undoes all of them, except an event that was also unpublished by its own id. Digests
+already sent today are not sent again.
 
 The whole edition:
 
@@ -46,17 +58,33 @@ aid admin edition hold <edition> --actor <name>      # can be released again
 aid admin edition revoke <edition> --actor <name>    # for good
 ```
 
-Digests that were built from it and not sent yet go back to the queue and are built again.
-Batches already on their way are sent as they are. Without that edition the workers use the
-one before it, if it is young enough.
+**Without that edition the workers use the one before it, if it is young enough, and that one
+often has the same story.** The next run, in at most an hour, makes a new edition from the
+same news too. So unpublish the event first if the story is the problem. Holding or revoking
+alone is right when the edition as a whole is wrong.
 
-The next run in at most an hour makes a new edition from the same news. If the same story
-would come back, pause publishing, or switch its source off:
+Digests that were built and not sent yet go back to the queue and are built again. A batch
+that the provider has, or may have, stays as it is: after a lost reply it is repeated with
+the same bytes, since a changed one could reach a reader twice.
+
+What `event unpublish` does not cover: later reports join the withdrawn event and stay out,
+but reports that the clustering takes for a new event make an entry of their own. Look at the
+next edition, and unpublish that event too if it is the same story. Until you have looked, you
+can pause publishing:
 
 ```bash
 aid admin pause publish_paused --actor <name>
+```
+
+If a source is the problem, switch it off:
+
+```bash
 aid admin source disable <source> --actor <name>
 ```
+
+From the next content run on, none of its stored items is used, and a story that other sources
+report too is written again without it. A run that is under way can still use them, and
+editions that are already published keep them: unpublish those events, or hold the edition.
 
 For a harmful domain, add it to `LINK_DOMAIN_BLOCKLIST` of the content job. It works from the
 next edition on.

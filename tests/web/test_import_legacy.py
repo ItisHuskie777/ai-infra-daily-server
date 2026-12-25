@@ -5,6 +5,7 @@ import argparse
 import json
 import sqlite3
 from contextlib import closing
+from html import unescape
 from pathlib import Path
 
 import pytest
@@ -14,8 +15,10 @@ from app.adapters.database import SqliteDatabase
 from app.commands import _common
 from app.commands import import_legacy
 from app.models import DigestStyle
+from app.web import sign_in
 from tests.instrumentation import logs
 from tests.web.site import ANN
+from tests.web.site import ORIGIN
 from tests.web.site import Site
 
 _MIGRATIONS = Path(__file__).resolve().parent.parent / "fakes" / "version_3"
@@ -189,9 +192,25 @@ class TestImport:
         self, site: Site, old: Path
     ) -> None:
         await import_legacy.execute(site.ctx, old, email=ANN)
+        assert await site.value("SELECT count(*) FROM consents") == 0
         browser = site.browser()
+        link = await site.mail(ANN)
+        opened = unescape((await browser.get(link)).text)
 
-        entered = await site.follow(browser, await site.mail(ANN))
+        unread = await browser.post(
+            "/confirm", data={"token": link.partition("token=")[2]}, headers=ORIGIN
+        )
+
+        assert sign_in.CONSENT_TEXT in opened
+        assert ">Subscribe</button>" in opened
+        assert sign_in.CONSENT_TEXT in unescape(unread.text)
+        assert await site.value("SELECT status FROM users") == "pending"
+
+        entered = await site.follow(browser, link)
+
+        assert await site.value("SELECT text_version FROM consents") == (
+            sign_in.CONSENT_TEXT_VERSION
+        )
 
         assert entered.headers["location"] == "/preferences"
         assert await site.value("SELECT status FROM users") == "active"

@@ -1,8 +1,10 @@
 import hashlib
 import json
 from collections.abc import Sequence
+from html import unescape
 from typing import override
 
+import httpx
 import pytest
 
 from app import keys
@@ -12,8 +14,10 @@ from app.adapters.database import Params
 from app.adapters.database import Row
 from app.repositories.suppressions import SuppressionReason
 from app.repositories.system_flags import SystemFlag
-from app.web import account_mail
+from app.web import access
+from app.web import account
 from app.web import privacy
+from app.web import sign_in
 from tests.fakes.database import FaultyDatabase
 from tests.instrumentation import logs
 from tests.web.site import ANN
@@ -50,6 +54,20 @@ class StatementLog(FaultyDatabase):
         self.statements.append(sql)
 
         return await super().fetch_one(sql, params)
+
+
+async def _mails_of(site: Site, kind: str) -> int:
+    found = await site.value("SELECT count(*) FROM outbox WHERE kind = ?", kind)
+
+    return int(str(found))
+
+
+async def _log_out(site: Site, browser: httpx.AsyncClient) -> None:
+    await browser.post(
+        "/logout", data={"csrf": await site.csrf(browser)}, headers=ORIGIN
+    )
+
+    assert access.SESSION_COOKIE not in browser.cookies
 
 
 async def _with_every_state(site: Site) -> None:
@@ -89,22 +107,72 @@ class TestSignUp:
         assert (asked.status_code, asked.headers["location"]) == (303, "/signup/sent")
         assert pending == "pending"
         assert ANN in opened.text
+        assert sign_in.CONSENT_TEXT in unescape(opened.text)
+        assert ">Subscribe</button>" in opened.text
         assert entered.headers["location"] == "/preferences"
         assert await site.value("SELECT status FROM users") == "active"
         assert consent is not None
-        assert consent["text_version"] == account_mail.CONSENT_TEXT_VERSION
+        assert consent["text_version"] == sign_in.CONSENT_TEXT_VERSION
         assert consent["ip"] == "203.0.113.7"
         assert consent["confirmed_at"] is not None
 
     async def test_the_consent_text_has_the_version_it_is_stored_with(self) -> None:
         """A changed text needs a new version; then change both values here."""
 
-        digest = hashlib.sha256(account_mail.CONSENT_TEXT.encode()).hexdigest()
+        digest = hashlib.sha256(sign_in.CONSENT_TEXT.encode()).hexdigest()
 
-        assert (account_mail.CONSENT_TEXT_VERSION, digest[:12]) == (
-            "2026-12",
-            "10ff330a4358",
+        assert (sign_in.CONSENT_TEXT_VERSION, digest[:12]) == (
+            "2026-12-25",
+            "dd844393e640",
         )
+
+    async def test_who_was_signed_up_by_a_stranger_agrees_for_themselves(
+        self, site: Site
+    ) -> None:
+        await site.ask(site.browser(peer="198.51.100.9"), "/signup", BOB)
+        assert await site.value("SELECT count(*) FROM consents") == 0
+
+        bob = site.browser(peer="192.0.2.44")
+        await site.ask(bob, "/login", BOB)
+        link = await site.mail(BOB)
+        assert sign_in.CONSENT_TEXT in unescape((await bob.get(link)).text)
+        await site.follow(bob, link)
+
+        assert await site.value("SELECT ip FROM consents") == "192.0.2.44"
+
+    @pytest.mark.parametrize("consent", ["", "2026-12", "yes"])
+    async def test_without_the_current_text_nobody_is_subscribed(
+        self, site: Site, consent: str
+    ) -> None:
+        browser = site.browser()
+        await site.ask(browser, "/signup", ANN)
+        link = await site.mail(ANN)
+
+        answer = await browser.post(
+            "/confirm",
+            data={"token": link.partition("token=")[2], "consent": consent},
+            headers=ORIGIN,
+        )
+
+        assert sign_in.CONSENT_TEXT in unescape(answer.text)
+        assert await site.value("SELECT status FROM users") == "pending"
+        assert await site.value("SELECT count(*) FROM sessions") == 0
+        assert (await site.follow(browser, link)).status_code == 303
+
+    async def test_a_scanner_that_opens_the_link_subscribes_nobody(
+        self, site: Site
+    ) -> None:
+        browser = site.browser()
+        await site.ask(browser, "/signup", ANN)
+        link = await site.mail(ANN)
+        before = await site.dump()
+
+        for client in (site.browser(peer="192.0.2.99"), browser):
+            for method in ("GET", "HEAD"):
+                await client.request(method, link)
+
+        assert await site.dump() == before
+        assert (await site.follow(browser, link)).status_code == 303
 
     @pytest.mark.parametrize(
         ("email", "status"),
@@ -184,6 +252,19 @@ class TestEqualAnswers:
 
         assert len(seen) == 1
 
+    async def test_the_page_tells_everybody_why_a_mail_may_not_come(
+        self, site: Site
+    ) -> None:
+        await _with_every_state(site)
+        browser = site.browser()
+        await site.ask(browser, "/login", "suppressed@example.org")
+
+        page = await browser.get("/signup/sent")
+
+        assert await site.value("SELECT count(*) FROM outbox") == 0
+        assert "reported it as spam, gets none" in page.text
+        assert f"mailto:{settings.SUPPORT_EMAIL}" in page.text
+
     @pytest.mark.parametrize(
         ("path", "mailed"),
         [
@@ -246,7 +327,190 @@ class TestLimits:
         entered = await site.follow(browser, await site.mail(ANN))
         assert entered.headers["location"] == "/preferences"
 
-    async def test_the_limit_of_all_mail_holds_for_every_route_together(
+    async def test_a_stranger_uses_up_neither_the_mails_nor_the_link_of_a_member(
+        self, site: Site
+    ) -> None:
+        await site.member(ANN)
+        elsewhere = site.browser(peer="192.0.2.44")
+        await site.ask(elsewhere, "/login", ANN)
+        link = await site.mail(ANN)
+
+        for path in ("/login", "/unsubscribe", "/signup"):
+            for _ in range(5):
+                await site.ask(site.browser(peer="198.51.100.9"), path, ANN)
+
+        assert (await site.follow(elsewhere, link)).status_code == 303
+
+        for path, kind in (("/login", "login"), ("/unsubscribe", "unsubscribe")):
+            before = await _mails_of(site, kind)
+            await site.ask(site.browser(peer="192.0.2.45"), path, ANN)
+            assert await _mails_of(site, kind) == before + 1
+
+    async def test_a_day_has_a_limit_for_one_address_over_all_clients(
+        self, site: Site, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(settings, "SIGNUP_MAILS_PER_ADDRESS_PER_DAY", 4)
+        member = await site.member(ANN)
+        sent = await _mails_of(site, "login")
+
+        for number in range(8):
+            await site.ask(site.browser(peer=f"198.51.100.{number}"), "/login", ANN)
+
+        assert await _mails_of(site, "login") == sent + 4
+
+        # The browser of the member has proved that it is theirs.
+        await site.ask(member, "/login", ANN)
+        assert await _mails_of(site, "login") == sent + 5
+
+    async def test_the_proof_of_a_browser_is_for_one_address_only(
+        self, site: Site, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(settings, "SIGNUP_MAILS_PER_ADDRESS_PER_HOUR", 1)
+        await site.member(ANN)
+        bob = await site.member(BOB)
+        cookie = bob.cookies[access.KNOWN_BROWSER_COOKIE]
+
+        for _ in range(3):
+            await site.ask(bob, "/login", ANN)
+
+        assert BOB not in cookie
+        assert await _mails_of(site, "login") == 1
+
+    async def test_an_old_browser_uses_up_only_its_own_mails_and_those_of_a_stranger(
+        self, site: Site
+    ) -> None:
+        """Its proof outlives the logout: that is when a reader needs it."""
+
+        old = await site.member(ANN)
+        await _log_out(site, old)
+        own = site.browser(peer="192.0.2.1")
+        await site.ask(own, "/login", ANN)
+        await site.follow(own, await site.mail(ANN))
+        before = await _mails_of(site, "login")
+
+        for _ in range(10):
+            await site.ask(old, "/login", ANN)
+
+        # Three of its own, and then the three any client gets.
+        assert await _mails_of(site, "login") == before + 6
+
+        await site.ask(own, "/login", ANN)
+        await site.ask(site.browser(peer="192.0.2.77"), "/login", ANN)
+        assert await _mails_of(site, "login") == before + 8
+
+    async def test_a_browser_whose_mails_are_spent_is_a_stranger_like_any_other(
+        self, site: Site, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(settings, "SIGNUP_MAILS_PER_ADDRESS_PER_DAY", 4)
+        member = await site.member(ANN)
+
+        for number in range(6):
+            await site.ask(site.browser(peer=f"198.51.100.{number}"), "/login", ANN)
+
+        before = await _mails_of(site, "login")
+
+        for _ in range(8):
+            await site.ask(member, "/login", ANN)
+
+        assert before == 4
+
+        assert await _mails_of(site, "login") == (
+            before + settings.SIGNUP_MAILS_PER_ADDRESS_PER_HOUR
+        )
+
+    async def test_the_proof_ends_with_the_account_and_nothing_tells(
+        self, store: ImplementsDatabase, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # The client is over this limit all the time, for which strangers are refused.
+        monkeypatch.setattr(settings, "SIGNUP_ADDRESSES_PER_IP_PER_HOUR", 1)
+        monkeypatch.setattr(settings, "SIGNUP_MAILS_PER_ADDRESS_PER_HOUR", 1)
+        watched = StatementLog(store)
+
+        async with open_site(watched) as site:
+            old = await site.member(ANN)
+            await _log_out(site, old)
+
+            for number in range(2):
+                await site.ask(site.browser(), "/login", f"reader{number}@example.org")
+
+            seen: list[tuple[object, ...]] = []
+            mails: list[int] = []
+
+            async def ask_with_the_old_browser() -> None:
+                watched.statements.clear()
+                answer = await site.ask(old, "/login", ANN)
+
+                seen.append((answer.status_code, answer.text, *watched.statements))
+                mails.append(await _mails_of(site, "login"))
+
+            await ask_with_the_old_browser()
+            await account.delete(site.ctx, await site.user_id())
+            await ask_with_the_old_browser()
+
+            # The same address, and another account: the hour of a stranger is spent.
+            await site.ctx.users.add_pending(
+                "new", email=ANN, timezone="UTC", delivery_hour=8, jitter_slot=0
+            )
+
+            await site.ctx.users.activate("new")
+            await ask_with_the_old_browser()
+
+        assert len(set(seen)) == 1
+        assert mails == [1, 0, 0]
+
+    async def test_all_browsers_of_one_address_have_a_limit_together(
+        self, site: Site, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A reader can log in again and again for new proofs."""
+
+        monkeypatch.setattr(settings, "SIGNUP_MAILS_PER_ADDRESS_PER_DAY", 3)
+        browser = await site.member(ANN)
+
+        for _ in range(6):
+            await site.ask(browser, "/login", ANN)
+            entered = await site.follow(browser, await site.mail(ANN))
+            assert entered.headers["location"] == "/preferences"
+
+        # Three with a proof, three as a stranger.
+        await site.ask(browser, "/login", ANN)
+        assert await _mails_of(site, "login") == 6
+
+    async def test_repeats_of_one_client_do_not_use_up_the_day_of_the_address(
+        self, site: Site
+    ) -> None:
+        await site.member(ANN)
+        stranger = site.browser(peer="198.51.100.9")
+
+        for _ in range(settings.SIGNUP_MAILS_PER_ADDRESS_PER_DAY + 5):
+            await site.ask(stranger, "/login", ANN)
+
+        await site.ask(site.browser(peer="192.0.2.45"), "/login", ANN)
+
+        assert await _mails_of(site, "login") == (
+            settings.SIGNUP_MAILS_PER_ADDRESS_PER_HOUR + 1
+        )
+
+    async def test_a_client_with_many_addresses_is_refused_whatever_they_are(
+        self, site: Site, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        await _with_every_state(site)
+        monkeypatch.setattr(settings, "SIGNUP_ADDRESSES_PER_IP_PER_HOUR", 2)
+        crowd = site.browser(peer="198.51.100.9")
+
+        for number in range(2):
+            answer = await site.ask(crowd, "/login", f"reader{number}@example.org")
+            assert answer.status_code == 303
+
+        for state in _STATES:
+            answer = await site.ask(crowd, "/login", f"{state}@example.org")
+            assert answer.status_code == 429
+
+        assert await _mails_of(site, "login") == 0
+        answer = await site.ask(site.browser(), "/login", "active@example.org")
+        assert answer.status_code == 303
+        assert await _mails_of(site, "login") == 1
+
+    async def test_a_flood_of_sign_ups_leaves_the_mail_of_members_alone(
         self,
         site: Site,
         monkeypatch: pytest.MonkeyPatch,
@@ -256,20 +520,36 @@ class TestLimits:
         await site.member()
 
         for number in range(3):
-            answer = await site.ask(
-                site.browser(), "/signup", f"reader{number}@example.org"
-            )
+            address = f"reader{number}@example.org"
 
-            assert answer.status_code == 303
+            for path in ("/signup", "/login"):
+                answer = await site.ask(site.browser(), path, address)
+                assert answer.status_code == 303
 
-        await site.ask(site.browser(), "/login", ANN)
-        await site.ask(site.browser(), "/unsubscribe", ANN)
-
-        assert await site.value("SELECT count(*) FROM outbox") == 2
+        assert await _mails_of(site, "confirm") == 2
 
         assert logs.interface_records(
             caplog, "Hourly limit of account mail reached."
-        ) == [{"limit": 2}]
+        ) == [{"budget": "sign_up", "limit": 2}]
+
+        await site.ask(site.browser(), "/login", ANN)
+        await site.ask(site.browser(), "/unsubscribe", ANN)
+        assert await _mails_of(site, "login") == 1
+        assert await _mails_of(site, "unsubscribe") == 1
+
+    async def test_a_flood_of_logins_leaves_the_browsers_of_members_alone(
+        self, site: Site, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        member = await site.member(ANN)
+        await _with_every_state(site)
+        monkeypatch.setattr(settings, "SIGNUP_MAILS_PER_HOUR", 1)
+        await site.ask(site.browser(), "/login", "active@example.org")
+
+        await site.ask(site.browser(), "/login", ANN)
+        dropped = await _mails_of(site, "login")
+        await site.ask(member, "/login", ANN)
+
+        assert (dropped, await _mails_of(site, "login")) == (1, 2)
 
     async def test_unknown_addresses_do_not_use_up_the_limit_of_all_mail(
         self, site: Site, monkeypatch: pytest.MonkeyPatch
@@ -309,7 +589,7 @@ class TestLimits:
 
         rows = await site.store.fetch_all("SELECT bucket_hmac FROM rate_limits")
 
-        assert len(rows) == 2
+        assert len(rows) == 4
         assert all(len(str(row["bucket_hmac"])) == 64 for row in rows)
 
 

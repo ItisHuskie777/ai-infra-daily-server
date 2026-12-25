@@ -17,6 +17,10 @@ _SECURITY_HEADERS: tuple[tuple[bytes, bytes], ...] = (
 )
 
 
+# Without `includeSubDomains`, since the other hosts of the domain are not ours.
+_ONLY_HTTPS = (b"strict-transport-security", b"max-age=31536000")
+
+
 class BodyLimit:
     """Refuses a request whose body is over the limit or has no declared length.
 
@@ -63,10 +67,11 @@ class SecurityHeaders:
     caching and no referrer, since the pages are opened from links that carry tokens and
     a stored digest is HTML built from other people's text."""
 
-    __slots__ = ("_app",)
+    __slots__ = ("_app", "_headers")
 
-    def __init__(self, app: ASGIApp) -> None:
+    def __init__(self, app: ASGIApp, *, is_https: bool = False) -> None:
         self._app = app
+        self._headers = (*_SECURITY_HEADERS, *((_ONLY_HTTPS,) if is_https else ()))
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -76,7 +81,7 @@ class SecurityHeaders:
 
         async def send_with_headers(message: Message) -> None:
             if message["type"] == "http.response.start":
-                message["headers"] = [*message.get("headers", []), *_SECURITY_HEADERS]
+                message["headers"] = [*message.get("headers", []), *self._headers]
 
             await send(message)
 

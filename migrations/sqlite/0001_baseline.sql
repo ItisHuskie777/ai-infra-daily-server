@@ -90,6 +90,15 @@ CREATE TABLE event_summaries (
   PRIMARY KEY (event_id, signature)
 );
 
+-- What an operator took out of every digest. The mark lives as long as the event, so it
+-- outlives the editions, and the event cannot come back without it.
+CREATE TABLE withdrawn_events (
+  event_id TEXT NOT NULL PRIMARY KEY REFERENCES events (id) ON DELETE CASCADE,
+  -- The event the operator named; its own id for that one.
+  withdrawn_with TEXT NOT NULL,
+  withdrawn_at TEXT NOT NULL
+);
+
 -- One row: which entries of the pool the last review found to be one story.
 CREATE TABLE pool_reviews (
   id TEXT NOT NULL PRIMARY KEY CHECK (id = 'latest'),

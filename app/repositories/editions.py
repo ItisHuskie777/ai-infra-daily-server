@@ -9,6 +9,7 @@ from app.edition_signals import EntrySignals
 from app.models import DigestSection
 from app.models import Model
 from app.models import Topic
+from app.repositories import withdrawals
 from app.repositories._common import to_iso
 from app.repositories._common import to_json
 from app.repositories.system_flags import SystemFlag
@@ -58,7 +59,8 @@ class ImplementsEditionRepository(ABC):
     @abstractmethod
     async def publish(self, edition_id: str, *, hold: timedelta) -> bool:
         """False, and no change, while publishing is paused. Canary readers get the
-        edition at once and the others after `hold`."""
+        edition at once and the others after `hold`. An entry with something that was
+        withdrawn while the edition was made is taken out first."""
 
     @abstractmethod
     async def entry_counts_since(self, since: datetime) -> list[int]:
@@ -105,6 +107,13 @@ class EditionRepository(ImplementsEditionRepository):
 
     @override
     async def publish(self, edition_id: str, *, hold: timedelta) -> bool:
+        await withdrawals.turn_marks(
+            self._db,
+            await withdrawals.wrongly_marked(
+                self._db, await withdrawals.entries_of(self._db, edition_id)
+            ),
+        )
+
         changed = await self._db.execute(
             "UPDATE editions SET state = 'published', published_at = app_now(), "
             "released_at = app_now_plus(?) WHERE id = ? AND state = 'draft' "
