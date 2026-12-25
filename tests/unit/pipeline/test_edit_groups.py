@@ -34,7 +34,8 @@ def _names(placements: list[DigestEventPlacement]) -> list[str]:
 
 class TestGroupsAfterASkippedGroup:
     def test_a_group_of_one_does_not_stop_the_next_group(self) -> None:
-        merged = edit.apply_groups(_placements(4), [["evt-e0"], ["evt-e1", "evt-e2"]])
+        groups = [["evt-e0"], ["evt-e1", "evt-e2"]]
+        merged = edit.apply_groups(_placements(4), groups)
 
         assert _names(merged) == ["evt-e0", "evt-e1", "evt-e3"]
         assert len(merged[1].item_ids) == 2
@@ -62,6 +63,7 @@ class TestGroupsAfterASkippedGroup:
     def test_the_story_kept_from_a_group_is_the_one_with_the_highest_score(
         self,
     ) -> None:
-        merged = edit.apply_groups(_placements(3), [["evt-e2", "evt-e1"]])
+        groups = [["evt-e2", "evt-e1"]]
+        merged = edit.apply_groups(_placements(3), groups)
 
         assert _names(merged) == ["evt-e0", "evt-e1"]

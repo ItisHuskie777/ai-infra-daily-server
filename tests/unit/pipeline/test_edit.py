@@ -96,7 +96,7 @@ class TestApplyGroupsExamples:
     def test_a_number_outside_the_selection_is_ignored(self, bad: int) -> None:
         placements = selection([0.9, 0.8, 0.7])
 
-        assert edit.apply_plan(placements, [[bad, 0]]) == placements
+        assert merge(placements, [[bad, 0]]) == placements
 
     def test_a_group_with_one_valid_member_is_ignored(self) -> None:
         placements = selection([0.9, 0.8])

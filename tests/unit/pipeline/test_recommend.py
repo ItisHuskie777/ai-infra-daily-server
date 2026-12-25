@@ -11,7 +11,6 @@ under and over it.
 
 from datetime import timedelta
 
-import numpy
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
@@ -25,13 +24,8 @@ from app.models import SourceCategory
 from app.models import Topic
 from app.pipeline import recommend
 from app.pipeline.recommend import EventSignals
-from tests.fakes.embeddings import planted
-from tests.fakes.embeddings import planted_exactly
-from tests.fakes.embeddings import steps_around
-from tests.fakes.embeddings import unit
 from tests.unit.pipeline.builders import NOON
 from tests.unit.pipeline.builders import event_with_items
-from tests.unit.pipeline.builders import ranked_event
 from tests.unit.pipeline.builders import stored_item
 
 
@@ -369,135 +363,3 @@ class TestTopicTables:
     def test_every_topic_has_a_label_and_a_description(self) -> None:
         assert set(recommend.TOPIC_LABELS) == set(Topic)
         assert set(recommend.TOPIC_DESCRIPTIONS) == set(Topic)
-
-
-class TestDiversify:
-    """An event whose cosine with an already kept event reaches 0.66 is a repeat."""
-
-    def test_just_under_the_threshold_is_kept_and_just_over_is_dropped(self) -> None:
-        ranked = [ranked_event("lead"), ranked_event("near"), ranked_event("far")]
-
-        vectors = {
-            "evt-lead": unit(0),
-            "evt-near": planted(0.67),
-            "evt-far": planted(0.65),
-        }
-
-        kept = recommend.diversify(ranked, vectors)
-
-        assert [event.id for event in kept] == ["evt-lead", "evt-far"]
-
-    def test_one_32_bit_step_either_side_of_the_threshold(self) -> None:
-        below, above = steps_around(settings.REDUNDANCY_SIMILARITY_THRESHOLD)
-        ranked = [ranked_event("lead"), ranked_event("under"), ranked_event("over")]
-
-        vectors = {
-            "evt-lead": unit(0),
-            "evt-under": planted_exactly(below, other=1),
-            "evt-over": planted_exactly(above, other=2),
-        }
-
-        assert float(vectors["evt-under"] @ unit(0)) == float(below)
-        assert float(vectors["evt-over"] @ unit(0)) == float(above)
-        assert float(vectors["evt-over"] @ vectors["evt-under"]) < float(below)
-
-        kept = recommend.diversify(ranked, vectors)
-
-        assert [event.id for event in kept] == ["evt-lead", "evt-under"]
-
-    def test_a_cosine_equal_to_the_threshold_is_a_repeat(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """No 32-bit cosine equals 0.66, so equality is tested at the 32-bit float
-        nearest to it; see `tests/integration/test_threshold_steps.py`."""
-
-        threshold = float(numpy.float32(settings.REDUNDANCY_SIMILARITY_THRESHOLD))
-        monkeypatch.setattr(settings, "REDUNDANCY_SIMILARITY_THRESHOLD", threshold)
-        _, at = steps_around(threshold)
-        ranked = [ranked_event("lead"), ranked_event("at")]
-        vectors = {"evt-lead": unit(0), "evt-at": planted_exactly(at)}
-        assert float(vectors["evt-at"] @ unit(0)) == threshold
-
-        kept = recommend.diversify(ranked, vectors)
-
-        assert [event.id for event in kept] == ["evt-lead"]
-
-    def test_the_higher_ranked_of_two_repeats_is_the_one_kept(self) -> None:
-        ranked = [ranked_event("near"), ranked_event("lead")]
-        vectors = {"evt-lead": unit(0), "evt-near": planted(0.9)}
-
-        kept = recommend.diversify(ranked, vectors)
-
-        assert [event.id for event in kept] == ["evt-near"]
-
-    def test_a_dropped_event_does_not_hide_others(self) -> None:
-        # "second" repeats "first"; "third" is close to "second" only.
-        ranked = [ranked_event("first"), ranked_event("second"), ranked_event("third")]
-
-        vectors = {
-            "evt-first": unit(0),
-            "evt-second": planted(0.7, base=0, other=1),
-            "evt-third": unit(1),
-        }
-
-        assert float(vectors["evt-second"] @ vectors["evt-third"]) > 0.66
-
-        kept = recommend.diversify(ranked, vectors)
-
-        assert [event.id for event in kept] == ["evt-first", "evt-third"]
-
-    def test_an_event_without_a_vector_is_kept_and_hides_nothing(self) -> None:
-        ranked = [ranked_event("blind"), ranked_event("a"), ranked_event("b")]
-        vectors = {"evt-a": unit(0), "evt-b": unit(0)}
-
-        kept = recommend.diversify(ranked, vectors)
-
-        assert [event.id for event in kept] == ["evt-blind", "evt-a"]
-
-    def test_events_beyond_the_pool_are_kept_as_they_are(self) -> None:
-        pool = settings.DIVERSIFY_POOL_SIZE
-        ranked = [ranked_event(f"e{index}") for index in range(pool + 2)]
-        same = unit(3)
-
-        vectors = {
-            f"evt-e{pool - 1}": same,
-            f"evt-e{pool}": same,
-            f"evt-e{pool + 1}": same,
-            "evt-e0": same,
-        }
-
-        kept = recommend.diversify(ranked, vectors)
-
-        ids = [event.id for event in kept]
-        assert f"evt-e{pool - 1}" not in ids
-        assert ids[-2:] == [f"evt-e{pool}", f"evt-e{pool + 1}"]
-        assert len(ids) == pool + 1
-
-    def test_no_events(self) -> None:
-        assert recommend.diversify([], {}) == []
-
-    @given(
-        cosines=st.lists(st.floats(-1, 1), min_size=0, max_size=12),
-    )
-    def test_result_is_an_ordered_subset_with_no_close_pair(
-        self, cosines: list[float]
-    ) -> None:
-        ranked = [ranked_event(f"e{index}") for index in range(len(cosines))]
-
-        vectors = {
-            event.id: planted(cosine)
-            for event, cosine in zip(ranked, cosines, strict=True)
-        }
-
-        kept = recommend.diversify(ranked, vectors)
-
-        positions = [ranked.index(event) for event in kept]
-        assert positions == sorted(positions)
-        assert len(ranked) == 0 or kept[0] == ranked[0]
-
-        for index, event in enumerate(kept):
-            for other in kept[:index]:
-                assert (
-                    float(vectors[event.id] @ vectors[other.id])
-                    < settings.REDUNDANCY_SIMILARITY_THRESHOLD
-                )

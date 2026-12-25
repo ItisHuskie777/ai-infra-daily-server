@@ -1,7 +1,7 @@
 """Checks of a composed email against QR4, on the HTML itself.
 
 An email client is not a browser: there is no script and often no style sheet, so
-what the owner sees is what the inline styles say. That makes the email one of the
+what the reader sees is what the inline styles say. That makes the email one of the
 few pages whose colours can be computed without rendering it. The HTML is parsed
 with the standard library into a tree; the colour and the background of a text are
 the nearest declared ones on the way up from it, and the contrast of the two is
