@@ -296,7 +296,15 @@ async def _make_edition(ctx: ContentContext, run: _Run) -> _Assembled | ContentO
 
     run.keywords_not_admitted = chosen.keywords_not_admitted
     await run.enter(ContentStage.REVIEW)
-    merged = await edit.merge_same_story(ctx, chosen.entries)
+
+    merged = await edit.merge_same_story(
+        ctx,
+        chosen.entries,
+        vectors=await rank.centroid_vectors(
+            ctx, [entry.event for entry in chosen.entries]
+        ),
+    )
+
     await run.enter(ContentStage.ORIGINALS)
     placements = await _traced(ctx, [select.reordered(entry) for entry in merged])
 

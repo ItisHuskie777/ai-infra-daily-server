@@ -1,5 +1,6 @@
 import asyncio
 import json
+import re
 from datetime import UTC
 from datetime import datetime
 from datetime import timedelta
@@ -52,6 +53,17 @@ def score_in_four_sections(user: str) -> Reply:
             for position, event_id in enumerate(_EVENT_ID.findall(user))
         ]
     }
+
+
+def numbers_of(user: str, title: str) -> list[int]:
+    """The numbers under which the prompt of the review lists the entries whose titles
+    hold `title`."""
+
+    return [
+        int(number)
+        for number, line in re.findall(r"(?m)^\[(\d+)\](.*)$", user)
+        if title in line
+    ]
 
 
 class PausingLlm(ScriptedLlm):

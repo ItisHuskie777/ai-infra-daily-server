@@ -9,11 +9,15 @@ from app.adapters.llm import LlmError
 from app.content_figures import ContentOutcome
 from app.edition_signals import EntrySignals
 from app.models import ItemKind
+from app.pipeline.embed import build_embedding_text
 from app.repositories.system_flags import SystemFlag
 from app.repositories.system_flags import SystemFlagRepository
 from tests.fakes.content_world import FULL_EDITION
 from tests.fakes.content_world import GROUPS
 from tests.fakes.content_world import ContentWorld
+from tests.fakes.content_world import numbers_of
+from tests.fakes.embeddings import planted
+from tests.fakes.embeddings import unit
 from tests.fakes.llm import _EVENT_ID
 from tests.fakes.llm import SCORE_SHEET
 from tests.fakes.llm import SUMMARY
@@ -243,11 +247,16 @@ class TestSummaries:
 
 class TestReview:
     async def test_entries_of_one_story_become_one(self, content: ContentWorld) -> None:
-        content.llm.on(GROUPS, lambda _: {"same_story": [[0, 1]]})
+        # Too far apart for the clustering, and near enough for one story.
+        for title, vector in (("Tale one", unit(0)), ("Tale two", planted(0.69))):
+            for item in content.publish_items(title=title):
+                content.embeddings.plant(build_embedding_text(item), vector)
+
+        content.llm.on(GROUPS, lambda user: {"same_story": [numbers_of(user, "Tale")]})
 
         result = await content.run()
 
-        assert result.figures.entries == FULL_EDITION - 1
+        assert result.figures.entries == FULL_EDITION + 1
         assert len(content.llm.calls_for(GROUPS)) == 1
 
     async def test_a_failed_review_leaves_the_pool_as_it_is(

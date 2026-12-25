@@ -568,6 +568,27 @@ RECORDS: tuple[Record, ...] = (
     Record(
         "app.pipeline.rank",
         "warning",
+        "The model scored nearly a whole batch as worthless; using heuristic scores.",
+        {"events": "number of events in the batch"},
+        "At least 80 % of a batch of five or more got a score near zero. A page may "
+        "have told the model to do so. The scores are not stored.",
+        "anomaly",
+    ),
+    Record(
+        "app.pipeline.same_story",
+        "warning",
+        "The model grouped stories that are not alike; they stay apart.",
+        {
+            "entries": "number of places in the groups that were refused",
+            "groups": "number of groups in the reply",
+        },
+        "The vectors do not confirm a group of the review, or it is too large. A page "
+        "may have told the model to make it.",
+        "anomaly",
+    ),
+    Record(
+        "app.pipeline.rank",
+        "warning",
         "Event refers to a missing thread.",
         {"thread_id": "id of the thread that was not found"},
         "An event to rank names a thread that no longer exists.",

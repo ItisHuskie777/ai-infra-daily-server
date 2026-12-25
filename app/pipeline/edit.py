@@ -1,3 +1,4 @@
+from collections.abc import Mapping
 from collections.abc import Sequence
 
 from pydantic import BaseModel
@@ -7,7 +8,9 @@ from app import logging
 from app.context import StageContext
 from app.models import DigestEventPlacement
 from app.pipeline import _untrusted
+from app.pipeline import same_story
 from app.result import is_error
+from app.vectors import Vector
 
 logger = logging.get_logger(__name__)
 
@@ -174,7 +177,10 @@ async def review(
 
 
 async def merge_same_story(
-    ctx: StageContext, placements: Sequence[DigestEventPlacement]
+    ctx: StageContext,
+    placements: Sequence[DigestEventPlacement],
+    *,
+    vectors: Mapping[str, Vector],
 ) -> list[DigestEventPlacement]:
     """The part of `review` that is the same for every reader. What a reader has
     received before is not known here, and no entry is dropped for it."""
@@ -203,4 +209,17 @@ async def merge_same_story(
 
         return list(placements)
 
-    return apply_plan(placements, found.same_story, repeats=())
+    places = {entry.event.id: index for index, entry in enumerate(placements)}
+    known = range(len(placements))
+
+    groups = same_story.plausible_groups(
+        [
+            [placements[index].event.id for index in group if index in known]
+            for group in found.same_story
+        ],
+        vectors,
+    )
+
+    return apply_plan(
+        placements, [[places[id_] for id_ in group] for group in groups], repeats=()
+    )

@@ -1,6 +1,7 @@
 import asyncio
 import hashlib
 import math
+from collections.abc import Collection
 from collections.abc import Mapping
 from collections.abc import Sequence
 
@@ -31,6 +32,10 @@ _TOPIC_LINES = tuple(recommend.TOPIC_DESCRIPTIONS.items())
 
 _RANK_BATCH_SIZE = 15
 _ITEMS_PER_EVENT_IN_PROMPT = 5
+# A batch is not believed when at least this share of it is as good as thrown away.
+_MAX_WORTHLESS_RATIO = 0.8
+# Of fewer events, all can well be worthless.
+_MIN_EVENTS_FOR_RATIO = 5
 # The parts of the instructions that do not depend on whom the events are ranked for.
 SCALE_RULE = (
     "Use the whole range: most events deserve less than 0.6 "
@@ -267,6 +272,19 @@ def _heuristic_topics(text: str) -> tuple[Topic, ...]:
     return tuple(topic for _, topic in ordered[:_MAX_TOPICS_PER_EVENT])
 
 
+def _is_wiped_out(scores: Collection[Judgement]) -> bool:
+    """One title in the batch can tell the model to score all others zero. The events
+    would be gone from the edition, and from the next ones with the stored scores."""
+
+    worthless = sum(
+        score.relevance <= settings.MIN_RECOMMENDATION_SCORE for score in scores
+    )
+
+    return len(
+        scores
+    ) >= _MIN_EVENTS_FOR_RATIO and worthless >= _MAX_WORTHLESS_RATIO * len(scores)
+
+
 async def _score_batch(
     ctx: StageContext,
     rubric: Rubric,
@@ -288,6 +306,8 @@ async def _score_batch(
 
         return {event.id: _heuristic_score(event, rubric.interests) for event in events}
 
+    asked = {event.id for event in events}
+
     scores = {
         score.event_id: Judgement(
             relevance=_clamped(score.relevance),
@@ -295,7 +315,17 @@ async def _score_batch(
             topics=_known_topics(score.topics),
         )
         for score in generated.scores
+        if score.event_id in asked
     }
+
+    if _is_wiped_out(scores.values()):
+        logger.warning(
+            "The model scored nearly a whole batch as worthless; using heuristic "
+            "scores.",
+            extra={"events": len(events)},
+        )
+
+        return {event.id: _heuristic_score(event, rubric.interests) for event in events}
 
     for event in events:
         if event.id not in scores:
