@@ -1,0 +1,267 @@
+import json
+from pathlib import Path
+
+import pytest
+
+from app import cli
+from app import keys
+from app.adapters import http
+from app.adapters.database import ImplementsDatabase
+from app.commands import admin
+from app.repositories import StoreError
+from app.result import OnSuccess
+from app.web import context
+from tests.web.site import ANN
+from tests.web.site import BOB
+from tests.web.site import Site
+
+
+async def _run(site: Site, line: str) -> int:
+    """The command as the operator types it. The process has a database address and no
+    keys, so the context has none either."""
+    arguments = cli._build_parser().parse_args(
+        ["admin", *line.split(), "--actor", "ops"]
+    )
+    ctx = context.create_context(
+        site.store, clock=site.ctx.clock, ids=site.ctx.ids, keyrings=keys.Keyrings()
+    )
+
+    return await admin.execute(ctx, arguments)
+
+
+async def _audit(site: Site) -> list[tuple[object, ...]]:
+    rows = await site.store.fetch_all(
+        "SELECT actor, action, target FROM audit_log WHERE actor <> 'user' "
+        "ORDER BY created_at, id"
+    )
+
+    return [tuple(row.values()) for row in rows]
+
+
+class TestFlags:
+    async def test_pause_and_resume(self, site: Site) -> None:
+        assert await _run(site, "pause delivery_paused") == 0
+        paused = await site.value("SELECT value FROM system_flags")
+        assert await _run(site, "resume delivery_paused") == 0
+
+        assert paused == 1
+        assert await site.value("SELECT value FROM system_flags") == 0
+        assert await _audit(site) == [
+            ("ops", "flag.pause", "delivery_paused"),
+            ("ops", "flag.resume", "delivery_paused"),
+        ]
+
+
+class TestUsers:
+    async def test_a_suspension_ends_sessions_mail_and_login(self, site: Site) -> None:
+        browser = await site.member()
+        user_id = await site.user_id()
+        await site.add_delivery(user_id, state="queued")
+
+        assert await _run(site, f"user suspend {ANN}") == 0
+
+        await site.ask(site.browser(), "/login", ANN)
+        assert (await browser.get("/api/me")).status_code == 401
+        assert await site.value("SELECT status FROM users") == "suspended"
+        assert await site.value("SELECT state FROM deliveries") == "cancelled"
+        assert await site.value("SELECT count(*) FROM outbox") == 1
+        assert await _audit(site) == [("ops", "user.suspend", user_id)]
+
+    async def test_a_canary_is_switched_on_and_off(self, site: Site) -> None:
+        await site.member()
+
+        await _run(site, f"user canary {ANN}")
+        on = await site.value("SELECT canary FROM users")
+        await _run(site, f"user canary {ANN} --off")
+
+        assert (on, await site.value("SELECT canary FROM users")) == (1, 0)
+
+    async def test_an_export_is_the_one_the_user_gets(
+        self, site: Site, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        await site.member()
+
+        assert await _run(site, f"user export {ANN}") == 0
+
+        assert json.loads(capsys.readouterr().out)["users"][0]["email"] == ANN
+
+    async def test_a_deletion_is_audited_by_id(self, site: Site) -> None:
+        await site.member()
+        user_id = await site.user_id()
+
+        assert await _run(site, f"user delete {ANN}") == 0
+
+        assert await site.value("SELECT status FROM users") == "deleted"
+        assert await _audit(site) == [("ops", "user.delete", user_id)]
+
+    async def test_an_unknown_address_is_a_failure(
+        self, site: Site, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        for action in ("suspend", "canary", "delete", "export"):
+            assert await _run(site, f"user {action} {ANN}") == 1
+
+        assert ANN not in capsys.readouterr().out
+        assert await _audit(site) == []
+
+
+class TestLeavers:
+    async def test_a_list_of_addresses_and_ids_is_deleted(
+        self, site: Site, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        await site.member(ANN)
+        await site.member(BOB)
+        await site.member("cy@example.org")
+        bob = await site.user_id(BOB)
+        leavers = tmp_path / "leavers.txt"
+        leavers.write_text(
+            f"\ufeffAnn@Example.org\r\n\n{bob}\nnobody@example.org\nno-such-id\n",
+            encoding="utf-8",
+        )
+
+        assert await _run(site, f"users deprovision --file {leavers}") == 0
+
+        assert capsys.readouterr().out == (
+            "deleted 2 of 4 account(s)\nno account for line(s): 4, 5\n"
+        )
+        rows = await site.store.fetch_all("SELECT email FROM users WHERE email <> ''")
+        assert rows == [{"email": "cy@example.org"}]
+
+    async def test_a_missing_file_is_a_failure(self, site: Site) -> None:
+        assert await _run(site, "users deprovision --file /no/such/file") == 1
+
+    async def test_after_a_restore_the_deletions_are_repeated_from_the_list(
+        self, site: Site, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        await site.member()
+        await site.member(BOB)
+        user_id = await site.user_id()
+        await _run(site, f"user delete {ANN}")
+        capsys.readouterr()
+
+        assert await _run(site, "users deleted --since 2026-01-01") == 0
+
+        saved = tmp_path / "deleted.txt"
+        saved.write_text(capsys.readouterr().out, encoding="utf-8")
+        # What the backup brings back.
+        await site.store.execute(
+            "UPDATE users SET status = 'active', email = ?, deleted_at = NULL "
+            "WHERE id = ?",
+            (ANN, user_id),
+        )
+        assert await _run(site, f"users deprovision --file {saved}") == 0
+        assert saved.read_text(encoding="utf-8") == f"{user_id}\n"
+        assert (
+            await site.value("SELECT status FROM users WHERE id = ?", user_id)
+            == "deleted"
+        )
+
+    async def test_the_list_starts_at_the_day_given(
+        self, site: Site, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        await site.member()
+        await _run(site, f"user delete {ANN}")
+        capsys.readouterr()
+
+        await _run(site, "users deleted --since 2999-01-01")
+
+        assert capsys.readouterr().out == ""
+
+
+class TestSources:
+    _RSS = (
+        "source add beta --name Beta --category media --language en "
+        '--config {"kind":"rss","url":"https://beta.example.org/feed"}'
+    )
+
+    @pytest.fixture(autouse=True)
+    def public(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        async def is_public(url: str) -> bool:
+            return "example.org" in url
+
+        monkeypatch.setattr(http, "is_public_url", is_public)
+
+    async def test_a_new_source_is_off_until_it_is_enabled(self, site: Site) -> None:
+        assert await _run(site, f"{self._RSS} --terms-reference T-1") == 0
+        added = await site.store.fetch_one(
+            "SELECT enabled, terms_reference FROM sources"
+        )
+        assert await _run(site, "source enable beta") == 0
+        enabled = await site.value("SELECT enabled FROM sources")
+        assert await _run(site, "source disable beta") == 0
+
+        assert added == {"enabled": 0, "terms_reference": "T-1"}
+        assert (enabled, await site.value("SELECT enabled FROM sources")) == (1, 0)
+        assert [entry[1:] for entry in await _audit(site)] == [
+            ("source.add", "beta"),
+            ("source.enable", "beta"),
+            ("source.disable", "beta"),
+        ]
+
+    @pytest.mark.parametrize(
+        "config",
+        [
+            '{"kind":"rss","url":"http://10.0.0.1/feed"}',
+            '{"kind":"x","mode":"home"}',
+            '{"kind":"xiaohongshu","mode":"following"}',
+            '{"kind":"unknown"}',
+            "[]",
+            "not-json",
+        ],
+    )
+    async def test_a_source_that_must_not_be_read_is_refused(
+        self, site: Site, config: str
+    ) -> None:
+        line = self._RSS.partition(" --config ")[0]
+
+        assert await _run(site, f"{line} --config {config}") == 1
+        assert await site.value("SELECT count(*) FROM sources") == 0
+
+    async def test_an_id_is_taken_once_and_an_unknown_one_is_a_failure(
+        self, site: Site
+    ) -> None:
+        await _run(site, self._RSS)
+
+        assert await _run(site, self._RSS) == 1
+        assert await _run(site, "source enable missing") == 1
+        assert len(await _audit(site)) == 1
+
+
+class _Editions:
+    """Stands for the delivery package."""
+
+    def __init__(self, _: ImplementsDatabase) -> None:
+        pass
+
+    async def hold(self, edition_id: str) -> OnSuccess[None]:
+        return None
+
+    async def release(self, edition_id: str) -> OnSuccess[None]:
+        return None
+
+    async def revoke(self, edition_id: str) -> OnSuccess[None]:
+        return StoreError.NOT_FOUND
+
+    async def unpublish_event(self, edition_id: str, event_id: str) -> OnSuccess[None]:
+        return None
+
+
+class TestEditions:
+    async def test_until_the_control_is_connected_the_command_says_so(
+        self, site: Site, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        assert await _run(site, "edition hold e1") == 1
+        assert "not part of this build" in capsys.readouterr().out
+
+    async def test_a_change_is_audited_and_a_refusal_is_not(
+        self, site: Site, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(admin, "EDITION_CONTROL", _Editions)
+
+        assert await _run(site, "edition hold e1") == 0
+        assert await _run(site, "event unpublish e1 v1") == 0
+        assert await _run(site, "edition revoke e1") == 1
+
+        assert await _audit(site) == [
+            ("ops", "edition.hold", "e1"),
+            ("ops", "event.unpublish", "e1"),
+        ]

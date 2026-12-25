@@ -1,0 +1,238 @@
+"""The public and the internal application over a real store, with browsers that keep
+cookies as a browser does. Mail is read from the outbox, where the service puts it."""
+
+import re
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
+from dataclasses import field
+from datetime import UTC
+from datetime import datetime
+from datetime import timedelta
+
+import httpx
+
+from app import keys
+from app import links
+from app import settings
+from app.adapters import clock
+from app.adapters.database import ImplementsDatabase
+from app.keys import Keyrings
+from app.links import ActionClaims
+from app.links import ActionPurpose
+from app.outbox_payload import OutboxPayload
+from app.web import context
+from app.web.app import create_internal_app
+from app.web.app import create_public_app
+from app.web.context import WebContext
+
+BASE_URL = "https://news.example.org"
+ORIGIN = {"origin": BASE_URL}
+ANN = "ann@example.org"
+BOB = "bob@example.org"
+# Every table the web process may write.
+WRITTEN = (
+    "users",
+    "consents",
+    "login_tokens",
+    "sessions",
+    "rate_limits",
+    "suppressions",
+    "user_sources",
+    "deliveries",
+    "outbox",
+    "reactions",
+    "email_events",
+    "audit_log",
+    "system_flags",
+    "sources",
+)
+_CSRF = re.compile(r'name="csrf" value="([0-9a-f]+)"')
+
+
+def set_cookie(browser: httpx.AsyncClient, name: str, value: str) -> None:
+    """Replaces the cookie of the site, where httpx alone would keep both."""
+    browser.cookies.set(name, value, domain="news.example.org", path="/")
+
+
+def keyrings() -> Keyrings:
+    return keys.create_keyrings(
+        secret_keys=settings.SECRET_KEYS, email_hmac_keys=settings.EMAIL_HMAC_KEYS
+    )
+
+
+@dataclass
+class Site:
+    ctx: WebContext
+    store: ImplementsDatabase
+    # Everything that must not be found in a log: tokens, cookies, addresses.
+    private: set[str] = field(default_factory=set)
+    _open: list[httpx.AsyncClient] = field(default_factory=list)
+
+    def browser(self, *, peer: str = "203.0.113.7") -> httpx.AsyncClient:
+        return self._client(create_public_app(self.ctx), peer)
+
+    def scraper(self, *, peer: str = "198.51.100.4") -> httpx.AsyncClient:
+        return self._client(create_internal_app(self.ctx), peer)
+
+    def _client(self, app: object, peer: str) -> httpx.AsyncClient:
+        transport = httpx.ASGITransport(app=app, client=(peer, 40_000))  # type: ignore[arg-type]  # It is an ASGI application.
+        client = httpx.AsyncClient(transport=transport, base_url=BASE_URL)
+        self._open.append(client)
+
+        return client
+
+    async def close(self) -> None:
+        for client in self._open:
+            self.private.update(client.cookies.values())
+            await client.aclose()
+
+    async def value(self, sql: str, *params: object) -> object:
+        row = await self.store.fetch_one(sql, params)
+
+        return None if row is None else next(iter(row.values()))
+
+    async def mail(self, email: str) -> str:
+        """The link in the newest mail to the address."""
+        row = await self.store.fetch_one(
+            "SELECT payload_json FROM outbox WHERE email = ? "
+            "ORDER BY created_at DESC, id DESC LIMIT 1",
+            (email,),
+        )
+        assert row is not None, "no mail"
+        url = OutboxPayload.model_validate_json(str(row["payload_json"])).url
+        self.private.add(url.partition("token=")[2])
+
+        return url
+
+    async def ask(
+        self, browser: httpx.AsyncClient, path: str, email: str
+    ) -> httpx.Response:
+        self.private.add(email)
+
+        return await browser.post(path, data={"email": email}, headers=ORIGIN)
+
+    async def follow(self, browser: httpx.AsyncClient, url: str) -> httpx.Response:
+        """Presses the button of the page the link opens."""
+        return await browser.post(
+            "/confirm", data={"token": url.partition("token=")[2]}, headers=ORIGIN
+        )
+
+    async def member(self, email: str = ANN) -> httpx.AsyncClient:
+        """A browser that has signed up, confirmed and is logged in."""
+        browser = self.browser()
+        await self.ask(browser, "/signup", email)
+        entered = await self.follow(browser, await self.mail(email))
+        assert entered.headers["location"] == "/preferences"
+
+        return browser
+
+    async def csrf(self, browser: httpx.AsyncClient) -> str:
+        found = _CSRF.search((await browser.get("/account")).text)
+        assert found is not None
+
+        return found[1]
+
+    async def user_id(self, email: str = ANN) -> str:
+        return str(await self.value("SELECT id FROM users WHERE email = ?", email))
+
+    async def expire(self, table: str) -> None:
+        await self.store.execute(f"UPDATE {table} SET expires_at = app_now_plus(-1)")
+
+    async def add_source(self, source_id: str = "alpha", name: str = "Alpha") -> None:
+        await self.store.execute(
+            "INSERT INTO sources (id, name, kind, category, language, config_json, "
+            "created_at, updated_at) VALUES (?, ?, 'rss', 'media', 'en', "
+            '\'{"kind":"rss","url":"https://alpha.example.org/feed"}\', '
+            "app_now(), app_now())",
+            (source_id, name),
+        )
+
+    async def add_delivery(
+        self,
+        user_id: str,
+        *,
+        date: str = "2026-12-24",
+        state: str = "sent",
+        message_id: str | None = None,
+    ) -> str:
+        delivery_id = f"{user_id}:{date}"
+        await self.store.execute(
+            "INSERT INTO deliveries (id, user_id, local_date, state, available_at, "
+            "due_at, expires_at, subject, provider_message_id, created_at) VALUES "
+            "(?, ?, ?, ?, app_now(), app_now(), app_now_plus(3600), 'News', ?, "
+            "app_now())",
+            (delivery_id, user_id, date, state, message_id),
+        )
+
+        return delivery_id
+
+    async def add_story(self, event_id: str = "event-1") -> None:
+        await self.store.execute(
+            "INSERT INTO events (id, title, created_at, updated_at) "
+            "VALUES (?, 'T', app_now(), app_now())",
+            (event_id,),
+        )
+        await self.store.execute(
+            "INSERT INTO event_summaries (event_id, signature, headline, summary, "
+            "language, payload_json, item_ids_json, item_kinds_json, topics_json, "
+            "title_key, created_at) VALUES (?, 's', 'Quantised inference arrives', "
+            "'S', 'en', '{}', '[]', '{}', '[\"inference\"]', 't', app_now())",
+            (event_id,),
+        )
+
+    def action_token(
+        self,
+        purpose: ActionPurpose,
+        *scope: str,
+        user_id: str,
+        delivery_id: str,
+        lifetime: timedelta = timedelta(days=1),
+    ) -> str:
+        token = links.sign_action(
+            self.ctx.keys.link[0],
+            ActionClaims(
+                purpose=purpose,
+                user_id=user_id,
+                delivery_id=delivery_id,
+                scope=links.join_scope(*scope),
+                expires_at=datetime.now(tz=UTC) + lifetime,
+            ),
+        )
+        self.private.add(token)
+
+        return token
+
+    def unsubscribe_token(self, user_id: str) -> str:
+        token = links.sign_unsubscribe(self.ctx.keys.link[0], user_id)
+        self.private.add(token)
+
+        return token
+
+    async def dump(self) -> dict[str, list[tuple[str, ...]]]:
+        """Every row of every table the web process may write."""
+
+        return {
+            table: sorted(
+                tuple(str(value) for value in row.values())
+                for row in await self.store.fetch_all(f"SELECT * FROM {table}")
+            )
+            for table in WRITTEN
+        }
+
+
+@asynccontextmanager
+async def open_site(store: ImplementsDatabase) -> AsyncGenerator[Site]:
+    site = Site(
+        ctx=context.create_context(
+            store,
+            clock=clock.default(),
+            ids=context.TimeOrderedIds(),
+            keyrings=keyrings(),
+        ),
+        store=store,
+    )
+
+    yield site
+
+    await site.close()

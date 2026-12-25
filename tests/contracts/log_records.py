@@ -802,6 +802,61 @@ RECORDS: tuple[Record, ...] = (
         "publish nothing.",
         "anomaly",
     ),
+    # The web process and the operator commands. No record of theirs has the text of
+    # an exception, which can quote an address.
+    Record(
+        "app.web.request_log",
+        "error",
+        "Request failed.",
+        {"error": "class of the exception", "frames": "where it was raised"},
+        "A handler raised; the client got the page of an unexpected error.",
+        "anomaly",
+    ),
+    Record(
+        "app.web.readiness",
+        "warning",
+        "Not ready: the database cannot be read.",
+        {"error": "class of the exception", "frames": "where it was raised"},
+        "The database did not answer within three seconds, or refused.",
+        "anomaly",
+    ),
+    Record(
+        "app.web.readiness",
+        "warning",
+        "Not ready: the schema is not one this code knows.",
+        {
+            "version": "number of the newest migration",
+            "minimum": "the lowest this code can use",
+            "maximum": "the highest",
+        },
+        "The migrations have not run, or a later release has removed something.",
+        "anomaly",
+    ),
+    Record(
+        "app.web.webhook",
+        "warning",
+        "Webhook refused.",
+        {"reason": "`bad_signature`, `stale` or `malformed`"},
+        "A request to the webhook was not signed by the provider, was too old, or is "
+        "no event.",
+        "anomaly",
+    ),
+    Record(
+        "app.web.account_mail",
+        "warning",
+        "Hourly limit of account mail reached.",
+        {"limit": "SIGNUP_MAILS_PER_HOUR"},
+        "No more account mail goes out this hour; the pages say what they always say.",
+        "anomaly",
+    ),
+    Record(
+        "app.commands.admin",
+        "error",
+        "Operator command failed.",
+        {"error": "class of the exception", "frames": "where it was raised"},
+        "An operator command raised; its transaction is rolled back.",
+        "anomaly",
+    ),
 )
 
 BY_MESSAGE: dict[str, Record] = {record.message: record for record in RECORDS}
