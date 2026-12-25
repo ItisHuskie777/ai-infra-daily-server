@@ -53,8 +53,27 @@ FROM content-dependencies AS model
 COPY app/__init__.py app/logging.py app/redaction.py app/settings.py app/vectors.py app/
 COPY app/adapters/embeddings.py app/adapters/
 ARG EMBEDDING_MODEL=BAAI/bge-m3
+# Another model needs its own commit and its own checksums.
+ARG EMBEDDING_REVISION=5617a9f61b028005a4858fdac845db406aefb181
 ENV FASTEMBED_CACHE_PATH=/opt/models
-RUN python -c "import asyncio; from app.adapters.embeddings import FastembedEmbeddings; asyncio.run(FastembedEmbeddings('${EMBEDDING_MODEL}').embed(['warm']))" \
+# Offline, the name of the model stands for what refs/main says.
+# hadolint ignore=DL3003,DL4006
+RUN hf download "${EMBEDDING_MODEL}" --revision "${EMBEDDING_REVISION}" --cache-dir /opt/models \
+        config.json tokenizer.json tokenizer_config.json special_tokens_map.json \
+        onnx/model.onnx onnx/model.onnx_data \
+    && cd "/opt/models/models--$(echo "${EMBEDDING_MODEL}" | sed 's|/|--|')" \
+    && mkdir -p refs \
+    && printf '%s' "${EMBEDDING_REVISION}" > refs/main \
+    && cd "snapshots/${EMBEDDING_REVISION}" \
+    && printf '%s  %s\n' \
+        26159e7ad065073448460117eb24b7a4572f6f4e78eadff65dc0a11c052449fa config.json \
+        21106b6d7dab2952c1d496fb21d5dc9db75c28ed361a05f5020bbba27810dd08 tokenizer.json \
+        a62b2b6784f990259fddef5f16388693a8043be4f69179e6a5257eeb3f9abac4 tokenizer_config.json \
+        8c785abebea9ae3257b61681b4e6fd8365ceafde980c21970d001e834cf10835 special_tokens_map.json \
+        f84251230831afb359ab26d9fd37d5936d4d9bb5d1d5410e66442f630f24435b onnx/model.onnx \
+        1eebfb28493f67bba03ce0ef64bfdc7fc5a3bd9d7493f818bb1d78cd798416b4 onnx/model.onnx_data \
+        | sha256sum -c -
+RUN HF_HUB_OFFLINE=1 python -c "import asyncio; from app.adapters.embeddings import FastembedEmbeddings; asyncio.run(FastembedEmbeddings('${EMBEDDING_MODEL}').embed(['warm']))" \
     && chmod -R a+rX /opt/models
 
 FROM base AS content

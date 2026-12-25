@@ -148,6 +148,20 @@ class TestImages:
         assert len(bases) == 2
         assert all(re.search(r"@sha256:[0-9a-f]{64}$", base) for base in bases)
 
+    def test_the_model_is_pinned_to_a_commit_and_checked(self) -> None:
+        stage = _DOCKERFILE.partition(" AS model\n")[2].partition("\nFROM ")[0]
+        fetched = set(re.findall(r"[\w/]+\.(?:json|onnx_data|onnx)\b", stage))
+
+        checked = {
+            name for _, name in re.findall(r"^ +([0-9a-f]{64}) (\S+)", stage, re.M)
+        }
+
+        assert re.search(r"^ARG EMBEDDING_REVISION=[0-9a-f]{40}$", stage, re.MULTILINE)
+        assert "sha256sum -c" in stage
+        assert "onnx/model.onnx_data" in checked
+        assert fetched == checked
+        assert "HF_HUB_OFFLINE=1 python" in stage
+
     def test_the_runtime_image_leaves_out_what_only_the_model_and_browser_need(
         self,
     ) -> None:
