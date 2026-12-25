@@ -87,6 +87,35 @@ class TestAutoPause:
         assert logged["sends"] == 60
         assert max(logged["bounces"], logged["complaints"]) == allowed + 1
 
+    async def test_a_report_that_came_before_the_message_id_counts(
+        self, world: DeliveryWorld
+    ) -> None:
+        await _send_many(world, 60)
+        await _report(world, "complaint", 10)
+
+        await world.database.execute(
+            "UPDATE deliveries SET provider_message_id = 'msg-' || user_id"
+        )
+
+        await world.database.execute(
+            "UPDATE email_events SET delivery_id = NULL, "
+            "provider_message_id = 'msg-' || user_id"
+        )
+
+        assert await watch.pause_if_unwelcome(world.context())
+
+    async def test_a_report_on_an_account_mail_is_not_one_on_a_digest(
+        self, world: DeliveryWorld
+    ) -> None:
+        await _send_many(world, 60)
+        await _report(world, "complaint", 10)
+
+        await world.database.execute(
+            "UPDATE email_events SET delivery_id = NULL, provider_message_id = 'login'"
+        )
+
+        assert not await watch.pause_if_unwelcome(world.context())
+
     async def test_an_operator_who_resumes_is_not_overruled_by_old_reports(
         self, world: DeliveryWorld
     ) -> None:

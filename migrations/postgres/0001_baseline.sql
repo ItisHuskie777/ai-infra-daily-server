@@ -389,6 +389,8 @@ CREATE TABLE email_events (
   provider_event_id TEXT COLLATE "C" NOT NULL UNIQUE,
   user_id TEXT COLLATE "C" REFERENCES users (id) ON DELETE CASCADE,
   delivery_id TEXT COLLATE "C",
+  -- An event can come before the answer to the request, when no delivery has the id yet.
+  provider_message_id TEXT COLLATE "C",
   type TEXT COLLATE "C" NOT NULL
     CHECK (type IN ('sent', 'delivered', 'delayed', 'hard_bounce', 'soft_bounce',
       'complaint', 'failed')),

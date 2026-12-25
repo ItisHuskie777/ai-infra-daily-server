@@ -119,17 +119,19 @@ class DeliveryFigures:
         return [FinishedRun.model_validate(dict(row)) for row in rows]
 
     async def sending_record(self, *, since: datetime, sends: int) -> SendingRecord:
-        """Over the last `sends` digests that were sent after the moment."""
+        """Over the last `sends` digests that were sent after the moment. An event that
+        came before the delivery had its message id names no delivery; the id does."""
 
         row = await self._db.fetch_one(
             "WITH batches AS (SELECT id, finished_at FROM send_batches "
             "WHERE state = 'sent' AND finished_at > ? "
             "ORDER BY finished_at DESC LIMIT ?), "
-            "recent AS (SELECT d.id, d.user_id FROM batches b "
+            "recent AS (SELECT d.id, d.user_id, d.provider_message_id FROM batches b "
             "JOIN deliveries d ON d.batch_id = b.id AND d.state = 'sent' "
             "ORDER BY b.finished_at DESC, d.id LIMIT ?), "
             "reported AS (SELECT DISTINCT r.id, e.type FROM recent r "
-            "JOIN email_events e ON e.user_id = r.user_id AND e.delivery_id = r.id "
+            "JOIN email_events e ON e.user_id = r.user_id AND (e.delivery_id = r.id "
+            "OR e.provider_message_id = r.provider_message_id) "
             "WHERE e.type IN ('hard_bounce', 'complaint')) "
             "SELECT (SELECT COUNT(*) FROM recent) AS sends, "
             "(SELECT COUNT(*) FROM reported WHERE type = 'hard_bounce') AS bounces, "

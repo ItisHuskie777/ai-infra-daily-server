@@ -350,6 +350,8 @@ CREATE TABLE email_events (
   provider_event_id TEXT NOT NULL UNIQUE,
   user_id TEXT REFERENCES users (id) ON DELETE CASCADE,
   delivery_id TEXT,
+  -- An event can come before the answer to the request, when no delivery has the id yet.
+  provider_message_id TEXT,
   type TEXT NOT NULL
     CHECK (type IN ('sent', 'delivered', 'delayed', 'hard_bounce', 'soft_bounce',
       'complaint', 'failed')),
