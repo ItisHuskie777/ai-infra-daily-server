@@ -1,0 +1,48 @@
+# Service level objectives
+
+Both are objectives of the design. Neither has been measured in production, because
+version 4 has not run there. The load test and its result belong to the capacity document.
+
+## Digests on time
+
+99 % of the digests are handed to the mail provider within 45 minutes of their due time.
+
+- The due time is the reader's delivery hour plus a fixed delay of up to
+  `DELIVERY_JITTER_MINUTES` that spreads the load.
+- On time: `aid_delivery_lateness_seconds_bucket{le="2700.0"}`.
+- All: deliveries that ended `sent`, `failed`, `expired` or `unknown`. `skipped` (nothing
+  new for this reader) and `cancelled` (the reader left) are not counted, on either side.
+- It is evaluated over the last two hours, so it covers one morning. For a report, use the
+  same two series over 28 days:
+
+  ```promql
+  sum(increase(aid_delivery_lateness_seconds_bucket{le="2700.0"}[28d]))
+    / sum(increase(aid_deliveries_total{state=~"sent|failed|expired|unknown"}[28d]))
+  ```
+
+"Handed over" is where this service's part ends. When the provider delivers the mail, and
+whether it reaches the inbox, is not covered.
+
+A digest that has not ended yet is in neither figure. `AidDigestsWaiting` watches those: it
+is raised when one has waited 20 minutes, which leaves time to act.
+
+## API availability
+
+99.9 % of the requests over 30 days are answered without a 5xx status.
+
+- `aid_http_requests_total`, by status. This is counted in the pods, so a request that never
+  reached one is missing. `AidApiDown` covers the case that no pod answers. A probe from
+  outside the cluster is not part of this repository and is on the
+  [go-live list](go-live.md).
+- 0.1 % is about 43 minutes of complete failure in 30 days.
+- `AidApiErrorsFast` pages when the budget would be gone in about two days (14.4 times the
+  allowed rate, over one hour and over five minutes). `AidApiErrorsSlow` opens a ticket
+  when it would be gone in five (6 times, over six hours and 30 minutes).
+
+The unsubscribe link is part of this objective. Mail providers require it to work.
+
+## When an objective is missed
+
+The design sets no error budget policy. Until the company has one, the proposal is: a
+missed morning gets a written review, and releases other than fixes stop while the 30-day
+budget of the API is spent.

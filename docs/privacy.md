@@ -1,0 +1,143 @@
+# Personal data in version 4
+
+For the people who decide about data protection, and for those who operate the service. It
+describes the design and the database schema. It is not legal advice, and it is not the privacy
+notice for readers. Every decision marked **open** belongs to the company and has not been taken.
+
+## What is stored
+
+| Data | Table | Why | Kept |
+| --- | --- | --- | --- |
+| Email address, status, timezone, delivery hour, length of the digest | `users` | To send the digest | Until deletion or unsubscription; then the address goes at once on deletion, and the row after 30 days |
+| Topics and keywords of interest | `users.interests_json` | To choose the stories | As above |
+| Version of the consent text, times of request and confirmation, IP address | `consents` | To show that the reader asked for it | With the account |
+| Muted sources and weights | `user_sources` | To choose the stories | With the account |
+| Which stories were sent, when, with what result | `deliveries` | To send nothing twice | 30 days; the list of stories 14 days |
+| Answers to feedback and quiz links | `reactions` | To choose the stories | With the account |
+| Bounces, complaints and delivery reports | `email_events` | To stop mail that is not wanted | 90 days, or with the account |
+| Sessions, login tokens (only as hashes) | `sessions`, `login_tokens` | To sign in | Until they expire: 30 days and 15 minutes at most |
+| Address and purpose of a login mail | `outbox` | To send it | Deleted when sent, after one hour at the latest |
+| Keyed hash of an address, reason | `suppressions` | To never write again to somebody who complained | Not limited; survives the account |
+| Keyed hash of an address or client, count | `rate_limits` | Against abuse | 1 day |
+| Messages of a batch whose outcome is open | `send_batches.payload` | To repeat it with the same bytes | Until the outcome is known |
+| Actions of operators, with user ids and no addresses | `audit_log` | To see who did what | 400 days |
+
+The periods are those of the design, carried out by the daily job `aid maintain`. Topics and
+keywords can say something about a person even where that is not intended.
+
+The content run needs none of this. Its database role cannot read the tables above. It gets a
+count of keywords that at least five readers share, without who they are.
+
+Logs hold no email address, token or secret. Addresses appear as a keyed hash. The logs of an
+ingress, load balancer or firewall in front of the service do hold client addresses, and their
+query strings would hold tokens; see the check in
+[operations/go-live.md](operations/go-live.md).
+
+## Lawful basis
+
+**Open.** The software records consent (sign-up, then a confirmation by mail) and lets it be
+withdrawn in one step. Whether consent is the right basis for the staff of a company, or whether
+another one applies, is for the company to decide, and for its works council where there is one.
+The text of the consent and the privacy notice have to match that decision.
+
+## Who else gets data
+
+| Recipient | What | Data processing agreement | Place of processing |
+| --- | --- | --- | --- |
+| Mail provider (Resend) | Address, content of each mail, results | **Open** | **Open** |
+| Hosting: cluster, database, backups | Everything above | **Open** | **Open** |
+| Log and metrics systems | Logs without addresses; metrics have no personal data | **Open** | **Open** |
+| Model provider | Public articles and posts. No data of a reader is put into a request | Not needed for readers; **open** for the people named in articles | **Open** |
+
+The provider keeps the content and the recipients of the mails it sent for a time of its own.
+How long is part of the agreement, and that time is **open**.
+
+Tracking of opens and clicks has to be switched off at the provider for both sending domains.
+The service does not use it, and nothing in this repository can switch it off or check it.
+
+## The rights of a reader
+
+| Right | How |
+| --- | --- |
+| To know and to take along | "Export" in the account, or `aid admin user export <email> --actor <name>` |
+| To correct | The settings page. A changed address needs a new account |
+| To erase | "Delete" in the account, or `aid admin user delete <email> --actor <name>` |
+| To object | The unsubscribe link in every digest, the button of the mail client, or the form |
+
+What stays after deletion is the keyed hash of the address if it had bounced or complained, and
+the entry in the audit log, which has the id only. Copies in backups stay until the backup is
+deleted.
+
+## Log retention
+
+**Open.** The service writes logs to standard output and keeps none. The proposal is 30 days for
+its logs and at most 7 for those of the ingress.
+
+## Restoring a backup
+
+A backup holds readers who have since deleted their account or unsubscribed, and it does not know
+which digests were sent after it was made. Without the steps below, a restore writes to people
+who have left.
+
+This needs a list of departures kept **outside** the database and its backups. No command writes
+that list yet. Until there is one, export these rows at least daily to a place with its own
+access rules, append only, for as long as the oldest backup lives:
+
+```sql
+SELECT id, status, updated_at FROM users WHERE status IN ('deleted', 'unsubscribed', 'suspended');
+SELECT email_hmac, reason, created_at FROM suppressions;
+```
+
+What happened between the last export and the failure is lost. The gap is the interval of the
+export, and whether a day is acceptable is **open**.
+
+1. Stop `aid-api`, `aid-deliver`, and both CronJobs.
+2. Restore into a new database, and run `aid migrate` if it is older than the release.
+3. Before any worker starts, pause delivery:
+
+   ```sql
+   INSERT INTO system_flags (name, value, updated_at, updated_by)
+   VALUES ('delivery_paused', 1, app_now(), 'restore')
+   ON CONFLICT (name) DO UPDATE SET value = 1, updated_at = app_now(), updated_by = 'restore';
+   ```
+
+4. Replay the list, as the role that owns the tables. With the export loaded into the temporary
+   tables `departures (id, status)` and `suppressed (email_hmac, reason, created_at)`:
+
+   ```sql
+   BEGIN;
+   DELETE FROM users u USING departures d WHERE u.id = d.id AND d.status = 'deleted';
+   UPDATE users u SET status = d.status, updated_at = app_now()
+     FROM departures d WHERE u.id = d.id AND d.status <> 'deleted';
+   INSERT INTO suppressions SELECT * FROM suppressed ON CONFLICT DO NOTHING;
+   UPDATE deliveries SET state = 'cancelled', finished_at = app_now()
+     WHERE state IN ('queued', 'claimed', 'built', 'sending');
+   UPDATE send_batches SET state = 'dissolved', finished_at = app_now()
+     WHERE state IN ('pending', 'sending');
+   DELETE FROM outbox;
+   COMMIT;
+   ```
+
+   Somebody who unsubscribed and then subscribed again is unsubscribed by this. They can sign up
+   again, which is the better mistake.
+5. Rows of `users` that are due for removal are removed by the next `aid maintain`.
+6. Start the API. Leave delivery paused until the next day's first delivery hour if digests of
+   today may have been sent already; the restored database would send them again.
+7. Resume delivery, and write down what was lost.
+
+This procedure has not been tried.
+
+## Decisions the company has to take
+
+- [ ] The lawful basis, and the text of the consent and of the privacy notice.
+- [ ] Whether a data protection impact assessment is needed.
+- [ ] Agreements with the processors above, the places of processing, and transfers to other
+      countries.
+- [ ] Whether the retention periods above are right, 400 days for the audit log and the unlimited
+      list of suppressed addresses in particular.
+- [ ] Retention of logs and backups, and the interval of the export of departures.
+- [ ] Whether the IP address in the consent record is needed.
+- [ ] Who answers requests of readers, and within what time.
+- [ ] Who decides, and who is told, when data has leaked.
+- [ ] How accounts of people who leave the company are found and deleted
+      (`aid admin users deprovision` takes a list).
