@@ -28,7 +28,7 @@ For each run:
    `user` without a `user_id`.
 2. An extract script (a JavaScript expression evaluated in the page) reads note cards from
    `window.__INITIAL_STATE__` (`feed.feeds` or `user.notes`), falling back to the rendered
-   `section.note-item` cards. The returned list is validated with a Pydantic `TypeAdapter`.
+   `section.note-item` cards. A Pydantic `TypeAdapter` validates the returned list.
 3. The first 20 notes are opened (two at a time) via their feed link, which carries the
    `xsec_token` the site demands. The extract script reads
    `__INITIAL_STATE__.note.noteDetailMap[noteId]` (body, author, time, like and comment counts,
