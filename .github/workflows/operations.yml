@@ -14,12 +14,6 @@ concurrency:
   group: operations-${{ github.ref }}
   cancel-in-progress: true
 
-env:
-  # The switch for the steps that need the version 4 commands, which are stubs until the
-  # integration. Set it to "true" in the change that finishes them; from then on the
-  # smoke test and the start of the runtime image can fail this workflow.
-  VERSION_4_COMMANDS_READY: "false"
-
 jobs:
   manifests:
     name: manifests
@@ -125,9 +119,8 @@ jobs:
           raise SystemExit(f"found {found}" if found else 0)
           '
 
-      # Fails until `app` stops importing the model library and the browser at start.
+      # The image has neither the model library nor the browser.
       - name: The command line starts on a read-only file system
-        if: env.VERSION_4_COMMANDS_READY == 'true'
         run: |
           docker run --rm --read-only --tmpfs /tmp --network none --cap-drop ALL \
             aid-runtime aid --help
@@ -213,14 +206,7 @@ jobs:
         run: uv sync --all-groups --locked
 
       - name: One digest, exactly once
-        if: env.VERSION_4_COMMANDS_READY == 'true'
         run: >
           uv run python -m scripts.smoke_test
           --migrator-url "postgresql://aid_migrator:$AID_MIGRATOR_PASSWORD@127.0.0.1:5432/aid"
           --app-url "postgresql://aid_app:$AID_APP_PASSWORD@127.0.0.1:5432/aid"
-
-      - name: The smoke test is switched off
-        if: env.VERSION_4_COMMANDS_READY != 'true'
-        run: >
-          echo "::warning::The smoke test did not run. Set VERSION_4_COMMANDS_READY in
-          this workflow once the version 4 commands exist."
