@@ -5,6 +5,8 @@ pin the shape of a line: the fixed fields, the extra fields, the run id added by
 `scoped`, and the exception text.
 """
 
+import asyncio
+import gc
 import json
 import logging as stdlib_logging
 import sys
@@ -87,6 +89,42 @@ class TestJsonFormatter:
 
         assert "expires_at" in str(refused.value)
         assert "t0k3n" not in str(refused.value)
+
+
+class _DriverError(Exception):
+    """Like one of the driver, which writes a value of the statement into it."""
+
+    __module__ = "asyncpg.exceptions"
+
+
+class TestUnretrievedException:
+    def test_the_message_of_asyncio_does_not_quote_the_driver(
+        self, clean_root: stdlib_logging.Logger, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        async def failing() -> None:
+            raise _DriverError("invalid input 'ann@example.org'\nDETAIL: it's so")
+
+        async def grouped() -> None:
+            async with asyncio.TaskGroup() as group:
+                group.create_task(failing())
+
+        async def forgetting() -> None:
+            for action in (failing, grouped):
+                task = asyncio.create_task(action())
+                await asyncio.wait([task])
+                del task
+                gc.collect()
+
+        logging.configure(level="ERROR")
+
+        asyncio.run(forgetting())
+
+        lines = [json.loads(line) for line in capsys.readouterr().err.splitlines()]
+        assert [line["logger"] for line in lines] == ["asyncio"] * 2
+        assert "never retrieved" in lines[0]["message"]
+        assert "_DriverError([not shown])" in lines[0]["message"]
+        assert "ann@" not in json.dumps(lines)
+        assert "DETAIL" not in json.dumps(lines)
 
 
 class TestScoped:

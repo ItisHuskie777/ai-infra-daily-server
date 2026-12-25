@@ -103,9 +103,9 @@ def _related(
             yield from _related(member, seen)
 
 
-def without_values(traceback: str, error: BaseException | None) -> str:
-    """The traceback of `error` with the names of the schema in the place of what the
-    database driver wrote."""
+def without_values(text: str, error: BaseException | None) -> str:
+    """The traceback of `error`, or a message that has its `repr`, with the names of the
+    schema in the place of what the database driver wrote."""
 
     for related in _related(error, {}):
         lines = str(related).splitlines()
@@ -122,6 +122,8 @@ def without_values(traceback: str, error: BaseException | None) -> str:
         # NOTE: The traceback of a group puts a margin before every line.
         written = r"[\s|]*".join(re.escape(line) for line in lines)
         shown = " ".join(["[not shown]", *facts])
-        traceback = shown.join(re.split(written, traceback))
+        name = type(related).__name__
+        text = text.replace(repr(related), f"{name}({shown})")
+        text = shown.join(re.split(written, text))
 
-    return traceback
+    return text
