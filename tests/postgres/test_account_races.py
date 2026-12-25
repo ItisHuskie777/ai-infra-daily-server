@@ -10,17 +10,20 @@ from collections.abc import AsyncGenerator
 from collections.abc import Sequence
 from datetime import UTC
 from datetime import datetime
+from typing import Any
 
 import httpx
 import pytest
 
 from app import settings
 from app.adapters.postgres import PostgresDatabase
+from app.repositories.outbox_queue import OutboxQueueRepository
 from app.web import access
 from app.web import account
 from app.web import account_mail
 from app.web import preferences
 from app.web import sign_in
+from app.web.account_mail import KnownBrowser
 from app.web.account_mail import MailReason
 from app.web.preferences import PreferenceError
 from tests.fakes import stores
@@ -164,6 +167,78 @@ class TestSignUp:
 
         assert await sites[0].value("SELECT count(*) FROM outbox") == 10
         assert await sites[0].value("SELECT count(*) FROM users") == 24
+
+
+class TestLocks:
+    async def test_a_request_that_hangs_holds_up_no_other_address(
+        self, sites: list[Site], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Also of the same client: a company can share one."""
+
+        held = asyncio.Event()
+        go_on = asyncio.Event()
+        slow = sites[0].ctx.outbox
+        add = OutboxQueueRepository.add
+
+        async def hanging(
+            self: OutboxQueueRepository, *args: Any, **kwargs: Any
+        ) -> None:
+            if self is slow:
+                held.set()
+                await go_on.wait()
+
+            await add(self, *args, **kwargs)
+
+        monkeypatch.setattr(OutboxQueueRepository, "add", hanging)
+
+        answers: list[object] = []
+
+        for reason in MailReason:
+            held.clear()
+            go_on.clear()
+
+            async with asyncio.TaskGroup() as group:
+                group.create_task(
+                    account_mail.request(
+                        sites[0].ctx, reason=reason, email=ANN, ip="", nonce="n"
+                    )
+                )
+
+                await held.wait()
+
+                async with asyncio.timeout(5):
+                    for other in MailReason:
+                        answers.append(
+                            await account_mail.request(
+                                sites[1].ctx,
+                                reason=other,
+                                email=f"{reason}@example.org",
+                                ip="",
+                                nonce="n",
+                            )
+                        )
+
+                go_on.set()
+
+        assert answers == [None] * 9
+
+    async def test_requests_of_all_kinds_at_once_do_not_deadlock(
+        self, sites: list[Site]
+    ) -> None:
+        asked = [
+            account_mail.request(
+                site.ctx,
+                reason=reason,
+                email=f"reader{(turn + number) % 3}@example.org",
+                ip=f"192.0.2.{number % 2}",
+                nonce=f"{turn}-{number}",
+                browser=KnownBrowser(id=f"b{number}", user_id="gone"),
+            )
+            for turn, site in enumerate(sites)
+            for number, reason in enumerate([*MailReason] * 4)
+        ]
+
+        assert await asyncio.gather(*asked) == [None] * len(asked)
 
 
 class TestAnswers:

@@ -130,7 +130,7 @@ async def _send_link(
         email=email,
         ip=ip,
         nonce=nonce,
-        is_known_browser=access.is_known_browser(ctx, request, email),
+        browser=access.known_browser(ctx, request, email),
     )
 
     if is_error(asked):
@@ -257,7 +257,7 @@ async def use_link(
 
     response = _redirect("/preferences")
     access.set_session(response, opened.session_token)
-    access.set_known_browser(response, ctx, opened.email)
+    access.set_known_browser(response, ctx, user_id=opened.user_id, email=opened.email)
 
     return response
 

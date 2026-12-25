@@ -4,6 +4,7 @@ from collections.abc import Sequence
 from html import unescape
 from typing import override
 
+import httpx
 import pytest
 
 from app import keys
@@ -14,6 +15,7 @@ from app.adapters.database import Row
 from app.repositories.suppressions import SuppressionReason
 from app.repositories.system_flags import SystemFlag
 from app.web import access
+from app.web import account
 from app.web import privacy
 from app.web import sign_in
 from tests.fakes.database import FaultyDatabase
@@ -58,6 +60,14 @@ async def _mails_of(site: Site, kind: str) -> int:
     found = await site.value("SELECT count(*) FROM outbox WHERE kind = ?", kind)
 
     return int(str(found))
+
+
+async def _log_out(site: Site, browser: httpx.AsyncClient) -> None:
+    await browser.post(
+        "/logout", data={"csrf": await site.csrf(browser)}, headers=ORIGIN
+    )
+
+    assert access.SESSION_COOKIE not in browser.cookies
 
 
 async def _with_every_state(site: Site) -> None:
@@ -363,8 +373,107 @@ class TestLimits:
         for _ in range(3):
             await site.ask(bob, "/login", ANN)
 
-        assert len(cookie) == 64
+        assert BOB not in cookie
         assert await _mails_of(site, "login") == 1
+
+    async def test_an_old_browser_uses_up_only_its_own_mails_and_those_of_a_stranger(
+        self, site: Site
+    ) -> None:
+        """Its proof outlives the logout: that is when a reader needs it."""
+
+        old = await site.member(ANN)
+        await _log_out(site, old)
+        own = site.browser(peer="192.0.2.1")
+        await site.ask(own, "/login", ANN)
+        await site.follow(own, await site.mail(ANN))
+        before = await _mails_of(site, "login")
+
+        for _ in range(10):
+            await site.ask(old, "/login", ANN)
+
+        # Three of its own, and then the three any client gets.
+        assert await _mails_of(site, "login") == before + 6
+
+        await site.ask(own, "/login", ANN)
+        await site.ask(site.browser(peer="192.0.2.77"), "/login", ANN)
+        assert await _mails_of(site, "login") == before + 8
+
+    async def test_a_browser_whose_mails_are_spent_is_a_stranger_like_any_other(
+        self, site: Site, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(settings, "SIGNUP_MAILS_PER_ADDRESS_PER_DAY", 4)
+        member = await site.member(ANN)
+
+        for number in range(6):
+            await site.ask(site.browser(peer=f"198.51.100.{number}"), "/login", ANN)
+
+        before = await _mails_of(site, "login")
+
+        for _ in range(8):
+            await site.ask(member, "/login", ANN)
+
+        assert before == 4
+
+        assert await _mails_of(site, "login") == (
+            before + settings.SIGNUP_MAILS_PER_ADDRESS_PER_HOUR
+        )
+
+    async def test_the_proof_ends_with_the_account_and_nothing_tells(
+        self, store: ImplementsDatabase, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # The client is over this limit all the time, for which strangers are refused.
+        monkeypatch.setattr(settings, "SIGNUP_ADDRESSES_PER_IP_PER_HOUR", 1)
+        monkeypatch.setattr(settings, "SIGNUP_MAILS_PER_ADDRESS_PER_HOUR", 1)
+        watched = StatementLog(store)
+
+        async with open_site(watched) as site:
+            old = await site.member(ANN)
+            await _log_out(site, old)
+
+            for number in range(2):
+                await site.ask(site.browser(), "/login", f"reader{number}@example.org")
+
+            seen: list[tuple[object, ...]] = []
+            mails: list[int] = []
+
+            async def ask_with_the_old_browser() -> None:
+                watched.statements.clear()
+                answer = await site.ask(old, "/login", ANN)
+
+                seen.append((answer.status_code, answer.text, *watched.statements))
+                mails.append(await _mails_of(site, "login"))
+
+            await ask_with_the_old_browser()
+            await account.delete(site.ctx, await site.user_id())
+            await ask_with_the_old_browser()
+
+            # The same address, and another account: the hour of a stranger is spent.
+            await site.ctx.users.add_pending(
+                "new", email=ANN, timezone="UTC", delivery_hour=8, jitter_slot=0
+            )
+
+            await site.ctx.users.activate("new")
+            await ask_with_the_old_browser()
+
+        assert len(set(seen)) == 1
+        assert mails == [1, 0, 0]
+
+    async def test_all_browsers_of_one_address_have_a_limit_together(
+        self, site: Site, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A reader can log in again and again for new proofs."""
+
+        monkeypatch.setattr(settings, "SIGNUP_MAILS_PER_ADDRESS_PER_DAY", 3)
+        browser = await site.member(ANN)
+
+        for _ in range(6):
+            await site.ask(browser, "/login", ANN)
+            entered = await site.follow(browser, await site.mail(ANN))
+            assert entered.headers["location"] == "/preferences"
+
+        # Three with a proof, three as a stranger.
+        await site.ask(browser, "/login", ANN)
+        assert await _mails_of(site, "login") == 6
 
     async def test_repeats_of_one_client_do_not_use_up_the_day_of_the_address(
         self, site: Site

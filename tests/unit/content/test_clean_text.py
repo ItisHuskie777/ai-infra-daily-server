@@ -48,7 +48,7 @@ _PIECES = [
         ("Go to evil.com/login.", "Go to"),
         ("Write to a@evil.com today", "Write to today"),
         ("Node.js (www.evil.io) is out", "Node.js is out"),
-        ("At login.evil.co.uk now", "At now"),
+        ("At login.evil.co.uk now", "At login evil co uk now"),
         ("\u8bbf\u95eeevil.com\u67e5\u770b", "\u8bbf\u95eeevil com\u67e5\u770b"),
         ("\u5230https://evil.com/x\uff0c\u7136\u540e", "\u5230\uff0c\u7136\u540e"),
         ("evil\uff0ecom", "evil com"),
@@ -72,7 +72,13 @@ _PIECES = [
         ("evil\u3002com", "evil\u3002 com"),
         ("Go to 1.2.3.4/login now", "Go to now"),
         ("Go to 1.2.3.4:8080 now", "Go to now"),
+        ("Open data:text/html;base64,PGI+ now", "Open now"),
+        ("Call tel:+441314960000 or javascript:alert`1` now", "Call or now"),
         # What looks like an address and is a name, a number or an abbreviation.
+        ("PyTorch drops torch.cuda.amp today", "PyTorch drops torch cuda amp today"),
+        ("In torch.nn.functional.", "In torch nn functional."),
+        ("See vllm.engine.arg_utils", "See vllm engine arg_utils"),
+        ("From v1.0.rc to v1.0", "From v1.0 rc to v1.0"),
         ("Character.AI ships v2.5", "Character AI ships v2.5"),
         ("llama.cpp and vLLM 0.6.3", "llama.cpp and vLLM 0.6.3"),
         ("GPT-4.5 costs $1.5M, e.g. in the U.S. today",) * 2,
@@ -93,6 +99,7 @@ def test_no_address_is_left(text: str, cleaned: str) -> None:
         "Caf\u00e9 M\u00fcller raises \u20ac1.5M, i.e. more than in 2024",
         "\u0646\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645",
         "A \U0001f469\u200d\U0001f4bb writes",
+        "Why training data:quality matters, and data:train/test splits",
     ],
 )
 def test_an_ordinary_headline_stays_as_it_is(text: str) -> None:

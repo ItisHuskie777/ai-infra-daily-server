@@ -18,6 +18,15 @@ Limits that follow from the design and are not on the list above:
 
 - The pages and the email around the stories are in English.
 - Sources that need a person's cookie are off, and stay off without a written approval.
+- Somebody with several networks can ask for mail in the name of an address until its limit for
+  the day is reached (`SIGNUP_MAILS_PER_ADDRESS_PER_DAY`). Until the next day (UTC) the owner then
+  gets no login mail in a browser that was never logged in, and, where the requests were for
+  these, no sign-up mail and no mail with an unsubscribe link. A browser that was logged in
+  before still gets its login mails, and every link in a digest still works, unsubscribing
+  included.
+- The model scores stories in batches, and the title of one can tell it to score the others low.
+  Three or more scores near zero are asked for again; low scores above that, and one or two near
+  zero, are believed and stored.
 - One deployment serves one company. 50,000 readers is the target; 100,000 is not tested for.
 
 Found while preparing the operation:
