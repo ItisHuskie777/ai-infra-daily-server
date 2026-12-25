@@ -27,6 +27,7 @@ async def snapshot(
 ) -> dict[str, list[Row]]:
     """Every row of the named tables, to compare before and after a step that must
     change nothing."""
+
     return {
         table: await database.fetch_all(f"SELECT * FROM {table} ORDER BY 1, 2")
         for table in tables
@@ -35,23 +36,27 @@ async def snapshot(
 
 async def items_sent_twice(ctx: AbstractContext) -> list[str]:
     """I2 (FR2.2, QA3): no item id is in two digests whose status is `sent`."""
+
     return _lines(await verify.items_sent_twice(ctx))
 
 
 async def lease_left_behind(ctx: AbstractContext) -> list[str]:
     """I3 (S1): the lease table is empty once `run_pipeline` has returned or raised.
     A test knows that no run is at work, so any lease is one left behind."""
+
     return _lines(await verify.lease_left(ctx, now=ctx.clock.now(), idle=True))
 
 
 async def live_lease(ctx: AbstractContext, now: datetime) -> list[str]:
     """I3 after a killed run: the lease it left may still be in the table, and it must
     have run out, so the next run can take it."""
+
     return _lines(await verify.live_lease(ctx, now=now))
 
 
 async def unfinished_runs(ctx: AbstractContext) -> list[str]:
     """I4: no run is left without an end once a later run has finished."""
+
     return _lines(await verify.unfinished_runs(ctx, now=ctx.clock.now(), idle=True))
 
 
@@ -63,6 +68,7 @@ async def too_many_attempts(
     ctx: AbstractContext, day_start: datetime, *, forced_runs: int
 ) -> list[str]:
     """I5 (FR7.1): at most three failed runs in a local day, forced runs aside."""
+
     return _lines(
         await verify.too_many_attempts(
             ctx, day_start=day_start, forced_runs=forced_runs
@@ -72,6 +78,7 @@ async def too_many_attempts(
 
 async def weights_out_of_range(ctx: AbstractContext) -> list[str]:
     """I6: every source weight is inside [0.2, 2.0]."""
+
     return _lines(await verify.weights_out_of_range(ctx))
 
 
@@ -80,10 +87,13 @@ async def sent_without_email(
 ) -> list[str]:
     """I1 (FR7.1): a digest recorded as sent was accepted by the provider, and the
     provider never delivered one digest twice."""
+
     rows = await database.fetch_all(
         "SELECT id FROM digests WHERE delivery_status = 'sent'"
     )
+
     delivered = email.delivered_keys
+
     problems = [
         f"I1: digest {row['id']} is recorded as sent and was never delivered"
         for row in rows
@@ -101,12 +111,14 @@ async def items_delivered_twice(
 ) -> list[str]:
     """The owner's view of I2: no item is in two digests that reached the inbox,
     whatever status the service recorded for them."""
+
     delivered = email.delivered_keys
 
     if len(delivered) < 2:
         return []
 
     marks = ",".join("?" * len(delivered))
+
     rows = await database.fetch_all(
         "SELECT listed.value AS item_id, COUNT(DISTINCT de.digest_id) AS digests "
         "FROM digest_events de, json_each(de.item_ids_json) AS listed "

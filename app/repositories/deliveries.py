@@ -35,12 +35,14 @@ def is_canary(alias: str) -> str:
     the end of the id. Ids are UUIDs of version 7, whose last digits are random, so the
     end serves as the hash that takes a share of the users. The parameter is
     `canary_bound`."""
+
     return f"({alias}.canary = 1 OR substr({alias}.id, length({alias}.id) - 3) < ?)"
 
 
 def canary_bound(percent: float) -> str:
     """The end of an id is four hexadecimal digits. The empty text is below all of
     them and "g" above."""
+
     limit = round(percent / 100 * 0x1_0000)
 
     if limit == 0:
@@ -162,6 +164,7 @@ def _fences(
 ) -> Iterator[tuple[str, list[object]]]:
     """The condition that a row is one of `deliveries` under the claim that this worker
     made, in pieces of a few fixed sizes, and its parameters."""
+
     by_id = {delivery.id: delivery for delivery in deliveries}
 
     for ids in _common.id_lists(list(by_id)):
@@ -206,11 +209,13 @@ class DeliveryRepository:
 
         NOTE: The conflict names no index. With one named, PostgreSQL reports a
         duplicate in the primary key as an error when two workers insert together."""
+
         group = (
             is_canary("u")
             if slot.jitter is None
             else f"NOT {is_canary('u')} AND u.jitter_slot % ? = ?"
         )
+
         jitter = () if slot.jitter is None else (slot.jitter_minutes, slot.jitter)
 
         rows = await self._db.execute_returning(
@@ -258,6 +263,7 @@ class DeliveryRepository:
     ) -> list[ClaimedDelivery]:
         """Takes what is due by the moment given for each group; None takes nothing of
         that group. What an earlier claim built stays built."""
+
         group, params = _due(regular_due_by, canary_due_by, canary_bound)
 
         rows = await self._db.execute_returning(
@@ -287,6 +293,7 @@ class DeliveryRepository:
         """Notes on each delivery that waits for a fresh edition why it does, once. The
         count is of the ones this call noted, so the workers together count each one a
         single time."""
+
         group, params = _due(regular_due_by, canary_due_by, canary_bound)
 
         rows = await self._db.execute_returning(
@@ -307,6 +314,7 @@ class DeliveryRepository:
         self, delivery: ClaimedDelivery, pins: DeliveryPins, *, seconds: float
     ) -> OnSuccess[None]:
         """Also renews the claim."""
+
         changed = await self._db.execute(
             "UPDATE deliveries SET state = 'built', edition_id = ?, "
             "placements_json = ?, subject = ?, link_kid = ?, link_expires_at = ?, "
@@ -334,6 +342,7 @@ class DeliveryRepository:
     ) -> list[str]:
         """Ends claimed deliveries that are never sent: skipped, cancelled or
         failed."""
+
         return await self._change_claimed(
             deliveries,
             "state = ?, error = ?, claimed_by = NULL, finished_at = app_now()",
@@ -350,6 +359,7 @@ class DeliveryRepository:
     ) -> list[str]:
         """Gives claims back. The attempt is taken off the count again unless the
         delivery itself failed."""
+
         return await self._change_claimed(
             deliveries,
             "state = CASE WHEN edition_id IS NULL THEN 'queued' ELSE 'built' END, "
@@ -360,6 +370,7 @@ class DeliveryRepository:
 
     async def requeue(self, deliveries: Sequence[ClaimedDelivery]) -> list[str]:
         """Gives claims back to be built again, from an edition chosen then."""
+
         return await self._change_claimed(
             deliveries,
             f"state = 'queued', {_CLEARED_PINS}, attempts = attempts - 1, "
@@ -371,6 +382,7 @@ class DeliveryRepository:
         self, deliveries: Sequence[ClaimedDelivery], batch_id: str
     ) -> list[str]:
         """From here on the batch holds the claim."""
+
         return await self._change_claimed(
             deliveries,
             "state = 'sending', batch_id = ?, claimed_by = NULL",
@@ -388,6 +400,7 @@ class DeliveryRepository:
     ) -> set[str]:
         """Users with a digest that went out, or may have, since the moment.
         `except_batch` is the batch their next digest is in."""
+
         found: set[str] = set()
 
         for ids in _common.id_lists(user_ids):
@@ -399,6 +412,7 @@ class DeliveryRepository:
                 "OR (state IN ('sent', 'unknown') AND finished_at > ?))",
                 (*ids, first_date, except_batch, to_iso(since)),
             )
+
             found.update(str(row["user_id"]) for row in rows)
 
         return found
@@ -407,6 +421,7 @@ class DeliveryRepository:
         self, user_ids: Sequence[str], *, first_date: str
     ) -> list[tuple[str, str]]:
         """User id and placements of every digest that went out, or may have."""
+
         found: list[tuple[str, str]] = []
 
         for ids in _common.id_lists(user_ids):
@@ -427,6 +442,7 @@ class DeliveryRepository:
     async def end_overdue(self, *, max_attempts: int, limit: int) -> dict[str, int]:
         """Ends open deliveries whose time is over, whoever holds them, and those that
         were claimed too often. Returns how many went into each state."""
+
         rows = await self._db.execute_returning(
             self._db.dialect.claim(
                 table="deliveries",
@@ -441,6 +457,7 @@ class DeliveryRepository:
             ),
             (max_attempts, limit),
         )
+
         counts: dict[str, int] = {}
 
         for row in rows:
@@ -454,6 +471,7 @@ class DeliveryRepository:
 
     async def members(self, batch_id: str) -> list[BatchMember]:
         """In the order of their messages."""
+
         rows = await self._db.fetch_all(
             "SELECT d.id, d.user_id, u.email, d.local_date, d.due_at, d.expires_at, "
             "d.edition_id, d.placements_json, d.subject, d.link_kid, "
@@ -477,6 +495,7 @@ class DeliveryRepository:
 
     async def end_batch(self, batch_id: str, *, state: str, error: str | None) -> int:
         """Ends what is still being sent in the batch. Returns how many."""
+
         return await self._db.execute(
             "UPDATE deliveries SET state = ?, error = ?, finished_at = app_now() "
             "WHERE batch_id = ? AND state = 'sending'",
@@ -494,6 +513,7 @@ class DeliveryRepository:
         """Back to built, or to queued without the pins. Nothing of the batch was
         accepted for a reason that is not the delivery's, so the attempt is taken off
         the count again."""
+
         pins = "" if keep_pins else f"{_CLEARED_PINS}, "
 
         return await self._db.execute(
@@ -541,6 +561,7 @@ class DeliveryRepository:
                 f"WHERE state IN ({before}) AND {fence} RETURNING id",
                 (*params, *fence_params),
             )
+
             changed.extend(str(row["id"]) for row in rows)
 
         return changed
@@ -551,6 +572,7 @@ def _due(
 ) -> tuple[str, tuple[str, ...]]:
     """The condition that a delivery is due by the moment of its group. No time is
     before the empty text, which stands for "never"."""
+
     regular_text = "" if regular is None else to_iso(regular)
     canary_text = "" if canary is None else to_iso(canary)
 

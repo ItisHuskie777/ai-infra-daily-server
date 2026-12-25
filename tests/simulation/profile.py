@@ -114,6 +114,7 @@ class FaultProfile:
 
     def times_ten(self, field: str) -> FaultProfile:
         """This profile with one rate ten times higher, capped at `RATE_CAP`."""
+
         raised = min(RATE_CAP, float(getattr(self, field)) * 10)
 
         return dataclasses.replace(self, **{field: raised})
@@ -147,6 +148,7 @@ def all_times_ten(profile: FaultProfile) -> FaultProfile:
 
 def variants(profile: FaultProfile) -> dict[str, FaultProfile]:
     """The profiles of the sensitivity runs, by name."""
+
     return {
         "base": profile,
         **{f"{field} x10": profile.times_ten(field) for field in FAULT_RATES},
@@ -156,6 +158,7 @@ def variants(profile: FaultProfile) -> dict[str, FaultProfile]:
 
 def _frozen(value: object) -> object:
     """JSON has lists where the profile has tuples."""
+
     if isinstance(value, list):
         return tuple(_frozen(entry) for entry in value)
 
@@ -166,6 +169,7 @@ def from_mapping(values: dict[str, object], base: FaultProfile = BASE) -> FaultP
     """A profile with the named rates replaced. `values` is either a flat mapping of
     field to value or the output of `scripts/profile_from_db.py`, which holds that
     mapping under `profile`. A field the mapping leaves out keeps its assumption."""
+
     # The other keys of that output (the counts, the intervals) are for the reader.
     chosen = values.get("profile", values)
     assert isinstance(chosen, dict)

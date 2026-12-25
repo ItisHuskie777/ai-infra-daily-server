@@ -123,6 +123,7 @@ class SourceRepository(ImplementsSourceRepository):
         existing = {
             str(row["id"]) for row in await self._db.fetch_all("SELECT id FROM sources")
         }
+
         await self._db.execute_many(
             "INSERT INTO sources (id, name, kind, category, language, enabled, weight, "
             "config_json, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?) "

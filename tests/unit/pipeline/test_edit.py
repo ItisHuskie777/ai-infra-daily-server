@@ -29,6 +29,7 @@ pytestmark = pytest.mark.requirement("QA5")
 
 def selection(scores: Sequence[float]) -> list[DigestEventPlacement]:
     """Placement `i` has one item of its own and the score `scores[i]`."""
+
     return [
         placement(ranked_event(f"e{index}", [stored_item(f"i{index}")], score=score))
         for index, score in enumerate(scores)
@@ -51,11 +52,13 @@ class TestApplyPlanExamples:
         reviewed = edit.apply_plan(placements, [[0, 1, 2]], [])
 
         assert names(reviewed) == ["evt-e1"]
+
         assert reviewed[0].item_ids == (
             placements[1].item_ids[0],
             placements[2].item_ids[0],
             placements[0].item_ids[0],
         )
+
         assert {item.id for item in reviewed[0].event.items} == set(
             reviewed[0].item_ids
         )
@@ -94,6 +97,7 @@ class TestApplyPlanExamples:
         reviewed = edit.apply_plan(placements, [[0, 1], [1, 2, 3]], [])
 
         assert names(reviewed) == ["evt-e0", "evt-e2"]
+
         assert reviewed[1].item_ids == (
             placements[2].item_ids[0],
             placements[3].item_ids[0],
@@ -168,12 +172,14 @@ class TestApplyPlanProperties:
         # No item appears twice, and an item is lost only with a story named a repeat.
         kept_items = [item_id for entry in reviewed for item_id in entry.item_ids]
         assert len(set(kept_items)) == len(kept_items)
+
         repeated_items = {
             item_id
             for index in plan.repeats
             if index in valid
             for item_id in placements[index].item_ids
         }
+
         every_item = {item_id for entry in placements for item_id in entry.item_ids}
         assert every_item - set(kept_items) <= repeated_items
 
@@ -191,6 +197,7 @@ class TestApplyPlanProperties:
         reviewed = edit.apply_plan(placements, plan.same_story, [])
 
         assert len(reviewed) >= 1
+
         assert {item_id for entry in reviewed for item_id in entry.item_ids} == {
             item_id for entry in placements for item_id in entry.item_ids
         }
@@ -246,6 +253,7 @@ class TestReview:
         world.llm.on(
             fake_llm.PLAN, fake_llm.always({"same_story": [[0, 1]], "repeats": [2]})
         )
+
         placements = selection([0.5, 0.9, 0.7, 0.6])
 
         reviewed = await edit.review(world.ctx, placements, recent_titles=[])

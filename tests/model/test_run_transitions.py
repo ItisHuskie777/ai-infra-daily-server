@@ -134,6 +134,7 @@ class TestStagesOfARealRun:
     ) -> None:
         """The write that enters stage n+1 fails, so the run dies in stage n; for the
         last stage the write that records the send fails."""
+
         log = StageLog(world)
         log.install(monkeypatch)
         world.new_items("alpha", 2)
@@ -161,6 +162,7 @@ class TestStagesOfARealRun:
 async def _writes_until_send_is_recorded(world: World) -> int:
     """Counts the writes of an identical run in a second world: the last write before
     the run is closed is the one that records the send."""
+
     from tests.fakes.world import build_world  # noqa: PLC0415
 
     twin = await build_world()

@@ -42,6 +42,7 @@ def capture_from_info(caplog: pytest.LogCaptureFixture) -> None:
 @pytest.fixture
 async def served(world: World) -> AsyncGenerator[tuple[FastAPI, httpx.AsyncClient]]:
     """The application with its client, for the tests that wait for the run task."""
+
     app = create_app(context_factory=lambda: world.ctx)
 
     async with (
@@ -57,6 +58,7 @@ async def _run_to_the_end(
     served: tuple[FastAPI, httpx.AsyncClient], **body: bool
 ) -> None:
     """Starts a run and waits for its task and for the callback that logs the end."""
+
     app, client = served
     response = await client.post("/api/runs", headers=OWNER_HEADERS, json=body)
     assert response.status_code == 202
@@ -74,6 +76,7 @@ class TestManualRun:
         )
 
         assert response.json() == {"run_id": "id-0001"}
+
         assert logs.interface_record(caplog, "Manual run started.") == {
             "run_id": "id-0001"
         }
@@ -104,6 +107,7 @@ class TestManualRun:
             "task": "run-id-0001",
             "error": repr(InjectedFault("write 5 failed")),
         }
+
         assert logs.interface_records(caplog, "Manual run finished.") == []
 
     async def test_a_run_cancelled_by_shutdown_is_a_warning_with_the_task(
@@ -123,6 +127,7 @@ class TestManualRun:
         assert logs.interface_record(caplog, "Manual run cancelled.") == {
             "task": "run-id-0001"
         }
+
         assert logs.interface_records(caplog, "Manual run finished.") == []
 
 
@@ -160,6 +165,7 @@ class TestTheEndOfAManualRunCarriesItsId:
                 await client.post(
                     "/api/runs", headers=OWNER_HEADERS, json={"force": True}
                 )
+
                 await asyncio.wait_for(gate.started.wait(), timeout=5)
 
             await asyncio.sleep(0)
@@ -235,9 +241,11 @@ async def test_a_dry_run_through_the_api_says_where_the_preview_is(
     await _run_to_the_end(served, force=True, dry_run=True)
 
     path = tmp_path / "digest-2026-11-02.html"
+
     assert logs.interface_record(caplog, "Dry run preview written.") == {
         "path": str(path)
     }
+
     assert "A scripted headline" in path.read_text(encoding="utf-8")
 
 
@@ -255,10 +263,12 @@ class TestRefusedLinks:
         response = await client.post("/feedback", data=form)
 
         assert response.status_code == 400
+
         assert logs.interface_record(caplog, "Email link refused.") == {
             "link": "feedback",
             "reason": "invalid",
         }
+
         assert form["token"] not in caplog.text
 
     async def test_a_feedback_link_used_twice_is_logged_the_second_time(
@@ -272,6 +282,7 @@ class TestRefusedLinks:
         await client.post("/feedback", data=form)
 
         assert refused_after_one == []
+
         assert logs.interface_record(caplog, "Email link refused.") == {
             "link": "feedback",
             "reason": "already_applied",
@@ -287,6 +298,7 @@ class TestRefusedLinks:
         response = await client.post("/quiz", data=link)
 
         assert response.status_code == 400
+
         assert logs.interface_record(caplog, "Email link refused.") == {
             "link": "quiz",
             "reason": "expired",
@@ -303,6 +315,7 @@ class TestRefusedLinks:
         )
 
         assert response.status_code == 400
+
         assert logs.interface_record(caplog, "Email link refused.") == {
             "link": "feedback",
             "reason": "unknown_target",

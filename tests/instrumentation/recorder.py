@@ -30,11 +30,13 @@ class TransitionRecorder:
         """One finished run of a state machine with no invariant broken. Runs are
         independent of each other, which the steps inside one run are not, so a bound
         on the failure probability is computed from the number of runs."""
+
         self.machine_runs[machine] += 1
         self.machine_steps[machine] += steps
 
     def start(self, model: str, subject: object = None) -> None:
         """A new walk begins: the next step has no predecessor."""
+
         self._last.pop((model, subject), None)
 
     def record(self, model: str, step: Transition, subject: object = None) -> None:
@@ -54,6 +56,7 @@ class TransitionRecorder:
     def write(self, path: Path) -> None:
         """Adds this session's counts to the file, so several pytest runs build one
         report."""
+
         stored: dict[str, dict[str, int]] = {}
 
         if path.exists():

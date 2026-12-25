@@ -50,6 +50,7 @@ class RequestLog:
 
             if message["type"] == "http.response.start":
                 status = message["status"]
+
                 message["headers"] = [
                     *message.get("headers", []),
                     (b"x-request-id", request_id.encode()),
@@ -70,10 +71,13 @@ class RequestLog:
 
         seconds = time.perf_counter() - started
         route = getattr(scope.get("route"), "path", metrics.OTHER)
+
         metrics.HTTP_REQUESTS.increment(
             route=route, method=scope["method"], status=str(status)
         )
+
         metrics.HTTP_REQUEST_SECONDS.observe(seconds, route=route)
+
         logger.info(
             "Request answered.",
             extra={

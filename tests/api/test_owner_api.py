@@ -83,6 +83,7 @@ class TestOwnerAuthentication:
     def test_the_router_has_the_ten_owner_routes(self) -> None:
         assert len(OWNER_ROUTES) == 10
         assert all(path.startswith("/api/") for _, path in OWNER_ROUTES)
+
         assert len(routes.owner.routes) == len(
             [route for route in routes.owner.routes if isinstance(route, APIRoute)]
         )
@@ -231,6 +232,7 @@ class TestSources:
         stored = await world.ctx.sources.list_all()
         assert [source["id"] for source in body["sources"]] == [s.id for s in stored]
         alpha = next(s for s in body["sources"] if s["id"] == "alpha")
+
         assert alpha == {
             "id": "alpha",
             "name": "Source alpha",
@@ -321,10 +323,13 @@ class TestSources:
         off = await client.patch(
             "/api/sources/alpha", headers=OWNER_HEADERS, json={"enabled": False}
         )
+
         enabled_after_off = {s.id for s in await world.ctx.sources.list_enabled()}
+
         on = await client.patch(
             "/api/sources/alpha", headers=OWNER_HEADERS, json={"enabled": True}
         )
+
         enabled_after_on = {s.id for s in await world.ctx.sources.list_enabled()}
 
         assert off.json()["source"]["enabled"] is False
@@ -346,10 +351,12 @@ class TestSources:
 
         assert response.json()["source"]["enabled"] is False
         assert response.json()["source"]["weight"] == 0.5
+
         rows = await world.database.fetch_all(
             "SELECT id, enabled, weight, updated_at FROM sources "
             "WHERE id IN ('alpha', 'beta') ORDER BY id"
         )
+
         assert rows == [
             {
                 "id": "alpha",
@@ -398,6 +405,7 @@ class TestDigests:
         body = (await client.get("/api/digests", headers=OWNER_HEADERS)).json()
 
         (digest,) = body["digests"]
+
         assert digest == {
             "id": outcome.digest_id,
             "date": "2026-11-02",
@@ -485,10 +493,13 @@ class TestThreads:
         pinned = await client.patch(
             f"/api/threads/{thread_id}", headers=OWNER_HEADERS, json={"pinned": True}
         )
+
         stored_pinned = await world.ctx.threads.find_by_id(thread_id)
+
         unpinned = await client.patch(
             f"/api/threads/{thread_id}", headers=OWNER_HEADERS, json={"pinned": False}
         )
+
         stored_unpinned = await world.ctx.threads.find_by_id(thread_id)
 
         assert pinned.status_code == 200
@@ -529,14 +540,17 @@ class TestThreads:
         await world.run()
         rows = await world.database.fetch_all("SELECT id FROM threads ORDER BY id")
         first, second = (str(row["id"]) for row in rows)
+
         await client.patch(
             f"/api/threads/{first}", headers=OWNER_HEADERS, json={"pinned": True}
         )
 
         every = (await client.get("/api/threads", headers=OWNER_HEADERS)).json()
+
         pinned = (
             await client.get("/api/threads?pinned=true", headers=OWNER_HEADERS)
         ).json()
+
         unfiltered = (
             await client.get("/api/threads?pinned=false", headers=OWNER_HEADERS)
         ).json()
@@ -558,9 +572,11 @@ class TestThreads:
         listed: bool,
     ) -> None:
         thread_id = await self.thread_id(world)
+
         await client.patch(
             f"/api/threads/{thread_id}", headers=OWNER_HEADERS, json={"pinned": True}
         )
+
         world.clock.advance(idle)
 
         for path in ("/api/threads", "/api/threads?pinned=true"):
@@ -586,6 +602,7 @@ class TestPreferences:
         body = (await client.get("/api/preferences", headers=OWNER_HEADERS)).json()
 
         assert body["profile"] == PROFILE
+
         assert body["interests"] == {
             "topics": [],
             "keywords_include": [],
@@ -711,6 +728,7 @@ class TestPreferences:
         await client.put(
             "/api/preferences", headers=OWNER_HEADERS, json={"profile": changed}
         )
+
         body = (await client.get("/api/preferences", headers=OWNER_HEADERS)).json()
 
         assert body["profile"] == changed
@@ -806,16 +824,21 @@ class TestRuns:
         first = await client.post(
             "/api/runs", headers=OWNER_HEADERS, json={"force": True}
         )
+
         await asyncio.wait_for(gate.started.wait(), timeout=5)
+
         second = await client.post(
             "/api/runs", headers=OWNER_HEADERS, json={"force": True}
         )
+
         in_progress = await world.ctx.runs.list_recent(limit=5)
         gate.release.set()
         await wait_until_finished(world)
+
         third = await client.post(
             "/api/runs", headers=OWNER_HEADERS, json={"force": True}
         )
+
         await wait_until_finished(world)
 
         assert first.status_code == 202
@@ -826,6 +849,7 @@ class TestRuns:
         assert third.status_code == 202
         assert third.json() == {"run_id": "id-0002"}
         finished = await world.ctx.runs.list_recent(limit=5)
+
         assert {run.id: run.outcome for run in finished} == {
             "id-0001": RunStatus.SKIPPED,
             "id-0002": RunStatus.SKIPPED,
@@ -836,12 +860,14 @@ class TestRuns:
     ) -> None:
         """Desk check, item 19. The test hands the run its sources the way every
         other test of the pipeline does, through the world, and replaces nothing."""
+
         world.new_items("alpha", 1)
         world.new_items("beta", 1)
 
         response = await client.post(
             "/api/runs", headers=OWNER_HEADERS, json={"force": True}
         )
+
         await wait_until_finished(world)
 
         assert response.status_code == 202
@@ -885,6 +911,7 @@ class TestRuns:
             started = await client.post(
                 "/api/runs", headers=OWNER_HEADERS, json={"force": True}
             )
+
             await asyncio.wait_for(gate.started.wait(), timeout=5)
 
         (run,) = await world.ctx.runs.list_recent(limit=5)
@@ -892,10 +919,12 @@ class TestRuns:
         await world.close()
 
         assert started.status_code == 202
+
         assert (run.id, run.outcome, run.stage) == (
             "id-0001",
             RunStatus.CANCELLED,
             "fetch",
         )
+
         assert run.finished_at is not None
         assert lease == []

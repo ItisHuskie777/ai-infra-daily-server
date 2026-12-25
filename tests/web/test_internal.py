@@ -37,12 +37,14 @@ class TestOperatorRoutes:
 
         index = len(settings.OPERATOR_TOKENS) - 1
         assert answer.json() == {"flag": "delivery_paused", "value": True}
+
         assert (
             await site.value(
                 "SELECT value FROM system_flags WHERE name = 'delivery_paused'"
             )
             == 1
         )
+
         assert await _entries(site) == [
             (
                 f"operator-token-{index}",
@@ -73,6 +75,7 @@ class TestOperatorRoutes:
         self, site: Site
     ) -> None:
         site.private.add(_TOKEN)
+
         codes = [
             (
                 await site.scraper().post(
@@ -129,6 +132,7 @@ class TestHealth:
             ready = await site.browser().get("/readyz")
 
         assert (alive.status_code, ready.status_code) == (200, 503)
+
         assert (
             logs.interface_record(caplog, "Not ready: the database cannot be read.")[
                 "error"
@@ -169,6 +173,7 @@ class TestHealth:
         record = logs.interface_record(
             caplog, "Not ready: the schema is not one this code knows."
         )
+
         assert (record["minimum"], record["maximum"]) == (50, 99)
 
 

@@ -74,11 +74,14 @@ class World:
         self.http = TableHttp() if gate is None else GatedHttp(gate)
         self.database = FaultyDatabase(SqliteDatabase(database_path, clock=self.clock))
         self.adapter = ScriptedAdapter() if gate is None else GatedAdapter(gate)
+
         # The context reads this dictionary, so a test can put its own adapter in.
         self.adapters: dict[str, ImplementsSourceAdapter] = {
             self.adapter.kind: self.adapter
         }
+
         self._item_count = 0
+
         self.ctx = Context(
             http=self.http,
             llm=self.llm,
@@ -119,6 +122,7 @@ class World:
             weight=weight,
             config=RssConfig(url=f"https://{source_id}.example.org/feed"),
         )
+
         await self.ctx.sources.seed([source], now=self.clock.now())
 
         return source
@@ -134,11 +138,13 @@ class World:
     ) -> list[SourceItem]:
         """Fresh items the source will return from now on. Without `story` each item
         is a story of its own."""
+
         items: list[SourceItem] = []
 
         for _ in range(count):
             self._item_count += 1
             slug = f"post-{self._item_count:05d}"
+
             items.append(
                 make_item(
                     source_id,

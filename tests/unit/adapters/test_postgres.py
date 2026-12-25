@@ -90,6 +90,7 @@ class TestClaim:
         lock = "LIMIT ? FOR UPDATE SKIP LOCKED) UPDATE t"
 
         assert lock in claim(postgres.POSTGRES)
+
         assert claim(SQLITE) == claim(postgres.POSTGRES).replace(
             "FOR UPDATE SKIP LOCKED", ""
         )

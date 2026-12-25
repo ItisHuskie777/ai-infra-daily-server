@@ -87,6 +87,7 @@ class PlaywrightBrowser(ImplementsBrowser):
 
         try:
             page = await context.new_page()
+
             await page.goto(
                 url, timeout=_NAVIGATION_TIMEOUT_MS, wait_until="networkidle"
             )

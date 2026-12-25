@@ -105,6 +105,7 @@ async def _stage(ctx: AbstractContext, args: argparse.Namespace) -> int:
             print(f"embedded {await embed.embed_pending_items(ctx)} item(s)")
         case "cluster":
             outcome = await cluster.cluster_recent_items(ctx)
+
             print(
                 f"created {len(outcome.created)} event(s), "
                 f"updated {len(outcome.updated)}"
@@ -130,6 +131,7 @@ async def _sources(ctx: AbstractContext, args: argparse.Namespace) -> int:
         case "list":
             for source in await ctx.sources.list_all():
                 flag = "on " if source.enabled else "off"
+
                 print(
                     f"{flag} {source.weight:.2f} {source.id:<28} "
                     f"{source.kind:<12} {source.name}"
@@ -261,6 +263,7 @@ async def _threads(ctx: AbstractContext, args: argparse.Namespace) -> int:
 
     for thread in await ctx.threads.list_active(since=since):
         pin = "pinned" if thread.pinned else "      "
+
         print(
             f"{pin} {thread.day_count:>2}d {thread.last_seen_at:%Y-%m-%d} "
             f"{thread.id} {thread.title}"
@@ -274,6 +277,7 @@ async def _runs(ctx: AbstractContext, args: argparse.Namespace) -> int:
         finished = (
             "running" if record.finished_at is None else f"{record.finished_at:%H:%M}"
         )
+
         print(
             f"{record.started_at:%Y-%m-%d %H:%M} -> {finished:<7} "
             f"{record.outcome or '-':<9} {record.stage:<9} {record.detail or ''}"
@@ -334,14 +338,19 @@ def _add_version_4_parsers(
 ) -> None:
     """The commands that only version 4 has; it shares the parsers of `migrate`, `serve`
     and `maintain`, which take no argument in either version."""
+
     commands.add_parser("deliver", help="send the digests that are due, until stopped")
+
     content_command.configure(
         commands.add_parser("content", help="collect the news and publish an edition")
     )
+
     config_command.configure(commands.add_parser("config", help="check the settings"))
+
     admin_command.configure(
         commands.add_parser("admin", help="operator commands, each written to a log")
     )
+
     import_legacy_command.configure(
         commands.add_parser(
             "import-legacy", help="take the sources and preferences of version 3"
@@ -353,14 +362,18 @@ def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="aid", description="AI Infra Daily")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("migrate", help="apply pending database migrations")
+
     commands.add_parser(
         "seed", help="insert missing default sources and refresh the others"
     )
+
     run_parser = commands.add_parser("run", help="run the whole digest pipeline")
     run_parser.add_argument("--force", action="store_true", help="ignore the hour")
+
     run_parser.add_argument(
         "--dry-run", action="store_true", help="write the HTML to data/ instead"
     )
+
     stage = commands.add_parser("stage", help="run one pipeline stage")
     stage.add_argument("name", choices=["fetch", "embed", "cluster", "threads"])
     sources = commands.add_parser("sources", help="list or edit sources")
@@ -377,12 +390,15 @@ def _build_parser() -> argparse.ArgumentParser:
     pref_actions = prefs.add_subparsers(dest="action", required=True)
     pref_actions.add_parser("show")
     pref_actions.add_parser("set-email").add_argument("value")
+
     pref_actions.add_parser("set-hour").add_argument(
         "value", type=int, choices=range(24), metavar="HOUR"
     )
+
     pref_actions.add_parser("set-style").add_argument(
         "value", choices=[style.value for style in DigestStyle]
     )
+
     pref_actions.add_parser("set-depth").add_argument(
         "value", choices=[depth.value for depth in TechnicalDepth]
     )
@@ -412,10 +428,12 @@ def _build_parser() -> argparse.ArgumentParser:
         thread_actions.add_parser(action).add_argument("id")
 
     commands.add_parser("maintain", help="prune old data and back up the database")
+
     verify_parser = commands.add_parser(
         "verify",
         help="check the invariants of the stored state; exits 1 on a violation",
     )
+
     verify_parser.add_argument(
         "--forced-runs",
         type=int,
@@ -423,6 +441,7 @@ def _build_parser() -> argparse.ArgumentParser:
         metavar="COUNT",
         help="runs started with --force today, which are outside the daily limit",
     )
+
     commands.add_parser("serve", help="serve the HTTP API")
     _add_version_4_parsers(commands)
 
@@ -458,6 +477,7 @@ _VERSION_4_COMMANDS: dict[settings.Command, Version4Command] = {
 def _version_4_name(name: str) -> settings.Command | None:
     """The version 4 command that `name` runs, if it runs one. Both versions have
     `migrate`, `serve` and `maintain`; a database server in the settings chooses."""
+
     is_shared = name in _COMMANDS or name == "serve"
 
     if is_shared and settings.DATABASE_URL == "":

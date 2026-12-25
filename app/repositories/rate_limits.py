@@ -14,6 +14,7 @@ class RateLimitRepository:
         """The count after adding. Inside an `atomic` block it also holds the bucket
         until the block ends, whatever the amount, so requests about one address wait
         for each other."""
+
         rows = await self._db.execute_returning(
             "INSERT INTO rate_limits (bucket_hmac, window_start, count) "
             "VALUES (?, ?, ?) ON CONFLICT (bucket_hmac, window_start) "

@@ -90,11 +90,13 @@ def composed(
 
 def body_of(html: str) -> str:
     """The email without its head, whose title repeats the lead headline."""
+
     return html.split("<body", 1)[1]
 
 
 def links(html: str, path: str) -> list[dict[str, str]]:
     """The query parameters of every link in `html` that goes to `path`."""
+
     found: list[dict[str, str]] = []
 
     for href in re.findall(r'href="([^"]+)"', html):
@@ -152,6 +154,7 @@ class TestSubject:
         digest = composed([low, high])
 
         assert digest.subject == "AI Infra Daily, 2 November 2026: High story"
+
         assert (
             "<title>AI Infra Daily, 2 November 2026: High story</title>" in digest.html
         )
@@ -181,12 +184,14 @@ class TestSections:
         html = body_of(composed(events).html)
 
         headings = re.findall(r"<h2[^>]*>([^<]+)</h2>", html)
+
         assert headings == [
             "Models and releases",
             "Policy and safety",
             "Other",
             "Sources",
         ]
+
         assert (
             html.index("Model story")
             < html.index("Policy story")
@@ -249,12 +254,14 @@ class TestHeadlineLink:
             compose._primary_item(placement(ranked_event("e", [discussion, media])))
             == media
         )
+
         assert (
             compose._primary_item(
                 placement(ranked_event("e", [discussion, commentary]))
             )
             == discussion
         )
+
         assert compose._primary_item(placement(ranked_event("e", []))) is None
 
     def test_text_from_the_model_is_escaped_in_the_email(self) -> None:
@@ -269,6 +276,7 @@ class TestHeadlineLink:
 class TestTakes:
     def test_a_take_names_its_author_and_one_without_is_marked(self) -> None:
         event = summarised(ranked_event("e"))
+
         takes = (
             Take(
                 quote="It ships.",
@@ -283,6 +291,7 @@ class TestTakes:
                 stance="",
             ),
         )
+
         event = event.model_copy(
             update={"summary": event.summary.model_copy(update={"takes": takes})}
         )
@@ -306,16 +315,19 @@ class TestSignedLinks:
             summarised(ranked_event("a", topics=[Topic.MODELS])),
             summarised(ranked_event("b", topics=[Topic.POLICY])),
         ]
+
         quizzes = quiz.build_quizzes([event.placement for event in events], date=DATE)
 
         html = composed(events, quizzes=quizzes).html
 
         found = links(html, "/quiz")
+
         offered = [
             (asked.question.value, option.answer)
             for asked in quizzes
             for option in asked.options
         ]
+
         assert [(link["question"], link["answer"]) for link in found] == offered
         assert len(found) >= 3
 
@@ -326,6 +338,7 @@ class TestSignedLinks:
                 now=NOW,
                 scope=feedback_token.quiz_scope(link["question"], link["answer"]),
             )
+
             assert claims == feedback_token.FeedbackClaims(
                 digest_id=DIGEST_ID, expires_at=EXPIRES
             )
@@ -365,6 +378,7 @@ class TestSignedLinks:
         monkeypatch.setattr(settings, "DIGEST_COMPACT", False)
         lead = stored_item("lead", source_id="alpha")
         plain = summarised(ranked_event("plain", [lead]))
+
         threaded = summarised(
             ranked_event(
                 "threaded", [stored_item("t", source_id="beta")], in_thread=thread("t")
@@ -374,6 +388,7 @@ class TestSignedLinks:
         html = composed([plain, threaded]).html
 
         found = links(html, "/feedback")
+
         assert [(link["event"], link["signal"]) for link in found] == [
             ("evt-plain", "more_like_this"),
             ("evt-plain", "less_like_this"),
@@ -383,6 +398,7 @@ class TestSignedLinks:
             ("evt-threaded", "mute_source"),
             ("evt-threaded", "pin_thread"),
         ]
+
         assert found[0]["source"] == "alpha"
         assert found[0]["item"] == lead.id
 
@@ -390,6 +406,7 @@ class TestSignedLinks:
             scope = feedback_token.feedback_scope(
                 link["signal"], link["event"], link["source"], link["item"]
             )
+
             assert feedback_token.verify(
                 SECRET, link["token"], now=NOW, scope=scope
             ) == feedback_token.FeedbackClaims(digest_id=DIGEST_ID, expires_at=EXPIRES)
@@ -407,6 +424,7 @@ class TestSignedLinks:
         found = links(html, "/feedback")
         assert len(found) == 3
         assert all("source" not in link and "item" not in link for link in found)
+
         assert feedback_token.verify(
             SECRET,
             found[0]["token"],

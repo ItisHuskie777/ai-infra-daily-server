@@ -104,9 +104,11 @@ class TestFeedbackLink:
         interests = await world.ctx.preferences.interests()
         assert interests.keywords_include == ("vllm", "release", "adds")
         assert interests.topic_weights == {Topic.AGENTS: 1.15}
+
         rows = await world.database.fetch_all(
             "SELECT digest_id, event_id, source_id, item_id, signal FROM feedback"
         )
+
         assert rows == [
             {
                 "digest_id": "d1",
@@ -140,6 +142,7 @@ class TestFeedbackLink:
 
         assert message == "Tomorrow's digest will take this into account."
         assert (await world.ctx.preferences.interests()).blocked_sources == ("beta",)
+
         assert [s.id for s in await world.ctx.sources.list_enabled()] == [
             "alpha",
             "gamma",
@@ -159,6 +162,7 @@ class TestFeedbackLink:
     ) -> None:
         await sent_story(world)
         scope = feedback_token.feedback_scope("more_like_this", STORY_EVENT, None, None)
+
         token = _token(
             world, scope, expires_at=world.clock.now() + timedelta(seconds=offset)
         )
@@ -169,6 +173,7 @@ class TestFeedbackLink:
     async def test_a_link_one_second_before_its_expiry_acts(self, world: World) -> None:
         await sent_story(world)
         scope = feedback_token.feedback_scope("more_like_this", STORY_EVENT, None, None)
+
         token = _token(
             world, scope, expires_at=world.clock.now() + timedelta(seconds=1)
         )
@@ -290,6 +295,7 @@ class TestFeedbackLink:
         """This case was the half-applied link a code review found: the
         weights had moved, the keywords were lost and the link was used up. Every
         write of every kind of link is failed in turn at the end of this file."""
+
         await sent_story(world)
         # Writes of one link: the feedback row, two source weights, the interests.
         world.database.fail_at(4)
@@ -316,9 +322,11 @@ class TestQuizLink:
         message = await _follow_quiz(world, "topics", "agents")
 
         assert message == "More on agents from now on."
+
         assert (await world.ctx.preferences.interests()).topic_weights == {
             Topic.AGENTS: 1.3
         }
+
         # The profile did not change, so it is not stored.
         rows = await world.database.fetch_all("SELECT key FROM preferences")
         assert rows == [{"key": "interests"}]
@@ -329,6 +337,7 @@ class TestQuizLink:
         message = await _follow_quiz(world, "fewer_topics", "policy")
 
         assert message == "Less on safety and policy from now on."
+
         assert (await world.ctx.preferences.interests()).topic_weights == {
             Topic.POLICY: 0.7
         }
@@ -349,6 +358,7 @@ class TestQuizLink:
         message = await _follow_quiz(world, "depth", "less")
 
         assert message == "Technical depth is now high-level."
+
         assert (
             await world.ctx.preferences.interests()
         ).technical_depth is TechnicalDepth.HIGH_LEVEL
@@ -395,6 +405,7 @@ class TestQuizLink:
 
     async def test_an_expired_quiz_link_is_refused(self, world: World) -> None:
         await sent_story(world)
+
         token = _token(
             world,
             feedback_token.quiz_scope("length", "more"),
@@ -419,6 +430,7 @@ class TestQuizLink:
         self, world: World
     ) -> None:
         await sent_story(world)
+
         token = _token(
             world, feedback_token.quiz_scope("length", "more"), digest_id="d-gone"
         )
@@ -471,6 +483,7 @@ async def test_a_link_whose_write_fails_changes_nothing_and_can_be_followed_agai
     link fails in turn, as an error and as a cancellation. After the failure every
     stored row is as before, and following the link again leaves the same rows as
     following it once with no failure."""
+
     undisturbed = await _world_with_a_sent_story()
     assert not is_error(await _LINKS[link](undisturbed))
     writes = undisturbed.database.writes

@@ -63,15 +63,18 @@ class Model:
     @property
     def changing(self) -> tuple[Transition, ...]:
         """Transitions that move to a different state."""
+
         return tuple(t for t in self.transitions if t.source != t.target)
 
     @property
     def unchanged(self) -> tuple[Transition, ...]:
         """Events the state must absorb: the service has to leave things as they are."""
+
         return tuple(t for t in self.transitions if t.source == t.target)
 
     def check(self) -> list[str]:
         """Problems with the table itself; an empty list means it is well formed."""
+
         problems: list[str] = []
         seen: set[tuple[str, str]] = set()
 

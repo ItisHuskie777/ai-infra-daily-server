@@ -189,6 +189,7 @@ class TestEventWindow:
             "old",
             published_at=world.clock.now() - timedelta(hours=72, seconds=1),
         )
+
         await store(world, [item], [unit(0)])
 
         outcome = await cluster.cluster_recent_items(world.ctx)
@@ -294,10 +295,12 @@ class TestRetry:
 
         assert outcome.created == (cluster.event_id_for(second.id),)
         assert outcome.updated == (cluster.event_id_for(first.id),)
+
         assert await partition(world) == {
             frozenset({first.id}),
             frozenset({second.id}),
         }
+
         events = await world.database.fetch_all("SELECT id FROM events")
         assert len(events) == 2
 
@@ -326,6 +329,7 @@ async def _clustered(world: World, items: list[SourceItem]) -> set[frozenset[str
     vectors = [
         world.embeddings.vector_for(embed.build_embedding_text(item)) for item in items
     ]
+
     await store(world, items, vectors)
     await cluster.cluster_recent_items(world.ctx)
 
@@ -364,6 +368,7 @@ class TestMetamorphicRelations:
             await world.add_source("mirror")
             items = _generated(world, case)
             original = items[copied]
+
             copy = make_item(
                 "mirror",
                 "copy",
@@ -371,6 +376,7 @@ class TestMetamorphicRelations:
                 text=original.text,
                 published_at=original.published_at,
             )
+
             after = await _clustered(world, [*items, copy])
 
             assert len(after) == len(before)

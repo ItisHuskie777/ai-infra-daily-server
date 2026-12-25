@@ -64,6 +64,7 @@ class TestDefaultSources:
         ]
 
         assert len(behind_a_login) > 0
+
         assert [source.enabled for source in behind_a_login] == [False] * len(
             behind_a_login
         )

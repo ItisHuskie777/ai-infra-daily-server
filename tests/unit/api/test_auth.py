@@ -138,6 +138,7 @@ class TestTheTwoKindsOfToken:
         """The separation must not rest on the operator choosing two values. With
         one value in both settings a link token is still a signature and the owner
         token is still the value itself, so neither passes the other's check."""
+
         monkeypatch.setattr(settings, "FEEDBACK_SECRET", TOKEN)
         token = _link_token(settings.FEEDBACK_SECRET, scope)
 
@@ -146,7 +147,9 @@ class TestTheTwoKindsOfToken:
                 digest_id="dig-1", expires_at=datetime(2026, 12, 31, tzinfo=UTC)
             )
         )
+
         assert auth._is_owner(f"Bearer {token}") is False
+
         assert (
             feedback_token.verify(TOKEN, TOKEN, now=_NOW, scope=scope)
             is feedback_token.FeedbackTokenError.MALFORMED

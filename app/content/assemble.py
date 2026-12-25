@@ -33,6 +33,7 @@ _NEUTRAL_WEIGHT = 1.0
 def _link_of(placement: DigestEventPlacement, summary: StoredSummary) -> str | None:
     """Where the headline points: to the page the text was written from. An item of a
     community has the address of its thread there."""
+
     urls = [summary.payload.url, *(i.url for i in _ordered_items(placement))]
 
     return next(
@@ -116,6 +117,7 @@ def create_entries(
 ) -> list[EditionEntry]:
     """One entry for every placement that has a text, best first. The score is taken
     again, since an entry may have gained the items of another."""
+
     entries: list[EditionEntry] = []
 
     for placement in placements:
@@ -128,6 +130,7 @@ def create_entries(
         fragment = render.render_entry_fragment(
             _content(placement, summary, threads.get(event.thread_id or ""))
         )
+
         entries.append(
             EditionEntry(
                 event_id=event.id,
@@ -166,6 +169,7 @@ def create_entries(
 
 def similar_pairs(vectors: Mapping[str, Vector]) -> list[tuple[str, str]]:
     """The entries close enough to tell one story, each pair once in id order."""
+
     ids = sorted(vectors)
 
     if len(ids) < 2:

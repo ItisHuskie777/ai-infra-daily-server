@@ -21,12 +21,14 @@ _Z95 = 1.959964
 def wilson_interval(successes: int, trials: int) -> tuple[float, float]:
     """95 % interval for a proportion. Unlike the plain normal interval it stays
     inside [0, 1] and behaves for proportions near 0 and 1."""
+
     if trials == 0:
         return (0.0, 1.0)
 
     share = successes / trials
     spread = _Z95**2 / trials
     centre = (share + spread / 2) / (1 + spread)
+
     half = (
         _Z95
         * math.sqrt(share * (1 - share) / trials + spread / (4 * trials))
@@ -40,6 +42,7 @@ def rule_of_three(runs_without_failure: int) -> float:
     """95 % upper bound on the probability that one run fails, after that many
     independent runs with no failure: solve (1 - p)^n = 0.05, which is about 3 / n.
     The runs must be independent draws from one distribution for the bound to hold."""
+
     return 1 - 0.05 ** (1 / runs_without_failure)
 
 
@@ -47,6 +50,7 @@ def _beta_fraction(a: float, b: float, x: float) -> float:
     """The continued fraction of the incomplete beta function, by Lentz's method
     (Press et al., Numerical Recipes, section 6.4). It converges fast for
     x < (a + 1) / (a + b + 2), which the caller arranges."""
+
     tiny = 1e-300
     c = 1.0
     d = 1 - (a + b) * x / (a + 1)
@@ -74,6 +78,7 @@ def regularised_incomplete_beta(a: float, b: float, x: float) -> float:
     """I_x(a, b): the probability that a Beta(a, b) variable is at most x. The
     binomial distribution is the same function: k or fewer failures in n trials with
     failure probability p has probability 1 - I_p(k + 1, n - k)."""
+
     if x <= 0:
         return 0.0
 
@@ -97,6 +102,7 @@ def regularised_incomplete_beta(a: float, b: float, x: float) -> float:
 def beta_quantile(share: float, a: float, b: float) -> float:
     """The x with I_x(a, b) = share, by bisection: the function rises from 0 to 1,
     and 200 halvings are more than a float can tell apart."""
+
     low, high = 0.0, 1.0
 
     for _ in range(200):
@@ -119,6 +125,7 @@ def clopper_pearson_upper(
     failure it is 1 - (1 - confidence)^(1/n), which the rule of three rounds to
     3 / n. Exact means the bound holds for every n, not only for large ones; it
     still needs the trials to be independent draws from one distribution."""
+
     if failures >= trials:
         return 1.0
 
@@ -144,6 +151,7 @@ def posterior_upper(
     """The upper credible bound on the failure probability: with a Beta(a, b) prior
     the posterior after the trials is Beta(a + failures, b + trials - failures), and
     the failure probability is below this value with probability `confidence`."""
+
     return beta_quantile(confidence, prior[0] + failures, prior[1] + trials - failures)
 
 
@@ -158,6 +166,7 @@ def probability_failure_free(
     (1 - p)^ahead over the posterior, B(a, b + ahead) / B(a, b) with the posterior's
     a and b. For a uniform prior and no failure it is (n + 1) / (n + ahead + 1),
     Laplace's rule of succession."""
+
     a = prior[0] + failures
     b = prior[1] + trials - failures
 
@@ -171,6 +180,7 @@ def probability_failure_free(
 
 def percentile(values: list[float], share: float) -> float:
     """The smallest value with at least `share` of the sample at or below it."""
+
     ordered = sorted(values)
 
     return ordered[max(0, math.ceil(share * len(ordered)) - 1)]
@@ -180,6 +190,7 @@ def runs_needed_for_bound(share: float, confidence: float = 0.95) -> int:
     """The sample size from which the largest value is an upper bound on the `share`
     percentile at that confidence: the chance that all n independent values fall below
     the percentile is share^n, and it must be at most 1 - confidence."""
+
     return math.ceil(math.log(1 - confidence) / math.log(share))
 
 
@@ -188,6 +199,7 @@ def lag1_autocorrelation(values: list[float]) -> float:
     near zero, within about 1.96 / sqrt(n) either way; a larger value means runs made
     one after another are not independent, and a bound that assumes they are is too
     confident."""
+
     mean = sum(values) / len(values)
     spread = sum((value - mean) ** 2 for value in values)
 
@@ -225,6 +237,7 @@ def _performance_lines() -> list[str]:
     stages: dict[str, list[float]] = data["stage_seconds"]  # type: ignore[assignment]
     slowest = sorted(stages, key=lambda stage: -percentile(stages[stage], 0.5))[:4]
     half = len(seconds) // 2
+
     lines = [
         f"- Runs: {len(seconds)}, each over {data['sources']} sources and "
         f"{data['items']} items, one after another in one process on one workload.",
@@ -248,6 +261,7 @@ def _performance_lines() -> list[str]:
     band = _Z95 / math.sqrt(len(seconds))
     first = sum(seconds[:half]) / half
     second = sum(seconds[half:]) / (len(seconds) - half)
+
     detail = (
         f"The correlation of each run with the one before it is {correlation:.2f}, "
         f"where independent runs would stay within {band:.2f} of zero, and the mean "
@@ -277,11 +291,13 @@ def _scaling_lines() -> list[str]:
         return ["No runs at other loads recorded."]
 
     points: list[dict[str, object]] = data["points"]  # type: ignore[assignment]
+
     lines = [
         "| Load | Sources | Items | Runs | Median | Slowest | Slowest stage "
         "| Time against the row above | Growth exponent |",
         "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
     ]
+
     before: dict[str, object] | None = None
 
     for point in points:
@@ -301,6 +317,7 @@ def _scaling_lines() -> list[str]:
             f"{len(seconds)} | {median:.2f} s | {max(seconds):.2f} s | "
             f"{stage} {stages[stage]:.2f} s | {growth[0]} | {growth[1]} |"
         )
+
         before = point
 
     lines.extend(
@@ -329,6 +346,7 @@ def main() -> int:
         *_scaling_lines(),
         "",
     ]
+
     _REPORTS.mkdir(parents=True, exist_ok=True)
     (_REPORTS / "statistics.md").write_text("\n".join(text), encoding="utf-8")
 

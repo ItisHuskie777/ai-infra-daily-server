@@ -24,6 +24,7 @@ from tests.instrumentation import logs
 
 async def _user_with_interests(world: ContentWorld, *, keyword: str) -> None:
     interests = json.dumps({"include_keywords": [keyword]})
+
     await world.database.execute(
         "INSERT INTO users (id, email, status, timezone, delivery_hour, "
         "digest_style, interests_json, jitter_slot, created_at, updated_at) "
@@ -31,6 +32,7 @@ async def _user_with_interests(world: ContentWorld, *, keyword: str) -> None:
         "?, 0, app_now(), app_now())",
         (interests,),
     )
+
     await world.database.execute(
         "INSERT INTO pool_keywords (keyword, users) VALUES (?, 7)", (keyword,)
     )
@@ -46,12 +48,14 @@ class TestPublish:
         assert await content.editions() == [(result.edition_id, "published")]
         rows = await content.rows("SELECT * FROM edition_entries ORDER BY rank")
         assert [row["rank"] for row in rows] == list(range(1, FULL_EDITION + 1))
+
         assert {row["section"] for row in rows} == {
             "models",
             "policy",
             "agents",
             "business",
         }
+
         assert all("A scripted headline" in str(row["html_fragment"]) for row in rows)
         assert all("example.org" in str(row["text_fragment"]) for row in rows)
 
@@ -75,6 +79,7 @@ class TestPublish:
 
         row = (await content.rows("SELECT * FROM editions"))[0]
         hold = content_time(row["released_at"]) - content_time(row["published_at"])
+
         assert hold.total_seconds() == pytest.approx(
             settings.CANARY_HOLD_MINUTES * 60, abs=1
         )
@@ -117,10 +122,12 @@ class TestPublish:
 
         detail = await content.detail_of(result.run_id)
         assert detail["outcome"] == "published"
+
         assert detail["llm_tokens"] == {
             "prompt": 100 * FULL_EDITION,
             "completion": 10 * FULL_EDITION,
         }
+
         calls = detail["llm_calls"]
         assert isinstance(calls, dict)
         assert calls["summarise"] == {"ok": FULL_EDITION}
@@ -216,6 +223,7 @@ class TestSummaries:
         rows = await content.rows(
             "SELECT html_fragment, text_fragment FROM edition_entries"
         )
+
         assert "evil.example" not in json.dumps(rows)
 
     async def test_a_text_of_nothing_but_addresses_is_a_failed_summary(
@@ -250,6 +258,7 @@ class TestReview:
         result = await content.run()
 
         assert result.figures.outcome is ContentOutcome.PUBLISHED
+
         assert logs.interface_record(
             caplog, "Stories were not merged; the pool stays as it is."
         ) == {"error": LlmError.NETWORK, "entries": FULL_EDITION}
@@ -266,6 +275,7 @@ class TestGate:
 
         assert bad.figures.outcome is ContentOutcome.GATED
         assert bad.figures.reasons == ("too_few_entries",)
+
         assert dict(await content.editions()) == {
             good.edition_id: "published",
             bad.edition_id: "gated",
@@ -285,15 +295,18 @@ class TestGate:
         assert "too_many_failed_summaries" in result.figures.reasons
         assert (good.edition_id, "published") in await content.editions()
         assert (result.edition_id, "gated") in await content.editions()
+
         refused = logs.interface_records(
             caplog, "The rest of a stage goes without the model."
         )
+
         assert refused[-1] == {"stage": "summarise", "reason": "network"}
 
     async def test_past_the_tokens_of_the_day_no_call_is_made(
         self, content: ContentWorld
     ) -> None:
         today = content.clock.now().date().isoformat()
+
         await content.database.execute(
             "INSERT INTO llm_usage (day, tokens) VALUES (?, ?)",
             (today, settings.LLM_DAILY_TOKEN_BUDGET),
@@ -374,6 +387,7 @@ class TestEnd:
         self, content: ContentWorld
     ) -> None:
         await content.ctx.runs.start("killed")
+
         await content.database.execute(
             "INSERT INTO editions (id, run_id, state, created_at) "
             "VALUES ('left', 'killed', 'draft', app_now())"

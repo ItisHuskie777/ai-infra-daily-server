@@ -141,6 +141,7 @@ class BlueskyAdapter(ImplementsSourceAdapter):
                 continue
 
             display_name = (post.author.displayName or "").strip()
+
             item = normalise.build_item(
                 source_id=source.id,
                 kind=ItemKind.COMMENTARY,

@@ -43,6 +43,7 @@ class DeliveryHistoryRepository:
 
     async def cancel_open(self, user_id: str) -> int:
         """A digest that is already with the provider cannot be called back."""
+
         return await self._db.execute(
             "UPDATE deliveries SET state = 'cancelled', finished_at = app_now() "
             "WHERE user_id = ? AND state IN ('queued', 'claimed', 'built')",
@@ -59,6 +60,7 @@ class DeliveryHistoryRepository:
 
     async def find_by_message(self, message_id: str, *, user_id: str) -> str | None:
         """Goes through the user, since the message id has no index."""
+
         row = await self._db.fetch_one(
             "SELECT id FROM deliveries WHERE user_id = ? AND provider_message_id = ?",
             (user_id, message_id),

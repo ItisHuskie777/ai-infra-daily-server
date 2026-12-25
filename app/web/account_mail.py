@@ -81,6 +81,7 @@ async def _add_login_mail(
         purpose=purpose,
         lifetime=TOKEN_LIFETIME,
     )
+
     await ctx.outbox.add(
         ctx.ids.new(),
         user_id=user_id,
@@ -117,6 +118,7 @@ async def request(
     reason the same statements run in the same order for every address, in one
     transaction that always writes. Where there is no mail to send they are about a user
     who does not exist."""
+
     async with ctx.database.atomic():
         # First, since it makes requests about one address wait for each other.
         asked = await _count(ctx, f"address:{email}", 1)
@@ -133,20 +135,24 @@ async def request(
         # NOTE: Whatever changes the rows of a user locks the user first. A deletion at
         # the same moment would otherwise wait for this and be waited for.
         user = await ctx.users.lock(_NOBODY if found is None else found.id)
+
         is_suppressed = await ctx.suppressions.is_suppressed(
             keys.macs(ctx.keys.email, email)
         )
+
         kind = _kind(reason, user, is_suppressed=is_suppressed)
 
         if asked > settings.SIGNUP_MAILS_PER_ADDRESS_PER_HOUR:
             kind = None
 
         sent = await _count(ctx, _ALL_MAIL, 0 if kind is None else 1)
+
         is_queued = (
             user is not None
             and kind is not None
             and sent <= settings.SIGNUP_MAILS_PER_HOUR
         )
+
         user_id = user.id if user is not None and is_queued else _NOBODY
 
         if reason is MailReason.SIGN_UP:

@@ -100,6 +100,7 @@ def _to_entry(raw: Mapping[str, object]) -> FeedEntry:
 def parse_feed(body: bytes) -> OnSuccess[list[FeedEntry]]:
     """Empty feeds parse to an empty list; a document that is not a feed at all is a
     parse failure."""
+
     parsed = feedparser.parse(body)
     entries = [_to_entry(entry) for entry in parsed.entries]
 

@@ -24,6 +24,7 @@ def _body(request: httpx.Request) -> str:
 async def _show_to_watches(response: httpx.Response) -> None:
     await response.aread()
     request = response.request
+
     sent = "\n".join(
         [
             str(request.url),
@@ -50,6 +51,7 @@ async def api_client(
     entered by hand because `ASGITransport` does not send lifespan events; leaving it
     closes the context, as a server shutdown does. An exception in a handler is
     raised in the test, unless the test asks for the 500 a real client would get."""
+
     app = create_app(context_factory=lambda: world.ctx)
 
     async with (

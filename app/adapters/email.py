@@ -230,12 +230,14 @@ class ResendEmail(ImplementsEmail):
             return _sent_batch(response.body, len(messages))
 
         name = _error_name(response.body)
+
         failure = BatchFailure(
             error=_batch_error(response.status, name),
             retry_after_seconds=_retry_after(response),
             status=response.status,
             code=name,
         )
+
         # NOTE: The body is left out: a refusal can quote the address it refuses.
         logger.error(
             "Email provider refused a batch.",

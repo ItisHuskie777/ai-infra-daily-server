@@ -1,4 +1,5 @@
 from collections.abc import Sequence
+from typing import assert_never
 from typing import override
 
 from app import logging
@@ -68,6 +69,7 @@ def _clamp_weight(weight: float) -> float:
 
 async def _placed_topics(ctx: AbstractContext, feedback: Feedback) -> tuple[Topic, ...]:
     """Topics the ranking gave the event in the digest the feedback came from."""
+
     if feedback.digest_id is None:
         return ()
 
@@ -82,8 +84,8 @@ async def _sources_of(
     ctx: AbstractContext, event: EventWithItems
 ) -> tuple[Source, ...]:
     """An item's source is a foreign key, so every id is among the stored sources."""
-    stored = {source.id: source for source in await ctx.sources.list_all()}
 
+    stored = {source.id: source for source in await ctx.sources.list_all()}
     source_ids = dict.fromkeys(item.source_id for item in event.items)
 
     return tuple(stored[source_id] for source_id in source_ids)
@@ -149,6 +151,7 @@ async def _action_for(ctx: AbstractContext, feedback: Feedback) -> OnSuccess[_Ac
     """What the feedback will do, worked out before anything is stored. An error when a
     target does not exist or the one its signal needs is missing; nothing after this
     can refuse."""
+
     targets = await _stored_targets(ctx, feedback)
 
     if is_error(targets):
@@ -167,6 +170,8 @@ async def _action_for(ctx: AbstractContext, feedback: Feedback) -> OnSuccess[_Ac
             )
         case FeedbackSignal.PIN_THREAD:
             return _pin(event)
+        case _:
+            assert_never(feedback.signal)
 
 
 async def _adjust_weights(
@@ -190,9 +195,11 @@ async def _apply_preference(
     ctx: AbstractContext, action: _Preference, interests: Interests
 ) -> FeedbackOutcome:
     more = action.direction == "more"
+
     delta = (
         settings.SOURCE_WEIGHT_STEP_UP if more else -settings.SOURCE_WEIGHT_STEP_DOWN
     )
+
     changes = await _adjust_weights(ctx, action.sources, delta)
     step = settings.TOPIC_WEIGHT_STEP if more else -settings.TOPIC_WEIGHT_STEP
     preferred = taste.with_preference(interests, action.title, action.direction)
@@ -240,6 +247,7 @@ async def apply_feedback(
     still works once the cause is gone. A link that already acted changes nothing
     (FR7.2b). The caller persists the interests, and makes this call and that write
     one unit with `database.atomic`, so a failure in either leaves the link unused."""
+
     action = await _action_for(ctx, feedback)
 
     if is_error(action):
@@ -255,3 +263,5 @@ async def apply_feedback(
             return await _mute_source(ctx, action, interests)
         case _Pin():
             return await _pin_thread(ctx, action, interests)
+        case _:
+            assert_never(action)

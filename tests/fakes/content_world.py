@@ -99,6 +99,7 @@ class ContentWorld:
         self.embeddings = HashEmbeddings()
         self.adapter = ScriptedAdapter()
         self._item_count = 0
+
         self.ctx = ContentContext.create(
             http=self.http,
             llm=self.llm,
@@ -117,6 +118,7 @@ class ContentWorld:
 
     async def prepare(self) -> None:
         """Seeds one source, `alpha`, and switches the default ones off."""
+
         now = self.clock.now()
         defaults = source_policy.default_sources()
         await self.ctx.sources.seed(defaults, now=now)
@@ -138,6 +140,7 @@ class ContentWorld:
             weight=1.0,
             config=RssConfig(url=f"https://{source_id}.example.org/feed"),
         )
+
         await self.ctx.sources.seed([source], now=self.clock.now())
 
     def publish_items(
@@ -150,11 +153,13 @@ class ContentWorld:
         kind: ItemKind = ItemKind.MEDIA,
     ) -> list[SourceItem]:
         """Without `story` each item is a story of its own."""
+
         items: list[SourceItem] = []
 
         for _ in range(count):
             self._item_count += 1
             slug = f"{source_id}-{self._item_count:03d}"
+
             items.append(
                 make_item(
                     source_id,
@@ -180,6 +185,7 @@ class ContentWorld:
 
     async def editions(self) -> list[tuple[object, object]]:
         """The id and the state of each."""
+
         rows = await self.rows("SELECT id, state FROM editions ORDER BY id")
 
         return [(row["id"], row["state"]) for row in rows]
@@ -188,6 +194,7 @@ class ContentWorld:
         rows = await self.database.fetch_all(
             "SELECT detail FROM runs WHERE id = ?", (run_id,)
         )
+
         detail: dict[str, object] = json.loads(str(rows[0]["detail"]))
 
         return detail

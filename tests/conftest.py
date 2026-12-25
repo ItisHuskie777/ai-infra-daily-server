@@ -63,6 +63,7 @@ async def close_databases_left_open(
     closes its database would leave pytest waiting for that thread after the report,
     and a CI job would run into its time limit where it should fail at once. Every
     database a test opens is recorded here and closed after the test."""
+
     monkeypatch.setattr(SqliteDatabase, "connect", _recording_connect)
 
     yield
@@ -74,6 +75,7 @@ async def close_databases_left_open(
 @pytest.fixture
 async def world() -> AsyncGenerator[World]:
     """The service over fakes with three enabled sources: alpha, beta and gamma."""
+
     built = await build_world()
 
     yield built
@@ -90,7 +92,9 @@ def postgres_server() -> Iterator[str]:
 @pytest.fixture(scope="session")
 def postgres_template(postgres_server: str) -> Iterator[str]:
     """The name of a database with the 4.0 schema and no rows."""
+
     name = stores.new_name()
+
     asyncio.run(
         stores.create(
             postgres_server,
@@ -98,6 +102,7 @@ def postgres_template(postgres_server: str) -> Iterator[str]:
             options="TEMPLATE template0 LC_COLLATE 'C' LC_CTYPE 'C' ENCODING 'UTF8'",
         )
     )
+
     address = stores.address_of(postgres_server, name)
     asyncio.run(_migrate_postgres(address))
 
@@ -113,7 +118,9 @@ async def _migrate_postgres(address: str) -> None:
 @pytest.fixture
 def postgres_url(postgres_server: str, postgres_template: str) -> Iterator[str]:
     """The address of a database of its own for the test, with the 4.0 schema."""
+
     name = stores.new_name()
+
     asyncio.run(
         stores.create(postgres_server, name, options=f"TEMPLATE {postgres_template}")
     )
@@ -127,6 +134,7 @@ def postgres_url(postgres_server: str, postgres_template: str) -> Iterator[str]:
 def open_store(request: pytest.FixtureRequest, tmp_path: Path) -> OpenDatabase:
     """Opens the test's database, with the 4.0 schema, once for every call: each result
     has connections of its own, as each process of the service has."""
+
     if request.param == "postgres":
         address = request.getfixturevalue("postgres_url")
 

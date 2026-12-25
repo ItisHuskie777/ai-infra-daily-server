@@ -45,6 +45,7 @@ class _Meter:
         self.tokens = TokenCounter()
         self.usage = _Usage()
         self.clock = SteppingClock(START)
+
         self.llm = MeteredLlm(
             self.provider,
             tokens=self.tokens,
@@ -52,6 +53,7 @@ class _Meter:
             clock=self.clock,
             daily_budget=100,
         )
+
         self.llm.begin_stage(ContentStage.SUMMARISE, seconds=600)
 
     def _reply(self, _: str) -> Reply:
@@ -76,6 +78,7 @@ async def test_a_spent_day_refuses_calls_until_the_next(
     assert replies[10:] == [LlmError.BUDGET_SPENT] * 2
     assert len(meter.provider.calls) == 10
     assert meter.llm.calls == {"summarise": {"ok": 10, "budget_spent": 2}}
+
     assert logs.interface_record(
         caplog, "The rest of a stage goes without the model."
     ) == {"stage": "summarise", "reason": "budget_spent"}
@@ -83,6 +86,7 @@ async def test_a_spent_day_refuses_calls_until_the_next(
     meter.clock.advance(timedelta(days=1))
 
     assert not is_error(await meter.call())
+
     assert meter.usage.days == {
         START.date(): 100,
         START.date() + timedelta(days=1): 10,

@@ -139,6 +139,7 @@ class RedditApiAdapter(ImplementsSourceAdapter):
             return token
 
         config = source.config
+
         response = await ctx.http.get(
             f"{_API_BASE}/r/{config.subreddit}/{config.sort}"
             f"?t=day&limit={config.limit}&raw_json=1",
@@ -159,6 +160,7 @@ class RedditApiAdapter(ImplementsSourceAdapter):
                 return self._token
 
             credentials = f"{self._client_id}:{self._client_secret}".encode()
+
             response = await self._forms.post_form(
                 _TOKEN_URL,
                 {"grant_type": "client_credentials"},

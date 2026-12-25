@@ -77,6 +77,7 @@ def _choices(
 ) -> tuple[tuple[float, str], ...]:
     """A learned weight between two choices is offered as it is, so that saving the page
     does not change it."""
+
     if any(value == weight for value, _ in offered):
         return offered
 
@@ -85,6 +86,7 @@ def _choices(
 
 def fields_of(form: FormData) -> dict[str, str]:
     """An uploaded file is no field of these pages."""
+
     return {name: value for name, value in form.items() if isinstance(value, str)}
 
 
@@ -96,11 +98,13 @@ def _lines(text: str) -> tuple[str, ...]:
 
 def _whole(text: str) -> int:
     """-1, which no field accepts, for anything but a short run of digits."""
+
     return int(text) if text.isascii() and text.isdigit() and len(text) < 10 else -1
 
 
 def _weight(text: str) -> float:
     """-1, which no field accepts, for anything but a plain decimal."""
+
     whole, _, fraction = text.partition(".")
     is_plain = text.isascii() and whole.isdigit() and (fraction or "0").isdigit()
 
@@ -149,6 +153,7 @@ async def parse(
     ctx: WebContext, user: User, form: Mapping[str, str]
 ) -> OnSuccess[ParsedForm]:
     """What the page does not show, such as followed authors, stays as it is."""
+
     style = form.get("digest_style", "")
     sources = await _source_changes(ctx, user, form)
 
@@ -182,6 +187,7 @@ async def page(
     error: ServiceError | None = None,
 ) -> HTMLResponse:
     weights = user.interests.topic_weights
+
     topics = [
         _Choice(
             id=topic.value,
@@ -191,6 +197,7 @@ async def page(
         )
         for topic in Topic
     ]
+
     sources = [
         _Choice(
             id=source.source_id,
@@ -201,6 +208,7 @@ async def page(
         )
         for source in await ctx.user_sources.list_for(user.id)
     ]
+
     status = 409 if error is PreferenceError.VERSION_CONFLICT else 400
 
     return pages.render(

@@ -227,7 +227,6 @@ def _build_prompt(
     output_language = "Chinese (Simplified)" if language is Language.ZH else "English"
     coverage_text = "\n".join(_describe_item(item) for item in coverage) or "(none)"
     voices_text = "\n".join(_describe_item(item) for item in voices) or "(none)"
-
     # NOTE: The event keeps the title of its first item; a story that continues for
     # days needs a headline from today's items, so the newest report leads.
     newest = max(items, key=lambda item: item.published_at)
@@ -291,6 +290,7 @@ def _verify_takes(
 ) -> list[Take]:
     """QA5-style guard: keeps only quotes found verbatim in the input, attributed from
     the input rather than from the model."""
+
     verified: list[Take] = []
 
     for take in takes:
@@ -338,6 +338,7 @@ def summary_language_for(items: Sequence[StoredItem]) -> Language:
     in English. An event with a primary source follows that source, so a story is
     told in the language it was published in however many translations report it;
     without one the majority decides and a tie goes to English."""
+
     primary = next((item for item in items if item.kind is ItemKind.PRIMARY), None)
 
     if primary is not None:
@@ -357,6 +358,7 @@ async def summarise_event(
     extras: Extras | None = None,
 ) -> OnSuccess[EventSummary]:
     """Without `extras` the style and the depth decide how many there are."""
+
     items = _select_items(placement)
 
     if not items:
@@ -378,6 +380,7 @@ async def summarise_event(
         depth=depth,
         extras_instruction=instruction,
     )
+
     generated = await ctx.llm.complete_json(
         system=_SYSTEM_PROMPT, user=prompt, schema=_ModelSummary, temperature=0.3
     )
@@ -420,6 +423,7 @@ async def summarise_events(
     """Summarises the placements side by side and keeps their order. An event whose
     summary failed is left out, so it is not recorded as sent and can appear in the
     next digest."""
+
     semaphore = asyncio.Semaphore(settings.SUMMARY_CONCURRENCY)
 
     async def summarised(placement: DigestEventPlacement) -> OnSuccess[EventSummary]:

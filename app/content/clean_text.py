@@ -88,6 +88,7 @@ def clean_text(text: str) -> str:
     a link and without control or bidirectional characters. The model reads pages of
     strangers, and an address one of them put into its text would reach every reader
     under the name of the digest."""
+
     line = render.clean_line(text)
 
     # NOTE: Until nothing changes, since what is left on both sides of a removed part

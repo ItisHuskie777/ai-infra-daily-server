@@ -24,6 +24,7 @@ class AuditLogRepository:
         detail: Mapping[str, object] | None = None,
     ) -> None:
         """`target` and `detail` MUST NOT hold an email address."""
+
         await self._db.execute(
             "INSERT INTO audit_log (id, actor, action, target, detail_json, "
             "created_at) VALUES (?, ?, ?, ?, ?, app_now())",

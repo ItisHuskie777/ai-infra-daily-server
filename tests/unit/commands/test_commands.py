@@ -47,6 +47,7 @@ def exit_code(monkeypatch: pytest.MonkeyPatch, words: Sequence[str]) -> object:
 @pytest.fixture
 def configured(monkeypatch: pytest.MonkeyPatch) -> None:
     """`tests/test.env` holds the rest of what every version 4 command needs."""
+
     monkeypatch.setattr(settings, "DATABASE_URL", DATABASE)
 
 
@@ -127,6 +128,7 @@ class TestConfigCheck:
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
         assert exit_code(monkeypatch, ["config", "check"]) == 0
+
         assert capsys.readouterr().out.splitlines() == [
             f"{command}: ok" for command in settings.REQUIRED
         ]
@@ -139,6 +141,7 @@ class TestConfigCheck:
         words = ["config", "check", "--command", "deliver", "--command", "migrate"]
 
         assert exit_code(monkeypatch, words) == 3
+
         assert capsys.readouterr().out.splitlines() == [
             "deliver: not ready",
             "  DATABASE_URL is not set",
@@ -183,6 +186,7 @@ class TestAdmin:
             any(f"admin {line}".startswith(path) for line in ADMIN_COMMANDS)
             for path in found
         )
+
         assert len(found) == 15
         assert all("--actor" in leaf.format_usage() for leaf in found.values())
 

@@ -18,6 +18,7 @@ def test_an_unknown_timezone_is_named_when_utc_is_used_instead(
     zone = schedule.zone_for("Mars/Olympus_Mons")
 
     assert zone is UTC
+
     assert logs.interface_record(caplog, "Unknown timezone; using UTC.") == {
         "timezone": "Mars/Olympus_Mons"
     }

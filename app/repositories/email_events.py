@@ -29,6 +29,7 @@ class EmailEventRepository:
         type_: EmailEventType,
     ) -> bool:
         """False when the provider reported this event before."""
+
         added = await self._db.execute(
             "INSERT INTO email_events (id, provider_event_id, user_id, delivery_id, "
             "type, created_at) VALUES (?, ?, ?, ?, ?, app_now()) "

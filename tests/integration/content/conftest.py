@@ -10,6 +10,7 @@ from tests.fakes.stores import OpenDatabase
 @pytest.fixture
 async def content(open_store: OpenDatabase) -> AsyncGenerator[ContentWorld]:
     """A content process whose only source has enough stories for an edition."""
+
     world = ContentWorld(open_store)
     await world.prepare()
     world.publish_items(FULL_EDITION)

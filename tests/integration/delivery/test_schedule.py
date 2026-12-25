@@ -19,6 +19,7 @@ async def _day(
     world: DeliveryWorld, start: datetime, *, hours: int, minutes: int = 20
 ) -> None:
     """The worker at work every few minutes, with a fresh edition each hour."""
+
     for step in range(hours * 60 // minutes):
         await world.set_time(start + timedelta(minutes=step * minutes))
 
@@ -165,6 +166,7 @@ class TestOneDigestADay:
         await world.add_user("ann")
         await world.add_edition()
         await world.morning()
+
         await world.database.execute(
             "UPDATE users SET timezone = ?, delivery_hour = ? WHERE id = 'ann'",
             (timezone, hour),
@@ -179,6 +181,7 @@ class TestOneDigestADay:
     ) -> None:
         await world.add_user("ann")
         await world.enqueue()
+
         await world.database.execute(
             "UPDATE users SET timezone = 'Pacific/Kiritimati', delivery_hour = 22 "
             "WHERE id = 'ann'"
@@ -193,9 +196,11 @@ class TestOneDigestADay:
         self, world: DeliveryWorld
     ) -> None:
         """Two workers can read the old and the new timezone at the same moment."""
+
         await world.add_user("ann")
         await world.add_edition()
         await world.enqueue()
+
         await world.database.execute(
             "INSERT INTO deliveries (id, user_id, local_date, state, due_at, "
             "expires_at, available_at, created_at) SELECT 'ann:2026-12-08', user_id, "
@@ -221,6 +226,7 @@ class TestCanaries:
         await world.add_user("canary", canary=True, jitter=9)
         await world.add_user("other")
         await world.add_user("late", jitter=14)
+
         await world.database.execute(
             "UPDATE editions SET released_at = ? WHERE id = 'today'",
             (to_iso(MORNING + timedelta(minutes=10)),),
@@ -279,6 +285,7 @@ class TestStaleEdition:
         assert set(attempts) == {0}
         assert waited == []
         assert world.recipients == ["ann"]
+
         assert counted("aid_delivery_deferred_total", reason="stale_edition") == (
             before + 1
         )

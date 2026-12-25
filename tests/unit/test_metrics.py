@@ -76,6 +76,7 @@ class TestRegistry:
 
         assert metric.name in rendered
         assert not any(private in rendered for private in _PRIVATE)
+
         assert all(
             re.fullmatch(r"[A-Za-z0-9_/-]+", value) is not None
             for values in metric.labels.values()
@@ -94,6 +95,7 @@ class TestRegistry:
             'aid_http_requests_total{method="GET",route="/quiz",status="299"} 3.0'
             in rendered
         )
+
         assert 'method="other",route="/quiz",status="298"' in rendered
         assert 'method="other",route="/quiz",status="297"' in rendered
 

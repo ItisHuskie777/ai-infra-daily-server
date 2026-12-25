@@ -22,9 +22,11 @@ from tests.web.site import Site
 async def _run(site: Site, line: str) -> int:
     """The command as the operator types it. The process has a database address and no
     keys, so the context has none either."""
+
     arguments = cli._build_parser().parse_args(
         ["admin", *line.split(), "--actor", "ops"]
     )
+
     ctx = context.create_context(
         site.store, clock=site.ctx.clock, ids=site.ctx.ids, keyrings=keys.Keyrings()
     )
@@ -49,6 +51,7 @@ class TestFlags:
 
         assert paused == 1
         assert await site.value("SELECT value FROM system_flags") == 0
+
         assert await _audit(site) == [
             ("ops", "flag.pause", "delivery_paused"),
             ("ops", "flag.resume", "delivery_paused"),
@@ -118,6 +121,7 @@ class TestFailure:
         faulty = FaultyDatabase(site.store)
         faulty.fail_at(1)
         monkeypatch.setattr(_common, "open_database", lambda: faulty)
+
         arguments = cli._build_parser().parse_args(
             ["admin", "pause", "delivery_paused", "--actor", "ops"]
         )
@@ -138,6 +142,7 @@ class TestLeavers:
         await site.member("cy@example.org")
         bob = await site.user_id(BOB)
         leavers = tmp_path / "leavers.txt"
+
         leavers.write_text(
             f"\ufeffAnn@Example.org\r\n\n{bob}\nnobody@example.org\nno-such-id\n",
             encoding="utf-8",
@@ -148,6 +153,7 @@ class TestLeavers:
         assert capsys.readouterr().out == (
             "deleted 2 of 4 account(s)\nno account for line(s): 4, 5\n"
         )
+
         rows = await site.store.fetch_all("SELECT email FROM users WHERE email <> ''")
         assert rows == [{"email": "cy@example.org"}]
 
@@ -167,14 +173,17 @@ class TestLeavers:
 
         saved = tmp_path / "deleted.txt"
         saved.write_text(capsys.readouterr().out, encoding="utf-8")
+
         # What the backup brings back.
         await site.store.execute(
             "UPDATE users SET status = 'active', email = ?, deleted_at = NULL "
             "WHERE id = ?",
             (ANN, user_id),
         )
+
         assert await _run(site, f"users deprovision --file {saved}") == 0
         assert saved.read_text(encoding="utf-8") == f"{user_id}\n"
+
         assert (
             await site.value("SELECT status FROM users WHERE id = ?", user_id)
             == "deleted"
@@ -207,15 +216,18 @@ class TestSources:
 
     async def test_a_new_source_is_off_until_it_is_enabled(self, site: Site) -> None:
         assert await _run(site, f"{self._RSS} --terms-reference T-1") == 0
+
         added = await site.store.fetch_one(
             "SELECT enabled, terms_reference FROM sources"
         )
+
         assert await _run(site, "source enable beta") == 0
         enabled = await site.value("SELECT enabled FROM sources")
         assert await _run(site, "source disable beta") == 0
 
         assert added == {"enabled": 0, "terms_reference": "T-1"}
         assert (enabled, await site.value("SELECT enabled FROM sources")) == (1, 0)
+
         assert [entry[1:] for entry in await _audit(site)] == [
             ("source.add", "beta"),
             ("source.enable", "beta"),

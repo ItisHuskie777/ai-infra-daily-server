@@ -283,12 +283,14 @@ def _build_item(
     note = _NoteDetail() if detail is None else detail
     desc = _social.optional_string(note.desc)
     desc_title = None if desc is None else desc.split("\n")[0][:_FALLBACK_TITLE_LENGTH]
+
     title = (
         _social.optional_string(note.title)
         or _social.optional_string(feed_note.title)
         or desc_title
         or feed_note.note_id
     )
+
     likes = _social.parse_count(note.likes)
 
     if likes is None:
@@ -343,6 +345,7 @@ async def _render_note(
             "Note page extraction did not match the expected shape.",
             extra={"note_id": feed_note.note_id, "issues": error.error_count()},
         )
+
         detail = None
 
     has_text = detail is not None and (detail.title or detail.desc) is not None

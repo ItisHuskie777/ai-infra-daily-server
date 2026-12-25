@@ -152,6 +152,7 @@ class DeliveryWorld:
 
     def rival(self, worker: str) -> DeliveryContext:
         """Another process, as far as the server can tell."""
+
         assert self._connect is not None
         database = self._connect()
         self._opened.append(database)
@@ -171,6 +172,7 @@ class DeliveryWorld:
         jitter: int = 0,
     ) -> str:
         now = await self.database.now()
+
         await self.database.execute(
             "INSERT INTO users (id, email, status, timezone, delivery_hour, "
             "digest_style, interests_json, canary, jitter_slot, created_at, "
@@ -209,9 +211,11 @@ class DeliveryWorld:
         html: str | None = None,
     ) -> str:
         """`first` is the number of the first story, so two editions can share some."""
+
         # A worker that is already running must not see half of it.
         async with self.database.atomic():
             published_at = await self.database.now() - age
+
             await self.database.execute(
                 "INSERT INTO editions (id, run_id, state, created_at, published_at, "
                 "released_at, entry_count) VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -225,6 +229,7 @@ class DeliveryWorld:
                     entries,
                 ),
             )
+
             chosen = list(custom or ()) or [
                 signals(index, published_at=published_at)
                 for index in range(first, first + entries)
@@ -247,6 +252,7 @@ class DeliveryWorld:
         headline = f"Story {index}"
         event_id = f"event-{index}"
         now = to_iso(await self.database.now())
+
         fragment = render.render_entry_fragment(
             render.EntryContent(
                 headline=headline,
@@ -256,13 +262,16 @@ class DeliveryWorld:
                 feedback=(FeedbackSignal.MORE_LIKE_THIS, FeedbackSignal.LESS_LIKE_THIS),
             )
         )
+
         item_ids = sorted(entry.item_kinds)
         signature = "+".join(item_ids)
+
         await self.database.execute(
             "INSERT INTO events (id, title, created_at, updated_at) "
             "VALUES (?, ?, ?, ?) ON CONFLICT (id) DO NOTHING",
             (event_id, headline, now, now),
         )
+
         await self.database.execute(
             "INSERT INTO event_summaries (event_id, signature, headline, summary, "
             "language, payload_json, item_ids_json, item_kinds_json, topics_json, "
@@ -270,6 +279,7 @@ class DeliveryWorld:
             "?, ?) ON CONFLICT (event_id, signature) DO NOTHING",
             (event_id, signature, headline, json.dumps(item_ids), f"story{index}", now),
         )
+
         await self.database.execute(
             "INSERT INTO edition_entries (edition_id, event_id, signature, "
             "summary_signature, section, rank, score, topics_json, item_ids_json, "
@@ -301,9 +311,11 @@ class DeliveryWorld:
     ) -> None:
         now = await self.database.now()
         expires_at = now + timedelta(minutes=minutes)
+
         payload = OutboxPayload(
             url=f"https://digest.example.org/{kind}?token={id}", expires_at=expires_at
         )
+
         await self.database.execute(
             "INSERT INTO outbox (id, kind, email, payload_json, state, available_at, "
             "expires_at, created_at) VALUES (?, ?, ?, ?, 'queued', ?, ?, ?)",
@@ -323,6 +335,7 @@ class DeliveryWorld:
 
     async def deliver(self, ctx: DeliveryContext | None = None) -> DigestLoop:
         """One worker until it finds nothing more to do now."""
+
         loop = DigestLoop(ctx or self.context(), asyncio.Event())
         await drain(loop)
 
@@ -342,6 +355,7 @@ class DeliveryWorld:
         row = await self.database.fetch_one(
             "SELECT * FROM deliveries WHERE id = ?", (f"{user_id}:{date}",)
         )
+
         assert row is not None
 
         return dict(row)
@@ -356,6 +370,7 @@ class DeliveryWorld:
     @property
     def recipients(self) -> list[str]:
         """Everybody who got a message, by the provider's record."""
+
         return sorted(
             address.partition("@")[0] for address in self.email.batches.recipients
         )
@@ -385,6 +400,7 @@ class PickyEmail(RecordingEmail):
 
 def counted(metric: str, **labels: str) -> float:
     """The value of a counter as a scraper reads it now."""
+
     inside = ",".join(f'{name}="{value}"' for name, value in sorted(labels.items()))
     prefix = f"{metric}{{{inside}}} " if labels else f"{metric} "
 
@@ -408,6 +424,7 @@ async def create_world(
     connect: Callable[[], ImplementsDatabase] | None, *, path: str = ""
 ) -> DeliveryWorld:
     """On PostgreSQL with `connect`, and else on a SQLite file."""
+
     if connect is not None:
         world = DeliveryWorld(connect(), connect=connect)
     else:

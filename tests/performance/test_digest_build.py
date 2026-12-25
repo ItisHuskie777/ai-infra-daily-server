@@ -42,6 +42,7 @@ def _edition(chance: random.Random) -> StoredEdition:
             f"item-{index}-{number}": chance.choice(list(ItemKind))
             for number in range(chance.randint(1, 8))
         }
+
         fragment = render.render_entry_fragment(
             render.EntryContent(
                 headline=f"Headline {index} about a release that people talk about",
@@ -52,6 +53,7 @@ def _edition(chance: random.Random) -> StoredEdition:
                 feedback=(FeedbackSignal.MORE_LIKE_THIS, FeedbackSignal.LESS_LIKE_THIS),
             )
         )
+
         signals = EntrySignals(
             relevance=chance.random(),
             source_weights={f"source-{chance.randint(0, 80)}": 1.0 for _ in kinds},
@@ -63,6 +65,7 @@ def _edition(chance: random.Random) -> StoredEdition:
             individual_voice=chance.random() < 0.3,
             lead_source_id=f"source-{chance.randint(0, 80)}",
         )
+
         entries.append(
             StoredEntry(
                 event_id=f"event-{index}",
@@ -114,6 +117,7 @@ def test_a_digest_is_made_within_the_limit(
     prepared = editions.prepare(_edition(chance))
     assert isinstance(prepared, editions.PreparedEdition)
     key = keyrings().link[0]
+
     # A week of digests of 70 stories, of which a few are in the edition again.
     received = [
         "["
@@ -121,6 +125,7 @@ def test_a_digest_is_made_within_the_limit(
         + "]"
         for day in range(5, 12)
     ]
+
     summarised = {
         (f"event-{day * 70 + n}", "s0"): build.SummarisedEntry(
             item_ids=frozenset({f"item-{day * 70 + n}-0"}), title_key=f"old{day}{n}"
@@ -128,6 +133,7 @@ def test_a_digest_is_made_within_the_limit(
         for day in range(5, 12)
         for n in range(70)
     }
+
     seconds: list[float] = []
     choosing: list[float] = []
     sizes: list[int] = []
@@ -135,6 +141,7 @@ def test_a_digest_is_made_within_the_limit(
     for index in range(_READERS):
         reader = _reader(index, chance)
         started = time.perf_counter()
+
         built = build.build(
             reader,
             prepared,
@@ -144,8 +151,10 @@ def test_a_digest_is_made_within_the_limit(
             due_at=MORNING,
             key=key,
         )
+
         assert built is not None
         choosing.append(time.perf_counter() - started)
+
         digest = build.render_digest(
             built[0],
             prepared,
@@ -155,15 +164,18 @@ def test_a_digest_is_made_within_the_limit(
             email="reader@example.org",
             key=key,
         )
+
         seconds.append(time.perf_counter() - started)
         sizes.append(digest.size)
 
     limits = statistics.quantiles(seconds, n=20)
     record_property("p95_ms", limits[18] * 1000)
+
     print(  # noqa: T201
         f"\nbuild p50 {statistics.median(seconds) * 1000:.1f} ms, "
         f"p95 {limits[18] * 1000:.1f} ms; "
         f"choice p50 {statistics.median(choosing) * 1000:.1f} ms; "
         f"size p50 {statistics.median(sizes) / 1000:.0f} kB"
     )
+
     assert limits[18] < 0.05

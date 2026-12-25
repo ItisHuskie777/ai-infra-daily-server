@@ -1,5 +1,5 @@
-"""Confirmation, login and unsubscribe mails: one message each, from a sender address
-and a share of the rate of their own. They go out while digests are paused."""
+# NOTE: Confirmation, login and unsubscribe mails: one message each, from a sender
+# address and a share of the rate of their own. They go out while digests are paused.
 
 import asyncio
 import time
@@ -63,11 +63,14 @@ _WORDING = {
 
 def message_for(mail: OutboxMail) -> EmailMessage:
     """Equal mails give equal bytes, since a mail can be asked for twice."""
+
     payload = OutboxPayload.model_validate_json(mail.payload_json)
     wording = _WORDING[mail.kind]
+
     limits = wording.limits.format(
         time=f"{payload.expires_at.astimezone(UTC):%H:%M on %Y-%m-%d}"
     )
+
     address = render.clean_line(settings.COMPANY_ADDRESS)
 
     html = render.ENVIRONMENT.get_template("account_mail.html.j2").render(
@@ -106,16 +109,19 @@ class OutboxLoop:
         # Apart from that of the digests: a refused digest domain or a digest rate that
         # is too high says nothing about these.
         self._breaker = pace.Breaker()
+
         per_second = (
             settings.EMAIL_SENDS_PER_SECOND
             * settings.TRANSACTIONAL_SHARE
             / settings.DELIVERY_WORKERS
         )
+
         self._budget = pace.SendBudget(
             per_second=per_second,
             capacity=max(1.0, per_second),
             now=time.monotonic(),
         )
+
         self._purged_at: float | None = None
 
     async def run(self) -> None:
@@ -219,12 +225,14 @@ class OutboxLoop:
                 return
             case EmailError.PERMANENT_BATCH:
                 self._breaker.refused(now=now)
+
                 await sending.suppress_if_invalid(
                     self._ctx,
                     mail.email,
                     failure,
                     now=await self._ctx.database.now(),
                 )
+
                 await self._ctx.outbox.fail(mail)
 
                 return

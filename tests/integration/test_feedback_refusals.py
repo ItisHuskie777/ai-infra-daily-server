@@ -84,6 +84,7 @@ async def test_feedback_with_nothing_to_act_on_is_refused_before_any_write(
 
 async def test_an_item_cannot_name_a_source_that_is_not_stored(world: World) -> None:
     """So the sources of an event's items always exist when their weights move."""
+
     item = make_item("nobody", "orphan", published_at=world.clock.now())
 
     with pytest.raises(sqlite3.IntegrityError):
@@ -92,6 +93,7 @@ async def test_an_item_cannot_name_a_source_that_is_not_stored(world: World) -> 
 
 async def test_an_event_cannot_name_a_thread_that_is_not_stored(world: World) -> None:
     """So an event with a thread id always has a thread to pin."""
+
     item = make_item("alpha", "a", published_at=world.clock.now())
     event = await make_event(world, "evt-a", [item])
 

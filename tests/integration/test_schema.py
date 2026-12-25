@@ -105,6 +105,7 @@ async def _sqlite_columns(store: ImplementsDatabase) -> Shape:
         "FROM sqlite_master m, pragma_table_info(m.name) c "
         "WHERE m.type = 'table' AND m.name NOT LIKE 'sqlite_%' ORDER BY m.name, c.cid"
     )
+
     shape: Shape = {}
 
     for row in rows:
@@ -121,6 +122,7 @@ async def _postgres_columns(store: ImplementsDatabase) -> Shape:
         "FROM information_schema.columns WHERE table_schema = 'public' "
         "ORDER BY table_name, ordinal_position"
     )
+
     shape: Shape = {}
 
     for row in rows:
@@ -138,6 +140,7 @@ async def _postgres_columns(store: ImplementsDatabase) -> Shape:
 
 async def _sqlite_unique_keys(store: ImplementsDatabase) -> set[tuple[str, str]]:
     """The columns of every key; an expression in one is written as `*`."""
+
     rows = await store.fetch_all(
         "SELECT m.name AS table_name, (SELECT GROUP_CONCAT(COALESCE(x.name, '*'), ',' "
         "ORDER BY x.seqno) FROM pragma_index_info(i.name) x) AS columns "
@@ -186,6 +189,7 @@ async def _postgres_references(store: ImplementsDatabase) -> set[tuple[str, ...]
 def _statements(engine: str) -> dict[str, str]:
     """Every CREATE TABLE and CREATE INDEX of a baseline by name, without comments,
     line breaks and the collation, which only one engine names."""
+
     text = (stores.MIGRATIONS / engine / "0001_baseline.sql").read_text("utf-8")
     text = re.sub(r"--[^\n]*", "", text).replace(' COLLATE "C"', "")
     flat = re.sub(r"\s+", " ", text)
@@ -242,11 +246,13 @@ class TestTheTwoSchemas:
         on_postgres = await _postgres_references(postgres_store)
 
         assert await _sqlite_references(sqlite_store) == on_postgres
+
         assert {
             (owner, action)
             for owner, _, target, action in on_postgres
             if target == "users"
         } == {(owner, "CASCADE") for owner in _USER_OWNED}
+
         assert "editions" not in {
             target for owner, _, target, _ in on_postgres if owner == "deliveries"
         }
@@ -278,9 +284,11 @@ class TestTheTwoFiles:
         indexes = set(on_postgres) - _TABLES
 
         assert set(on_sqlite) == set(on_postgres)
+
         assert {name: on_sqlite[name] for name in indexes} == {
             name: on_postgres[name] for name in indexes
         }
+
         assert {name: _checks(on_sqlite[name]) for name in _TABLES} == {
             name: _checks(on_postgres[name]) for name in _TABLES
         }
@@ -347,11 +355,13 @@ class TestRules:
     ) -> None:
         await _add_user(store)
         await _add_reaction(store, "r1", "more_like_this")
+
         await store.execute(
             "INSERT INTO deliveries (id, user_id, local_date, state, available_at, "
             "due_at, expires_at, created_at) VALUES ('u:2026-11-02', 'u', "
             "'2026-11-02', 'queued', app_now(), app_now(), app_now(), app_now())"
         )
+
         await store.execute(
             "INSERT INTO consents (id, user_id, text_version, requested_at) "
             "VALUES ('c', 'u', '1', app_now())"

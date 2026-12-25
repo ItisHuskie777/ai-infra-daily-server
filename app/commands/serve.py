@@ -12,6 +12,7 @@ logger = logging.get_logger(__name__)
 
 async def run(args: argparse.Namespace) -> int:
     """The schema is not touched: `aid migrate` is run before a rollout."""
+
     unusable = [
         secret
         for secret in settings.RESEND_WEBHOOK_SECRETS

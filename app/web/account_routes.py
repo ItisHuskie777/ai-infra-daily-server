@@ -1,5 +1,3 @@
-"""Sign-up, login and the pages of a signed-in reader."""
-
 from typing import Annotated
 
 from fastapi import APIRouter
@@ -92,6 +90,7 @@ async def _send_link(
 ) -> Response:
     """A browser that asks again keeps its nonce, so when the limit drops the new mail,
     the link it was sent before still works."""
+
     nonce = request.cookies.get(access.LOGIN_COOKIE, "")
 
     if len(nonce) != tokens.LENGTH:
@@ -272,6 +271,7 @@ async def save_preferences(request: Request, ctx: Ctx) -> Response:
 
     user = allowed.session.user
     parsed = await preference_form.parse(ctx, user, form)
+
     saved = (
         parsed
         if is_error(parsed)
@@ -349,11 +349,13 @@ async def change_account(
             return _redirect("/login")
         case "delete" if sure == "yes":
             await account.delete(ctx, user_id)
+
             response = pages.message(
                 "Account deleted",
                 "Your account and what was stored about you are deleted. An email that "
                 "was already on its way may still arrive.",
             )
+
             access.clear_session(response)
 
             return response

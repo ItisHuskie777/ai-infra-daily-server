@@ -94,6 +94,7 @@ class TestCookies:
         browser = site.browser()
         asked = await site.ask(browser, "/signup", ANN)
         entered = await site.follow(browser, await site.mail(ANN))
+
         lines = [
             _cookies(asked)["__Host-login"],
             _cookies(entered)["__Host-session"],
@@ -145,9 +146,11 @@ class TestLifetime:
         first = await site.value(stamp)
         await browser.get("/api/me")
         unchanged = await site.value(stamp)
+
         await site.store.execute(
             "UPDATE sessions SET last_seen_at = app_now_plus(-660)"
         )
+
         old = await site.value(stamp)
 
         await browser.get("/api/me")
@@ -172,11 +175,14 @@ class TestLogout:
         left = await first.post(
             "/logout", data={"csrf": await site.csrf(first)}, headers=ORIGIN
         )
+
         set_cookie(first, access.SESSION_COOKIE, stolen)
+
         after_one = [
             (await browser.get("/api/me")).status_code
             for browser in (first, second, third)
         ]
+
         await second.post(
             "/logout-all", data={"csrf": await site.csrf(second)}, headers=ORIGIN
         )
@@ -212,6 +218,7 @@ class TestCrossSite:
             answer = await browser.post(
                 path, data={"csrf": token, **fields}, headers=headers
             )
+
             assert answer.status_code == 403
 
         assert await site.dump() == before
@@ -247,6 +254,7 @@ class TestCrossSite:
         self, site: Site
     ) -> None:
         """With `no-referrer` alone, a browser posts `Origin: null`."""
+
         answer = await site.browser().get("/")
 
         assert answer.headers["referrer-policy"] == "no-referrer"

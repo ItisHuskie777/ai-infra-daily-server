@@ -35,6 +35,7 @@ async def maintain(
 ) -> MaintenanceOutcome:
     """Daily housekeeping, safe to run every hour: prunes old items and run history,
     then backs the database up once a day and drops the oldest backups."""
+
     now = ctx.clock.now()
     retention = timedelta(days=settings.RETENTION_DAYS)
     pruned_items = await ctx.items.prune_before(now - retention)

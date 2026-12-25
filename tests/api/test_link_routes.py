@@ -71,6 +71,7 @@ class Sent:
 
 async def send_digest(world: World) -> Sent:
     """One event from source alpha, sent in a digest."""
+
     (item,) = world.new_items("alpha", 1)
     world.new_items("beta", 1)
     outcome = await world.run()
@@ -84,6 +85,7 @@ async def send_digest(world: World) -> Sent:
 
 def quiz_links(world: World) -> list[dict[str, str]]:
     """The query of every quiz link in the email, as the mail client would open it."""
+
     links = [
         html.unescape(link)
         for link in _HREF.findall(world.email.delivered[0].html)
@@ -150,11 +152,13 @@ class TestConfirmPages:
         self, world: World, client: httpx.AsyncClient, path: str
     ) -> None:
         sent = await send_digest(world)
+
         params = (
             sent.feedback_form(world, "more_like_this")
             if path == "/feedback"
             else quiz_links(world)[0]
         )
+
         before = await dump(world)
 
         for _ in range(3):
@@ -174,6 +178,7 @@ class TestConfirmPages:
         self, path: str, value: str
     ) -> None:
         world = await build_world()
+
         fields = (
             ("token", "signal", "event", "source", "item")
             if path == "/feedback"
@@ -273,6 +278,7 @@ class TestFeedbackLink:
         self, world: World, client: httpx.AsyncClient
     ) -> None:
         sent = await send_digest(world)
+
         scope = feedback_token.feedback_scope(
             "more_like_this", sent.event_id, None, None
         )
@@ -375,6 +381,7 @@ class TestRefusedFeedbackLink:
     ) -> None:
         sent = await send_digest(world)
         form = sent.feedback_form(world, "mute_source")
+
         form["token"] = feedback_token.sign(
             "another-secret-0123456789",
             digest_id=sent.digest_id,
@@ -514,6 +521,7 @@ class TestRefusedFeedbackLink:
         item: str | None,
     ) -> None:
         sent = await send_digest(world)
+
         ghost = Sent(
             sent.digest_id,
             event or sent.event_id,
@@ -541,6 +549,7 @@ class TestQuizLink:
 
         assert len(links) >= 3
         assert all(set(link) == {"token", "question", "answer"} for link in links)
+
         assert {link["question"] for link in links} <= {
             "topics",
             "fewer_topics",
@@ -581,6 +590,7 @@ class TestQuizLink:
     ) -> None:
         sent = await send_digest(world)
         scope = feedback_token.quiz_scope("length", answer)
+
         form = {
             "token": sent.token(scope, valid_for=timedelta(days=1), world=world),
             "question": "length",
@@ -593,6 +603,7 @@ class TestQuizLink:
         assert f"The digest edition is now {style}." in response.text
         assert (await world.ctx.preferences.profile()).digest_style == style
         stored = await world.database.fetch_all("SELECT key FROM preferences")
+
         assert [row["key"] for row in stored] == (
             [] if answer == "same" else ["profile"]
         )
@@ -602,11 +613,13 @@ class TestQuizLink:
     ) -> None:
         sent = await send_digest(world)
         scope = feedback_token.quiz_scope("length", "less")
+
         form = {
             "token": sent.token(scope, valid_for=timedelta(days=1), world=world),
             "question": "length",
             "answer": "more",
         }
+
         before = await dump(world)
 
         response = await client.post("/quiz", data=form)
@@ -631,11 +644,13 @@ class TestQuizLink:
     ) -> None:
         sent = await send_digest(world)
         scope = feedback_token.quiz_scope(question, answer)
+
         form = {
             "token": sent.token(scope, valid_for=timedelta(days=1), world=world),
             "question": question,
             "answer": answer,
         }
+
         before = await dump(world)
 
         response = await client.post("/quiz", data=form)
@@ -663,6 +678,7 @@ class TestQuizLink:
     ) -> None:
         await send_digest(world)
         link = quiz_links(world)[0]
+
         world.clock.advance(
             timedelta(days=settings.FEEDBACK_TOKEN_DAYS) - timedelta(seconds=1)
         )
@@ -676,10 +692,12 @@ class TestQuizLink:
         self, world: World, client: httpx.AsyncClient
     ) -> None:
         sent = await send_digest(world)
+
         link = {
             **quiz_links(world)[0],
             "token": sent.feedback_form(world, "mute_source")["token"],
         }
+
         before = await dump(world)
 
         response = await client.post("/quiz", data=link)

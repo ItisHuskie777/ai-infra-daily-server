@@ -6,6 +6,7 @@ from app.commands import _common
 
 def configure(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("database", type=Path, help="the version 3 SQLite file")
+
     parser.add_argument(
         "--email", required=True, help="address of the user who gets the preferences"
     )

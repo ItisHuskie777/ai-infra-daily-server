@@ -26,6 +26,7 @@ async def test_the_default_context_carries_the_keys_of_the_settings() -> None:
     assert ctx.keys == keys.create_keyrings(
         secret_keys=settings.SECRET_KEYS, email_hmac_keys=settings.EMAIL_HMAC_KEYS
     )
+
     assert [len(ring) for ring in (ctx.keys.link, ctx.keys.email)] == [2, 2]
     await ctx.close()
 

@@ -46,6 +46,7 @@ class _Window:
         self.closed = closed_events
         self.items = [entry.item for entry in embedded]
         self.event_of: list[str | None] = [entry.item.event_id for entry in embedded]
+
         # NOTE: All paper feeds count as one origin: cross-listed abstracts of one field
         # resemble each other as much as two posts of a single blog do.
         self.origins = numpy.array(
@@ -71,12 +72,15 @@ class _Window:
     def nearest_event(self, row: int) -> _Placement | None:
         """The event of the most similar already placed item that clears the threshold
         for its origin; items of one origin must be closer to count as one event."""
+
         scores = self.matrix @ self.matrix[row]
+
         thresholds = numpy.where(
             self.origins == self.origins[row],
             settings.SAME_ORIGIN_SIMILARITY_THRESHOLD,
             settings.EVENT_SIMILARITY_THRESHOLD,
         )
+
         eligible = numpy.fromiter(
             (
                 event_id is not None and event_id not in self.closed
@@ -85,6 +89,7 @@ class _Window:
             dtype=numpy.bool_,
             count=len(self.event_of),
         )
+
         eligible &= scores >= thresholds
         eligible[row] = False
 
@@ -114,6 +119,7 @@ class _RunState:
 
 def event_id_for(item_id: str) -> str:
     """Deterministic so a retried run converges on the same event instead of a twin."""
+
     return f"evt-{item_id[:32]}"
 
 
@@ -201,6 +207,7 @@ async def _place_row(
 
         if nearest.score >= settings.DUPLICATE_SIMILARITY_THRESHOLD:
             state.near_duplicates += 1
+
             logger.info(
                 "Item is a near-duplicate of an event member (FR2.3).",
                 extra={
@@ -243,6 +250,7 @@ async def _closed_events(
     ctx: StageContext, embedded: list[EmbeddedItem], *, now: datetime
 ) -> set[str]:
     """Events created more than EVENT_OPEN_HOURS ago take no new items."""
+
     event_ids = list({entry.item.event_id for entry in embedded if entry.item.event_id})
     created = await ctx.events.creation_times(event_ids)
     cutoff = now - timedelta(hours=settings.EVENT_OPEN_HOURS)
@@ -253,15 +261,19 @@ async def _closed_events(
 async def _cluster(ctx: StageContext) -> ClusterOutcome:
     now = ctx.clock.now()
     window_start = now - timedelta(hours=settings.EVENT_WINDOW_HOURS)
+
     paper_sources = {
         source.id
         for source in await ctx.sources.list_all()
         if source.category == SourceCategory.PAPER
     }
+
     embedded = await ctx.items.list_embedded_since(window_start)
+
     window = _Window(
         embedded, paper_sources, await _closed_events(ctx, embedded, now=now)
     )
+
     state = _RunState()
     rows = window.pending_rows()
 
@@ -269,6 +281,7 @@ async def _cluster(ctx: StageContext) -> ClusterOutcome:
         await _place_row(ctx, state, window, row)
 
     await _persist(ctx, state)
+
     logger.info(
         "Clustered recent items.",
         extra={
@@ -286,6 +299,7 @@ async def cluster_recent_items(ctx: StageContext) -> ClusterOutcome:
     """Groups every unclustered embedded item of the event window into events by
     vector similarity (FR3.1); the event keeps its centroid item's title until it is
     summarised."""
+
     # NOTE: One product per item, each small. The run lease keeps a second clustering
     # from starting inside this block.
     with vectors.one_thread():

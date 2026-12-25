@@ -23,6 +23,7 @@ def _seeded(text: str) -> Vector:
 
 def unit(index: int) -> Vector:
     """The `index`-th axis; two different axes have cosine 0."""
+
     vector = numpy.zeros(DIMENSIONS, dtype=numpy.float32)
     vector[index] = 1.0
 
@@ -31,6 +32,7 @@ def unit(index: int) -> Vector:
 
 def planted(cosine: float, *, base: int = 0, other: int = 1) -> Vector:
     """A unit vector whose cosine with `unit(base)` is `cosine`."""
+
     vector = numpy.zeros(DIMENSIONS, dtype=numpy.float64)
     vector[base] = cosine
     vector[other] = math.sqrt(max(0.0, 1.0 - cosine * cosine))
@@ -43,7 +45,9 @@ def steps_around(threshold: float) -> tuple[numpy.float32, numpy.float32]:
     the two cosines nearest to the threshold that a stored vector can produce. They
     are one step apart, and the second equals the threshold only if the threshold is
     itself a 32-bit float."""
+
     nearest = numpy.float32(threshold)
+
     below = (
         nearest
         if float(nearest) < threshold
@@ -57,6 +61,7 @@ def planted_exactly(cosine: numpy.float32, *, base: int = 0, other: int = 1) -> 
     """A vector whose product with `unit(base)` is `cosine` to the last bit: every
     other term of the sum is zero, so nothing is rounded. Its length is 1 only to
     within rounding, which the pipeline does not check."""
+
     vector = numpy.zeros(DIMENSIONS, dtype=numpy.float32)
     vector[base] = cosine
     vector[other] = numpy.float32(math.sqrt(1.0 - float(cosine) ** 2))

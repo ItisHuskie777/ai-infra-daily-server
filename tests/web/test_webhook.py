@@ -80,6 +80,7 @@ async def _reader(site: Site) -> str:
 class TestSignature:
     def test_the_example_of_the_documentation_verifies(self) -> None:
         """docs.svix.com, "Verifying webhooks manually", read on 2026-12-25."""
+
         example = "plJ3nmyCDGBKInavdOK15jsl"
 
         refused = webhook.verify(
@@ -99,9 +100,11 @@ class TestSignature:
         older = await _send(site, _event("email.sent"), key=_OLD_KEY)
         timestamp = str(int(datetime.now(tz=UTC).timestamp()))
         body = _event("email.sent")
+
         mac = base64.b64encode(
             hmac.digest(_KEY, f"m.{timestamp}.".encode() + body, hashlib.sha256)
         ).decode()
+
         several = await site.browser().post(
             "/webhooks/resend",
             content=body,
@@ -189,6 +192,7 @@ class TestEffect:
         states = await site.store.fetch_all(
             "SELECT state FROM deliveries ORDER BY local_date"
         )
+
         assert await site.value("SELECT reason FROM suppressions") == reason
         assert await site.value("SELECT status FROM users") == "unsubscribed"
         assert [row["state"] for row in states] == ["sent", "cancelled"]

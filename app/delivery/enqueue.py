@@ -39,13 +39,16 @@ class Enqueuer:
 
     async def tick(self) -> int:
         """The number of deliveries made."""
+
         if await self._ctx.flags.is_set(SystemFlag.DELIVERY_PAUSED):
             return 0
 
         now = await self._ctx.database.now()
+
         self._quiet_until = {
             scan: until for scan, until in self._quiet_until.items() if until > now
         }
+
         made = 0
 
         for cohort in await self._ctx.deliveries.cohorts():
@@ -111,6 +114,7 @@ def _slots(
 ) -> list[EnqueueSlot]:
     """One slot for the canary group, and one for each minute the others are spread
     over."""
+
     minutes = settings.DELIVERY_JITTER_MINUTES
     first_date = date_type.fromisoformat(day.local_date) - timedelta(days=2)
 

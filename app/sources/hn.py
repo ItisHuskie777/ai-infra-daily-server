@@ -115,6 +115,7 @@ async def _fetch_top_comments(
         return []
 
     ranked = sorted(parsed.children, key=_comment_weight, reverse=True)
+
     comments = [
         comment
         for comment in (_to_comment(child) for child in ranked)
@@ -186,10 +187,13 @@ class HackerNewsAdapter(ImplementsSourceAdapter):
             if (hit.points or 0) >= config.min_points
             and (hit.title or "").strip() != ""
         ]
+
         semaphore = asyncio.Semaphore(_COMMENT_FETCH_CONCURRENCY)
+
         built = await asyncio.gather(
             *(_build_story(ctx, source, config, hit, semaphore) for hit in hits)
         )
+
         items: list[SourceItem] = []
 
         for item in built:

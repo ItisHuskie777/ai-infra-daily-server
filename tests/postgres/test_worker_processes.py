@@ -98,6 +98,7 @@ class Site:
             f"--latency-ms={latency_ms}",
             environment=dict(os.environ),
         )
+
         url = f"http://127.0.0.1:{self._provider_port}/healthz"
         _wait_until(lambda: _get(url) is not None, "the provider answers")
 
@@ -105,7 +106,9 @@ class Site:
         self, *command: str, **settings: str
     ) -> tuple[subprocess.Popen[bytes], str]:
         """Also the address of its metrics."""
+
         port = _free_port()
+
         environment = {
             **os.environ,
             "DATABASE_URL": self._address,
@@ -139,6 +142,7 @@ class Site:
 
 def _stop(started: Sequence[tuple[subprocess.Popen[bytes], str]]) -> list[int]:
     """Once each worker has begun its work: before that, SIGTERM ends it with 143."""
+
     for worker, url in started:
         _wait_until(lambda url=url: _get(url) is not None, "a worker has started")
         worker.send_signal(signal.SIGTERM)
@@ -201,6 +205,7 @@ async def test_a_worker_killed_at_any_step_costs_nobody_a_digest_and_doubles_non
 
     codes = _stop(started)
     assert killed_by == -signal.SIGKILL
+
     expected = {
         "claimed": "claimed",
         "built": "built",
@@ -208,6 +213,7 @@ async def test_a_worker_killed_at_any_step_costs_nobody_a_digest_and_doubles_non
         "request_sent": "sending",
         "accepted": "sending",
     }
+
     assert left == {expected[step]: _USERS}
     assert set(states.values()) == {"sent"}
     recipients = [str(entry["to"]) for entry in site.accepted]
@@ -259,12 +265,14 @@ async def test_sigterm_stops_a_worker_cleanly_and_its_port_shows_every_metric(
     assert worker.wait(_PATIENCE_SECONDS) == 0
     assert set((await world.states()).values()) == {"sent"}
     assert len(site.accepted) >= 3
+
     names = [
         line.split()[2]
         for line in metrics.render().decode().splitlines()
         # The moment a counter began is shown once it has counted.
         if line.startswith("# TYPE ") and "_created " not in line
     ]
+
     assert len(names) >= _METRICS_AT_LEAST
     assert [name for name in names if f"# TYPE {name} " not in shown] == []
     assert _get(url.replace("/metrics", "/")) is None

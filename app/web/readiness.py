@@ -17,6 +17,7 @@ _PATIENCE_SECONDS = 3.0
 
 async def is_ready(ctx: WebContext) -> bool:
     """False within seconds when the database does not answer."""
+
     try:
         async with asyncio.timeout(_PATIENCE_SECONDS):
             version = await ctx.schema_version.current()

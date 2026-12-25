@@ -25,6 +25,7 @@ class SignInError(ServiceError):
 
 async def address_of(ctx: WebContext, *, token: str, nonce: str) -> OnSuccess[str]:
     """The account a link would open. It uses nothing up."""
+
     found = await ctx.login_tokens.address_of(
         tokens.digest(token), nonce_hash=tokens.digest(nonce)
     )
@@ -37,6 +38,7 @@ async def open_session(
 ) -> OnSuccess[str]:
     """Uses the link up and returns the token of a new session. `replaces` is the
     token of the session the browser has now, which ends here."""
+
     session_token = tokens.new()
 
     async with ctx.database.atomic():
@@ -44,6 +46,7 @@ async def open_session(
         # deletion at the same moment runs wholly before or wholly after this.
         owner = await ctx.login_tokens.owner_of(tokens.digest(token))
         user = None if owner is None else await ctx.users.lock(owner)
+
         used = await ctx.login_tokens.use(
             tokens.digest(token), nonce_hash=tokens.digest(nonce)
         )

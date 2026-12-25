@@ -31,6 +31,7 @@ def test_the_command_needs_neither_the_browser_nor_the_embedding_model() -> None
 def test_the_port_serves_the_metrics_and_nothing_else() -> None:
     with TestClient(metrics_port.create_app()) as client:
         shown = client.get("/metrics")
+
         others = [
             client.get(path).status_code
             for path in ("/", "/docs", "/openapi.json", "/healthz")

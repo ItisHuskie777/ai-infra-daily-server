@@ -101,9 +101,11 @@ class TestOneDigestADay:
         stored = await digests(week.world)
 
         assert len(week.world.email.delivered) == _DAYS
+
         assert [digest.date for digest in stored] == [
             f"2026-11-{2 + day:02d}" for day in range(_DAYS)
         ]
+
         assert {digest.delivery_status for digest in stored} == {"sent"}
         assert week.world.email.delivered_keys == [digest.id for digest in stored]
 
@@ -152,6 +154,7 @@ class TestNothingSentTwice:
             "SELECT i.title AS title FROM digest_events de, "
             "json_each(de.item_ids_json) AS listed JOIN items i ON i.id = listed.value"
         )
+
         titles = [str(row["title"]) for row in rows]
 
         assert len(titles) == len(set(titles))
@@ -186,6 +189,7 @@ class TestFailingSourceInTheWeek:
             named = "<li>Source beta: fetch_failed</li>" in email.html
 
             assert named is (day in _BETA_DOWN), day
+
             assert ("All 3 sources were read." in email.html) is (
                 day not in _BETA_DOWN
             ), day

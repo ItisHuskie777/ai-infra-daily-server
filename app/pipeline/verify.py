@@ -25,6 +25,7 @@ class Violation(Model):
 
 async def items_sent_twice(ctx: AbstractContext) -> list[Violation]:
     """I2: no item is in two digests whose status is `sent`. Holds at every moment."""
+
     return [
         Violation(
             invariant="I2",
@@ -40,6 +41,7 @@ async def _holder_at_work(
     """The run that is at work, if one is: the holder of a live lease whose record
     has no end. The record may not exist yet, since a run takes the lease before the
     schedule lets it start."""
+
     if lease is None or lease.expires_at < now:
         return None
 
@@ -64,6 +66,7 @@ async def lease_left(
     against a live database does not; then any lease is a violation. Otherwise a
     lease is one when it has run out, when the record of its holder has an end, or
     when its holder is in `ended`, the runs the caller knows to be over."""
+
     lease = await ctx.runs.lease()
 
     if lease is None:
@@ -94,6 +97,7 @@ async def lease_left(
 async def live_lease(ctx: AbstractContext, *, now: datetime) -> list[Violation]:
     """I3 after a killed run: the lease it left may still be stored, and it must have
     run out, so that the next run can take it."""
+
     lease = await ctx.runs.lease()
 
     if lease is None or lease.expires_at < now:
@@ -107,6 +111,7 @@ async def unfinished_runs(
 ) -> list[Violation]:
     """I4: no run is left without an end. Unless `idle`, the run that holds a live
     lease is at work and is not counted."""
+
     at_work = None if idle else await _holder_at_work(ctx, await ctx.runs.lease(), now)
 
     return [
@@ -122,6 +127,7 @@ async def too_many_attempts(
     """I5: at most `MAX_DAILY_DELIVERY_ATTEMPTS` failed runs since `day_start`, forced
     runs aside. A run record does not say whether the run was forced, so the caller
     says how many were."""
+
     failures = await ctx.runs.count_failed_since(day_start)
 
     if failures > settings.MAX_DAILY_DELIVERY_ATTEMPTS + forced_runs:
@@ -132,6 +138,7 @@ async def too_many_attempts(
 
 async def weights_out_of_range(ctx: AbstractContext) -> list[Violation]:
     """I6: every source weight is inside its range. Holds at every moment."""
+
     outside = await ctx.sources.weights_outside(
         minimum=SOURCE_WEIGHT_MIN, maximum=SOURCE_WEIGHT_MAX
     )
@@ -150,6 +157,7 @@ async def check_after_run(ctx: AbstractContext, *, run_id: str) -> list[Violatio
     process may have started a run by now, so a lease is taken to be that run's
     unless it is this run's own. I5 is left out: this run does not know how many of
     the day's failures were forced."""
+
     now = ctx.clock.now()
 
     return [
@@ -163,6 +171,7 @@ async def check_after_run(ctx: AbstractContext, *, run_id: str) -> list[Violatio
 async def check_at_rest(ctx: AbstractContext, *, forced_runs: int) -> list[Violation]:
     """Every invariant that is a statement about the stored state, for a database
     that a run may be working on at this moment."""
+
     now = ctx.clock.now()
     profile = await ctx.preferences.profile()
     day_start = schedule.start_of_local_day(profile.timezone, now)

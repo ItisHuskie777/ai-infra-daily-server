@@ -1,6 +1,6 @@
-"""How a batch comes to be and how it begins again. Whatever is decided here about a
-reader (is the account active, is the address suppressed, has a digest gone out just
-now) is decided in the transaction that puts the digest into the batch."""
+# NOTE: How a batch comes to be and how it begins again. Whatever is decided here about
+# a reader (is the account active, is the address suppressed, has a digest gone out just
+# now) is decided in the transaction that puts the digest into the batch.
 
 import asyncio
 from collections.abc import Mapping
@@ -70,6 +70,7 @@ class _Verdict:
 
 def address_macs(ctx: DeliveryContext, address: str) -> tuple[str, ...]:
     """The hashes under which an address can be suppressed. The first is for writing."""
+
     normalised = keys.normalise_email(address)
 
     return keys.macs(
@@ -79,6 +80,7 @@ def address_macs(ctx: DeliveryContext, address: str) -> tuple[str, ...]:
 
 def start_of_day(now: datetime) -> datetime:
     """The daily cap counts in UTC days."""
+
     return now.replace(hour=0, minute=0, second=0, microsecond=0)
 
 
@@ -91,18 +93,23 @@ async def _judge(
 ) -> _Verdict:
     """MUST run in the transaction that uses the verdict. A user in neither part is
     being changed by somebody else right now, or has another address by now."""
+
     locked = await ctx.recipients.lock(list(addresses))
     macs = {id: address_macs(ctx, addresses[id]) for id in locked}
+
     suppressed = await ctx.recipients.suppressed(
         [value for values in macs.values() for value in values]
     )
+
     since = now - timedelta(hours=settings.MIN_DELIVERY_GAP_HOURS)
+
     recent = await ctx.deliveries.users_with_recent_digest(
         list(locked),
         since=since,
         first_date=(since - timedelta(days=2)).date().isoformat(),
         except_batch=batch_id,
     )
+
     refused: dict[str, str] = {}
 
     for id, user in locked.items():
@@ -125,6 +132,7 @@ async def _judge(
 
 async def _room(ctx: DeliveryContext, *, now: datetime) -> int | None:
     """How many messages the daily cap still allows; None without a cap."""
+
     if settings.DELIVERY_DAILY_CAP == 0:
         return None
 
@@ -145,6 +153,7 @@ async def _store(
     now: datetime,
 ) -> tuple[OpenBatch | None, int]:
     """Also the number of digests cancelled."""
+
     edition_id = built[0].edition_id
 
     async with ctx.database.atomic():
@@ -157,6 +166,7 @@ async def _store(
             return None, 0
 
         unpublished = await ctx.editions.unpublished_events(edition_id)
+
         await ctx.deliveries.requeue(
             [
                 digest.delivery
@@ -164,16 +174,19 @@ async def _store(
                 if not digest.event_ids.isdisjoint(unpublished)
             ]
         )
+
         current = {
             digest.delivery.user_id: digest
             for digest in built
             if digest.event_ids.isdisjoint(unpublished)
         }
+
         verdict = await _judge(
             ctx,
             {id: digest.digest.message.to for id, digest in current.items()},
             now=now,
         )
+
         cancelled = 0
 
         for reason in sorted(set(verdict.refused.values())):
@@ -186,6 +199,7 @@ async def _store(
                 state="cancelled",
                 error=reason,
             )
+
             cancelled += len(ended)
 
         room = await _room(ctx, now=now)
@@ -233,8 +247,10 @@ async def open_batch(
     When the connection breaks at the commit, this raises and nobody knows whether the
     batch is stored. Nothing is sent then. If it is stored, it is claimed like the batch
     of a worker that died, and sent under its key; if not, the claims run out."""
+
     opened, cancelled = await _store(ctx, ctx.ids.new(), built, now=now)
     metrics.DELIVERIES.increment(cancelled, state="cancelled")
+
     # This changes only what the batch left behind in the hands of this worker.
     await ctx.deliveries.release(
         [digest.delivery for digest in built], delay_seconds=_BUSY_SECONDS
@@ -247,6 +263,7 @@ def _render_members(
     ctx: DeliveryContext, members: Sequence[BatchMember], edition: PreparedEdition
 ) -> dict[str, RenderedDigest]:
     """By delivery id. A member whose address is gone has no message."""
+
     ring = ctx.keyrings.link
 
     return {
@@ -282,6 +299,7 @@ def _addressed_as_stored(
     stored: bytes, members: Sequence[BatchMember]
 ) -> tuple[Addressed, ...]:
     """An address belongs to one user, so it says whose message it is."""
+
     by_address = {member.email: member for member in members}
 
     return tuple(
@@ -305,10 +323,12 @@ async def _start_pending(
 ) -> OpenBatch | None:
     """The first attempt of half a batch. Nothing in it was ever accepted, so readers
     and edition are looked at again as for a new batch."""
+
     async with ctx.database.atomic():
         edition_id = members[0].pins.edition_id
         is_published = await ctx.editions.lock_published(edition_id)
         unpublished = await ctx.editions.unpublished_events(edition_id)
+
         verdict = await _judge(
             ctx,
             {
@@ -343,6 +363,7 @@ async def _start_pending(
             return None
 
         chosen = [member for member in members if member.user_id in verdict.accepted]
+
         # An account without an address is deleted.
         reasons = {
             member.id: verdict.refused.get(member.user_id, "not_active")
@@ -378,6 +399,7 @@ async def reopen(
     """A claimed batch, ready to be asked for. One that may have been accepted is
     repeated as it was, whatever has happened to its readers or its edition: under the
     same key the provider answers what it answered then."""
+
     members = await ctx.deliveries.members(batch.id)
 
     if batch.payload is not None:

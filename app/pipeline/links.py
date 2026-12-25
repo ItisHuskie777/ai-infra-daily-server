@@ -57,6 +57,7 @@ async def _targets_exist(
     item_id: str | None,
 ) -> bool:
     """The feedback table has foreign keys, so unknown ids are rejected up front."""
+
     if event_id is not None and is_error(await ctx.events.find_by_id(event_id)):
         return False
 
@@ -78,10 +79,12 @@ async def apply_feedback_link(
 ) -> OnSuccess[str]:
     """Applies one "more", "less", "mute" or "pin" link (FR7.2) and returns the
     confirmation shown to the owner."""
+
     if signal not in _SIGNALS:
         return LinkError.INVALID
 
     now = ctx.clock.now()
+
     digest_id = await _verified_digest(
         ctx,
         secret=secret,
@@ -138,9 +141,11 @@ async def _answer_and_save(
     now: datetime,
 ) -> OnSuccess[quiz.QuizOutcome]:
     """The answer row and the preferences it changes, stored as one unit."""
+
     async with ctx.database.atomic():
         profile = await ctx.preferences.profile()
         interests = await ctx.preferences.interests()
+
         outcome = await quiz.apply_answer(
             ctx,
             digest_id=digest_id,
@@ -167,10 +172,12 @@ async def apply_quiz_link(
     ctx: AbstractContext, *, secret: str, token: str, question: str, answer: str
 ) -> OnSuccess[str]:
     """Applies one answer from the questions at the foot of the email."""
+
     if question not in _QUESTIONS:
         return LinkError.INVALID
 
     now = ctx.clock.now()
+
     digest_id = await _verified_digest(
         ctx,
         secret=secret,

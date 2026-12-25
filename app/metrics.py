@@ -1,8 +1,9 @@
-"""Every metric of the service, and the only module that imports the metrics library.
-
-A label takes a value from a fixed set. Any other value is counted under "other", so an
-id, an address or a scanned path can neither leave through `/metrics` nor grow the
-number of series without bound."""
+# NOTE: Every metric of the service, and the only module that imports the metrics
+# library.
+#
+# A label takes a value from a fixed set. Any other value is counted under "other", so
+# an id, an address or a scanned path can neither leave through `/metrics` nor grow the
+# number of series without bound.
 
 from collections.abc import Mapping
 from collections.abc import Sequence
@@ -140,6 +141,7 @@ class Counter:
     def __init__(self, name: str, text: str, /, **labels: Sequence[str]) -> None:
         self.name = name
         self._labels = _Labels(labels)
+
         self._metric = prometheus_client.Counter(
             name, text, tuple(labels), registry=_REGISTRY
         )
@@ -160,6 +162,7 @@ class Gauge:
     def __init__(self, name: str, text: str, /, **labels: Sequence[str]) -> None:
         self.name = name
         self._labels = _Labels(labels)
+
         self._metric = prometheus_client.Gauge(
             name, text, tuple(labels), registry=_REGISTRY
         )
@@ -182,6 +185,7 @@ class Histogram:
     ) -> None:
         self.name = name
         self._labels = _Labels(labels)
+
         self._metric = prometheus_client.Histogram(
             name, text, tuple(labels), buckets=buckets, registry=_REGISTRY
         )
@@ -320,4 +324,5 @@ ALL = tuple(
 
 def render() -> bytes:
     """The text a scraper reads."""
+
     return prometheus_client.generate_latest(_REGISTRY)

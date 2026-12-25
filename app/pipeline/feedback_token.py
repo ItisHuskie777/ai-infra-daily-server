@@ -50,6 +50,7 @@ class _Payload(Model):
 def _part(value: str | None) -> str:
     """One field of a scope. The fields are joined with ":", so a ":" inside a field
     is written as an escape; two different actions then never share a scope."""
+
     return (value or "").replace("%", "%25").replace(":", "%3A")
 
 
@@ -57,6 +58,7 @@ def feedback_scope(
     signal: str, event_id: str | None, source_id: str | None, item_id: str | None
 ) -> str:
     """What one feedback link may do: one signal on one event, source and item."""
+
     return ":".join(
         [
             "feedback",
@@ -107,11 +109,13 @@ def _parse_payload(data: bytes) -> _Payload | None:
 def sign(secret: str, *, digest_id: str, expires_at: datetime, scope: str) -> str:
     """Each link carries its own token, bound to the one action it performs, so a
     forwarded or scanned link cannot be replayed for anything else."""
+
     payload = {
         "digest_id": digest_id,
         "exp": int(expires_at.timestamp()),
         "scope": scope,
     }
+
     body = _to_base64url(json.dumps(payload, separators=(",", ":")).encode())
     signature = _to_base64url(_signature(secret, body))
 

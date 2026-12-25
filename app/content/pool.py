@@ -47,6 +47,7 @@ class _Places:
 
 def match_text(event: EventWithItems, topics: Sequence[Topic]) -> str:
     """What a reader's keyword is looked for in: the topics and the titles."""
+
     titles = dict.fromkeys([event.title, *(item.title for item in event.items)])
     words = [*(topic.value.replace("_", " ") for topic in topics), *titles]
 
@@ -60,6 +61,7 @@ def keywords_text(headline: str, event: EventWithItems, topics: Sequence[Topic])
 def _in_turns(queues: Iterable[Sequence[str]]) -> Iterator[str]:
     """The first of every queue, then the second of every queue, and so on, so that a
     limit takes the same from each."""
+
     waiting = [list(queue) for queue in queues]
 
     for position in range(max(map(len, waiting), default=0)):
@@ -74,31 +76,38 @@ def build(events: Sequence[RankedEvent], keywords: Sequence[str]) -> Pool:
     them, to every topic its floor, to the sections in turn, and what is left to the
     topics again. A keyword brings in an event however low it scores, since it is there
     for the readers the general score does not serve."""
+
     worthy = [
         event
         for event in events
         if event.relevance_score >= settings.MIN_RECOMMENDATION_SCORE
     ]
+
     texts = {event.id: match_text(event, event.topics) for event in events}
+
     matches = {
         keyword: [event_id for event_id, text in texts.items() if keyword in text]
         for keyword in {word.strip().lower(): None for word in keywords}
         if keyword != ""
     }
+
     of_topic = {
         topic: [event.id for event in worthy if topic in event.topics]
         for topic in Topic
     }
+
     best = select.best_of_sections(worthy, limit=settings.POOL_PER_SECTION)
     places = _Places(settings.POOL_MAX_EVENTS)
-
     places.admit(_in_turns(matches.values()), at_most=settings.POOL_KEYWORD_SLOTS)
+
     places.admit(
         _in_turns(ids[: settings.POOL_TOPIC_FLOOR] for ids in of_topic.values())
     )
+
     places.admit(
         _in_turns([entry.event.id for entry in entries] for entries in best.values())
     )
+
     places.admit(_in_turns(ids[: settings.POOL_PER_TOPIC] for ids in of_topic.values()))
 
     return Pool(

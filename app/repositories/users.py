@@ -80,6 +80,7 @@ class UserRepository:
         self, user_id: str, *, email: str, timezone: str, delivery_hour: int
     ) -> None:
         """Changes nothing when the address has a user already."""
+
         await self._db.execute(
             "INSERT INTO users (id, email, status, timezone, delivery_hour, "
             "digest_style, jitter_slot, created_at, updated_at) "
@@ -114,6 +115,7 @@ class UserRepository:
     async def lock(self, user_id: str) -> User | None:
         """The row as it is, held until the `atomic` block ends. Whatever reads a user
         in order to write calls this first, so two of them never act on one state."""
+
         rows = await self._db.execute_returning(
             "UPDATE users SET updated_at = updated_at "  # nosec B608
             f"WHERE id = ? RETURNING {_COLUMNS}",
@@ -134,6 +136,7 @@ class UserRepository:
         self, user_id: str, preferences: Preferences, *, version: int
     ) -> OnSuccess[None]:
         """`CONFLICT` when the stored version is no longer `version`."""
+
         changed = await self._db.execute(
             "UPDATE users SET timezone = ?, delivery_hour = ?, digest_style = ?, "
             "interests_json = ?, interests_version = interests_version + 1, "
@@ -169,6 +172,7 @@ class UserRepository:
 
     async def count_soft_bounce(self, user_id: str) -> int:
         """How many there are in a row now."""
+
         rows = await self._db.execute_returning(
             "UPDATE users SET soft_bounces = soft_bounces + 1 WHERE id = ? "
             "RETURNING soft_bounces",

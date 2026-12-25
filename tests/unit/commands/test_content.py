@@ -84,9 +84,11 @@ def test_the_exit_code_of_one_run_says_whether_it_broke_off(
     install(runs)
 
     assert exit_code(monkeypatch, ["content", "--once"]) == code
+
     assert capsys.readouterr().out == (
         f"{outcome}: 0 entries, 0 summaries written, 0 reused, 0 failed\n  why\n"
     )
+
     assert runs.dry_runs == [False]
 
 
@@ -104,16 +106,19 @@ def test_the_loop_goes_on_after_a_failure_and_stops_cleanly_on_sigterm(
     install: Install, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     monkeypatch.setattr(content, "until_next_hour", lambda _: timedelta(0))
+
     runs = _Runs(
         ContentOutcome.PUBLISHED,
         RuntimeError("scripted"),
         ContentOutcome.PUBLISHED,
         stops=True,
     )
+
     install(runs)
 
     assert exit_code(monkeypatch, ["content"]) == 0
     assert len(runs.dry_runs) == 3
+
     assert (
         logs.interface_record(
             caplog, "A content run did not start; the next hour tries."

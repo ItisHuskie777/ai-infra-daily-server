@@ -68,6 +68,7 @@ class TestWhatAForcedRunSends:
         digests = await world.database.fetch_all(
             "SELECT id FROM digests WHERE delivery_status = 'sent' ORDER BY rowid"
         )
+
         assert output == delivery.OUT_SENT
         assert len(first) == 1
         assert world.email.delivered_keys == [str(row["id"]) for row in digests]

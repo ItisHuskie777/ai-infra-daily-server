@@ -45,12 +45,14 @@ def story(
     linked: bool = True,
 ) -> SummarisedEvent:
     chinese = language is Language.ZH
+
     event = ranked_event(
         name,
         [stored_item(f"{name}-item", language=language)] if linked else [],
         topics=(Topic.MODELS, Topic.AGENTS),
         in_thread=thread(name, day_count=day) if day > 1 else None,
     )
+
     takes = (
         Take(
             quote="这个模型比上一代快得多"
@@ -106,6 +108,7 @@ def render(case: str, monkeypatch: pytest.MonkeyPatch) -> str:
             ]
         case "compact, a failed source":
             events = [story("a")]
+
             sources = [
                 health("alpha"),
                 health("beta", ok=False, error="timeout"),
@@ -153,6 +156,7 @@ class TestEveryBranchIsRendered:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """A check that passes on a part that was never rendered says nothing."""
+
         rendered = "\n".join(render(case, monkeypatch) for case in CASES)
 
         for part in (
@@ -188,6 +192,7 @@ class TestTheHtmlPart:
     ) -> None:
         """Every pair any case shows, written out. A colour changed in the template
         changes this table, and whoever changes it sees the ratio it must keep."""
+
         pairs: dict[tuple[str, str], float] = {}
 
         for case in CASES:
@@ -242,6 +247,7 @@ class TestTheHtmlPart:
     ) -> None:
         page = Page(render("full, a Chinese story", monkeypatch))
         (root,) = [node for node in page.nodes if node.tag == "html"]
+
         declared = {
             text: page.language(node)
             for node, text in page.texts()
@@ -249,6 +255,7 @@ class TestTheHtmlPart:
         }
 
         assert root.attributes["lang"] == "en"
+
         assert declared == {
             f"{_ZH_TITLE} a": "zh",
             _ZH_SUMMARY: "zh",
@@ -285,6 +292,7 @@ class TestHowTheTextPartIsWritten:
             "https://alpha.example.org/a-item\n"
             "The lab says it is faster."
         )
+
         assert text.endswith(
             "\n\nSources\n"
             "1 of 3 sources were read. These failed and were skipped:\n"
@@ -334,6 +342,7 @@ class TestHowTheTextPartIsWritten:
     def test_text_that_looks_like_markup_stays_text(self) -> None:
         """A headline is escaped in the HTML part. In the text part it is the
         headline again, and nothing in it is read as a tag."""
+
         html = (
             '<html><body><h1>Daily</h1><h3><a href="https://a.example/1?x=1&amp;y=2">'
             "Why x &lt; y &amp; y &gt; z</a></h3><p>Tom &amp; Jerry</p></body></html>"
@@ -371,8 +380,10 @@ class TestTheLanguageOfAQuote:
         html = render("full, a Chinese story", monkeypatch)
 
         assert '<span lang="zh">&ldquo;这个模型比上一代快得多&rdquo;</span>' in html
+
         assert (
             '<span lang="en">&ldquo;The benchmark is not public yet.&rdquo;</span>'
             in html
         )
+
         assert '<span lang="en">supportive</span>' in html

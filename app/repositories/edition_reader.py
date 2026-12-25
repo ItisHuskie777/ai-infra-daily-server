@@ -53,6 +53,7 @@ class EditionReader:
 
     async def published(self, *, limit: int) -> list[EditionHead]:
         """The newest first."""
+
         rows = await self._db.fetch_all(
             "SELECT id, published_at, released_at FROM editions "
             "WHERE state = 'published' AND published_at IS NOT NULL "
@@ -71,6 +72,7 @@ class EditionReader:
 
     async def load(self, edition_id: str) -> StoredEdition | None:
         """In any state: a batch that may have been accepted is repeated as it was."""
+
         head = await self._db.fetch_one(
             "SELECT published_at, released_at FROM editions "
             "WHERE id = ? AND published_at IS NOT NULL AND released_at IS NOT NULL",
@@ -89,6 +91,7 @@ class EditionReader:
             "WHERE e.edition_id = ? ORDER BY e.rank, e.event_id",
             (edition_id,),
         )
+
         pairs = await self._db.fetch_all(
             "SELECT event_a, event_b FROM edition_pairs WHERE edition_id = ?",
             (edition_id,),
@@ -116,6 +119,7 @@ class EditionReader:
     async def lock_published(self, edition_id: str) -> bool:
         """MUST be called in an `atomic` block. Until its end nobody can hold, revoke
         or change the edition. False when the edition is not published."""
+
         # An update that changes no value takes the row lock on both engines.
         matched = await self._db.execute(
             "UPDATE editions SET state = state WHERE id = ? AND state = 'published'",
@@ -126,6 +130,7 @@ class EditionReader:
 
     async def summarised_items(self, event_ids: Sequence[str]) -> list[SummarisedItems]:
         """What every stored summary of the events was written from."""
+
         found: list[SummarisedItems] = []
 
         for ids in _common.id_lists(event_ids):
@@ -135,6 +140,7 @@ class EditionReader:
                 f"WHERE event_id IN ({_common.placeholders(len(ids))})",
                 ids,
             )
+
             found.extend(SummarisedItems.model_validate(dict(row)) for row in rows)
 
         return found

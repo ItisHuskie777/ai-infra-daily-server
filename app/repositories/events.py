@@ -97,6 +97,7 @@ class EventRepository(ImplementsEventRepository):
                 f"AND id IN ({placeholders(len(chunk))})",
                 chunk,
             )
+
             found.update(
                 (str(row["id"]), EventScore.model_validate_json(str(row["score_json"])))
                 for row in rows
@@ -124,6 +125,7 @@ class EventRepository(ImplementsEventRepository):
                 f"WHERE id IN ({placeholders(len(chunk))})",
                 chunk,
             )
+
             found.update((str(row["id"]), from_iso(row["created_at"])) for row in rows)
 
         return found

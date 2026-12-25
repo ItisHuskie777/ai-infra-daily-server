@@ -82,17 +82,20 @@ def outage_start(share: float, all_shares: float, continues: float) -> float:
     of hours spent in it. In the profile's chain an outage that held last hour holds
     with probability c, and otherwise one of kind k starts with p_k, so the share of
     hours in kind k is s_k = c s_k + (1 - c S) p_k, with S the share in any outage."""
+
     return share * (1 - continues) / (1 - continues * all_shares)
 
 
 def per_write(share_of_runs: float) -> float:
     """The probability per write that makes that share of started runs end so."""
+
     return float(1 - (1 - share_of_runs) ** (1 / WRITES_PER_STARTED_RUN))
 
 
 def _source_fault(error: object, detail: object) -> str | None:
     """How `fetch_all` records the three faults of the profile: a deadline, an
     exception (both `fetch_failed`, with a detail), or an error value."""
+
     if error is None:
         return None
 
@@ -114,6 +117,7 @@ def source_rates(
 ) -> dict[str, dict[str, float | int]]:
     """Per source and fault, and each fault over all sources, from the first fetch
     of each source on each local day."""
+
     fetches: Counter[str] = Counter()
     faults: Counter[tuple[str, str]] = Counter()
     seen: set[tuple[str, date]] = set()
@@ -154,6 +158,7 @@ def run_rates(
 ) -> dict[str, dict[str, float | int]]:
     """Runs by outcome, and the shares the profile is built from. The email and
     model shares count the first send and the first model run of each local day."""
+
     outcomes: Counter[str] = Counter()
     sends: dict[date, bool] = {}
     model_runs: dict[date, bool] = {}
@@ -193,6 +198,7 @@ def digest_rates(db: sqlite3.Connection) -> dict[str, dict[str, float | int]]:
     statuses = Counter(
         str(status) for (status,) in db.execute("SELECT delivery_status FROM digests")
     )
+
     built = sum(statuses.values())
 
     return {
@@ -206,6 +212,7 @@ def _last_hour_expected(records: list[tuple[int, str]], *, sent: bool) -> int:
     the hour of the run that sent, or of the third that failed, else the last of
     the day. A day whose digest went out and whose run was not recorded as sent (its
     last write failed) ends at its last row."""
+
     failed = 0
 
     for hour, outcome in sorted(records):
@@ -224,7 +231,9 @@ def missed_hours(
     A run that starts leaves a row from the delivery hour until the digest is sent
     or three runs have failed, so an hour without one in that span was missed (or
     refused the lease, which the tables cannot tell apart)."""
+
     days: dict[date, list[tuple[int, str]]] = defaultdict(list)
+
     sent = {
         str(day)
         for (day,) in db.execute(
@@ -263,6 +272,7 @@ def missed_hours(
 
 def stored_profile(db: sqlite3.Connection) -> tuple[str, int] | None:
     """The owner's time zone and delivery hour, when they were ever saved."""
+
     row = db.execute(
         "SELECT value_json FROM preferences WHERE key = 'profile'"
     ).fetchone()
@@ -277,9 +287,11 @@ def stored_profile(db: sqlite3.Connection) -> tuple[str, int] | None:
 
 def _as_profile(rates: dict[str, dict[str, float | int]], end: str) -> dict[str, float]:
     """The measured shares, or one end of their intervals, as profile fields."""
+
     continues = BASE.outage_continues
     sources = ("source_error", "source_raises", "source_timeout")
     in_any = sum(float(rates[name]["share"]) for name in sources)
+
     fields = {
         name: outage_start(float(rates[name][end]), in_any, continues)
         for name in sources
@@ -300,9 +312,11 @@ def _as_profile(rates: dict[str, dict[str, float | int]], end: str) -> dict[str,
 def estimate(path: Path, *, timezone: str, delivery_hour: int) -> dict[str, object]:
     """Everything the script prints, from the database at `path`. The time zone and
     delivery hour are used when the database holds none."""
+
     with contextlib.closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True)) as db:
         timezone, delivery_hour = stored_profile(db) or (timezone, delivery_hour)
         zone = ZoneInfo(timezone)
+
         rates = {
             **source_rates(db, zone),
             **run_rates(db, zone),
@@ -331,20 +345,25 @@ def estimate(path: Path, *, timezone: str, delivery_hour: int) -> dict[str, obje
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("database", type=Path, help="a copy of the SQLite file")
+
     parser.add_argument(
         "--timezone",
         default=BASE.timezones[0][0],
         help="used when the database holds no profile",
     )
+
     parser.add_argument(
         "--delivery-hour", type=int, default=BASE.deployed_delivery_hour
     )
+
     arguments = parser.parse_args()
+
     estimated = estimate(
         arguments.database,
         timezone=arguments.timezone,
         delivery_hour=arguments.delivery_hour,
     )
+
     print(json.dumps(estimated, indent=1))  # noqa: T201
 
     return 0

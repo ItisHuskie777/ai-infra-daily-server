@@ -34,6 +34,7 @@ async def _event(
     story: str | None = None,
 ) -> Event:
     """An event with one item, created at the clock's time."""
+
     item = make_item(
         "alpha",
         f"post-{number}",
@@ -41,6 +42,7 @@ async def _event(
         story=story,
         published_at=world.clock.now(),
     )
+
     event = await make_event(
         world, f"evt-{number:032x}", [item], title=title or f"Event {number}"
     )
@@ -76,6 +78,7 @@ class TestNewThread:
 
         thread = await _thread_of(world, event)
         assert linked == 1
+
         assert thread == Thread(
             id=f"thr-{1:032x}",
             title="Event 1",
@@ -118,6 +121,7 @@ class TestNewThread:
     ) -> None:
         first = await _event(world, 1, None, story="same")
         centroid = await world.ctx.items.find_by_ids([first.centroid_item_id or ""])
+
         await world.ctx.items.store_embeddings(
             [
                 (
@@ -128,6 +132,7 @@ class TestNewThread:
                 )
             ]
         )
+
         await _link(world, first)
         second = await _event(world, 2, None, story="same")
         other = await _event(world, 3, None, story="other")
@@ -157,6 +162,7 @@ class TestThreshold:
         same = (await _thread_of(world, second)).id == (
             await _thread_of(world, first)
         ).id
+
         assert same is joins
 
     async def test_an_event_joins_the_most_similar_thread(self, world: World) -> None:
@@ -252,6 +258,7 @@ class TestDayCount:
         await _link(world, event)
         world.clock.set(datetime(2026, 11, 3, 10, 0, tzinfo=UTC))
         touched = event.model_copy(update={"updated_at": world.clock.now()})
+
         await world.ctx.events.update(
             touched.model_copy(update={"thread_id": f"thr-{1:032x}"})
         )

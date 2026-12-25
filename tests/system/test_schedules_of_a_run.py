@@ -60,6 +60,7 @@ def _scores(user: str) -> Reply:
     """One of five scores and one of three topics from the id of the event, so that
     many events tie and the digest has three sections with room for every event.
     The two translations go to the same section."""
+
     return {
         "scores": [
             {
@@ -98,6 +99,7 @@ async def _a_run(gate: Gate) -> Observation:
             text="[story:wire] " + "A report that two feeds carry. " * 8,
             published_at=world.clock.now(),
         )
+
         assert not is_error(copy)
         world.adapter.add(source, [copy])
 
@@ -112,7 +114,9 @@ async def _a_run(gate: Gate) -> Observation:
             text=f"[story:zh-{number}] {_ZH_TEXT}",
             published_at=world.clock.now(),
         )
+
         world.adapter.add(source, [article])
+
         world.http.serve(
             article.url,
             f"<html><body><article><p>{_ZH_TEXT}</p>"
@@ -132,6 +136,7 @@ async def _a_run(gate: Gate) -> Observation:
         "verdicts": len(world.llm.calls_for(VERDICT)),
         **await schedules.stored(world.ctx.database, in_order_of_storing=True),
     }
+
     await world.close()
 
     return observation
@@ -147,6 +152,7 @@ def _sampled(seeds: range) -> None:
 
 def test_the_run_under_test_sends_a_digest_and_traces_both_translations() -> None:
     """The comparison below would hold trivially for a run that stops early."""
+
     run = run_schedule(_a_run, Explicit())
     outcome = run.result["outcome"]
     emails = run.result["emails"]

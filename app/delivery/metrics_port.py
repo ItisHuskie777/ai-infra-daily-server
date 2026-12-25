@@ -50,6 +50,7 @@ class MetricsPort:
                 lifespan="off",
             )
         )
+
         self._thread = threading.Thread(
             target=self._serve, name="metrics-port", daemon=True
         )
@@ -69,6 +70,7 @@ class MetricsPort:
 
     async def is_serving(self) -> bool:
         """False when the port could not be opened."""
+
         for _ in range(round(_START_SECONDS / _POLL_SECONDS)):
             if self._server.started or not self._thread.is_alive():
                 break

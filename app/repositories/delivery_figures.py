@@ -46,16 +46,20 @@ class DeliveryFigures:
     async def open_deliveries(self) -> dict[str, int]:
         """Two queries, each on an index of open rows: a count over all deliveries
         would read a month of them."""
+
         rows = await self._db.fetch_all(
             "SELECT state, COUNT(*) AS deliveries FROM deliveries "
             "WHERE state IN ('queued', 'claimed', 'built') GROUP BY state"
         )
+
         counts = {str(row["state"]): int(str(row["deliveries"])) for row in rows}
+
         sending = await self._db.fetch_one(
             "SELECT COUNT(*) AS deliveries FROM send_batches b "
             "JOIN deliveries d ON d.batch_id = b.id "
             "WHERE b.state IN ('pending', 'sending') AND d.state = 'sending'"
         )
+
         counts["sending"] = 0 if sending is None else int(str(sending["deliveries"]))
 
         return counts
@@ -74,6 +78,7 @@ class DeliveryFigures:
             "SELECT COUNT(*) AS mails, MIN(created_at) AS oldest FROM outbox "
             "WHERE state IN ('queued', 'sending')"
         )
+
         assert row is not None
 
         return Waiting(count=int(str(row["mails"])), oldest_at=_time(row["oldest"]))
@@ -103,6 +108,7 @@ class DeliveryFigures:
 
     async def content_runs_after(self, moment: datetime) -> list[FinishedRun]:
         """The runs that finished after the moment, the oldest first."""
+
         rows = await self._db.fetch_all(
             "SELECT id, finished_at, outcome, detail FROM runs "
             "WHERE kind = 'content' AND outcome IS NOT NULL AND finished_at > ? "
@@ -114,6 +120,7 @@ class DeliveryFigures:
 
     async def sending_record(self, *, since: datetime, sends: int) -> SendingRecord:
         """Over the last `sends` digests that were sent after the moment."""
+
         row = await self._db.fetch_one(
             "WITH batches AS (SELECT id, finished_at FROM send_batches "
             "WHERE state = 'sent' AND finished_at > ? "
@@ -129,6 +136,7 @@ class DeliveryFigures:
             "(SELECT COUNT(*) FROM reported WHERE type = 'complaint') AS complaints",
             (to_iso(since), sends, sends),
         )
+
         assert row is not None
 
         return SendingRecord(

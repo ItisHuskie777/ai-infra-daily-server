@@ -28,6 +28,7 @@ def _share_is_plausible(count: int, trials: int, rate: float) -> bool:
     gives, which a correct generator misses once in a thousand samples. The seeds
     are fixed, so the answer is the same on every run; the wide margin keeps the
     choice of seeds from deciding it."""
+
     spread = math.sqrt(trials * rate * (1 - rate))
 
     return abs(count - trials * rate) <= 3.3 * spread
@@ -139,6 +140,7 @@ class TestRates:
         # The position of the first failing write is geometric: it is among the
         # first hundred with probability 1 - (1 - rate)^100.
         hours = [hour for plan in drawn for hour in plan.hours]
+
         early = sum(
             hour.write_fails_at is not None and hour.write_fails_at <= 100
             for hour in hours
@@ -160,6 +162,7 @@ class TestRates:
         items = [
             item for plan in drawn for hour in plan.hours for item in hour.new_items
         ]
+
         repeats = sum(item.story != item.slug for item in items)
 
         # The first item of a week has no story to repeat, so the share is a
@@ -197,6 +200,7 @@ class TestCuttingAPlanDown:
         cut = plan.without_faults_except(*kept)
 
         assert [hour.index for hour in cut.hours if hour.has_fault] == kept
+
         assert [hour.new_items for hour in cut.hours] == [
             hour.new_items for hour in plan.hours
         ]

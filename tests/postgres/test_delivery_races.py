@@ -97,9 +97,11 @@ async def test_workers_that_do_everything_together_send_one_digest_each(
     await world.add_users(300)
     await world.add_edition()
     contexts = [world.rival(f"worker-{n}") for n in range(_WORKERS)]
+
     world.email.batches.script(
         EmailError.THROTTLED, EmailError.TIMEOUT, EmailError.TRANSIENT
     )
+
     world.email.batches.lose_reply()
 
     for _ in range(5):
@@ -123,6 +125,7 @@ async def test_a_worker_that_lost_its_claim_changes_nothing(
     (taken,) = await _claim(world, "quick")
     before = await world.delivery("ann")
     ctx = world.rival("slow")
+
     pins = DeliveryPins(
         edition_id="edition",
         placements_json="[]",
@@ -148,6 +151,7 @@ async def test_a_worker_that_lost_its_batch_changes_nothing(
     world: DeliveryWorld,
 ) -> None:
     """The slow worker gets its answer after another one took the batch over."""
+
     await world.add_user("ann")
     await world.add_edition()
     await world.enqueue()
@@ -158,9 +162,11 @@ async def test_a_worker_that_lost_its_batch_changes_nothing(
     (held,) = await slow.batches.claim("slow", limit=1, seconds=180)
     await world.advance(minutes=4)
     (taken,) = await quick.batches.claim("quick", limit=1, seconds=180)
+
     opened = await batches.reopen(
         slow, held, Editions(slow), now=await world.database.now()
     )
+
     assert opened is not None
     before = await world.batches()
 
@@ -168,9 +174,11 @@ async def test_a_worker_that_lost_its_batch_changes_nothing(
 
     assert await world.batches() == before
     assert (await world.delivery("ann"))["state"] == "sending"
+
     again = await batches.reopen(
         quick, taken, Editions(quick), now=await world.database.now()
     )
+
     assert again is not None
     await sending.Sender(quick, Breaker()).send(again)
     assert (await world.delivery("ann"))["state"] == "sent"
@@ -182,6 +190,7 @@ async def test_an_unsubscribe_and_a_batch_never_pass_each_other(
 ) -> None:
     """Whichever comes first counts: a reader whose unsubscribe was stored before the
     batch gets nothing, and the state always tells which it was."""
+
     users = await world.add_users(40)
     await world.add_edition()
     await world.enqueue()
@@ -193,6 +202,7 @@ async def test_an_unsubscribe_and_a_batch_never_pass_each_other(
             await other.execute(
                 "UPDATE users SET status = 'unsubscribed' WHERE id = ?", (user,)
             )
+
             await other.execute(
                 "UPDATE deliveries SET state = 'cancelled' WHERE user_id = ? "
                 "AND state IN ('queued', 'claimed', 'built')",
@@ -223,20 +233,24 @@ async def test_a_hold_and_a_batch_never_pass_each_other(world: DeliveryWorld) ->
 
     _, held = await asyncio.gather(world.deliver(ctx), control.hold("edition"))
     asked = len(world.email.batches.attempts)
+
     from_held = {
         str(row["batch_id"])
         for row in await world.database.fetch_all(
             "SELECT batch_id FROM deliveries WHERE edition_id = 'edition'"
         )
     }
+
     await world.advance(minutes=1)
     await world.deliver(ctx)
 
     assert held is None
     assert len(world.recipients) == len(set(world.recipients)) == 60
+
     later = {
         attempt.idempotency_key for attempt in world.email.batches.attempts[asked:]
     }
+
     assert later.isdisjoint(from_held)
 
 

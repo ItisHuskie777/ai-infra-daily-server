@@ -2,6 +2,7 @@ from collections import Counter
 from collections.abc import Sequence
 from datetime import date as date_type
 from datetime import datetime
+from typing import assert_never
 from typing import override
 
 from app import logging
@@ -81,6 +82,7 @@ _DEPTH_QUIZ = Quiz(
 
 def _topic_quiz(stories: Sequence[Sequence[Topic]], *, fewer: bool) -> Quiz | None:
     """`stories` holds the topics of each story of the digest."""
+
     counts = Counter(topic for topics in stories for topic in topics)
 
     if len(counts) < _MIN_TOPIC_OPTIONS:
@@ -104,6 +106,7 @@ def build_quizzes(
     """At most two questions for the foot of the digest: which of the day's topics to
     see more of, and in turn by day, which to see less of, the length or the depth, so
     topic weights can move both ways."""
+
     quizzes: list[Quiz] = []
     stories = [placement.event.topics for placement in placements]
     more = _topic_quiz(stories, fewer=False)
@@ -128,6 +131,7 @@ def quizzes_for_stories(
     """The questions of a version 4 digest, from the topics of each story. The depth of
     the text is not asked: every reader gets the same summaries. Equal arguments give
     equal questions, which a repeated email depends on."""
+
     more = _topic_quiz(stories, fewer=False)
     is_even_day = date_type.fromisoformat(date).toordinal() % 2 == 0
     second = _topic_quiz(stories, fewer=True) if is_even_day else None
@@ -145,6 +149,7 @@ def resolve_answer(
     question: QuizQuestion, answer: str, profile: Profile, interests: Interests
 ) -> OnSuccess[QuizOutcome]:
     """What an answer changes; pure, so the caller decides when to persist."""
+
     match question:
         case QuizQuestion.TOPICS | QuizQuestion.FEWER_TOPICS:
             if answer not in _TOPIC_VALUES:
@@ -188,6 +193,8 @@ def resolve_answer(
                 interests=interests.model_copy(update={"technical_depth": depth}),
                 message=f"Technical depth is now {depth.value}.",
             )
+        case _:
+            assert_never(question)
 
 
 async def apply_answer(
@@ -202,6 +209,7 @@ async def apply_answer(
 ) -> OnSuccess[QuizOutcome]:
     """Validates before recording, so a malformed link never uses up the question; the
     caller persists the returned profile and interests."""
+
     outcome = resolve_answer(question, answer, profile, interests)
 
     if is_error(outcome):

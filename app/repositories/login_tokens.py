@@ -36,7 +36,9 @@ class LoginTokenRepository:
     ) -> None:
         """Ends every earlier token of the user. For an id that no user has, both
         statements run and change nothing."""
+
         await self._db.execute("DELETE FROM login_tokens WHERE user_id = ?", (user_id,))
+
         await self._db.execute(
             "INSERT INTO login_tokens (token_hash, user_id, email_hmac, purpose, "
             "nonce_hash, created_at, expires_at) "
@@ -54,6 +56,7 @@ class LoginTokenRepository:
 
     async def address_of(self, token_hash: str, *, nonce_hash: str) -> str | None:
         """The address a token that can still be used belongs to."""
+
         row = await self._db.fetch_one(
             "SELECT u.email FROM login_tokens t JOIN users u ON u.id = t.user_id "
             "WHERE t.token_hash = ? AND t.nonce_hash = ? AND t.used_at IS NULL "
@@ -72,6 +75,7 @@ class LoginTokenRepository:
 
     async def use(self, token_hash: str, *, nonce_hash: str) -> UsedToken | None:
         """One statement, so of several requests with one token one gets it."""
+
         rows = await self._db.execute_returning(
             "UPDATE login_tokens SET used_at = app_now() "
             "WHERE token_hash = ? AND nonce_hash = ? AND used_at IS NULL "

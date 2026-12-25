@@ -68,6 +68,7 @@ def _walk(forest: object) -> tuple[list[object], set[tuple[str, str]]]:
     """The rules and the tokens of every derivation in a parse forest, each node
     looked at once. The visitor of lark walks a shared node once per path to it, which
     for an ambiguous string is once per derivation."""
+
     rules: list[object] = []
     tokens: set[tuple[str, str]] = set()
     seen: set[int] = set()
@@ -111,6 +112,7 @@ class Reader:
 
     def used(self, text: str) -> set[str] | None:
         """The obligations the string meets, or nothing when the grammar refuses it."""
+
         try:
             forest = self._parser.parse(text)
         except UnexpectedInput:
@@ -131,10 +133,12 @@ class Reader:
                 self._terminal_of.get(symbol.name) or self._rule_of[symbol.name]
                 for symbol in rule.expansion  # type: ignore[attr-defined]
             ]
+
             found.add(_production_label(self._rule_of[origin], names))
 
         for name, token in tokens:
             terminal = self._terminal_of[name]
+
             matching = [
                 label
                 for label, (owner, pattern) in self._patterns.items()
@@ -165,6 +169,7 @@ def _production_label(origin: str, names: Sequence[str]) -> str:
 
 def _source_of(expansion: Tree[Token]) -> str:
     """The alternative as the grammar spells it, near enough to find it there."""
+
     tokens = expansion.scan_values(lambda value: isinstance(value, Token))
 
     return " ".join(str(token) for token in tokens)
@@ -172,6 +177,7 @@ def _source_of(expansion: Tree[Token]) -> str:
 
 def _alternatives(grammar: Lark, start: str) -> dict[str, tuple[str, str]]:
     """Label of each terminal alternative, with its terminal and regular expression."""
+
     terminals, _, _ = grammar.grammar.compile([start], ())
     defined = dict(grammar.grammar.term_defs)
     to_pattern = PrepareLiterals() * TerminalTreeToPattern()
@@ -184,6 +190,7 @@ def _alternatives(grammar: Lark, start: str) -> dict[str, tuple[str, str]]:
             # A text written inside a rule, which lark names itself.
             label = f"{terminal.name}: {json.dumps(terminal.pattern.value)}"
             found[label] = (terminal.name, terminal.pattern.to_regexp())
+
             continue
 
         for expansion in tree.children:
@@ -205,6 +212,7 @@ def create_reader(source: str, start: str = "start") -> Reader:
     lark's own parser refuses strings that the grammar as written derives. The parser
     built here asks for each alternative apart and accepts them. `%ignore` is not
     carried over; no grammar of the tests uses it."""
+
     grammar = Lark(source, start=start)
     _, rules, _ = grammar.grammar.compile([start], ())
     alternatives = _alternatives(grammar, start)
@@ -223,10 +231,12 @@ def create_reader(source: str, start: str = "start") -> Reader:
         f"{_wrapper(terminal)}: {' | '.join(names)}"
         for terminal, names in by_terminal.items()
     )
+
     rule_of = {
         name: f"r{index}"
         for index, name in enumerate(sorted({rule.origin.name for rule in rules}))
     }
+
     written = {**rule_of, **{name: _wrapper(name) for name in by_terminal}}
     productions: set[str] = set()
     bodies: dict[str, list[str]] = defaultdict(list)
@@ -234,6 +244,7 @@ def create_reader(source: str, start: str = "start") -> Reader:
     for rule in rules:
         names = [symbol.name for symbol in rule.expansion]
         productions.add(_production_label(rule.origin.name, names))
+
         bodies[rule_of[rule.origin.name]].append(
             " ".join(written[name] for name in names)
         )
@@ -260,6 +271,7 @@ def create_reader(source: str, start: str = "start") -> Reader:
 
 def _written(expression: str) -> str:
     """A regular expression as a grammar file spells it between two slashes."""
+
     slashed = re.sub(r"(?<!\\)/", r"\/", expression)
 
     return slashed.replace("\n", r"\n").replace("\t", r"\t")
@@ -267,11 +279,13 @@ def _written(expression: str) -> str:
 
 def _wrapper(terminal: str) -> str:
     """Name of the rule that stands for a terminal in the rewritten grammar."""
+
     return f"one_of_{terminal.lower().strip('_')}"
 
 
 def coverage(reader: Reader, texts: Iterable[str]) -> tuple[set[str], int]:
     """The obligations met by the strings, and how many of them the grammar accepts."""
+
     found: set[str] = set()
     accepted = 0
 
@@ -336,6 +350,7 @@ class _Recorder:
 
     def names(self) -> dict[int, str]:
         """`tests/unit/sources/grammars.py::URL` for each grammar a module holds."""
+
         found: dict[int, str] = {}
 
         for module in list(sys.modules.values()):
@@ -359,9 +374,11 @@ class _Recorder:
             grammar, start = self.grammars[strategy]
             name = names.get(id(grammar), "unnamed")
             key = name if start == "start" else f"{name} from {start}"
+
             entry = grammars.setdefault(
                 key, {"source": grammar.source_grammar, "start": start, "drawn": {}}
             )
+
             drawn: dict[str, list[str]] = entry["drawn"]  # type: ignore[assignment]
             drawn.setdefault(test, []).append(text)
 
@@ -382,6 +399,7 @@ def _strings(values: Iterable[object]) -> list[str]:
 
 def _test_files() -> list[str]:
     """The test files that build a strategy from a grammar or import one."""
+
     return sorted(
         str(path.relative_to(_ROOT))
         for path in (_ROOT / "tests").rglob("test_*.py")
@@ -391,6 +409,7 @@ def _test_files() -> list[str]:
 
 def record(path: Path, seed: str) -> int:
     """Runs the tests in this process and writes what the grammars generated."""
+
     recorder = _Recorder()
     recorder.patch()
     arguments = [*_test_files(), "-q", "-p", "no:cacheprovider", "-m", "not slow"]
@@ -409,6 +428,7 @@ def _measure(profile: str) -> dict[str, object]:
 
     with tempfile.TemporaryDirectory() as directory:
         path = Path(directory) / "drawn.json"
+
         subprocess.run(
             [
                 sys.executable,
@@ -423,6 +443,7 @@ def _measure(profile: str) -> dict[str, object]:
             check=False,
             capture_output=True,
         )
+
         loaded: dict[str, object] = json.loads(path.read_text(encoding="utf-8"))
 
     return loaded
@@ -430,6 +451,7 @@ def _measure(profile: str) -> dict[str, object]:
 
 def _class_of(test: str) -> str:
     """`file::Class` of `file::Class::test[case]`; the file for a plain function."""
+
     parts = test.split("::")
 
     return "::".join(parts[:2]) if len(parts) > 2 else parts[0]
@@ -470,6 +492,7 @@ def _report(measured: dict[str, dict[str, object]]) -> tuple[list[str], bool]:
         "Terminal alternatives | Used |",
         "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
     ]
+
     details: list[str] = []
     unmet = False
     fast_grammars: dict[str, dict[str, object]] = measured["fast"]["grammars"]  # type: ignore[assignment]
@@ -478,6 +501,7 @@ def _report(measured: dict[str, dict[str, object]]) -> tuple[list[str], bool]:
         reader = create_reader(
             str(fast_grammars[name]["source"]), str(fast_grammars[name]["start"])
         )
+
         everything = {*reader.productions, *reader.alternatives}
         details.extend([f"## `{name}`", ""])
 
@@ -488,6 +512,7 @@ def _report(measured: dict[str, dict[str, object]]) -> tuple[list[str], bool]:
             texts = [text for found in drawn.values() for text in found]
             found, _ = coverage(reader, texts)
             by_hand, accepted = coverage(reader, written_for(drawn, written))
+
             lines.append(
                 _row(
                     reader,
@@ -497,13 +522,17 @@ def _report(measured: dict[str, dict[str, object]]) -> tuple[list[str], bool]:
                     strings=len(set(texts)),
                 )
             )
+
             lost = sorted(everything - found)
             open_ = sorted(everything - found - by_hand)
+
             per_test = {
                 test: len(coverage(reader, found_here)[0])
                 for test, found_here in drawn.items()
             }
+
             weakest = min(per_test, key=lambda test: per_test[test], default="")
+
             details.extend(
                 [
                     f"Profile `{profile}`: never generated: {_listing(lost)}.",
@@ -529,6 +558,7 @@ def _report(measured: dict[str, dict[str, object]]) -> tuple[list[str], bool]:
                         reader, by_hand, name=name, profile="by hand", strings=accepted
                     )
                 )
+
                 lines.append(
                     _row(
                         reader,
@@ -538,6 +568,7 @@ def _report(measured: dict[str, dict[str, object]]) -> tuple[list[str], bool]:
                         strings=len(set(texts)) + accepted,
                     )
                 )
+
                 unmet = unmet or bool(open_)
 
     return [*lines, "", *details], unmet

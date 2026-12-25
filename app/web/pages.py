@@ -61,6 +61,7 @@ def too_many_requests() -> HTMLResponse:
         "Your network has sent too many requests this hour. Please try again later.",
         status=429,
     )
+
     page.headers["retry-after"] = "3600"
 
     return page

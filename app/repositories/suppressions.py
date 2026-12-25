@@ -22,6 +22,7 @@ class SuppressionRepository:
     async def is_suppressed(self, email_hmacs: Sequence[str]) -> bool:
         """Takes the address under every key, since a row may be older than the last
         rotation."""
+
         row = await self._db.fetch_one(
             "SELECT 1 AS found FROM suppressions "  # nosec B608
             f"WHERE email_hmac IN ({placeholders(len(email_hmacs))}) LIMIT 1",
@@ -32,6 +33,7 @@ class SuppressionRepository:
 
     async def add(self, email_hmac: str, reason: SuppressionReason) -> None:
         """The first reason stays, but a complaint replaces any other."""
+
         await self._db.execute(
             "INSERT INTO suppressions (email_hmac, reason, created_at) "
             "VALUES (?, ?, app_now()) ON CONFLICT (email_hmac) "

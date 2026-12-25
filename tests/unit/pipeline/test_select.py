@@ -39,6 +39,7 @@ BUDGETS = {DigestStyle.BRIEF: 10, DigestStyle.BALANCED: 15, DigestStyle.DEEP: 20
 
 def report(name: str, *, source: str | None = None, score: float = 0.5) -> RankedEvent:
     """A media report; each one comes from its own source unless told otherwise."""
+
     return ranked_event(
         name, [stored_item(name, source_id=source or f"src-{name}")], score=score
     )
@@ -104,6 +105,7 @@ class TestSettingsUnderTest:
             "balanced": 15,
             "deep": 20,
         }
+
         assert settings.INDIVIDUAL_VOICE_MIN_SHARE == 0.3
         assert settings.COMMUNITY_EVENTS_PER_CATEGORY == 3
         assert settings.EVENTS_PER_SOURCE_PER_CATEGORY == 2
@@ -203,10 +205,12 @@ class TestFreshEvents:
         self,
     ) -> None:
         old = stored_item("old")
+
         new = [
             stored_item("n1", kind=ItemKind.DISCUSSION),
             stored_item("n2", kind=ItemKind.COMMENTARY),
         ]
+
         event = event_with_items("a", [old, *new])
 
         fresh = select.fresh_events([event], {old.id}, set())
@@ -263,7 +267,9 @@ class TestFreshEvents:
             )
             for index, size in enumerate(sizes)
         ]
+
         every_id = [item.id for event in events for item in event.items]
+
         sent = (
             set(data.draw(st.lists(st.sampled_from(every_id), unique=True)))
             if every_id
@@ -283,12 +289,15 @@ class TestFreshEvents:
 class TestItemOrderInsideAnEvent:
     def test_reports_lead_then_engagement_then_age(self) -> None:
         quiet = stored_item("quiet", kind=ItemKind.MEDIA)
+
         loud = stored_item(
             "loud", kind=ItemKind.MEDIA, engagement=Engagement(likes=5, comments=1)
         )
+
         older = stored_item(
             "older", kind=ItemKind.DISCUSSION, published_at=NOON - timedelta(hours=2)
         )
+
         newer = stored_item("newer", kind=ItemKind.DISCUSSION)
         primary = stored_item("primary", kind=ItemKind.PRIMARY)
         comment = stored_item("comment", kind=ItemKind.COMMENTARY)
@@ -342,15 +351,18 @@ class TestCategoryBudget:
 
     def test_one_full_category_takes_nothing_from_another(self) -> None:
         models = [report(f"m{index:02d}") for index in range(12)]
+
         policy = [
             ranked_event(f"p{index}", topics=[Topic.POLICY]) for index in range(2)
         ]
+
         # The policy events rank below every model event.
         placements = chosen([*models, *policy])
 
         by_section = Counter(entry.section for entry in placements)
 
         assert by_section == {DigestSection.MODELS: 10, DigestSection.POLICY: 2}
+
         assert [
             entry.position
             for entry in placements
@@ -458,6 +470,7 @@ class TestVariety:
 
     def test_variety_is_counted_per_category(self) -> None:
         models = [forum(f"m{index}") for index in range(3)]
+
         policy = [
             ranked_event(
                 f"p{index}",
@@ -567,6 +580,7 @@ class TestVoiceShare:
         self, style: DigestStyle, spare: int, minimum: int
     ) -> None:
         limit = BUDGETS[style] + spare
+
         ranked = [
             *(report(f"r{index:02d}") for index in range(limit)),
             *(voice(f"v{index:02d}") for index in range(limit)),
@@ -592,6 +606,7 @@ class TestVoiceShare:
             *(report(f"r{index:02d}") for index in range(19)),
             *(voice(f"v{index}") for index in range(6)),
         ]
+
         selected = chosen(
             ranked,
             style=DigestStyle.BALANCED,
@@ -617,6 +632,7 @@ class TestPinnedThreads:
         followed = ranked_event(
             "p", [stored_item("p", source_id="src-p")], in_thread=thread("p")
         )
+
         ranked = [*(report(f"r{index:02d}") for index in range(12)), followed]
 
         assert "p" not in names(chosen(ranked))
@@ -648,6 +664,7 @@ class TestPinnedThreads:
             [stored_item("pv", source_id="src-pv", kind=ItemKind.COMMENTARY)],
             in_thread=thread("pv", pinned=True),
         )
+
         ranked = [
             pinned_voice,
             *(report(f"r{index:02d}") for index in range(10)),
@@ -665,11 +682,13 @@ class TestPinnedThreads:
 
     def test_a_pinned_thread_survives_the_cut_to_the_budget(self) -> None:
         ranked = [*(report(f"r{index:02d}") for index in range(30)), pinned("p")]
+
         selected = chosen(
             ranked,
             style=DigestStyle.BALANCED,
             spare=settings.EDITOR_SPARE_PER_CATEGORY,
         )
+
         assert "p" in names(selected)
 
         final = select.trim_to_budget(selected, style=DigestStyle.BALANCED)
@@ -706,10 +725,12 @@ class TestTrimToBudget:
 
     def test_categories_are_counted_separately(self) -> None:
         models = [placement(report(f"m{index:02d}")) for index in range(11)]
+
         policy = [
             placement(report(f"p{index:02d}"), section=DigestSection.POLICY)
             for index in range(11)
         ]
+
         mixed = [entry for pair in zip(models, policy, strict=True) for entry in pair]
 
         trimmed = select.trim_to_budget(mixed, style=DigestStyle.BRIEF)
@@ -718,6 +739,7 @@ class TestTrimToBudget:
             DigestSection.MODELS: 10,
             DigestSection.POLICY: 10,
         }
+
         assert "m10" not in names(trimmed)
         assert "p10" not in names(trimmed)
 
@@ -747,6 +769,7 @@ def pairwise_ranking(
     """One category. Reports fill the limit, forum-only and same-source events sit at
     the top of the ranking where the variety rule sees them, voice and pinned events
     sit below the cut."""
+
     limit = BUDGETS[style] + spare
     pinned_count = {"none": 0, "two": 2, "over_limit": limit + 2}[pinned_case]
     voice_count = {"none": 0, "below_share": 2, "plenty": limit}[voice_case]
@@ -782,6 +805,7 @@ class TestPairwiseCombinations:
         same_source: int,
     ) -> None:
         limit = BUDGETS[style] + spare
+
         ranked = pairwise_ranking(
             style=style,
             spare=spare,
@@ -790,7 +814,9 @@ class TestPairwiseCombinations:
             forum_count=forums,
             same_source_count=same_source,
         )
+
         pinned_total = sum(event.thread is not None for event in ranked)
+
         voice_total = sum(
             event.items[0].kind is ItemKind.COMMENTARY for event in ranked
         )
@@ -808,19 +834,23 @@ class TestPairwiseCombinations:
         places_for_others = max(0, limit - pinned_total)
         expected_voice = min(math.ceil(limit * 0.3), voice_total, places_for_others)
         assert sum(has_voice(entry) for entry in placements) == expected_voice
+
         # Variety: forum-only events past the third and events of one source past
         # the second come after everything else that was selected.
         overflow = {f"forum{index}" for index in range(3, forums)} | {
             f"same{index}" for index in range(2, same_source)
         }
+
         flags = [name in overflow for name in picked]
         assert flags == sorted(flags)
+
         # Preferred events keep their rank order.
         preferred = [
             name
             for name in picked
             if name in {"forum0", "forum1", "forum2", "same0", "same1"}
         ]
+
         assert preferred == sorted(preferred, key=lambda name: (name[0] != "f", name))
 
 
@@ -834,6 +864,7 @@ def rankings(draw: st.DrawFn) -> tuple[list[RankedEvent], set[str], set[str]]:
 
     for index in range(count):
         kinds = draw(st.lists(st.sampled_from(list(ItemKind)), min_size=1, max_size=3))
+
         items = [
             stored_item(
                 f"e{index}-{member}",
@@ -842,10 +873,13 @@ def rankings(draw: st.DrawFn) -> tuple[list[RankedEvent], set[str], set[str]]:
             )
             for member, kind in enumerate(kinds)
         ]
+
         sent.update(item.id for item in items if draw(st.integers(0, 4)) == 0)
+
         in_thread = draw(
             st.sampled_from([None, "plain", "pinned", "listed"]),
         )
+
         events.append(
             ranked_event(
                 f"e{index}",
@@ -905,6 +939,7 @@ class TestSelectionProperties:
             assert source.relevance_score >= settings.MIN_RECOMMENDATION_SCORE
             assert entry.section is select.section_for(source.topics)
             assert len(entry.item_ids) > 0
+
             assert set(entry.item_ids) == {
                 item.id for item in source.items if item.id not in sent
             }
@@ -923,15 +958,18 @@ class TestSelectionProperties:
 
         for section in DigestSection:
             members = [entry for entry in placements if entry.section is section]
+
             candidates = [
                 event
                 for event in eligible
                 if select.section_for(event.topics) is section
             ]
+
             pinned_here = [event for event in candidates if is_pinned(event)]
 
             assert [entry.position for entry in members] == list(range(len(members)))
             assert len(members) == min(len(candidates), max(limit, len(pinned_here)))
+
             assert {event.id for event in pinned_here} <= {
                 entry.event.id for entry in members
             }
@@ -948,6 +986,7 @@ class TestSelectionProperties:
                 members = {
                     entry.event.id for entry in placements if entry.section is section
                 }
+
                 assert members == set(candidates)
 
         assert all(event_id in rank for event_id in picked)
@@ -961,6 +1000,7 @@ class TestSelectionProperties:
         spare: int,
     ) -> None:
         ranked, sent, listed = case
+
         selected = select.select_for_digest(
             ranked,
             style=style,
@@ -989,6 +1029,7 @@ class TestSelectionProperties:
                 for entry in before
                 if entry.event.thread is not None and entry.event.thread.pinned
             ]
+
             kept_ids = [entry.event.id for entry in after]
             order = iter(entry.event.id for entry in before)
 

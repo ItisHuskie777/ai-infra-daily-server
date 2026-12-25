@@ -23,6 +23,7 @@ pytestmark = pytest.mark.requirement("FR4.1")
 
 async def _event(world: World, name: str, cosine: float, *, other: int = 1) -> str:
     """An event of one item whose vector has the given cosine with axis 0."""
+
     event_id = f"evt-{name:0>32}"
     item = make_item("alpha", name, published_at=world.clock.now())
     await make_event(world, event_id, [item], title=f"Story {name}")
@@ -64,6 +65,7 @@ async def test_an_event_joins_the_more_similar_of_two_threads(world: World) -> N
     """Two stories 60 degrees apart, so neither is a continuation of the other. The
     new event lies between them, 40 degrees from the first (cosine 0.77) and 20 from
     the second (cosine 0.94): both clear the threshold of 0.72."""
+
     second_story = await _event(world, "b2", 0.5)
     await threads.link_events_to_threads(world.ctx, [second_story])
     world.clock.advance(timedelta(hours=1))

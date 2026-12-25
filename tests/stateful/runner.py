@@ -19,6 +19,7 @@ from tests.instrumentation.recorder import RECORDER
 def machine_settings(*, fast_examples: int, fast_steps: int) -> settings:
     """The `fast` profile replays a small fixed set of runs on every push; the other
     profiles keep their own numbers."""
+
     current = settings()
 
     if current.derandomize:

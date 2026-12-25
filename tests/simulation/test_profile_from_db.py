@@ -64,7 +64,9 @@ async def written(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """Three days written by hand. Day 0: two sources fail and the send is refused
     at 08:00, and 09:00 sends. Day 1: 08:00 is missed, the third source and the
     model are down at 09:00, and 10:00 sends. Day 2: 08:00 sends."""
+
     path = tmp_path_factory.mktemp("written") / "copy.sqlite3"
+
     hours = [
         HourPlan(
             index=_at(0, 8),
@@ -81,6 +83,7 @@ async def written(tmp_path_factory: pytest.TempPathFactory) -> Path:
             source_faults=(("gamma", plans.SOURCE_TIMEOUT),),
         ),
     ]
+
     result = await run_plan(_plan(3, *hours), keep_database=path)
     assert result.violations == ()
 
@@ -183,9 +186,11 @@ class TestWrittenDays:
         loaded = profile.from_mapping(json.loads(capsys.readouterr().out))
         assert loaded.timezones == (("Europe/London", 1.0),)
         assert loaded.delivery_hour_as_deployed == 1.0
+
         assert loaded.email_refused == pytest.approx(
             profile_from_db.outage_start(1 / 3, 1 / 3, BASE.outage_continues)
         )
+
         assert loaded.email_reply_lost == BASE.email_reply_lost
 
 
@@ -262,6 +267,7 @@ class TestFormulas:
         assert 1 - (1 - each) ** profile_from_db.WRITES_PER_STARTED_RUN == (
             pytest.approx(0.1)
         )
+
         assert profile_from_db.per_write(0.0) == 0.0
 
     def test_a_rate_carries_its_count_and_its_interval(self) -> None:
@@ -290,6 +296,7 @@ class TestADatabaseWithoutAProfile:
         # One run a day at 08:00 in Shanghai is 00:00 UTC.
         path = tmp_path / "copy.sqlite3"
         db = sqlite3.connect(path)
+
         db.executescript(
             "CREATE TABLE preferences (key TEXT, value_json TEXT);"
             "CREATE TABLE source_runs (id INTEGER, source_id TEXT, started_at TEXT,"
@@ -302,6 +309,7 @@ class TestADatabaseWithoutAProfile:
             " ('2026-11-03T02:00:05.000000Z', 'sent', 'deliver', 'sent', 'd2');"
             "INSERT INTO digests VALUES ('2026-11-02', 'sent'), ('2026-11-03', 'sent');"
         )
+
         db.commit()
         db.close()
 

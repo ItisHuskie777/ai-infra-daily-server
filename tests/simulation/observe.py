@@ -93,11 +93,13 @@ class ObservingDatabase(ImplementsDatabase):
     async def _label(self, holder: str) -> str:
         if holder not in self._lease_labels:
             row = await self._inner.fetch_one("SELECT holder FROM run_lease")
+
             taken = (
                 self._last_label
                 if row is None
                 else self._lease_labels.get(str(row["holder"]), "a")
             )
+
             self._lease_labels[holder] = _OTHER[taken]
             self._last_label = _OTHER[taken]
 
@@ -123,6 +125,7 @@ class ObservingDatabase(ImplementsDatabase):
             self.disagreements.append(
                 f"{model.name}: {before} --{event}--> {after} is not in the model"
             )
+
             self._recorder.start(model.name, subject)
 
             return
@@ -131,6 +134,7 @@ class ObservingDatabase(ImplementsDatabase):
 
     def _subjects(self, sql: str, params: Sequence[object]) -> tuple[str, list[str]]:
         """The model event a statement is, and the run ids it is an event for."""
+
         if sql.startswith(START):
             self._last_started = str(params[0])
 
@@ -271,6 +275,7 @@ class ObservingDatabase(ImplementsDatabase):
     def atomic(self) -> AbstractAsyncContextManager[None]:
         """Passed through. Only the application of a link uses it, and a link writes
         neither the lease nor a run record."""
+
         return self._inner.atomic()
 
     @override

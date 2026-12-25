@@ -17,6 +17,7 @@ def due_at(local_date: date_type, *, timezone: str, hour: int) -> datetime:
     """The first moment at which a clock in the timezone has reached the hour. An hour
     that a change to summer time leaves out begins when the clocks move; one that comes
     twice counts the first time."""
+
     local = datetime(
         local_date.year,
         local_date.month,
@@ -34,6 +35,7 @@ def due_days(
     """The days whose digest may be made now: from `lead` before the hour until
     `cutoff` after it. The window can begin on the day before the one it is for and end
     on the day after. This is the only place that turns a time into a local date."""
+
     today = now.astimezone(schedule.zone_for(timezone)).date()
     days = (today + timedelta(days=offset) for offset in (-1, 0, 1))
 

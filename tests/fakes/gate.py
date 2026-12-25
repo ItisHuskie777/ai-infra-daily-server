@@ -105,6 +105,7 @@ class Explicit(ImplementsChooser):
 
         choice = self._choices[self._position]
         self._position += 1
+
         assert 0 <= choice < count, (
             f"choice {self._position} of the schedule is {choice}, "
             f"and {count} calls are waiting"
@@ -172,6 +173,7 @@ class Gate:
     def holding(self, *, database: bool = False) -> Generator[None]:
         """Calls made inside the block wait at the gate. Outside it they pass, so a
         test can arrange its world and read the result without a schedule."""
+
         self._holding = True
         self._holding_database = database
 
@@ -183,6 +185,7 @@ class Gate:
 
     async def passage(self, label: str, *, lane: str | None = None) -> None:
         """Returns when the schedule lets this call answer."""
+
         if not self._holding or (lane == DATABASE_LANE and not self._holding_database):
             return
 
@@ -201,6 +204,7 @@ class Gate:
     @contextmanager
     def working(self) -> Generator[None]:
         """Around work that a thread does for the loop."""
+
         self.busy += 1
 
         try:
@@ -210,11 +214,13 @@ class Gate:
 
     def waiting(self) -> list[str]:
         """The calls the schedule can choose among now, oldest first."""
+
         return [waiting.label for waiting in self._choosable()]
 
     def release_one(self) -> bool:
         """Lets one waiting call answer; False when no call waits. Called by the loop
         when it has nothing left to run and no thread is at work."""
+
         choosable = self._choosable()
 
         if len(choosable) == 0:
@@ -357,6 +363,7 @@ type Scenario[T] = Callable[[Gate], Coroutine[object, object, T]]
 def run_schedule[T](scenario: Scenario[T], chooser: ImplementsChooser) -> Run[T]:
     """Runs the scenario in a loop of its own under one schedule. An exception of the
     scenario is passed on with the schedule that led to it in a note."""
+
     gate = Gate(chooser)
 
     async def driven() -> T:
@@ -384,6 +391,7 @@ def run_schedule[T](scenario: Scenario[T], chooser: ImplementsChooser) -> Run[T]
 def _schedule_after(choices: Sequence[int], widths: Sequence[int]) -> list[int] | None:
     """The next schedule in depth-first order: the last choice that has a later
     sibling moves to it and everything after it is dropped."""
+
     for position in reversed(range(len(choices))):
         if choices[position] + 1 < widths[position]:
             return [*choices[:position], choices[position] + 1]
@@ -402,17 +410,20 @@ def explore[T](scenario: Scenario[T]) -> Iterator[Run[T]]:
     from the widths that run recorded. This needs a scenario that does the same thing
     for the same choices; a prefix whose widths differ on the second visit is reported
     as an error of the scenario."""
+
     prefix: list[int] | None = []
     widths_seen: tuple[int, ...] = ()
 
     while prefix is not None:
         run = run_schedule(scenario, Explicit(prefix))
         shared = len(prefix)
+
         assert run.widths[:shared] == widths_seen[:shared], (
             "the scenario is not deterministic: the same choices "
             f"{prefix[:shared]} met {widths_seen[:shared]} waiting calls "
             f"and then {run.widths[:shared]}"
         )
+
         widths_seen = run.widths
 
         yield run
@@ -422,6 +433,7 @@ def explore[T](scenario: Scenario[T]) -> Iterator[Run[T]]:
 
 def sample[T](scenario: Scenario[T], seeds: Iterable[int]) -> Iterator[Run[T]]:
     """One run for each seed."""
+
     for seed in seeds:
         yield run_schedule(scenario, Seeded(seed))
 
@@ -612,6 +624,7 @@ class GatedDatabase(ImplementsDatabase):
     async def atomic(self) -> AsyncGenerator[None]:
         """The block opens and closes on the connection thread, which counts as busy
         meanwhile. The block itself is no choice point: the calls inside it are."""
+
         block = self._inner.atomic()
 
         with self._gate.working():

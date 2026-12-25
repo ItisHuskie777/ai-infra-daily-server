@@ -55,6 +55,7 @@ def verify(
     ctx: WebContext, token: str, *, purpose: ActionPurpose
 ) -> OnSuccess[ActionClaims]:
     """Reads the token alone, so opening a link says nothing about what is stored."""
+
     claims = links.verify_action(
         ctx.keys.link, token, purpose=purpose, now=ctx.clock.now()
     )
@@ -111,7 +112,9 @@ async def _learn_from_story(
             if is_more
             else -settings.SOURCE_WEIGHT_STEP_DOWN
         )
+
         weight = await ctx.user_sources.weight(user.id, source_id) + step
+
         is_source_known = await ctx.user_sources.set_weight(
             user.id,
             source_id,
@@ -126,6 +129,7 @@ async def _learn_from_story(
     if story is not None:
         topic_step = settings.TOPIC_WEIGHT_STEP * (1 if is_more else -1)
         preferred = taste.with_preference(interests, story.headline, direction)
+
         interests = preferred.model_copy(
             update={
                 "topic_weights": recommend.adjust_topic_weights(
@@ -201,6 +205,7 @@ async def _learn(
 
 async def apply(ctx: WebContext, claims: ActionClaims) -> OnSuccess[str]:
     """Applies a verified link once and returns the text to show."""
+
     reaction = _to_reaction(claims)
 
     if reaction is None:
@@ -244,6 +249,7 @@ async def _apply(ctx: WebContext, reaction: Reaction) -> OnSuccess[str]:
             return learned
 
         await ctx.reactions.add(ctx.ids.new(), reaction)
+
         await ctx.users.save_preferences(
             user.id,
             learned.preferences.model_copy(

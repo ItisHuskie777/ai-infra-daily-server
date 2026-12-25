@@ -94,9 +94,11 @@ class LinkMachine(AsyncMachine):
     def __init__(self) -> None:
         super().__init__()
         self._stack = AsyncExitStack()
+
         self.client: httpx.AsyncClient = self.do(
             self._stack.enter_async_context(api_client(self.world))
         )
+
         self.links = self.do(self._send_a_digest_and_sign_its_links())
         self.expected = Preferences()
         self.used: set[str] = set()
@@ -106,9 +108,11 @@ class LinkMachine(AsyncMachine):
         world.new_items("alpha", 1)
         outcome = await world.run(force=True)
         assert outcome.digest_id is not None
+
         self.expires_at = world.clock.now() + timedelta(
             days=settings.FEEDBACK_TOKEN_DAYS
         )
+
         event_id = (await world.ctx.digests.list_placements(outcome.digest_id))[
             0
         ].event_id
@@ -144,6 +148,7 @@ class LinkMachine(AsyncMachine):
 
         for name, signal in (("more", "more_like_this"), ("less", "less_like_this")):
             scope = feedback_token.feedback_scope(signal, event_id, None, None)
+
             links.append(
                 Link(
                     name=name,
@@ -158,6 +163,7 @@ class LinkMachine(AsyncMachine):
             )
 
         scope = feedback_token.feedback_scope("mute_source", None, "beta", None)
+
         links.append(
             Link(
                 name="mute",
@@ -263,9 +269,11 @@ class LinkMachine(AsyncMachine):
 
         assert profile.digest_style is _STYLES[self.expected.style]
         assert interests.technical_depth is _DEPTHS[self.expected.depth]
+
         assert interests.topic_weights.get(Topic.MODELS, 1.0) == pytest.approx(
             self.expected.topic_weight
         )
+
         assert alpha.weight == pytest.approx(self.expected.source_weight)
         assert beta.enabled is not self.expected.muted
         assert ("beta" in interests.blocked_sources) is self.expected.muted
@@ -289,6 +297,7 @@ class LinkMachine(AsyncMachine):
         answers = self.do(
             self.world.database.fetch_all("SELECT question FROM quiz_answers")
         )
+
         feedback = self.do(self.world.database.fetch_all("SELECT signal FROM feedback"))
 
         assert len(answers) + len(feedback) == len(self.used)

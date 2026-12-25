@@ -107,9 +107,11 @@ class TestMac:
         good = keys.mac(ring[0], "session-1")
 
         assert not keys.mac_matches(ring, "session-2", good)
+
         assert not keys.mac_matches(
             keys.keyring([SECOND], KeyPurpose.CSRF), "session-1", good
         )
+
         assert not keys.mac_matches(ring, "session-1", "é")
         assert not keys.mac_matches((), "session-1", good)
 
@@ -184,6 +186,7 @@ class TestNormaliseEmail:
 
         if not is_error(address):  # smell: a refused text has no normal form
             assert keys.normalise_email(address) == address
+
             assert not any(
                 unicodedata.category(character)[0] in "CZ" for character in address
             )

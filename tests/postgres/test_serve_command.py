@@ -45,6 +45,7 @@ def _command(*words: str, **settings: str) -> subprocess.Popen[str]:
 
 def _pause(process: subprocess.Popen[str]) -> None:
     """A tenth of a second, or less when the process ends."""
+
     with contextlib.suppress(subprocess.TimeoutExpired):
         process.wait(timeout=0.1)
 
@@ -81,6 +82,7 @@ def _serving(
     postgres_url: str,
 ) -> Iterator[tuple[subprocess.Popen[str], str, str]]:
     ports = _free_port(), _free_port()
+
     process = _command(
         "serve",
         DATABASE_URL=postgres_url,
@@ -88,6 +90,7 @@ def _serving(
         API_PORT=str(ports[0]),
         INTERNAL_PORT=str(ports[1]),
     )
+
     public, internal = (f"http://127.0.0.1:{port}" for port in ports)
     _wait_for(f"{public}/healthz", process)
 
@@ -134,6 +137,7 @@ class TestServe:
                     b"Expect: 100-continue\r\n"
                     b"Content-Length: %d\r\n\r\n" % len(body)
                 )
+
                 # The service has the request and waits for its body.
                 started = connection.recv(65_536)
                 process.send_signal(signal.SIGTERM)
@@ -155,6 +159,7 @@ class TestServe:
             DATABASE_URL=postgres_url,
             RESEND_WEBHOOK_SECRETS="canary-not-a-provider-secret",
         )
+
         output = process.communicate(timeout=60)[0]
 
         assert process.returncode == 3
@@ -177,6 +182,7 @@ def test_an_operator_command_runs_in_the_same_image(postgres_url: str) -> None:
     process = _command(
         "admin", "pause", "signup_paused", "--actor", "ops", DATABASE_URL=postgres_url
     )
+
     output = process.communicate(timeout=60)[0]
 
     assert (process.returncode, output) == (0, "signup_paused is set\n")

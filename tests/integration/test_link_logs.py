@@ -71,9 +71,11 @@ async def test_a_valid_link_that_cannot_be_applied_is_an_error_with_the_reason(
     outcome = await _follow_feedback(world, "pin_thread")
 
     assert outcome is LinkError.FAILED
+
     assert logs.interface_record(caplog, "Applying feedback failed.") == {
         "error": "not_found"
     }
+
     assert logs.interface_records(caplog, "Feedback recorded.") == []
 
 

@@ -56,6 +56,7 @@ class SendBatchRepository:
         self, batch_id: str, *, worker: str, seconds: float, payload_sha256: str
     ) -> SendBatch:
         """Held by the worker, which asks the provider as soon as this is stored."""
+
         await self._db.execute(
             "INSERT INTO send_batches (id, state, attempts, claim_epoch, claimed_by, "
             "available_at, payload_sha256, created_at) "
@@ -92,6 +93,7 @@ class SendBatchRepository:
         self, worker: str, *, limit: int, seconds: float
     ) -> list[SendBatch]:
         """The state stays, since it says whether the provider may have been asked."""
+
         return await self._claim(worker, limit=limit, seconds=seconds)
 
     async def claim_unresolved(
@@ -99,6 +101,7 @@ class SendBatchRepository:
     ) -> list[SendBatch]:
         """Batches that must not be asked again: the provider may have forgotten the
         key, or no digest in them is still in time."""
+
         return await self._claim(
             worker,
             limit=limit,
@@ -112,6 +115,7 @@ class SendBatchRepository:
     async def lock(self, batch: SendBatch) -> bool:
         """MUST come first in an `atomic` block that changes the deliveries of the
         batch, and the block MUST change nothing when this is False."""
+
         return await self._change(batch, "state = state", ())
 
     async def start(self, batch: SendBatch, *, payload_sha256: str) -> bool:
@@ -124,6 +128,7 @@ class SendBatchRepository:
     ) -> bool:
         """The payload is kept from the first unclear outcome on, so that every repeat
         is the same whatever is deployed in between."""
+
         return await self._change(
             batch,
             "payload = COALESCE(payload, ?), claimed_by = NULL, "
@@ -133,6 +138,7 @@ class SendBatchRepository:
 
     async def release(self, batch: SendBatch, *, delay_seconds: float) -> bool:
         """For a batch that was claimed and could not be worked on."""
+
         return await self._change(
             batch, "claimed_by = NULL, available_at = app_now_plus(?)", (delay_seconds,)
         )
@@ -157,6 +163,7 @@ class SendBatchRepository:
     async def messages_since(self, moment: datetime) -> int:
         """Digests handed to the provider in batches made since the moment, the ones on
         their way included."""
+
         row = await self._db.fetch_one(
             "SELECT COUNT(*) AS messages FROM send_batches b "
             "JOIN deliveries d ON d.batch_id = b.id WHERE b.created_at >= ? "

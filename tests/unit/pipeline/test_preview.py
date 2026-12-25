@@ -28,6 +28,7 @@ async def test_a_second_preview_of_a_day_replaces_the_first(
     path = await preview.write("second", "2026-11-02")
 
     assert path.read_text(encoding="utf-8") == "second"
+
     assert [entry.name for entry in tmp_path.iterdir()] == [  # noqa: ASYNC240
         "digest-2026-11-02.html"
     ]

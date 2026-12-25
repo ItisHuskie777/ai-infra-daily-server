@@ -31,6 +31,7 @@ class OutboxSendingRepository:
         self, worker: str, *, limit: int, seconds: float
     ) -> list[OutboxMail]:
         """Never a mail whose link has expired."""
+
         rows = await self._db.execute_returning(
             self._db.dialect.claim(
                 table="outbox",
@@ -65,6 +66,7 @@ class OutboxSendingRepository:
 
     async def remove(self, mail: OutboxMail) -> bool:
         """The row holds an address and a working link, so it goes at once."""
+
         changed = await self._db.execute(
             "DELETE FROM outbox WHERE id = ? AND claimed_by = ? AND claim_epoch = ?",
             (mail.id, mail.claimed_by, mail.epoch),
@@ -84,6 +86,7 @@ class OutboxSendingRepository:
     async def release(self, mail: OutboxMail, *, delay_seconds: float) -> bool:
         """To be asked again under the same key. An accepted mail whose answer was lost
         is then not sent twice."""
+
         changed = await self._db.execute(
             "UPDATE outbox SET state = 'queued', claimed_by = NULL, "
             "available_at = app_now_plus(?) "
@@ -95,6 +98,7 @@ class OutboxSendingRepository:
 
     async def purge(self, *, keep_seconds: float) -> int:
         """Mails whose link has expired, and failed ones after the time given."""
+
         return await self._db.execute(
             "DELETE FROM outbox WHERE expires_at <= app_now() "
             "OR created_at <= app_now_plus(?)",

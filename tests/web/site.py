@@ -52,6 +52,7 @@ _CSRF = re.compile(r'name="csrf" value="([0-9a-f]+)"')
 
 def set_cookie(browser: httpx.AsyncClient, name: str, value: str) -> None:
     """Replaces the cookie of the site, where httpx alone would keep both."""
+
     browser.cookies.set(name, value, domain="news.example.org", path="/")
 
 
@@ -94,11 +95,13 @@ class Site:
 
     async def mail(self, email: str) -> str:
         """The link in the newest mail to the address."""
+
         row = await self.store.fetch_one(
             "SELECT payload_json FROM outbox WHERE email = ? "
             "ORDER BY created_at DESC, id DESC LIMIT 1",
             (email,),
         )
+
         assert row is not None, "no mail"
         url = OutboxPayload.model_validate_json(str(row["payload_json"])).url
         self.private.add(url.partition("token=")[2])
@@ -114,12 +117,14 @@ class Site:
 
     async def follow(self, browser: httpx.AsyncClient, url: str) -> httpx.Response:
         """Presses the button of the page the link opens."""
+
         return await browser.post(
             "/confirm", data={"token": url.partition("token=")[2]}, headers=ORIGIN
         )
 
     async def member(self, email: str = ANN) -> httpx.AsyncClient:
         """A browser that has signed up, confirmed and is logged in."""
+
         browser = self.browser()
         await self.ask(browser, "/signup", email)
         entered = await self.follow(browser, await self.mail(email))
@@ -157,6 +162,7 @@ class Site:
         message_id: str | None = None,
     ) -> str:
         delivery_id = f"{user_id}:{date}"
+
         await self.store.execute(
             "INSERT INTO deliveries (id, user_id, local_date, state, available_at, "
             "due_at, expires_at, subject, provider_message_id, created_at) VALUES "
@@ -173,6 +179,7 @@ class Site:
             "VALUES (?, 'T', app_now(), app_now())",
             (event_id,),
         )
+
         await self.store.execute(
             "INSERT INTO event_summaries (event_id, signature, headline, summary, "
             "language, payload_json, item_ids_json, item_kinds_json, topics_json, "
@@ -199,6 +206,7 @@ class Site:
                 expires_at=datetime.now(tz=UTC) + lifetime,
             ),
         )
+
         self.private.add(token)
 
         return token

@@ -20,6 +20,7 @@ class TestHealth:
         response = await client.get("/api/health")
 
         assert response.status_code == 200
+
         assert response.json() == {
             "ok": True,
             "service": "ai-infra-daily",
@@ -36,6 +37,7 @@ class TestHealth:
         response = await client.get("/api/health")
 
         assert outcome.status is RunStatus.SENT
+
         assert response.json() == {
             "ok": True,
             "service": "ai-infra-daily",
@@ -59,6 +61,7 @@ class TestHealth:
 
         assert body["last_sent_date"] is None
         assert body["last_run"]["outcome"] == "failed"
+
         assert set(body["last_run"]) == {
             "started_at",
             "finished_at",

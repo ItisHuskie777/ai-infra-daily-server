@@ -144,6 +144,7 @@ def _describe_event(event: EventWithItems, sources: Mapping[str, Source]) -> str
     for item in event.items[:_ITEMS_PER_EVENT_IN_PROMPT]:
         source = sources[item.source_id].name if item.source_id in sources else None
         author = "" if item.author is None else f", {item.author}"
+
         lines.append(
             f"  - [{item.kind}] {_untrusted.fence(item.title)} "
             f"({source or item.source_id}{_untrusted.fence(author)})"
@@ -219,8 +220,8 @@ def _count_matches(text: str, keywords: Sequence[str]) -> int:
 
 def _heuristic_score(event: EventWithItems, interests: Interests) -> Judgement:
     """Keyword and engagement based stand-in for when the model is unavailable."""
-    text = "\n".join([event.title, *(item.title for item in event.items)]).lower()
 
+    text = "\n".join([event.title, *(item.title for item in event.items)]).lower()
     matches = _count_matches(text, [*interests.topics, *interests.keywords_include])
     excluded = _count_matches(text, interests.keywords_exclude)
     followed = {author.lower() for author in interests.followed_authors}
@@ -260,6 +261,7 @@ def _heuristic_topics(text: str) -> tuple[Topic, ...]:
         (sum(text.count(cue) for cue in cues), topic)
         for topic, cues in _TOPIC_KEYWORDS.items()
     ]
+
     ordered = sorted((hit for hit in hits if hit[0] > 0), key=lambda hit: -hit[0])
 
     return tuple(topic for _, topic in ordered[:_MAX_TOPICS_PER_EVENT])
@@ -301,6 +303,7 @@ async def _score_batch(
                 "Model returned no score for event; using the heuristic score.",
                 extra={"event_id": event.id},
             )
+
             scores[event.id] = _heuristic_score(event, rubric.interests)
 
     return scores
@@ -308,6 +311,7 @@ async def _score_batch(
 
 def _signature(event: EventWithItems, rubric: Rubric) -> str:
     """Changes when the event gains or loses items or the rubric changes."""
+
     material = "\n".join([*sorted(item.id for item in event.items), rubric.identity])
 
     return hashlib.sha256(material.encode()).hexdigest()[:_SIGNATURE_LENGTH]
@@ -321,8 +325,10 @@ async def judge(
 ) -> dict[str, Judgement]:
     """Reuses stored scores for unchanged events and scores the rest in concurrent
     batches; only scores that came from the model are stored."""
+
     signatures = {event.id: _signature(event, rubric) for event in events}
     cached = await ctx.events.scores(list(signatures))
+
     scores = {
         event_id: Judgement(
             relevance=stored.relevance,
@@ -332,6 +338,7 @@ async def judge(
         for event_id, stored in cached.items()
         if stored.signature == signatures[event_id]
     }
+
     pending = [event for event in events if event.id not in scores]
     semaphore = asyncio.Semaphore(settings.RANK_CONCURRENCY)
 
@@ -359,6 +366,7 @@ async def judge(
             if scores[event.id].from_model
         }
     )
+
     logger.info(
         "Scored events.",
         extra={"events": len(events), "reused": len(events) - len(pending)},
@@ -373,6 +381,7 @@ def topics_in_field(
     """An event reported only by paper feeds is filed under research when it is in the
     owner's research field and left out (None) when it is not; other events keep their
     topics."""
+
     if not all(item.source_id in paper_sources for item in event.items):
         return topics
 
@@ -390,6 +399,7 @@ def _without_blocked(
 ) -> list[EventWithItems]:
     """Items from blocked sources are removed before scoring and display; an event left
     with nothing is dropped."""
+
     kept: list[EventWithItems] = []
 
     for event in events:
@@ -451,6 +461,7 @@ async def rank_events(
     substance), holds back repeats of a story already ranked higher and drops events
     covered only by blocked sources (FR5.1). A model failure degrades to heuristic
     scores."""
+
     sources_by_id = {source.id: source for source in sources}
     eligible = _without_blocked(events, _blocked_source_ids(interests, sources))
 
@@ -458,17 +469,19 @@ async def rank_events(
         return []
 
     scores = await judge(ctx, _reader_rubric(interests), eligible, sources_by_id)
+
     paper_sources = {
         source.id for source in sources if source.category is SourceCategory.PAPER
     }
+
     topics = {
         event.id: found
         for event in eligible
         if (found := topics_in_field(event, scores[event.id].topics, paper_sources))
         is not None
     }
-    eligible = [event for event in eligible if event.id in topics]
 
+    eligible = [event for event in eligible if event.id in topics]
     threads = await load_threads(ctx, eligible)
     now = ctx.clock.now()
 

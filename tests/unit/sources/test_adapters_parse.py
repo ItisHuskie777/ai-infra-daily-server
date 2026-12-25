@@ -176,6 +176,7 @@ class TestHackerNews:
         fetched = fetch(
             HackerNewsAdapter(), self.FRONT, served(HN_FRONT, {"hits": [self.hit()]})
         )
+
         assert isinstance(fetched, list)
         (item,) = fetched
 
@@ -211,9 +212,11 @@ class TestHackerNews:
             self.hit(objectID="5", title=None),
             self.hit(objectID="6", url="ftp://files.example.com/x"),
         ]
+
         fetched = fetch(
             HackerNewsAdapter(), self.FRONT, served(HN_FRONT, {"hits": hits})
         )
+
         assert isinstance(fetched, list)
 
         assert [item.url[-1] for item in fetched] == ["2"]
@@ -231,10 +234,12 @@ class TestHackerNews:
         config = HackerNewsConfig(
             mode="search", query=" open ran & 6g ", min_points=20, comment_limit=0
         )
+
         url = (
             f"{HN}/search_by_date?query=open%20ran%20%26%206g&tags=story"
             "&numericFilters=points%3E20"
         )
+
         http = served(url, {"hits": []})
 
         assert fetch(HackerNewsAdapter(), config, http) == []
@@ -247,6 +252,7 @@ class TestHackerNews:
         config = HackerNewsConfig(
             mode="search", query=query, min_points=0, comment_limit=0
         )
+
         http = TableHttp()
 
         assert fetch(HackerNewsAdapter(), config, http) is FetchError.NOT_CONFIGURED
@@ -255,6 +261,7 @@ class TestHackerNews:
     def test_the_best_comments_are_attached_up_to_the_limit(self) -> None:
         config = HackerNewsConfig(mode="front", min_points=0, comment_limit=2)
         http = served(HN_FRONT, {"hits": [self.hit()]})
+
         http.serve(
             f"{HN}/items/101",
             json.dumps(
@@ -269,6 +276,7 @@ class TestHackerNews:
                 }
             ),
         )
+
         fetched = fetch(HackerNewsAdapter(), config, http)
         assert isinstance(fetched, list)
 
@@ -356,6 +364,7 @@ class TestBluesky:
                 "repostCount": 1,
             }
         }
+
         post = entry["post"]
         assert isinstance(post, dict)
         post.update(changes)
@@ -379,9 +388,11 @@ class TestBluesky:
 
     def test_the_handle_is_the_author_without_a_display_name(self) -> None:
         entry = self.post(author={"handle": "ada.example.com", "displayName": "  "})
+
         fetched = fetch(
             BlueskyAdapter(), self.AUTHOR, served(BSKY_AUTHOR, {"feed": [entry]})
         )
+
         assert isinstance(fetched, list)
 
         assert fetched[0].author == "ada.example.com"
@@ -392,9 +403,11 @@ class TestBluesky:
             embed={"external": {"uri": "https://lab.example.com/paper"}},
             likeCount=None,
         )
+
         fetched = fetch(
             BlueskyAdapter(), self.AUTHOR, served(BSKY_AUTHOR, {"feed": [entry]})
         )
+
         assert isinstance(fetched, list)
 
         assert fetched[0].text == "https://lab.example.com/paper"
@@ -403,9 +416,11 @@ class TestBluesky:
 
     def test_a_linked_page_follows_the_words_of_the_post_on_its_own_line(self) -> None:
         entry = self.post(embed={"external": {"uri": "https://lab.example.com/paper"}})
+
         fetched = fetch(
             BlueskyAdapter(), self.AUTHOR, served(BSKY_AUTHOR, {"feed": [entry]})
         )
+
         assert isinstance(fetched, list)
 
         assert fetched[0].text == "First line\nsecond\nhttps://lab.example.com/paper"
@@ -425,10 +440,12 @@ class TestBluesky:
         config = BlueskyConfig(
             mode="feed", feed_uri="at://did:plc:x/app.bsky.feed.generator/ai"
         )
+
         url = (
             f"{BSKY}/app.bsky.feed.getFeed"
             "?feed=at%3A%2F%2Fdid%3Aplc%3Ax%2Fapp.bsky.feed.generator%2Fai&limit=30"
         )
+
         http = served(url, {"feed": []})
 
         assert fetch(BlueskyAdapter(), config, http) == []
@@ -480,6 +497,7 @@ class TestBluesky:
         assert post_url("ada", "at://did/app.bsky.feed.post/3k") == (
             "https://bsky.app/profile/ada/post/3k"
         )
+
         assert post_url("ada", "3k") == "https://bsky.app/profile/ada/post/3k"
 
 
@@ -509,6 +527,7 @@ class TestYoutube:
             ("https://www.youtube.com/watch?v=abc123", "A talk"),
             ("https://www.youtube.com/watch?v=zzz", "No id"),
         ]
+
         first = fetched[0]
         assert first.kind is ItemKind.COMMENTARY
         assert first.author == "Ada"
@@ -576,9 +595,11 @@ class TestReddit:
             '/u/ada </a> <span><a href="https://lab.example.com/paper?a=1&amp;b=2">[link]</a>'
             f'</span> <span><a href="{self.THREAD}">[comments]</a></span>'
         )
+
         fetched = fetch(
             RedditAdapter(), self.CONFIG, served(REDDIT_FEED, self.feed(content))
         )
+
         assert isinstance(fetched, list)
         (item,) = fetched
 
@@ -592,9 +613,11 @@ class TestReddit:
 
     def test_a_self_post_is_its_own_canonical_page(self) -> None:
         content = f'<p>Question</p> <a href="{self.THREAD}">[link]</a>'
+
         fetched = fetch(
             RedditAdapter(), self.CONFIG, served(REDDIT_FEED, self.feed(content))
         )
+
         assert isinstance(fetched, list)
 
         assert fetched[0].canonical_url == self.THREAD.rstrip("/")
@@ -603,6 +626,7 @@ class TestReddit:
         fetched = fetch(
             RedditAdapter(), self.CONFIG, served(REDDIT_FEED, self.feed("<p>x</p>"))
         )
+
         assert isinstance(fetched, list)
 
         assert fetched[0].canonical_url == self.THREAD.rstrip("/")
@@ -628,12 +652,14 @@ class TestReddit:
 
     def test_a_429_is_retried_once_after_the_announced_wait(self) -> None:
         slept, adapter = self.sleeper()
+
         limited = response(
             REDDIT_FEED,
             "",
             status=429,
             headers={"x-ratelimit-remaining": "0", "x-ratelimit-reset": "30"},
         )
+
         http = SequenceHttp([limited, response(REDDIT_FEED, self.feed("<p>x</p>"))])
         fetched = fetch(adapter, self.CONFIG, http)
 
@@ -659,13 +685,16 @@ class TestReddit:
     ) -> None:
         """The budget is the source deadline less one request, 105 s here; the wait
         is the announced reset plus one second, capped at 121 s."""
+
         slept, adapter = self.sleeper()
+
         limited = response(
             REDDIT_FEED,
             "",
             status=429,
             headers={"x-ratelimit-remaining": "0", "x-ratelimit-reset": reset},
         )
+
         http = SequenceHttp([limited, response(REDDIT_FEED, self.feed("<p>x</p>"))])
         fetched = fetch(adapter, self.CONFIG, http)
 
@@ -674,16 +703,19 @@ class TestReddit:
 
     def test_the_next_fetch_waits_for_the_window_the_last_reply_announced(self) -> None:
         slept, adapter = self.sleeper()
+
         last_allowed = response(
             REDDIT_FEED,
             self.feed("<p>x</p>"),
             headers={"x-ratelimit-remaining": "0.0", "x-ratelimit-reset": "12"},
         )
+
         plenty_left = response(
             REDDIT_FEED,
             self.feed("<p>x</p>"),
             headers={"x-ratelimit-remaining": "1", "x-ratelimit-reset": "12"},
         )
+
         http = SequenceHttp([last_allowed, plenty_left, plenty_left])
         ctx = light_context(TableHttp())
         ctx._http = http
@@ -741,9 +773,11 @@ class TestX:
 
     def test_a_tweet_becomes_a_commentary_item(self) -> None:
         browser = self.browser([self.card()])
+
         fetched = fetch(
             XAdapter(cookie="auth=1"), self.HOME, TableHttp(), browser=browser
         )
+
         assert isinstance(fetched, list)
         (item,) = fetched
 
@@ -771,9 +805,11 @@ class TestX:
         browser = self.browser(
             [self.card(text="  ", author=None, time=None, group_label=None)]
         )
+
         fetched = fetch(
             XAdapter(cookie="auth=1"), self.HOME, TableHttp(), browser=browser
         )
+
         assert isinstance(fetched, list)
         (item,) = fetched
 
@@ -786,9 +822,11 @@ class TestX:
 
     def test_the_title_is_cut_at_80_characters(self) -> None:
         browser = self.browser([self.card(text="y" * 81)])
+
         fetched = fetch(
             XAdapter(cookie="auth=1"), self.HOME, TableHttp(), browser=browser
         )
+
         assert isinstance(fetched, list)
 
         assert fetched[0].title == "y" * 80
@@ -831,6 +869,7 @@ class TestX:
         self, cookie: str, with_browser: bool
     ) -> None:
         browser = self.browser([self.card()]) if with_browser else None
+
         fetched = fetch(
             XAdapter(cookie=cookie), self.HOME, TableHttp(), browser=browser
         )
@@ -892,10 +931,13 @@ class TestX:
     def test_wall_words_in_a_page_that_gave_tweets_do_not_block_it(self) -> None:
         """A post may talk about signing in; the page counts as a wall only when
         nothing was extracted from it."""
+
         browser = self.browser([self.card()], html="<p>How to sign in to X</p>")
+
         fetched = fetch(
             XAdapter(cookie="auth=1"), self.HOME, TableHttp(), browser=browser
         )
+
         assert isinstance(fetched, list)
 
         assert [item.title for item in fetched] == ["First line of the post"]
@@ -909,6 +951,7 @@ class TestX:
 
     def test_another_kind_of_source_is_unsupported(self) -> None:
         config = RssConfig(url="https://a.example.com/feed")
+
         fetched = fetch(
             XAdapter(cookie="auth=1"), config, TableHttp(), browser=self.browser([])
         )
@@ -957,13 +1000,16 @@ class TestXiaohongshu:
                 {"text": "无赞"},
             ],
         }
+
         browser = self.browser(detail)
+
         fetched = fetch(
             XiaohongshuAdapter(cookie="web_session=1"),
             self.FOLLOWING,
             TableHttp(),
             browser=browser,
         )
+
         assert isinstance(fetched, list)
         (item,) = fetched
 
@@ -976,10 +1022,12 @@ class TestXiaohongshu:
         assert item.language is Language.ZH
         assert item.published_at == datetime(2026, 11, 2, 8, tzinfo=UTC)
         assert item.engagement == Engagement(likes=3_400, comments=12)
+
         assert item.comments == (
             Comment(id="7", author=None, text="多", score=1_500),
             Comment(id="c1", author="甲", text="少", score=2),
         )
+
         assert browser.rendered == [
             (self.FEED_URL, "web_session=1", 3),
             (self.NOTE_URL, "web_session=1", 0),
@@ -1003,12 +1051,14 @@ class TestXiaohongshu:
                 self.NOTE_URL: note_page,
             }
         )
+
         fetched = fetch(
             XiaohongshuAdapter(cookie="web_session=1"),
             self.FOLLOWING,
             TableHttp(),
             browser=browser,
         )
+
         assert isinstance(fetched, list)
         (item,) = fetched
 
@@ -1037,6 +1087,7 @@ class TestXiaohongshu:
             TableHttp(),
             browser=self.browser(detail, title=card_title),
         )
+
         assert isinstance(fetched, list)
 
         assert fetched[0].title == title
@@ -1048,6 +1099,7 @@ class TestXiaohongshu:
             TableHttp(),
             browser=self.browser({"time": "2026-10-30T12:00:00Z"}),
         )
+
         assert isinstance(fetched, list)
 
         assert fetched[0].published_at == datetime(2026, 10, 30, 12, tzinfo=UTC)
@@ -1083,10 +1135,12 @@ class TestXiaohongshu:
             (comment.id, comment.text, comment.score)
             for comment in xiaohongshu._select_comments(detail, 2)
         ] == [("comment-1", "b", 3), ("comment-2", "c", 2)]
+
         assert xiaohongshu._select_comments(detail, 0) == []
 
     def test_notes_without_a_note_address_or_id_and_repeats_are_dropped(self) -> None:
         make = xiaohongshu._FeedNote
+
         notes = [
             make(note_id=NOTE_ID, url=f"https://www.xiaohongshu.com/explore/{NOTE_ID}"),
             make(note_id=NOTE_ID, url=f"https://www.xiaohongshu.com/explore/{NOTE_ID}"),
@@ -1143,6 +1197,7 @@ class TestXiaohongshu:
         self, cookie: str, with_browser: bool
     ) -> None:
         browser = self.browser({}) if with_browser else None
+
         fetched = fetch(
             XiaohongshuAdapter(cookie=cookie),
             self.FOLLOWING,
@@ -1165,6 +1220,7 @@ class TestXiaohongshu:
         self, feed_page: RenderedPage | BrowserError, error: FetchError
     ) -> None:
         browser = ScriptedBrowser({self.FEED_URL: feed_page})
+
         fetched = fetch(
             XiaohongshuAdapter(cookie="web_session=1"),
             self.FOLLOWING,
@@ -1176,6 +1232,7 @@ class TestXiaohongshu:
 
     def test_another_kind_of_source_is_unsupported(self) -> None:
         config = RssConfig(url="https://a.example.com/feed")
+
         fetched = fetch(
             XiaohongshuAdapter(cookie="web_session=1"),
             config,

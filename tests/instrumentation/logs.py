@@ -33,6 +33,7 @@ def field(record: logging.LogRecord, name: str) -> object:
 
 def fields(record: logging.LogRecord) -> dict[str, object]:
     """What the call passed in `extra`."""
+
     return {
         name: value
         for name, value in vars(record).items()
@@ -45,6 +46,7 @@ def interface_records(
 ) -> list[dict[str, object]]:
     """The fields of every captured record with this message, oldest first, after
     each was compared with its entry in the contract."""
+
     assert message in BY_MESSAGE, f"{message!r} is not in the contract"
     contract = BY_MESSAGE[message]
     found: list[dict[str, object]] = []
@@ -64,6 +66,7 @@ def interface_record(
     caplog: pytest.LogCaptureFixture, message: str
 ) -> dict[str, object]:
     """The fields of the one captured record with this message."""
+
     found = interface_records(caplog, message)
     assert len(found) == 1, f"{len(found)} records say {message!r}"
 
@@ -88,6 +91,7 @@ class _Lines(logging.Handler):
 def json_lines() -> Iterator[list[dict[str, object]]]:
     """Every line the service would write at debug level and above while the block
     runs, parsed. The list fills as the service logs."""
+
     logger = logging.getLogger("app")
     handler = _Lines()
     level = logger.level

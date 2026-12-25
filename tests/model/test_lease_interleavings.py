@@ -41,10 +41,12 @@ _HOLDER = {"a": "run-a", "b": "run-b"}
 class TwoProcesses:
     def __init__(self, path: Path) -> None:
         self.clock = SteppingClock(START)
+
         self._databases = {
             "a": SqliteDatabase(str(path)),
             "b": SqliteDatabase(str(path)),
         }
+
         self._runs = {
             name: RunRepository(database) for name, database in self._databases.items()
         }
@@ -148,6 +150,7 @@ async def _run_every_sequence(processes: TwoProcesses) -> int:
                 assert not all(believes_it_holds.values()), (
                     f"{sequence}: both runs were told they hold the lease"
                 )
+
                 RECORDER.record(lease.MODEL.name, step, "interleavings")
 
             sequences += 1

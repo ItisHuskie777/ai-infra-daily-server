@@ -57,6 +57,7 @@ class TestWalks:
         paths = walks.shortest_paths(lease.MODEL)
 
         assert paths[lease.FREE] == ()
+
         assert [t.event for t in paths[lease.EXPIRED_B]] == [
             lease.ACQUIRE_B,
             lease.EXPIRE,

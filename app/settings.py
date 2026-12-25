@@ -39,6 +39,7 @@ _INVALID: dict[str, str] = {}
 
 def _legacy(name: str) -> str:
     """A version 3 setting. It must be present, and empty can be a valid choice."""
+
     if name not in os.environ:
         _ABSENT.add(name)
 
@@ -89,6 +90,7 @@ def _switch(name: str, *, default: bool) -> bool:
 
 def _list(name: str) -> tuple[str, ...]:
     """Comma-separated, in order, without empty entries."""
+
     entries = (entry.strip() for entry in _text(name).split(","))
 
     return tuple(entry for entry in entries if entry != "")
@@ -631,6 +633,7 @@ def _sender_problems() -> list[str]:
         "EMAIL_FROM_DIGEST": EMAIL_FROM_DIGEST,
         "EMAIL_FROM_TRANSACTIONAL": EMAIL_FROM_TRANSACTIONAL,
     }
+
     problems = [
         f"{name} must be an address, or a name with an address in angle brackets"
         for name, sender in senders.items()
@@ -659,6 +662,7 @@ def _deliver_problems() -> list[str]:
             "EMAIL_PROVIDER_BASE_URL", EMAIL_PROVIDER_BASE_URL, loopback_allowed=True
         ),
     ]
+
     largest_gap = 24 - DELIVERY_CUTOFF_HOURS - 1
 
     # NOTE: A digest sent at the end of one day's window must not cost the reader the
@@ -729,6 +733,7 @@ def _combination_problems(command: Command) -> list[str]:
 def require(command: Command) -> tuple[str, ...]:
     """What keeps `command` from starting, one line each; none means it can start. A
     line names settings and never quotes a value, since many of them are secrets."""
+
     if command == "legacy":
         used: tuple[str, ...] = (*_LEGACY, "DELIVERY_HOUR", "API_PORT", "LOG_LEVEL")
         missing = [name for name in _LEGACY if name in _ABSENT]

@@ -13,6 +13,7 @@ def build_embedding_text(item: SourceItem) -> str:
 
 async def embed_pending_items(ctx: StageContext, *, batch_size: int = 50) -> int:
     """Embeds every stored item without a vector, batch by batch, until none remain."""
+
     limit = max(1, batch_size)
     seen: set[str] = set()
     embedded = 0

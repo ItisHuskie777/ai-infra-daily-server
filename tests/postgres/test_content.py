@@ -22,6 +22,7 @@ type Prepare = Callable[[str, str], Awaitable[ContentWorld]]
 @pytest.fixture
 async def prepare() -> AsyncGenerator[Prepare]:
     """Makes a content process on the database at an address, under a name."""
+
     opened: list[ContentWorld] = []
 
     async def prepared(address: str, name: str) -> ContentWorld:
@@ -43,11 +44,13 @@ async def test_a_paused_holder_cannot_publish_over_its_successor(
 ) -> None:
     """The first process stops in the middle of its summaries for longer than its lease
     lasts. Another takes over and publishes; then the first one goes on."""
+
     paused = await prepare(postgres_url, "paused")
     successor = await prepare(postgres_url, "successor")
     paused.llm.is_pausing = True
     running = asyncio.create_task(paused.run())
     await paused.llm.reached.wait()
+
     await successor.database.execute(
         "UPDATE leases SET expires_at = app_now_plus(-1) WHERE name = 'content'"
     )
@@ -60,6 +63,7 @@ async def test_a_paused_holder_cannot_publish_over_its_successor(
     assert late.figures.outcome is ContentOutcome.LEASE_LOST
     assert await successor.editions() == [(published.edition_id, "published")]
     rows = await successor.rows("SELECT id, outcome FROM runs ORDER BY id")
+
     assert rows == [
         {"id": late.run_id, "outcome": "abandoned"},
         {"id": published.run_id, "outcome": "published"},
@@ -96,7 +100,9 @@ async def test_a_run_needs_no_more_than_the_rights_of_its_role(
     postgres_url: str, prepare: Prepare
 ) -> None:
     """That role cannot read `users`, so nothing of a reader can reach a prompt."""
+
     name = postgres_url.rpartition("/")[2]
+
     world = await prepare(
         stores.address_of(postgres_url, name, role="aid_content"), "limited"
     )

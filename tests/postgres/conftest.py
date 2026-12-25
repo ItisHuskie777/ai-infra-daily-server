@@ -19,6 +19,7 @@ async def database(postgres_url: str) -> AsyncGenerator[PostgresDatabase]:
 async def rivals(postgres_url: str) -> AsyncGenerator[list[PostgresDatabase]]:
     """Eight processes, as far as the server can tell: each has its own connection,
     and all are open, so that a race starts even."""
+
     opened = [PostgresDatabase(postgres_url, pool_max=2) for _ in range(8)]
 
     for rival in opened:

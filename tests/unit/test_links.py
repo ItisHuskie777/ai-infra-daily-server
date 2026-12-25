@@ -60,6 +60,7 @@ actions = st.builds(
 def signed(payload: object) -> str:
     """A token with a good signature over any document, which only a fault or a holder
     of the key can make."""
+
     body = links._to_base64url(json.dumps(payload, separators=(",", ":")).encode())
 
     return f"{body}.{links._to_base64url(links._signature(RING[0], body))}"
@@ -76,6 +77,7 @@ class TestGolden:
             links.verify_action(RING, GOLDEN_FEEDBACK, purpose="feedback", now=NOW)
             == FEEDBACK
         )
+
         assert links.verify_action(RING, GOLDEN_QUIZ, purpose="quiz", now=NOW) == QUIZ
         assert links.verify_unsubscribe(RING, GOLDEN_UNSUBSCRIBE) == "user-1"
 
@@ -98,10 +100,12 @@ class TestVerify:
         before = claims.expires_at - timedelta(seconds=1)
 
         assert links.sign_action(RING[0], claims) == token
+
         assert (
             links.verify_action(RING, token, purpose=claims.purpose, now=before)
             == claims
         )
+
         assert (
             links.verify_action(
                 RING, token, purpose=claims.purpose, now=claims.expires_at
@@ -121,17 +125,20 @@ class TestVerify:
     ) -> None:
         token = data.draw(st.sampled_from([GOLDEN_FEEDBACK, GOLDEN_UNSUBSCRIBE]))
         position = data.draw(st.integers(0, len(token) - 1))
+
         other = data.draw(
             st.sampled_from("ABCDEFGHabcdefgh0123456789-_.=~ é").filter(
                 lambda character: character != token[position]
             )
         )
+
         changed = token[:position] + other + token[position + 1 :]
         refusals = {LinkError.MALFORMED, LinkError.BAD_SIGNATURE}
 
         assert (
             links.verify_action(RING, changed, purpose="feedback", now=NOW) in refusals
         )
+
         assert links.verify_unsubscribe(RING, changed) in refusals
 
     def test_a_token_serves_its_own_purpose_only(self) -> None:
@@ -140,13 +147,16 @@ class TestVerify:
         assert (
             links.verify_action(RING, GOLDEN_QUIZ, purpose="feedback", now=NOW) is wrong
         )
+
         assert (
             links.verify_action(RING, GOLDEN_FEEDBACK, purpose="quiz", now=NOW) is wrong
         )
+
         assert (
             links.verify_action(RING, GOLDEN_UNSUBSCRIBE, purpose="quiz", now=NOW)
             is wrong
         )
+
         assert links.verify_unsubscribe(RING, GOLDEN_FEEDBACK) is wrong
         assert wrong.service() == "links"
 
@@ -196,10 +206,12 @@ class TestRotation:
         removed = keys.keyring([SECOND], KeyPurpose.LINK)
 
         assert links.verify_unsubscribe(rotated, GOLDEN_UNSUBSCRIBE) == "user-1"
+
         assert (
             links.verify_unsubscribe(removed, GOLDEN_UNSUBSCRIBE)
             is LinkError.BAD_SIGNATURE
         )
+
         assert (
             links.verify_unsubscribe((), GOLDEN_UNSUBSCRIBE) is LinkError.BAD_SIGNATURE
         )

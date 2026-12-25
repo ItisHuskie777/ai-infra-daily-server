@@ -49,6 +49,7 @@ def _write_if_requested(
 
     path = Path(target)
     path.parent.mkdir(parents=True, exist_ok=True)
+
     path.write_text(
         json.dumps(
             {
@@ -92,10 +93,12 @@ async def _one_run(
     started = time.perf_counter()
     outcome = await world.run()
     seconds = time.perf_counter() - started
+
     stages = {
         str(logs.field(record, "stage")): float(str(logs.field(record, "seconds")))
         for record in logs.records(caplog, "Stage finished.")
     }
+
     await world.close()
 
     assert outcome.status is RunStatus.SENT
@@ -111,6 +114,7 @@ def _write_check_cost_if_requested(seconds: list[float], shares: list[float]) ->
 
     path = Path(target)
     path.parent.mkdir(parents=True, exist_ok=True)
+
     path.write_text(
         json.dumps(
             {
@@ -154,6 +158,7 @@ async def test_checking_the_invariants_costs_a_hundredth_of_the_overhead_target(
     has a budget of its own: 0.6 s, a hundredth of the 60 s the pipeline may take.
     The largest of ten runs at the stated load is compared, each on a database that
     holds the digest the run has just stored."""
+
     caplog.set_level("INFO", logger="app.pipeline.run")
     seconds: list[float] = []
     shares: list[float] = []
@@ -178,10 +183,12 @@ async def test_the_overhead_grows_no_faster_than_the_square_of_the_load(
     for factor in _LOAD_FACTORS:
         sources = round(_SOURCES * factor)
         runs = [await _one_run(caplog, sources) for _ in range(_RUNS_PER_LOAD)]
+
         stages = {
             stage: statistics.median(run_stages[stage] for _, run_stages in runs)
             for stage in runs[0][1]
         }
+
         points.append(
             {
                 "factor": factor,

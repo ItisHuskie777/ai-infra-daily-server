@@ -33,6 +33,7 @@ class TestArticlesToTrace:
         articles = [
             stored_item(f"a{index}", language=Language.ZH) for index in range(3)
         ]
+
         entry = placement(ranked_event("e", articles))
 
         assert settings.ORIGINAL_ARTICLES_PER_EVENT == 2
@@ -69,6 +70,7 @@ class TestArticlesToTrace:
 
     def test_commentary_in_another_language_does_not_stop_the_trace(self) -> None:
         article = stored_item("a", language=Language.ZH)
+
         entry = placement(
             ranked_event(
                 "e",
@@ -215,6 +217,7 @@ class TestWithoutSharedOriginals:
         announcement = stored_item("announcement", kind=ItemKind.PRIMARY)
         first = placement(ranked_event("a", [stored_item("a")]))
         second = placement(ranked_event("b", [stored_item("b")]))
+
         traced = [
             originals.lead_with(first, announcement),
             originals.lead_with(second, announcement),
@@ -227,6 +230,7 @@ class TestWithoutSharedOriginals:
     def test_two_entries_traced_to_different_originals_are_both_kept(self) -> None:
         first = placement(ranked_event("a", [stored_item("a")]))
         second = placement(ranked_event("b", [stored_item("b")]))
+
         traced = [
             originals.lead_with(first, stored_item("oa", kind=ItemKind.PRIMARY)),
             originals.lead_with(second, stored_item("ob", kind=ItemKind.PRIMARY)),

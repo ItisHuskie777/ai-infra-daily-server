@@ -12,10 +12,12 @@ class ConsentRepository:
     ) -> None:
         """Takes the place of a request that was never confirmed. For an id that no user
         has, both statements run and change nothing."""
+
         await self._db.execute(
             "DELETE FROM consents WHERE user_id = ? AND confirmed_at IS NULL",
             (user_id,),
         )
+
         await self._db.execute(
             "INSERT INTO consents (id, user_id, text_version, requested_at, ip) "
             "SELECT ?, u.id, ?, app_now(), ? FROM users u WHERE u.id = ?",

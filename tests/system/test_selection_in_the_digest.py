@@ -31,6 +31,7 @@ _EVENT = re.compile(r"^Event (evt-[0-9a-f]+): <untrusted>(.*?)</untrusted>", re.
 def _score_by_title(user: str) -> Reply:
     """Reports score 0.9, commentary 0.5 and the pinned story 0.1, all on one topic,
     so they compete for the places of one category."""
+
     scores = []
 
     for event_id, title in _EVENT.findall(user):
@@ -56,6 +57,7 @@ def _score_by_title(user: str) -> Reply:
 async def _a_busy_day(world: World, *, reports: int, voices: int) -> None:
     """Every story from its own source, so the limit of two events per source in a
     category plays no part."""
+
     world.llm.on(SCORE_SHEET, _score_by_title)
 
     for index in range(reports):
@@ -67,6 +69,7 @@ async def _a_busy_day(world: World, *, reports: int, voices: int) -> None:
         source = f"voice-{index:02d}"
         await world.add_source(source, category=SourceCategory.AUTHOR)
         item = world.new_items(source, 1, kind=ItemKind.COMMENTARY)[0]
+
         world.adapter.give(
             source, [item.model_copy(update={"title": f"A commentary by {source}"})]
         )
@@ -131,15 +134,18 @@ async def test_a_pinned_story_is_in_the_digest_although_it_ranks_last(
 ) -> None:
     await world.add_source("followed")
     first = world.new_items("followed", 1, story="pinned-story")[0]
+
     world.adapter.give(
         "followed", [first.model_copy(update={"title": "The pinned story begins"})]
     )
+
     await world.run()
     thread = (await world.ctx.threads.list_active(since=world.clock.now()))[0]
     await threads.set_pinned(world.ctx, thread.id, pinned=True)
 
     world.clock.advance(timedelta(days=1))
     await _a_busy_day(world, reports=25, voices=8)
+
     world.adapter.give(
         "followed",
         [
@@ -152,11 +158,13 @@ async def test_a_pinned_story_is_in_the_digest_although_it_ranks_last(
     outcome = await world.run()
 
     placements = await _placements(world, outcome.digest_id)
+
     titles = {
         item.title
         for placement in placements
         for item in await world.ctx.items.find_by_ids(list(placement.item_ids))
     }
+
     assert outcome.status is RunStatus.SENT
     assert "The pinned story goes on" in titles
     assert len(placements) == _BUDGET

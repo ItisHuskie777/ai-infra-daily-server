@@ -65,7 +65,7 @@ class TestMetrics:
 
 
 def test_an_edition_passes_the_gate_and_fills_every_section() -> None:
-    rows = smoke_test.entry_rows("edition-1")
+    rows = smoke_test.entry_rows("edition-1", datetime.now(UTC))
 
     assert len(rows) >= 20
     assert len({row[4] for row in rows}) == 7

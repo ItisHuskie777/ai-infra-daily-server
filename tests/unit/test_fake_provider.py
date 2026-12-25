@@ -105,9 +105,11 @@ class TestAcceptance:
         answer = await _send(_provider(record, clock), body=_body(100))
 
         assert answer.status == 200
+
         assert [entry["to"] for entry in record.lines] == [
             f"r{n}@example.org" for n in range(100)
         ]
+
         assert answer.body["data"] == [{"id": entry["id"]} for entry in record.lines]
         assert {entry["key"] for entry in record.lines} == {"batch-1"}
         assert len(record.writes) == 1
@@ -190,6 +192,7 @@ class TestIdempotency:
             409,
             "invalid_idempotent_request",
         )
+
         assert len(record.lines) == 1
 
     async def test_a_twin_of_a_running_request_is_told_to_come_back(self) -> None:
@@ -199,10 +202,12 @@ class TestIdempotency:
         first, twin = await asyncio.gather(_send(provider), _send(provider))
 
         assert first.status == 200
+
         assert (twin.status, twin.body["name"]) == (
             409,
             "concurrent_idempotent_requests",
         )
+
         assert len(record.lines) == 1
 
     async def test_without_a_key_a_repeat_is_sent_again(self) -> None:
@@ -327,6 +332,7 @@ async def test_the_process_serves_the_mail_adapter_and_its_record_survives_a_kil
     running, url = process
     client = http.create(user_agent="test", post_origins=(url,))
     adapter = ResendEmail(client, api_key="test", sender="", base_url=url)
+
     messages = [
         EmailMessage(
             sender="Digest <digest@news.example.org>",
@@ -348,6 +354,7 @@ async def test_the_process_serves_the_mail_adapter_and_its_record_survives_a_kil
     lines = [
         json.loads(line) for line in (tmp_path / "sent.jsonl").read_text().splitlines()
     ]
+
     assert isinstance(sent, SentBatch)
     assert [line["id"] for line in lines] == list(sent.message_ids)
     assert [line["to"] for line in lines] == ["r0@example.org", "r1@example.org"]

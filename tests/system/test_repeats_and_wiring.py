@@ -25,17 +25,21 @@ async def test_a_headline_sent_yesterday_is_not_sent_again_under_a_new_address(
 ) -> None:
     headline = "Vendor ships the third version of its model"
     now = world.clock.now()
+
     world.adapter.give(
         "alpha",
         [make_item("alpha", "original", story="s1", title=headline, published_at=now)],
     )
+
     first = await world.run()
 
     world.clock.advance(timedelta(days=1))
     later = world.clock.now()
+
     reposted = make_item(
         "beta", "repost", story="another", title=headline, published_at=later
     )
+
     world.adapter.give("beta", [reposted])
     world.new_items("gamma", 1)
     second = await world.run()
@@ -50,7 +54,9 @@ async def test_a_story_with_only_chinese_coverage_goes_through_the_originals_sta
 ) -> None:
     """The stage tries to fetch the article; the fake network refuses, the story stays
     as it is and the digest goes out."""
+
     await world.add_source("zh-media", language=Language.ZH)
+
     article = make_item(
         "zh-media",
         "report",
@@ -60,6 +66,7 @@ async def test_a_story_with_only_chinese_coverage_goes_through_the_originals_sta
         * 6,
         published_at=world.clock.now(),
     )
+
     world.adapter.give("zh-media", [article])
 
     outcome = await world.run()
@@ -85,6 +92,7 @@ async def test_the_stage_times_add_up_to_no_more_than_the_run_took(
         float(str(logs.field(record, "seconds")))
         for record in logs.records(caplog, "Stage finished.")
     ]
+
     assert len(seconds) == 13
     assert all(0.0 <= value <= elapsed for value in seconds)
     assert sum(seconds) <= elapsed
@@ -99,6 +107,7 @@ async def test_a_feed_longer_than_the_cap_still_brings_its_newest_entries(
     still every entry has the same publication time, and the order of the feed decides.
     The nightly state machine found this on 2026-12-05: its feed listed new entries
     last, so the third forced run of a long day had nothing new to send."""
+
     outcomes = []
     newest: set[str] = set()
 

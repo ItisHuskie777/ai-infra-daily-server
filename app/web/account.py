@@ -13,6 +13,7 @@ _SELF = "user"
 async def delete(ctx: WebContext, user_id: str, *, actor: str = _SELF) -> bool:
     """False when there is no such user or the account is deleted already. The
     suppression of the address stays, as it holds no address."""
+
     async with ctx.database.atomic():
         user = await ctx.users.lock(user_id)
 
@@ -20,6 +21,7 @@ async def delete(ctx: WebContext, user_id: str, *, actor: str = _SELF) -> bool:
             return False
 
         await ctx.account_data.erase(user_id)
+
         await ctx.audit_log.add(
             ctx.ids.new(), actor=actor, action=DELETED, target=user_id
         )
@@ -38,10 +40,12 @@ async def export(ctx: WebContext, user: User) -> dict[str, object]:
 
 async def unsubscribe(ctx: WebContext, user_id: str) -> None:
     """Succeeds for every user id, known or not, and as often as it is asked."""
+
     async with ctx.database.atomic():
         changed = await ctx.users.change_status(
             user_id, UserStatus.UNSUBSCRIBED, only_from=(UserStatus.ACTIVE,)
         )
+
         await ctx.deliveries.cancel_open(user_id)
 
         if changed:

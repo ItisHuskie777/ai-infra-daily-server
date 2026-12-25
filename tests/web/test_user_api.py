@@ -57,6 +57,7 @@ class TestPreferences:
             409,
             {"error": "version_conflict"},
         )
+
         assert await site.value("SELECT delivery_hour FROM users") == 7
 
     @pytest.mark.parametrize(
@@ -149,17 +150,21 @@ class TestOtherReaders:
         self, site: Site
     ) -> None:
         """Bob uses every route there is under `/api/me`; nothing of Ann moves."""
+
         await site.add_source()
         ann, bob = await site.member(), await site.member(BOB)
         ann_id = await site.user_id(ANN)
         await site.add_delivery(ann_id, date="2020-02-20")
+
         await ann.patch(
             "/api/me/sources",
             json={"sources": [{"source_id": "alpha", "muted": True}]},
             headers=await _headers(ann),
         )
+
         before = await _rows_of(site, ann_id)
         headers = await _headers(bob)
+
         requests = {
             ("GET", "/api/me"): None,
             ("PUT", "/api/me"): _update(),
@@ -180,7 +185,9 @@ class TestOtherReaders:
                 json=body,
                 headers=headers,
             )
+
             assert answer.status_code == 200
+
             assert not any(
                 private in answer.text for private in (ANN, ann_id, "2020-02-20")
             )
@@ -194,6 +201,7 @@ class TestOtherReaders:
         for method, path in _api_routes(stranger):
             body = {"PUT": _update(), "PATCH": {"sources": []}}.get(method)
             answer = await stranger.request(method, path, json=body)
+
             assert (answer.status_code, answer.json()) == (
                 401,
                 {"error": "not_signed_in"},
@@ -231,11 +239,13 @@ class TestExport:
         assert exported["consents"][0]["ip"] == "203.0.113.7"
         assert exported["deliveries"][0]["subject"] == "News"
         columns = {name for rows in exported.values() for row in rows for name in row}
+
         assert not any(
             word in name
             for name in columns
             for word in ("token", "hash", "hmac", "payload")
         )
+
         assert not any(token in answer.text for token in site.private - {ANN})
 
     async def test_export_and_deletion_need_a_recent_login(self, site: Site) -> None:
@@ -245,6 +255,7 @@ class TestExport:
 
         exported = await browser.get("/api/me/export")
         deleted = await browser.delete("/api/me", headers=headers)
+
         page = await browser.post(
             "/account",
             data={

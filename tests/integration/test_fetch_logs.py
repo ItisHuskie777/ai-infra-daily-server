@@ -35,6 +35,7 @@ _DEADLINE = 0.05
 
 async def _add_unsupported(world: World, source_id: str) -> None:
     """A source of a kind no adapter in the test is registered for."""
+
     await world.ctx.sources.seed(
         [
             Source(
@@ -56,12 +57,14 @@ async def _fetch_failing_sources(
 ) -> fetch_all.FetchOutcome:
     """alpha hangs past the deadline, beta raises, gamma returns an error value,
     delta has no adapter and epsilon is healthy."""
+
     monkeypatch.setattr(settings, "SOURCE_DEADLINE_SECONDS", _DEADLINE)
     await _add_unsupported(world, "delta")
     await world.add_source("epsilon")
     world.adapter.hang("alpha", _DEADLINE * 40)
     world.adapter.explode("beta", RuntimeError("feed server on fire"))
     world.adapter.fail("gamma", FetchError.RATE_LIMITED)
+
     world.adapter.give(
         "epsilon", [make_item("epsilon", "p1", published_at=world.clock.now())]
     )
@@ -100,6 +103,7 @@ async def test_every_unhealthy_source_gets_one_record_with_its_error_and_detail(
     """The four kinds of detail: `deadline`, the text of the exception, nothing for
     an error value the adapter returned, and the kind of a source without an
     adapter. The healthy source gets no record."""
+
     outcome = await _fetch_failing_sources(world, monkeypatch)
 
     failed = logs.interface_records(caplog, "Source fetch failed.")
@@ -110,9 +114,11 @@ async def test_every_unhealthy_source_gets_one_record_with_its_error_and_detail(
         {"source": "delta", "error": "unsupported", "detail": "hn"},
         {"source": "gamma", "error": "rate_limited", "detail": None},
     ]
+
     assert [fields["source"] for fields in failed] == [
         health.source_id for health in outcome.health if not health.ok
     ]
+
     assert [health.source_id for health in outcome.health if health.ok] == ["epsilon"]
 
 
@@ -157,6 +163,7 @@ async def test_a_line_written_while_a_source_is_fetched_carries_its_source_id(
 ) -> None:
     """`README.md` describes the logging as scoped by `run_id` and
     `source_id`."""
+
     with logs.json_lines() as lines:
         await fetch_all.fetch_all(
             world.ctx,

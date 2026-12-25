@@ -73,10 +73,13 @@ class TestFailure:
         tables = await database.fetch_all(
             "SELECT tablename FROM pg_tables WHERE schemaname = 'public' ORDER BY 1"
         )
+
         assert outcome is DatabaseError.MIGRATION_FAILED
         assert [row["tablename"] for row in tables] == ["kept", "schema_migrations"]
         assert await _applied(database) == ["0001_ok.sql"]
+
         assert logs.interface_record(caplog, "PostgreSQL migration failed.") == {
             "migration": "0002_bad.sql"
         }
+
         await database.close()

@@ -17,6 +17,7 @@ class SendBudget:
     def seconds_until(self, messages: int, *, now: float) -> float:
         """How long to wait before `take` may be called for so many. More than the
         bucket holds are let through when it is full, and are then owed."""
+
         self._fill(now)
         missing = min(messages, self._capacity) - self._tokens
 
@@ -54,6 +55,7 @@ class Breaker:
     @property
     def is_probing(self) -> bool:
         """After a failure one batch at a time, until one is accepted."""
+
         return self._failures > 0
 
     def accepted(self) -> None:
@@ -63,6 +65,7 @@ class Breaker:
     def failed(self, *, now: float, wait: float | None = None) -> float:
         """Returns for how long it stays open: as long as the provider asked, or twice
         as long as the last time."""
+
         self._failures += 1
         doubled = self._FIRST_WAIT * 2 ** min(self._failures - 1, 10)
         seconds = min(doubled, self._LONGEST_WAIT) if wait is None else max(wait, 1.0)
@@ -73,6 +76,7 @@ class Breaker:
     def refused(self, *, now: float) -> bool:
         """Notes a batch the provider refused for what is in it. True when so many were
         refused in a row that the breaker opens."""
+
         self._refusals += 1
 
         if self._refusals < self._REFUSALS_IN_A_ROW:
@@ -87,4 +91,5 @@ class Breaker:
 def claim_size(*, per_second: float, claim_seconds: float, largest: int) -> int:
     """What the rate lets a worker send in half the life of a claim, but at least one
     digest, or a very low rate would never send any."""
+
     return max(1, min(largest, math.floor(per_second * claim_seconds / 2)))

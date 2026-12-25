@@ -38,6 +38,7 @@ class MeteredLlm(ImplementsLlm):
         daily_budget: int,
     ) -> None:
         """`tokens` is the counter that `inner` adds to."""
+
         self._inner = inner
         self._tokens = tokens
         self._usage = usage
@@ -70,6 +71,7 @@ class MeteredLlm(ImplementsLlm):
     @property
     def refusal(self) -> LlmError | None:
         """Why the next call would not reach the provider, if it would not."""
+
         if self._ends_at is not None and (
             asyncio.get_running_loop().time() >= self._ends_at
         ):
@@ -83,6 +85,7 @@ class MeteredLlm(ImplementsLlm):
     async def refuse(self) -> LlmError | None:
         """As `refusal`, for the caller that then leaves the call out: it is counted and
         logged as if it had been made."""
+
         await self._look_up_the_day()
         reason = self.refusal
 
@@ -122,6 +125,7 @@ class MeteredLlm(ImplementsLlm):
 
     async def store_usage(self) -> None:
         """Adds what was charged since the last time to the total of the day."""
+
         async with self._storing:
             fresh = self._tokens.total - self._stored
 
@@ -161,6 +165,7 @@ class MeteredLlm(ImplementsLlm):
             return
 
         self._was_refused = True
+
         logger.warning(
             "The rest of a stage goes without the model.",
             extra={"stage": self._stage, "reason": str(reason)},

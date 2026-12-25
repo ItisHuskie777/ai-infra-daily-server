@@ -53,12 +53,15 @@ def test_a_text_is_kept_until_the_story_has_moved_on() -> None:
 
     assert summaries.usable(_placement(_REPORT), [text]) == text
     assert summaries.usable(_placement(_REPORT, _COMMENT), [text]) == text
+
     assert (
         summaries.usable(_placement(_REPORT, _COMMENT, _SECOND_COMMENT), [text]) is None
     )
+
     assert (
         summaries.usable(_placement(_REPORT, stored_item("new report")), [text]) is None
     )
+
     assert summaries.usable(_placement(_REPORT), []) is None
 
 

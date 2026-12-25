@@ -30,6 +30,7 @@ def client_address(
     """The rightmost hop that is not a proxy of ours. Everything left of it was written
     by that hop, which can write what it likes. `forwarded` holds the values of every
     `X-Forwarded-For` header, in order."""
+
     found = _parsed(peer)
 
     if found is None:
@@ -50,6 +51,7 @@ def client_address(
 
 def _bucket(address: str) -> str:
     """One IPv6 customer has at least a /64 and could use a new address each time."""
+
     parsed = _parsed(address)
 
     if isinstance(parsed, IPv6Address):

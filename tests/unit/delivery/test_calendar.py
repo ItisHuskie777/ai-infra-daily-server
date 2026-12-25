@@ -41,6 +41,7 @@ def test_the_hour_is_that_of_the_clock_on_the_wall(
 
 def test_a_window_can_begin_on_the_day_before_and_end_on_the_day_after() -> None:
     lead, cutoff = timedelta(minutes=30), timedelta(hours=6)
+
     before = calendar.due_days(
         datetime(2026, 12, 6, 23, 40, tzinfo=UTC),
         timezone="Europe/London",
@@ -48,6 +49,7 @@ def test_a_window_can_begin_on_the_day_before_and_end_on_the_day_after() -> None
         lead=lead,
         cutoff=cutoff,
     )
+
     after = calendar.due_days(
         datetime(2026, 12, 8, 4, 59, tzinfo=UTC),
         timezone="Europe/London",

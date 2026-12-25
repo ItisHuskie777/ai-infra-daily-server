@@ -111,6 +111,7 @@ async def save(request: Request, ctx: Ctx, update: MeUpdate) -> Response:
         return _refused(allowed)
 
     user_id = allowed.session.user.id
+
     saved = await preferences.save(
         ctx,
         user_id,

@@ -85,10 +85,12 @@ class TestSources:
         sources = await _seed(store)
 
         assert await sources.find_by_id("x") is StoreError.NOT_FOUND
+
         assert (
             await sources.set_enabled("x", enabled=True, now=START)
             is StoreError.NOT_FOUND
         )
+
         assert (
             await sources.set_weight("x", weight=1.0, now=START) is StoreError.NOT_FOUND
         )
@@ -120,6 +122,7 @@ class TestSources:
             )
 
         assert await sources.prune_runs_before(START + timedelta(hours=1)) == 1
+
         assert await store.fetch_all(
             "SELECT ok, item_count FROM source_runs ORDER BY started_at"
         ) == [{"ok": 1, "item_count": 1}, {"ok": 1, "item_count": 2}]
@@ -139,6 +142,7 @@ class TestItems:
 
         assert (first, second) == ([a.id], [b.id])
         assert [item.id for item in found] == [b.id, a.id]
+
         assert found[1].model_dump(exclude={"first_seen_at", "event_id"}) == (
             a.model_dump()
         )
@@ -148,6 +152,7 @@ class TestItems:
     ) -> None:
         await _seed(store)
         items = ItemRepository(store)
+
         many = [
             make_item("alpha", f"p{number}", published_at=START)
             for number in range(1001)
@@ -189,9 +194,11 @@ class TestEventsAndThreads:
         items = ItemRepository(store)
         events = EventRepository(store, items)
         item = make_item("alpha", "a", published_at=START)
+
         score = EventScore(
             relevance=0.5, rationale="why", topics=(Topic.MODELS,), signature="s"
         )
+
         await items.insert_new([item], first_seen_at=START)
         await events.create(_event("e1"))
         await events.create(_event("e2", hours=1))
@@ -209,6 +216,7 @@ class TestEventsAndThreads:
     async def test_a_thread_lists_its_events(self, store: ImplementsDatabase) -> None:
         threads = ThreadRepository(store)
         events = EventRepository(store, ItemRepository(store))
+
         thread = Thread(
             id="t",
             title="A thread",
@@ -218,16 +226,19 @@ class TestEventsAndThreads:
             pinned=False,
             pinned_query=None,
         )
+
         await threads.create(thread)
         await events.create(_event("e1"))
         await events.update(_event("e1", thread_id="t"))
         await threads.update(thread.model_copy(update={"day_count": 2}))
 
         assert await threads.set_pinned("t", pinned=True, query="q") is None
+
         assert (
             await threads.set_pinned("x", pinned=True, query="q")
             is StoreError.NOT_FOUND
         )
+
         assert [event.id for event in await events.list_by_thread("t")] == ["e1"]
         pinned = await threads.list_pinned(since=START)
         assert pinned == await threads.list_active(since=START)

@@ -68,6 +68,7 @@ class EditionControl(ImplementsEditionControl):
             await self._db.execute(
                 "UPDATE editions SET state = state WHERE id = ?", (edition_id,)
             )
+
             changed = await self._db.execute(
                 "UPDATE edition_entries SET unpublished = 1 "
                 "WHERE edition_id = ? AND event_id = ?",
@@ -106,6 +107,7 @@ class EditionControl(ImplementsEditionControl):
     async def _take_back_built(self, edition_id: str) -> None:
         """A claim gives back the attempt it counted: the withdrawal is not the fault
         of the delivery."""
+
         await self._db.execute(
             "UPDATE deliveries SET state = 'queued', edition_id = NULL, "
             "placements_json = NULL, subject = NULL, link_kid = NULL, "

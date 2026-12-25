@@ -52,6 +52,7 @@ _ENVIRONMENT_FILE = re.compile(r"(^|/)\.env(\.|$)|\.env$|\.pem$|(^|/)id_(rsa|ed2
 def findings_in(path: str, text: str) -> list[str]:
     """What one file has, as `path:line: kind`. The matched text is not printed:
     the report of a CI job is public where the repository is."""
+
     found: list[str] = []
 
     for number, line in enumerate(text.splitlines(), start=1):
@@ -60,6 +61,7 @@ def findings_in(path: str, text: str) -> list[str]:
             for kind, shape in _SHAPES.items()
             if shape.search(line) is not None
         )
+
         assigned = _ASSIGNMENT.search(line)
 
         if assigned is None:

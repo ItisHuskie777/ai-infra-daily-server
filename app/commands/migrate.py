@@ -7,6 +7,7 @@ from app.result import is_error
 
 async def run(args: argparse.Namespace) -> int:
     """Safe to start twice at once: the second waits and finds nothing left to do."""
+
     database = _common.open_database()
 
     try:

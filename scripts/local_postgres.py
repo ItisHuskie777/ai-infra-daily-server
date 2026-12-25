@@ -44,7 +44,9 @@ def _programs() -> Path:
     environment = {
         name: value for name, value in os.environ.items() if name != "VIRTUAL_ENV"
     }
+
     command = ["uv", "run", "--python", "3.12", "--no-project", "--with", "pgserver"]
+
     found = subprocess.run(
         [*command, "python", "-c", _FIND_PROGRAMS],
         check=True,
@@ -86,6 +88,7 @@ def _create(programs: Path, folder: Path, password: str) -> None:
 @contextmanager
 def running(*, durable: bool = False) -> Iterator[str]:
     """The address of a server that lives as long as the block."""
+
     programs = _programs()
     folder = Path(tempfile.mkdtemp(prefix="aid-postgres-"))
     password = secrets.token_hex(16)

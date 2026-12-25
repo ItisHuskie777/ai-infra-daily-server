@@ -16,6 +16,7 @@ logger = logging.get_logger(__name__)
 async def _tick(ctx: DeliveryContext, stop: asyncio.Event) -> None:
     """Queues the digests that are due. Workers that start together do not tick
     together."""
+
     enqueuer = Enqueuer(ctx)
     # No secret depends on this number.
     await pause(stop, random.uniform(0, ctx.timings.tick))  # nosec B311
@@ -33,6 +34,7 @@ async def _tick(ctx: DeliveryContext, stop: asyncio.Event) -> None:
 async def work(ctx: DeliveryContext, stop: asyncio.Event) -> None:
     """Runs until the stop, and returns when nothing of this worker is under way. Each
     loop goes on when another one fails: a login mail does not wait for a digest."""
+
     logger.info("Delivery worker started.", extra={"worker": ctx.worker})
 
     async with asyncio.TaskGroup() as loops:

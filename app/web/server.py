@@ -49,6 +49,7 @@ def _server(app: FastAPI, *, host: str, port: int) -> _Server:
 
 async def run(ctx: WebContext) -> None:
     """Both ports, until SIGTERM or SIGINT. Requests in progress are answered first."""
+
     servers = (
         _server(create_public_app(ctx), host=settings.API_HOST, port=settings.API_PORT),
         _server(

@@ -48,6 +48,7 @@ def _item_order(item: StoredItem) -> tuple[int, int, float]:
 
 def section_for(topics: Sequence[Topic]) -> DigestSection:
     """The category of an event is that of its main (first) topic."""
+
     if len(topics) == 0:
         return DigestSection.OTHER
 
@@ -57,6 +58,7 @@ def section_for(topics: Sequence[Topic]) -> DigestSection:
 def title_key(title: str) -> str:
     """Letters and digits only, lower case: the same headline published again under a
     new address has the same key."""
+
     return "".join(character for character in title.lower() if character.isalnum())
 
 
@@ -69,6 +71,7 @@ def fresh_events(
     sent counts as sent. An event that was partly sent before is a follow-up and
     returns only with enough new material: a new primary or media report, or several
     new items; a single repost does not bring a story back."""
+
     fresh: list[EventWithItems] = []
 
     for event in events:
@@ -83,6 +86,7 @@ def fresh_events(
             continue
 
         is_follow_up = len(unsent) < len(event.items)
+
         substantial = len(unsent) >= settings.FOLLOW_UP_MIN_NEW_ITEMS or any(
             item.kind in _items.REPORT_KINDS for item in unsent
         )
@@ -99,6 +103,7 @@ def _prefer_variety(candidates: Sequence[_Candidate]) -> list[_Candidate]:
     """Rank order, except that forum-only events (Reddit, Hacker News) beyond a few,
     and more than two events led by the same source, move to the back: they still
     fill a category that has nothing better, but never push out a report."""
+
     preferred: list[_Candidate] = []
     overflow: list[_Candidate] = []
     community = 0
@@ -106,10 +111,12 @@ def _prefer_variety(candidates: Sequence[_Candidate]) -> list[_Candidate]:
 
     for candidate in candidates:
         source = candidate.items[0].source_id
+
         too_many_forum = (
             candidate.community_only
             and community >= settings.COMMUNITY_EVENTS_PER_CATEGORY
         )
+
         too_many_from_source = (
             per_source.get(source, 0) >= settings.EVENTS_PER_SOURCE_PER_CATEGORY
         )
@@ -173,6 +180,7 @@ def _pick_with_voice_share(
     """The first `limit` candidates in the order given, with pinned threads always
     kept (FR4.2) and voice events swapped in from below the cut until their share is
     met (FR5.2); the result keeps the order given, so preferred events lead."""
+
     pinned = [c for c in candidates if _is_pinned(c, pinned_thread_ids)]
     others = [c for c in candidates if not _is_pinned(c, pinned_thread_ids)]
     budget = max(0, limit - len(pinned))
@@ -211,6 +219,7 @@ def select_for_digest(
     drop stories before `trim_to_budget`. Off-topic events below the minimum score are
     left out. Items already sent are removed first, so an event with nothing new is
     dropped entirely (FR2.2, FR5.2)."""
+
     candidates = [
         candidate
         for rank, event in enumerate(ranked)
@@ -244,6 +253,7 @@ def best_of_sections(
     """The best `limit` events of each category, best first, with the share of
     individual voices. Unlike a digest this is a stock that digests are cut from, so
     the rules on variety, which are about one reader's page, are not applied."""
+
     candidates = [
         candidate
         for rank, event in enumerate(events)
@@ -264,6 +274,7 @@ def best_of_sections(
 
 def reordered(placement: DigestEventPlacement) -> DigestEventPlacement:
     """The items in the order an entry shows them: the one it links to first."""
+
     items = sorted(_items.chosen_items(placement), key=_item_order)
 
     return placement.model_copy(update={"item_ids": tuple(item.id for item in items)})
@@ -306,6 +317,7 @@ def _cut(
     """One category cut back to its budget from the end, passing over pinned threads
     (FR4.2) and over the voice events its share still needs (FR5.2): the selection put
     both at the end of the category, where a plain cut would remove them first."""
+
     excess = len(entries) - budget
     minimum_voice = math.ceil(budget * settings.INDIVIDUAL_VOICE_MIN_SHARE)
     voices = sum(1 for entry in entries if _has_voice(entry))
@@ -347,6 +359,7 @@ def trim_to_budget(
 ) -> list[DigestEventPlacement]:
     """Cuts each category back to the style's budget, keeping the order given, the
     pinned threads and the share of individual voices."""
+
     budget = settings.DIGEST_EVENTS_PER_CATEGORY[style]
     by_section: dict[DigestSection, list[DigestEventPlacement]] = {}
 

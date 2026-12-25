@@ -14,6 +14,7 @@ from tests.instrumentation import logs
 
 async def _built(world: DeliveryWorld, *users: str) -> None:
     """Digests that were built and wait after a throttled batch."""
+
     for user in users:
         await world.add_user(user)
 
@@ -42,6 +43,7 @@ class TestWithdrawal:
 
         assert result is None
         assert taken_back["state"] == "queued"
+
         assert (
             taken_back["edition_id"],
             taken_back["placements_json"],
@@ -49,6 +51,7 @@ class TestWithdrawal:
             taken_back["link_kid"],
             taken_back["attempts"],
         ) == (None, None, None, None, 0)
+
         assert (await world.delivery("ann"))["edition_id"] == "old"
         assert world.recipients == ["ann"]
 
@@ -61,6 +64,7 @@ class TestWithdrawal:
         result = await EditionControl(world.database).unpublish_event(
             "edition", "event-3"
         )
+
         await world.deliver()
 
         assert result is None
@@ -112,6 +116,7 @@ class TestWithdrawal:
         assert await control.revoke("edition") is None
         assert await control.hold("edition") is EditionControlError.WRONG_STATE
         assert await control.release("edition") is EditionControlError.WRONG_STATE
+
         assert (
             await control.unpublish_event("edition", "event-99")
             is EditionControlError.NOT_FOUND
@@ -130,7 +135,9 @@ class TestFragments:
 
         assert (await world.delivery("user-0000"))["edition_id"] == "old"
         assert world.recipients == ["user-0000", "user-0001"]
+
         logged = logs.interface_record(
             caplog, "Edition refused: an entry is not what an entry may be."
         )
+
         assert (logged["edition_id"], logged["event_id"]) == ("bad", "event-0")

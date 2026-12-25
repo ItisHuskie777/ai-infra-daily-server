@@ -118,6 +118,7 @@ class TestModelFailure:
     ) -> None:
         events = await _events(world, 3)
         missing = events[1].id
+
         world.llm.on(
             SCORE_SHEET,
             lambda _user: _sheet(
@@ -134,6 +135,7 @@ class TestModelFailure:
 
     async def test_a_score_for_an_unknown_event_is_ignored(self, world: World) -> None:
         events = await _events(world, 1)
+
         world.llm.on(
             SCORE_SHEET, lambda _user: _sheet({events[0].id: 0.5, "evt-ghost": 1.0})
         )
@@ -158,6 +160,7 @@ class TestModelFailure:
         self, world: World
     ) -> None:
         events = await _events(world, 1)
+
         world.llm.on(
             SCORE_SHEET,
             lambda _user: _sheet(
@@ -183,6 +186,7 @@ class TestScoreCache:
         second = await _rank(world, events)
 
         assert len(world.llm.calls_for(SCORE_SHEET)) == 1
+
         assert [(e.id, e.rationale, e.topics) for e in second] == [
             (e.id, e.rationale, e.topics) for e in first
         ]
@@ -226,6 +230,7 @@ class TestScoreCache:
         )
 
         assert len(world.llm.calls_for(SCORE_SHEET)) == 1
+
         assert weighted[0].relevance_score == pytest.approx(
             plain[0].relevance_score * 1.6
         )
@@ -238,6 +243,7 @@ class TestBatches:
     ) -> None:
         # Distinct vectors, so no event is held back as a repeat of another.
         made = await _events(world, events)
+
         await world.ctx.items.store_embeddings(
             [(event.items[0].id, unit(index)) for index, event in enumerate(made)]
         )
@@ -258,6 +264,7 @@ class TestWhatIsRanked:
         mixed = [_item(world, "alpha", "a"), _item(world, "beta", "b")]
         await make_event(world, "evt-a0", mixed)
         await make_event(world, "evt-a1", [_item(world, "beta", "only")])
+
         events = [
             found
             for event_id in ("evt-a0", "evt-a1")
@@ -303,9 +310,11 @@ class TestWhatIsRanked:
         self, world: World
     ) -> None:
         await world.add_source("arxiv", category=SourceCategory.PAPER)
+
         await make_event(
             world, "evt-a3", [_item(world, "arxiv", "p"), _item(world, "alpha", "m")]
         )
+
         found = await world.ctx.events.find_by_id("evt-a3")
         assert not is_error(found)
 
@@ -315,6 +324,7 @@ class TestWhatIsRanked:
 
     async def test_the_thread_of_an_event_is_attached(self, world: World) -> None:
         event = await make_event(world, "evt-0a", [_item(world, "alpha", "a")])
+
         thread = Thread(
             id="thr-a",
             title="T",
@@ -324,9 +334,11 @@ class TestWhatIsRanked:
             pinned=False,
             pinned_query=None,
         )
+
         await world.ctx.threads.create(thread)
         await world.ctx.events.update(event.model_copy(update={"thread_id": "thr-a"}))
         await make_event(world, "evt-0b", [_item(world, "beta", "b")])
+
         events = [
             found
             for event_id in ("evt-0a", "evt-0b")
@@ -354,6 +366,7 @@ class TestOrder:
             events[2].id,
             events[0].id,
         ]
+
         scores = [event.relevance_score for event in ranked]
         assert scores == sorted(scores, reverse=True)
 
@@ -401,12 +414,14 @@ class TestOrder:
         self, world: World, cosine: float, kept: int
     ) -> None:
         events = await _events(world, 2)
+
         await world.ctx.items.store_embeddings(
             [
                 (events[0].items[0].id, unit(0)),
                 (events[1].items[0].id, planted(cosine)),
             ]
         )
+
         world.llm.on(
             SCORE_SHEET, lambda _user: _sheet({events[0].id: 0.9, events[1].id: 0.4})
         )
@@ -421,6 +436,7 @@ class TestHeuristic:
         self, world: World
     ) -> None:
         plain = _item(world, "alpha", "plain", title="Nothing of note", hours_old=0)
+
         matching = _item(
             world,
             "beta",
@@ -429,18 +445,23 @@ class TestHeuristic:
             author="Ada",
             hours_old=0,
         ).model_copy(update={"engagement": Engagement(likes=99)})
+
         avoided = _item(
             world, "gamma", "avoid", title="Celebrity gossip roundup", hours_old=0
         )
+
         await make_event(world, "evt-a4", [plain], title=plain.title)
         await make_event(world, "evt-a5", [matching], title=matching.title)
         await make_event(world, "evt-a6", [avoided], title=avoided.title)
+
         events = [
             found
             for event_id in ("evt-a4", "evt-a5", "evt-a6")
             if not is_error(found := await world.ctx.events.find_by_id(event_id))
         ]
+
         world.llm.fail(SCORE_SHEET)
+
         interests = Interests(
             keywords_include=("vllm",),
             keywords_exclude=("gossip",),
@@ -455,8 +476,10 @@ class TestHeuristic:
         assert ranked["evt-a6"].relevance_score == pytest.approx(0.05)
         # "inference" and "vllm" outnumber "release", so inference leads.
         assert ranked["evt-a5"].topics == (Topic.INFERENCE, Topic.MODELS)
+
         assert ranked["evt-a5"].rationale == (
             "Heuristic score (model unavailable): 1 keyword matches, "
             "0 excluded keywords, engagement 99."
         )
+
         assert ranked["evt-a4"].topics == ()

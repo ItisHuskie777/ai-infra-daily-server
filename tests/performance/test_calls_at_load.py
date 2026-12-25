@@ -34,6 +34,7 @@ def _write_if_requested(first: Calls, second: Calls, allowed: Calls) -> None:
 
     path = Path(target)
     path.parent.mkdir(parents=True, exist_ok=True)
+
     path.write_text(
         json.dumps(
             {
@@ -76,14 +77,17 @@ async def test_the_calls_of_a_run_at_the_stated_load_are_within_the_bound() -> N
         sources=_SOURCES,
         style=DigestStyle.BALANCED,
     )
+
     _write_if_requested(first, second, allowed)
 
     assert outcome.status is RunStatus.SENT
+
     # Every story of the generated load falls in one category, so 15 of the 105
     # summaries the bound allows for seven categories are made.
     assert first == Calls(
         rank=46, review=1, summary=15, embeddings=41, emails=1, fetches=_SOURCES
     )
+
     assert first.within(allowed)
     assert (allowed.rank, allowed.review, allowed.summary) == (46, 1, 105)
     assert second == Calls()

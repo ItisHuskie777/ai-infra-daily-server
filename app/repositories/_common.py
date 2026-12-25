@@ -36,6 +36,7 @@ QUERY_CHUNK = 500
 
 def chunks[T](values: Sequence[T]) -> Iterator[Sequence[T]]:
     """`values` in pieces of at most `QUERY_CHUNK`, in order."""
+
     for start in range(0, len(values), QUERY_CHUNK):
         yield values[start : start + QUERY_CHUNK]
 
@@ -47,7 +48,7 @@ def id_lists(ids: Sequence[str]) -> Iterator[tuple[str, ...]]:
     """`ids` in pieces whose lengths come from a few fixed sizes, each filled up with
     its last id. PostgreSQL prepares and keeps one plan for each text of a statement,
     and a list of any length would be a new text for every length."""
+
     for chunk in chunks(ids):
         size = next(size for size in _LIST_SIZES if size >= len(chunk))
-
         yield (*chunk, *[chunk[-1]] * (size - len(chunk)))

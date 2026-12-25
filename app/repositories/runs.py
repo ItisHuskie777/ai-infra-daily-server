@@ -108,6 +108,7 @@ class RunRepository(ImplementsRunRepository):
             "expires_at = excluded.expires_at WHERE run_lease.expires_at < ?",
             (_PIPELINE_LEASE, holder, to_iso(now + duration), to_iso(now)),
         )
+
         row = await self._db.fetch_one(
             "SELECT holder FROM run_lease WHERE name = ?", (_PIPELINE_LEASE,)
         )
@@ -182,6 +183,7 @@ class RunRepository(ImplementsRunRepository):
             "DELETE FROM runs WHERE started_at < ? AND finished_at IS NOT NULL",
             (to_iso(before),),
         )
+
         source_runs = await self._db.execute(
             "DELETE FROM source_runs WHERE started_at < ?", (to_iso(before),)
         )

@@ -39,6 +39,7 @@ def should_send_now(
     """Called hourly: the digest is due from the owner's delivery hour until it has
     gone out that local day, so a failed or missed run is retried the next hour and a
     delivery hour skipped by a daylight-saving change is caught up."""
+
     local = now.astimezone(zone_for(profile.timezone))
     local_date = local.strftime("%Y-%m-%d")
 

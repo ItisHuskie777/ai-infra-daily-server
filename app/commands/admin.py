@@ -56,6 +56,7 @@ EDITION_CONTROL: Callable[[ImplementsDatabase], ControlsEditions] = EditionContr
 
 def _actor(text: str) -> str:
     """The name goes into the audit log, one line per entry."""
+
     if text.strip() == "" or not text.isprintable():
         # NOTE: argparse asks a type function to reject a value by this exception.
         raise argparse.ArgumentTypeError("must be a name")
@@ -65,7 +66,9 @@ def _actor(text: str) -> str:
 
 def _add(actions: _Actions, name: str, text: str) -> argparse.ArgumentParser:
     """Every leaf command goes through here, so none can leave out who ran it."""
+
     parser = actions.add_parser(name, help=text)
+
     parser.add_argument(
         "--actor", required=True, type=_actor, help="who does this, for the audit log"
     )
@@ -105,12 +108,15 @@ def _configure_users(areas: _Actions) -> None:
     _add(user, "export", "print what is stored about the user").add_argument("email")
     users = _group(areas, "users", "act on many users")
     deprovision = _add(users, "deprovision", "delete the accounts of a list")
+
     deprovision.add_argument(
         "--file", required=True, type=Path, help="one address or user id per line"
     )
+
     deleted = _add(
         users, "deleted", "print the ids of the accounts deleted since a day"
     )
+
     deleted.add_argument(
         "--since", required=True, type=date.fromisoformat, metavar="YYYY-MM-DD"
     )
@@ -121,17 +127,21 @@ def _configure_sources(areas: _Actions) -> None:
     add = _add(sources, "add", "add a source, switched off")
     add.add_argument("id")
     add.add_argument("--name", required=True)
+
     add.add_argument(
         "--category", required=True, choices=[entry.value for entry in SourceCategory]
     )
+
     add.add_argument(
         "--language", required=True, choices=[entry.value for entry in Language]
     )
+
     add.add_argument(
         "--config",
         required=True,
         help='JSON, such as {"kind": "rss", "url": "https://example.org/feed"}',
     )
+
     add.add_argument("--terms-reference", help="where the terms of use were checked")
     _add(sources, "enable", "fetch the source").add_argument("id")
     _add(sources, "disable", "stop fetching the source").add_argument("id")
@@ -169,6 +179,7 @@ async def _change_flag(ctx: WebContext, args: argparse.Namespace) -> int:
 
     async with ctx.database.atomic():
         await ctx.system_flags.change(flag, is_set=is_set, actor=args.actor)
+
         await ctx.audit_log.add(
             ctx.ids.new(), actor=args.actor, action=f"flag.{args.area}", target=flag
         )
@@ -207,6 +218,7 @@ async def _change_edition(ctx: WebContext, args: argparse.Namespace) -> int:
 
 async def _find(ctx: WebContext, name: str) -> User | None:
     """By address or, without an "@", by id."""
+
     if "@" not in name:
         return await ctx.users.find_by_id(name)
 
@@ -226,6 +238,7 @@ async def _suspend(ctx: WebContext, user: User, actor: str) -> int:
                 UserStatus.UNSUBSCRIBED,
             ),
         )
+
         await ctx.deliveries.cancel_open(user.id)
         await ctx.sessions.delete_all_of(user.id)
 
@@ -240,6 +253,7 @@ async def _suspend(ctx: WebContext, user: User, actor: str) -> int:
 async def _set_canary(ctx: WebContext, user: User, actor: str, *, canary: bool) -> int:
     async with ctx.database.atomic():
         await ctx.users.set_canary(user.id, canary=canary)
+
         await ctx.audit_log.add(
             ctx.ids.new(),
             actor=actor,
@@ -255,6 +269,7 @@ async def _export(ctx: WebContext, user: User, actor: str) -> int:
     await ctx.audit_log.add(
         ctx.ids.new(), actor=actor, action="user.export", target=user.id
     )
+
     exported = await account.export(ctx, user)
 
     return _done(json.dumps(exported, indent=2, ensure_ascii=False))
@@ -286,11 +301,13 @@ async def _deprovision(ctx: WebContext, args: argparse.Namespace) -> int:
         return _failed("no such file")
 
     text = await asyncio.to_thread(path.read_text, encoding="utf-8-sig")
+
     entries = [
         (number, line.strip())
         for number, line in enumerate(text.splitlines(), start=1)
         if line.strip() != ""
     ]
+
     deleted = 0
     unknown: list[str] = []
 
@@ -314,6 +331,7 @@ async def _deprovision(ctx: WebContext, args: argparse.Namespace) -> int:
 async def _list_deleted(ctx: WebContext, args: argparse.Namespace) -> int:
     """For a restore: the ids go into a file that `users deprovision` reads. The audit
     log is in the database, so the list has to be taken before the restore."""
+
     since = datetime.combine(args.since, datetime.min.time(), tzinfo=UTC)
 
     for user_id in await ctx.audit_log.targets_since(account.DELETED, since):

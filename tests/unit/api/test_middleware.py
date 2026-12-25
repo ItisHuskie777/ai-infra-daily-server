@@ -141,6 +141,7 @@ class TestBodyLimit:
             "http.response.start",
             "http.response.body",
         ]
+
         assert dict(sent.headers) == {
             b"content-type": b"application/json",
             b"content-length": str(len(sent.body)).encode(),
@@ -151,6 +152,7 @@ class TestBodyLimit:
     async def test_a_scope_that_is_not_http_passes_untouched(self, kind: str) -> None:
         inner = Inner()
         sent = Sent()
+
         scope: Scope = {
             "type": kind,
             "headers": [(b"transfer-encoding", b"chunked")],

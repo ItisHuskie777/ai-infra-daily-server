@@ -28,6 +28,7 @@ def light_context(
     """A context for adapter tests: an adapter uses the HTTP client, the clock and at
     most the browser, so the database is never opened and a property can build a new
     context for every generated case."""
+
     return Context(
         http=http,
         llm=ScriptedLlm(),
@@ -63,4 +64,5 @@ def fetch_now(
 ) -> OnSuccess[list[SourceItem]]:
     """Runs one fetch to its end from a synchronous Hypothesis test, which cannot
     await; each call gets its own event loop."""
+
     return asyncio.run(adapter.fetch(ctx, source))

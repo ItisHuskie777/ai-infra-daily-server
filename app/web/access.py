@@ -59,6 +59,7 @@ def _origin_of(url: str) -> tuple[str, str, int | None] | None:
 def is_own_origin(request: Request) -> bool:
     """A request without the header is refused too: every browser sends it with a
     POST."""
+
     given = request.headers.get("origin")
 
     return given is not None and _origin_of(given) == _origin_of(
@@ -83,6 +84,7 @@ def address_of(request: Request) -> str:
 async def signed_in(ctx: WebContext, request: Request) -> OnSuccess[Access]:
     """For a request that changes nothing. With an `Authorization` header the cookie is
     ignored, valid header or not."""
+
     authorization = request.headers.get("authorization")
     is_bearer = authorization is not None
 
@@ -109,6 +111,7 @@ async def may_change(
 ) -> OnSuccess[Access]:
     """For a request that changes something. `csrf` is the field of a form; the API
     takes the header."""
+
     access = await signed_in(ctx, request)
 
     if isinstance(access, ServiceError) or access.csrf_token is None:
@@ -126,12 +129,14 @@ async def may_change(
 
 def operator_index(request: Request) -> int | None:
     """Which of the operator tokens the request has. Compares with all of them."""
+
     authorization = request.headers.get("authorization", "")
 
     if authorization[: len(_BEARER)].lower() != _BEARER:
         return None
 
     given = authorization[len(_BEARER) :].encode()
+
     matches = [
         hmac.compare_digest(token.encode(), given) for token in settings.OPERATOR_TOKENS
     ]

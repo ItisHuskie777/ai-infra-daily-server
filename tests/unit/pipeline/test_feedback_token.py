@@ -57,6 +57,7 @@ def _encode(data: bytes) -> str:
 def forge(secret: str, body: bytes) -> str:
     """A token with a correct signature over any body, as someone holding the secret
     could make; `sign` only produces well-formed payloads."""
+
     text = _encode(body)
     signature = hmac.new(secret.encode(), text.encode(), hashlib.sha256).digest()
 
@@ -96,6 +97,7 @@ class TestRoundTrip:
         self, secret: str, other: str
     ) -> None:
         assume(secret != other)
+
         signed = feedback_token.sign(
             secret, digest_id="digest-1", expires_at=EXPIRES, scope=SCOPE
         )
@@ -126,6 +128,7 @@ class TestRoundTrip:
 
         assert set(body + signature) <= set(BASE64URL)
         assert len(signature) == 43
+
         assert json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4))) == {
             "digest_id": "digest-1",
             "exp": int(EXPIRES.timestamp()),
@@ -149,6 +152,7 @@ class TestAlteredToken:
 
     def test_changing_the_last_character_is_refused(self) -> None:
         signed = token()
+
         accepted = [
             character
             for character in BASE64URL
@@ -160,6 +164,7 @@ class TestAlteredToken:
 
     def test_every_single_character_change_before_the_last_is_refused(self) -> None:
         signed = token()
+
         accepted = [
             (position, character)
             for position in range(len(signed) - 1)
@@ -180,6 +185,7 @@ class TestAlteredToken:
         signed = token()
         position = data.draw(st.integers(0, len(signed) - 1))
         shorter = signed[:position] + signed[position + 1 :]
+
         longer = (
             signed[:position]
             + data.draw(st.sampled_from(BASE64URL))
@@ -215,6 +221,7 @@ class TestExpiry:
         signed = token(expires_at=EXPIRES + timedelta(microseconds=999_999))
 
         assert verify(signed, now=EXPIRES) is FeedbackTokenError.EXPIRED
+
         assert isinstance(
             verify(signed, now=EXPIRES - timedelta(microseconds=1)), FeedbackClaims
         )
@@ -254,6 +261,7 @@ class TestMalformedToken:
         assert (
             verify(f"{body}.{_encode(b'x' * 32)}") is FeedbackTokenError.BAD_SIGNATURE
         )
+
         assert verify(f"{body}.") is FeedbackTokenError.BAD_SIGNATURE
 
     @pytest.mark.parametrize(

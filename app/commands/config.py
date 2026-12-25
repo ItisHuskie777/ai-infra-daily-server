@@ -9,9 +9,11 @@ _COMMANDS: tuple[Command, ...] = tuple(settings.REQUIRED)
 
 def configure(parser: argparse.ArgumentParser) -> None:
     actions = parser.add_subparsers(dest="action", required=True)
+
     check = actions.add_parser(
         "check", help="print what each command is missing; exits 3 if anything is"
     )
+
     check.add_argument(
         "--command",
         dest="checked",
@@ -24,6 +26,7 @@ def configure(parser: argparse.ArgumentParser) -> None:
 async def run(args: argparse.Namespace) -> int:
     """Without `--command` it checks all of them, which only a shell that has every
     secret can pass; a container checks the command it runs."""
+
     checked: list[Command] = args.checked or list(_COMMANDS)
     code = _common.OK
 

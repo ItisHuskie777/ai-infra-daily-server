@@ -26,6 +26,7 @@ _ZH_TEXT = "这家实验室今天发布了一个新的模型，速度比上一�
 
 def _summary(user: str) -> Reply:
     """A summary in the language of the story, with claims for the full layout."""
+
     if "实验室" in user:
         return {
             "title": "实验室发布新模型",
@@ -42,11 +43,14 @@ def _summary(user: str) -> Reply:
 
 async def send(world: World, style: DigestStyle, *, compact: bool) -> SentEmail:
     profile = await world.ctx.preferences.profile()
+
     await world.ctx.preferences.save_profile(
         profile.model_copy(update={"digest_style": style}), now=world.clock.now()
     )
+
     world.llm.on(SUMMARY, _summary)
     world.new_items("alpha", 12)
+
     world.adapter.add(
         "beta",
         [
@@ -59,6 +63,7 @@ async def send(world: World, style: DigestStyle, *, compact: bool) -> SentEmail:
             )
         ],
     )
+
     world.adapter.explode("gamma")
 
     outcome = await world.run()
@@ -114,6 +119,7 @@ async def test_a_digest_sent_again_after_a_failure_has_the_same_two_parts(
 ) -> None:
     """The stored digest holds the HTML alone. The text part is written from it at
     each send, so the second attempt cannot differ from the first."""
+
     world.new_items("alpha", 3)
     world.email.fail_next(1)
     await world.run()

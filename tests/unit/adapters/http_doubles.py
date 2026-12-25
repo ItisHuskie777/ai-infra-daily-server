@@ -24,6 +24,7 @@ def client_over(
     handler: Handler, *, post_origins: Sequence[str] = ("https://api.example",)
 ) -> HttpxClient:
     """`https://api.example` stands for a configured provider."""
+
     return HttpxClient(
         httpx.AsyncClient(transport=httpx.MockTransport(handler)),
         post_origins=post_origins,

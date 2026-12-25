@@ -14,4 +14,5 @@ def pack(messages: Sequence[EmailMessage]) -> bytes:
 
 def unpack(payload: bytes) -> tuple[EmailMessage, ...]:
     """Equal to what was packed, and equal messages are equal bytes on the wire."""
+
     return _MESSAGES.validate_json(zlib.decompress(payload))

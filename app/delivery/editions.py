@@ -154,6 +154,7 @@ class Editions:
 
     async def get(self, edition_id: str) -> PreparedEdition | None:
         """None when the edition is gone or was refused."""
+
         if edition_id in self._refused:
             return None
 
@@ -186,6 +187,7 @@ class Editions:
     async def _offer(self, heads: Sequence[EditionHead], now: datetime) -> Offer | None:
         """The newest usable edition. An edition that is refused is passed over, and
         the age of the one before it decides whether that one is stale."""
+
         for head in heads:
             age = now - head.published_at
 

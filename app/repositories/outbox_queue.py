@@ -30,6 +30,7 @@ class OutboxQueueRepository:
     ) -> None:
         """Goes to the stored address of the user. For an id that no user has, the
         statement runs and adds nothing."""
+
         await self._db.execute(
             "INSERT INTO outbox (id, kind, user_id, email, payload_json, state, "
             "available_at, expires_at, created_at) "

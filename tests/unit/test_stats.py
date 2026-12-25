@@ -160,6 +160,7 @@ class TestClopperPearsonUpper:
         assert stats.clopper_pearson_upper(0, 3000) == pytest.approx(
             1 - 0.05 ** (1 / 3000)
         )
+
         assert stats.clopper_pearson_upper(0, 3000) == stats.rule_of_three(3000)
 
     def test_no_failure_is_just_under_three_over_n(self) -> None:

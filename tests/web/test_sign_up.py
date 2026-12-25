@@ -54,12 +54,15 @@ class StatementLog(FaultyDatabase):
 
 async def _with_every_state(site: Site) -> None:
     """One address for each state an address can be in, named after it."""
+
     for state in _STATES[1:]:
         status = "active" if state == "suppressed" else state
         email = f"{state}@example.org"
+
         await site.ctx.users.add_pending(
             state, email=email, timezone="UTC", delivery_hour=8
         )
+
         await site.store.execute(
             "UPDATE users SET status = ? WHERE id = ?", (status, state)
         )
@@ -95,6 +98,7 @@ class TestSignUp:
 
     async def test_the_consent_text_has_the_version_it_is_stored_with(self) -> None:
         """A changed text needs a new version; then change both values here."""
+
         digest = hashlib.sha256(account_mail.CONSENT_TEXT.encode()).hexdigest()
 
         assert (account_mail.CONSENT_TEXT_VERSION, digest[:12]) == (
@@ -128,6 +132,7 @@ class TestSignUp:
         self, site: Site
     ) -> None:
         await site.member(BOB)
+
         await site.ctx.system_flags.change(
             SystemFlag.SIGNUP_PAUSED, is_set=True, actor="ops"
         )
@@ -156,6 +161,7 @@ class TestEqualAnswers:
         """The work is the list of statements: equal texts in an equal order, inside
         one transaction that writes. The timing is measured by
         `scripts/measure_equal_answers.py`."""
+
         watched = StatementLog(store)
 
         async with open_site(watched) as site:
@@ -165,6 +171,7 @@ class TestEqualAnswers:
             for state in _STATES:
                 watched.statements.clear()
                 answer = await site.ask(site.browser(), path, f"{state}@example.org")
+
                 seen.add(
                     (
                         answer.status_code,
@@ -208,6 +215,7 @@ class TestEqualAnswers:
         rows = await site.store.fetch_all("SELECT email, kind FROM outbox")
         found = {str(row["email"]).partition("@")[0]: row["kind"] for row in rows}
         assert found == mailed
+
         assert await site.value("SELECT count(*) FROM login_tokens") == (
             0 if path == "/unsubscribe" else len(mailed)
         )
@@ -226,6 +234,7 @@ class TestLimits:
         self, site: Site
     ) -> None:
         """Otherwise anyone could keep a reader out by asking in their name."""
+
         browser = site.browser()
 
         for _ in range(3):
@@ -250,12 +259,14 @@ class TestLimits:
             answer = await site.ask(
                 site.browser(), "/signup", f"reader{number}@example.org"
             )
+
             assert answer.status_code == 303
 
         await site.ask(site.browser(), "/login", ANN)
         await site.ask(site.browser(), "/unsubscribe", ANN)
 
         assert await site.value("SELECT count(*) FROM outbox") == 2
+
         assert logs.interface_records(
             caplog, "Hourly limit of account mail reached."
         ) == [{"limit": 2}]
@@ -309,9 +320,11 @@ class TestLog:
         answer = await site.ask(site.browser(), "/signup", ANN)
 
         records = [json.loads(line) for line in log.lines if '"app.' in line]
+
         asked = [
             entry for entry in records if entry["message"] == "Account mail requested."
         ]
+
         assert asked[0]["address_hash"] == privacy.pseudonym(site.ctx.keys, ANN)
         assert _ids(records) == {answer.headers["x-request-id"]}
 
@@ -327,9 +340,11 @@ class TestLog:
         assert answer.status_code == 500
         assert "Something went wrong" in answer.text
         assert answer.headers["x-frame-options"] == "DENY"
+
         assert (
             logs.interface_record(caplog, "Request failed.")["error"] == "InjectedFault"
         )
+
         assert "write 1 failed" not in "\n".join(log.lines)
 
 
@@ -343,6 +358,7 @@ async def test_origin_is_needed(site: Site) -> None:
             answer = await site.browser().post(
                 path, data={"email": ANN}, headers=headers
             )
+
             assert answer.status_code == 403
 
     assert ORIGIN["origin"] == settings.PUBLIC_BASE_URL

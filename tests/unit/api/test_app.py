@@ -58,6 +58,7 @@ class TestWeakSecrets:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         started: list[tuple[tuple[object, ...], dict[str, object]]] = []
+
         monkeypatch.setattr(
             api_app.uvicorn, "run", lambda *a, **k: started.append((a, k))
         )

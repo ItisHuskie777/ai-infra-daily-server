@@ -46,6 +46,7 @@ _LETTER = re.compile(r"[A-Za-z一-鿿]")
 
 def channels(colour: str) -> tuple[int, int, int]:
     """`#rgb` or `#rrggbb` as three numbers from 0 to 255."""
+
     matched = _HEX.match(colour.strip())
 
     if matched is None:
@@ -67,6 +68,7 @@ def _linear(channel: int) -> float:
 
 def relative_luminance(colour: str) -> float:
     """WCAG 2.1, "relative luminance": 0 for black, 1 for white."""
+
     red, green, blue = (_linear(channel) for channel in channels(colour))
 
     return 0.2126 * red + 0.7152 * green + 0.0722 * blue
@@ -74,6 +76,7 @@ def relative_luminance(colour: str) -> float:
 
 def contrast_ratio(first: str, second: str) -> float:
     """WCAG 2.1, "contrast ratio": from 1 (the same colour) to 21 (black on white)."""
+
     lighter, darker = sorted(
         (relative_luminance(first), relative_luminance(second)), reverse=True
     )
@@ -83,6 +86,7 @@ def contrast_ratio(first: str, second: str) -> float:
 
 def declarations(style: str) -> dict[str, str]:
     """`a:b;c:d` as a mapping; a later declaration of a property replaces an earlier."""
+
     found: dict[str, str] = {}
 
     for declaration in style.split(";"):
@@ -104,6 +108,7 @@ class Node:
     @property
     def text(self) -> str:
         """All text under the node, with runs of white space as one space."""
+
         parts = [
             child if isinstance(child, str) else child.text for child in self.children
         ]
@@ -121,6 +126,7 @@ class Node:
 
     def ancestors(self) -> list[Node]:
         """The node itself first, the root last."""
+
         found: list[Node] = []
         node: Node | None = self
 
@@ -173,6 +179,7 @@ class Page:
 
     def declared(self, node: Node) -> dict[str, str]:
         """The style block's rule for the tag, overridden by the inline style."""
+
         return {
             **self._rules.get(node.tag, {}),
             **declarations(node.attributes.get("style", "")),
@@ -209,6 +216,7 @@ class Page:
 
     def texts(self) -> list[tuple[Node, str]]:
         """Every piece of text a reader sees, with the element that holds it."""
+
         return [
             (node, " ".join(child.split()))
             for node in self.nodes
@@ -226,6 +234,7 @@ class Page:
 
 def contrast_pairs(page: Page) -> dict[tuple[str, str], float]:
     """Each pair of text colour and background the email shows, with its ratio."""
+
     return {
         (colour, background): contrast_ratio(colour, background)
         for node, _text in page.texts()
@@ -248,6 +257,7 @@ def low_contrast(page: Page, minimum: float = AA_NORMAL_TEXT) -> list[str]:
 def images_without_alternative(page: Page) -> list[str]:
     """An image needs an `alt`. An empty one is an answer too: it says the image is
     decoration, and then the image must not be the only content of a link."""
+
     problems: list[str] = []
 
     for node in page.nodes:
@@ -291,7 +301,9 @@ def unclear_links(page: Page) -> list[str]:
 def heading_problems(page: Page) -> list[str]:
     """One `h1`, first; no level more than one below the heading before it; no
     heading without text."""
+
     levels = [(int(node.tag[1]), node.text) for node in page.headings()]
+
     problems = [
         f"heading {index + 1} is empty"
         for index, (_, text) in enumerate(levels)
@@ -314,6 +326,7 @@ def language_problems(page: Page) -> list[str]:
     """Every text is inside an element that declares a language, and a text long
     enough to tell is in the language declared for it. A screen reader picks its
     voice from the declaration, and English read by a Chinese voice is noise."""
+
     problems: list[str] = []
 
     for node, text in page.texts():
@@ -341,14 +354,18 @@ def text_part_problems(page: Page, text_part: str) -> list[str]:
     """The plain-text part says what the HTML part says to a reader who cannot or
     will not render HTML: every heading is a line of it and every link target is in
     it, once for each time the HTML links to it."""
+
     lines = [" ".join(line.split()) for line in text_part.splitlines()]
+
     problems = [
         f"heading {heading.text!r} is not a line of the text part"
         for heading in page.headings()
         if heading.text not in lines
     ]
+
     in_html = Counter(link.attributes.get("href", "") for link in page.links())
     in_text = Counter(_ADDRESS.findall(text_part))
+
     problems.extend(
         f"link target {target} is in the text part {in_text[target]} times, "
         f"in the HTML part {in_html[target]}"
@@ -364,6 +381,7 @@ def text_part_problems(page: Page, text_part: str) -> list[str]:
 
 def problems(html: str) -> list[str]:
     """Every check that needs the HTML part alone."""
+
     page = Page(html)
 
     return [

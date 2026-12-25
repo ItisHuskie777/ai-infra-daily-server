@@ -49,16 +49,19 @@ def _at(value: Any, *path: str | int) -> Any:
 
 def _kubernetes_settings(command: Command) -> set[str]:
     kustomization = _documents(_KUBERNETES / "base" / "kustomization.yaml")[0]
+
     generated = {
         str(_at(entry, "name")): {
             literal.partition("=")[0] for literal in _at(entry, "literals")
         }
         for entry in _at(kustomization, "configMapGenerator")
     }
+
     secret = {
         str(_at(document, "metadata", "name")): set(_at(document, "stringData"))
         for document in _documents(_KUBERNETES / "secrets.example.yaml")
     }
+
     name = f"aid-{command}"
     given = generated.get(name, set()) | secret[name]
 
@@ -97,6 +100,7 @@ class TestManifests:
                 "value": str(_at(deployment, "spec", "replicas")),
             }
         ]
+
         assert _at(deployment, "spec", "strategy") == {"type": "Recreate"}
 
     def test_a_stopped_worker_may_finish_its_batch(self) -> None:
@@ -127,6 +131,7 @@ class TestManifests:
             "/feedback",
             "/quiz",
         }
+
         assert (
             _at(ingress, "metadata", "annotations")[
                 "traefik.ingress.kubernetes.io/router.observability.accesslogs"
@@ -147,6 +152,7 @@ class TestImages:
         self,
     ) -> None:
         lock = tomllib.loads((_ROOT / "uv.lock").read_text())
+
         needs = {
             package["name"]: [
                 entry["name"] for entry in package.get("dependencies", [])
@@ -170,6 +176,7 @@ class TestImages:
         listed = re.search(r'LEFT_OUT="([^"]+)"', _DOCKERFILE)
 
         assert listed is not None
+
         assert set(listed[1].split()) == reached(without=set()) - reached(
             without={"fastembed", "playwright"}
         )
@@ -182,6 +189,7 @@ class TestImages:
         ]
 
         assert copied != []
+
         assert {source.split("/")[0] for source in copied} == {
             "README.md",
             "app",
@@ -216,6 +224,7 @@ def _expressions() -> list[str]:
 
 def _slugs(path: Path) -> set[str]:
     """The anchors GitHub gives the headings of a page."""
+
     headings = re.findall(r"^#+ (.+)$", path.read_text(), re.MULTILINE)
 
     return {
@@ -227,11 +236,13 @@ def _slugs(path: Path) -> set[str]:
 class TestMonitoring:
     def test_only_metrics_of_the_service_are_used(self) -> None:
         known = {metric.name for metric in metrics.ALL}
+
         histograms = {
             metric.name
             for metric in metrics.ALL
             if isinstance(metric, metrics.Histogram)
         }
+
         known |= {name + suffix for name in histograms for suffix in _SUFFIXES}
         known -= histograms
 

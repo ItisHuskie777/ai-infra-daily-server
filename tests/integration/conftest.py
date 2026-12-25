@@ -31,6 +31,7 @@ async def store(
 ) -> None:
     """Stores the items; with `vectors` each item gets its vector as well, so the
     clustering sees exactly the cosines the test planted."""
+
     await world.ctx.items.insert_new(items, first_seen_at=world.clock.now())
 
     if vectors is not None:
@@ -41,9 +42,11 @@ async def store(
 
 async def partition(world: World) -> set[frozenset[str]]:
     """The item ids of each event, as a set of sets; unclustered items are left out."""
+
     rows = await world.database.fetch_all(
         "SELECT id, event_id FROM items WHERE event_id IS NOT NULL"
     )
+
     groups: dict[str, set[str]] = {}
 
     for row in rows:
@@ -71,8 +74,10 @@ async def make_event(
     at: datetime | None = None,
 ) -> Event:
     """Stores the items (when new) and an event that holds them."""
+
     moment = at or world.clock.now()
     await world.ctx.items.insert_new(items, first_seen_at=moment)
+
     event = Event(
         id=event_id,
         thread_id=None,
@@ -81,6 +86,7 @@ async def make_event(
         updated_at=moment,
         centroid_item_id=items[0].id if items else None,
     )
+
     await world.ctx.events.create(event)
     await world.ctx.items.assign_event([item.id for item in items], event_id)
 
@@ -96,11 +102,13 @@ async def ranked(
 ) -> RankedEvent:
     found = await world.ctx.events.find_by_id(event_id)
     assert not isinstance(found, str)
+
     thread = (
         None
         if found.thread_id is None
         else await world.ctx.threads.find_by_id(found.thread_id)
     )
+
     assert not isinstance(thread, str)
 
     return RankedEvent(
@@ -161,10 +169,12 @@ async def save_digest(
     created_at: datetime | None = None,
 ) -> Digest:
     """A stored digest in the given delivery state that carries the events' items."""
+
     placements = [
         await placement_for(world, event_id, position=position)
         for position, event_id in enumerate(event_ids)
     ]
+
     saved = digest(digest_id, date=date, created_at=created_at or world.clock.now())
     await world.ctx.digests.save(saved, placements)
 
@@ -208,10 +218,12 @@ STORY_TITLE = "Vllm release adds batching"
 async def sent_story(world: World, *, with_thread: bool = True) -> list[SourceItem]:
     """One event reported by alpha and beta, optionally in a thread, placed under the
     topic `agents` in the sent digest `d1`. Returns its two items."""
+
     items = [
         make_item(source, "story", published_at=world.clock.now())
         for source in ("alpha", "beta")
     ]
+
     event = await make_event(world, STORY_EVENT, items, title=STORY_TITLE)
 
     if with_thread:
@@ -226,12 +238,15 @@ async def sent_story(world: World, *, with_thread: bool = True) -> list[SourceIt
                 pinned_query=None,
             )
         )
+
         await world.ctx.events.update(event.model_copy(update={"thread_id": "thr-abc"}))
 
     placement = await placement_for(world, STORY_EVENT, topics=(Topic.AGENTS,))
+
     await world.ctx.digests.save(
         digest("d1", date="2026-11-02", created_at=world.clock.now()), [placement]
     )
+
     await world.ctx.digests.set_delivery_status("d1", DeliveryStatus.SENT, None)
 
     return items

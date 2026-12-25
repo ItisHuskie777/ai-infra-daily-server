@@ -58,6 +58,7 @@ async def _post(
     **data: str,
 ) -> list[httpx.Response]:
     """One request to each process, all at once."""
+
     browsers = [site.browser() for site in sites]
 
     for browser in browsers:
@@ -95,6 +96,7 @@ class TestLoginLink:
     ) -> None:
         """Both take the user first. In the other order they would wait for each other
         until the server ended one of them."""
+
         site = sites[0]
 
         for number in range(_ROUNDS * 2):
@@ -132,6 +134,7 @@ class TestSignUp:
         assert {answer.status_code for answer in answers} == {303}
         assert await sites[0].value("SELECT count(*) FROM users") == 1
         assert await sites[0].value("SELECT count(*) FROM login_tokens") == 1
+
         assert (
             await sites[0].value("SELECT count(*) FROM outbox")
             == settings.SIGNUP_MAILS_PER_ADDRESS_PER_HOUR
@@ -167,6 +170,7 @@ class TestAnswers:
 
         for day in range(1, _ROUNDS + 1):
             delivery_id = await site.add_delivery(user_id, date=f"2026-12-{day:02}")
+
             token = site.action_token(
                 "feedback",
                 "more_like_this",
@@ -186,10 +190,12 @@ class TestAnswers:
     async def test_different_answers_at_once_all_count(self, sites: list[Site]) -> None:
         """Each reads the interests, adds to them and writes them back; none may
         overwrite what another one learned."""
+
         site = sites[0]
         await site.member()
         user_id = await site.user_id()
         await site.add_story()
+
         tokens = [
             site.action_token(
                 "feedback",
@@ -212,6 +218,7 @@ class TestAnswers:
         user = await site.ctx.users.find_by_id(user_id)
         assert user is not None
         assert user.interests_version == 4
+
         assert list(user.interests.topic_weights.values()) == [
             pytest.approx(1 + 4 * settings.TOPIC_WEIGHT_STEP)
         ]
@@ -256,14 +263,17 @@ class TestWebhook:
         secret = f"whsec_{base64.b64encode(key).decode()}"
         monkeypatch.setattr(settings, "RESEND_WEBHOOK_SECRETS", (secret,))
         await sites[0].member()
+
         body = json.dumps(
             {
                 "type": "email.bounced",
                 "data": {"to": [ANN], "bounce": {"type": "Transient"}},
             }
         ).encode()
+
         timestamp = str(int(datetime.now(tz=UTC).timestamp()))
         mac = hmac.digest(key, f"m1.{timestamp}.".encode() + body, hashlib.sha256)
+
         headers = {
             "svix-id": "m1",
             "svix-timestamp": timestamp,
@@ -289,6 +299,7 @@ class TestLoad:
     ) -> None:
         """A whole company behind one address, through the default limit of requests.
         The limit of mail is raised: its default lets 2,000 out in an hour."""
+
         monkeypatch.setattr(settings, "SIGNUP_MAILS_PER_HOUR", 5_000)
         browsers = [site.browser() for site in sites]
 
@@ -316,6 +327,7 @@ class TestLoad:
         self, sites: list[Site]
     ) -> None:
         """The limiter counts in each process, so this is the case that counts most."""
+
         browser = sites[0].browser()
 
         codes = {
@@ -334,6 +346,7 @@ class TestRole:
         self, postgres_url: str, database: PostgresDatabase
     ) -> None:
         name = postgres_url.rpartition("/")[2]
+
         limited = PostgresDatabase(
             stores.address_of(postgres_url, name, role="aid_app")
         )
@@ -345,6 +358,7 @@ class TestRole:
         async with open_site(limited) as site:
             browser = await site.member()
             user_id = await site.user_id()
+
             token = site.action_token(
                 "feedback",
                 "more_like_this",
@@ -353,6 +367,7 @@ class TestRole:
                 user_id=user_id,
                 delivery_id=await site.add_delivery(user_id),
             )
+
             codes = [
                 (await browser.get("/readyz")).status_code,
                 (await browser.post("/feedback", data={"token": token})).status_code,
@@ -375,6 +390,7 @@ class TestRole:
                     )
                 ).status_code,
             ]
+
             flag = await site.scraper().post(
                 "/internal/flags",
                 json={"flag": "signup_paused", "value": True},

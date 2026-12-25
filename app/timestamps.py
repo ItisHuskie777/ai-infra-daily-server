@@ -7,6 +7,7 @@ _ISO_UTC = "%Y-%m-%dT%H:%M:%S.%fZ"
 def to_iso(value: datetime) -> str:
     """UTC with a fixed width, so stored timestamps order correctly as text. The SQL
     function `app_now()` gives the same format on both engines."""
+
     return value.astimezone(UTC).strftime(_ISO_UTC)
 
 

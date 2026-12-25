@@ -31,6 +31,7 @@ class Walk(NamedTuple):
 def shortest_paths(model: Model) -> dict[str, tuple[Transition, ...]]:
     """Breadth-first search from the initial state. A state missing from the result
     cannot be reached, which is a fault in the model."""
+
     paths: dict[str, tuple[Transition, ...]] = {model.initial: ()}
     queue = deque([model.initial])
 
@@ -53,6 +54,7 @@ def unreachable_states(model: Model) -> list[str]:
 
 def transition_walks(model: Model) -> list[Walk]:
     """One walk per transition: all-transitions coverage."""
+
     paths = shortest_paths(model)
 
     return [
@@ -65,6 +67,7 @@ def transition_walks(model: Model) -> list[Walk]:
 def transition_pairs(model: Model) -> list[Walk]:
     """One walk per pair of transitions where the second starts in the state the first
     ends in: all-transition-pairs coverage."""
+
     paths = shortest_paths(model)
 
     return [

@@ -35,6 +35,7 @@ async def test_a_failed_review_says_which_model_error_kept_the_selection(
     reviewed = await edit.review(world.ctx, placements, recent_titles=[])
 
     assert reviewed == placements
+
     assert logs.interface_record(
         caplog, "Editor review failed; keeping the selection."
     ) == {"error": "rate_limited"}
@@ -53,6 +54,7 @@ async def test_a_failed_summary_names_the_event_and_the_model_error(
     )
 
     assert summary is SummariseError.LLM_FAILED
+
     assert logs.interface_record(caplog, "Event summary failed.") == {
         "event_id": "evt-story",
         "error": "unauthorised",
@@ -65,8 +67,10 @@ async def test_takes_that_quote_nothing_in_the_items_are_counted(
     """Three takes, one of them a real quote: the count is of the two that went, and
     the summary keeps the third. The compact layout shows no takes at all, so it is
     switched off to see the one that stays."""
+
     monkeypatch.setattr(settings, "DIGEST_COMPACT", False)
     report = stored_item("report", text="The model ships next week, they say.")
+
     world.llm.on(
         fake_llm.SUMMARY,
         fake_llm.always(
@@ -91,6 +95,7 @@ async def test_takes_that_quote_nothing_in_the_items_are_counted(
 
     assert isinstance(summary, summarise.EventSummary)
     assert [take.quote for take in summary.takes] == ["ships next week"]
+
     assert logs.interface_record(caplog, "Dropped takes not found in input.") == {
         "event_id": "evt-story",
         "dropped": 2,
@@ -101,6 +106,7 @@ async def test_a_summary_whose_takes_are_all_quotes_logs_no_dropped_takes(
     world: World, caplog: pytest.LogCaptureFixture
 ) -> None:
     report = stored_item("report", text="The model ships next week, they say.")
+
     world.llm.on(
         fake_llm.SUMMARY,
         fake_llm.always(
@@ -128,6 +134,7 @@ async def test_each_event_left_out_of_the_digest_is_named_with_its_reason(
     """Two events are left out for different reasons, and one is kept. The model
     fails for the event whose prompt holds the marked report; the event without items
     never reaches the model."""
+
     world.llm.on(
         fake_llm.SUMMARY,
         lambda user: (
@@ -136,6 +143,7 @@ async def test_each_event_left_out_of_the_digest_is_named_with_its_reason(
             else {"title": "A headline", "summary": "Someone did something."}
         ),
     )
+
     placements = [
         placement(ranked_event("kept", [stored_item("fine")])),
         placement(ranked_event("failed", [stored_item("doomed")])),
@@ -150,10 +158,12 @@ async def test_each_event_left_out_of_the_digest_is_named_with_its_reason(
     )
 
     assert [event.placement.event.id for event in events] == ["evt-kept"]
+
     assert logs.interface_records(caplog, "Event summary failed; event skipped.") == [
         {"event_id": "evt-failed", "error": "llm_failed"},
         {"event_id": "evt-empty", "error": "empty_event"},
     ]
+
     assert logs.interface_records(caplog, "Event summary failed.") == [
         {"event_id": "evt-failed", "error": "network"}
     ]

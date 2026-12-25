@@ -1,5 +1,5 @@
-"""What the links in an email lead to, and the webhook of the mail provider. None of
-these has a session, and none gives one."""
+# NOTE: What the links in an email lead to, and the webhook of the mail provider. None
+# of these has a session, and none gives one.
 
 from typing import Annotated
 
@@ -186,6 +186,7 @@ async def unsubscribe(
 ) -> Response:
     """A mail client posts here by itself (RFC 8058): the token is in the address, there
     is no cookie and no `Origin`, and the answer must not be a redirect."""
+
     given = request.query_params.get("token", "") or token
 
     if given == "":  # nosec B105

@@ -36,6 +36,7 @@ def _die() -> NoReturn:
 
 def _die_after(owner: object, name: str) -> None:
     """After the first call that did something."""
+
     real = getattr(owner, name)
 
     async def replaced(*args: object, **kwargs: object) -> object:
@@ -58,6 +59,7 @@ def _die_while_asking() -> None:
         asking = asyncio.create_task(
             real(self, messages, idempotency_key=idempotency_key)
         )
+
         await asyncio.wait([asking], timeout=_IN_THE_REQUEST_SECONDS)
         assert not asking.done()
         _die()

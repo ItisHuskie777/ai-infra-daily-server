@@ -165,6 +165,7 @@ class _FaultyModel:
         self._faults: dict[int, str] = {}
         self._outage = False
         self.met: Counter[str] = Counter()
+
         defaults: dict[str, scripted.Handler] = {
             scripted.SCORE_SHEET: scripted.score_every_event(),
             scripted.PLAN: scripted.always({}),
@@ -201,6 +202,7 @@ class _FaultyModel:
     @property
     def calls(self) -> int:
         """Calls since the last `arm`."""
+
         return self._calls
 
     def arm(self, hour: HourPlan) -> None:
@@ -231,9 +233,11 @@ class _Simulation:
         self.client = client
         self.zone = ZoneInfo(plan.timezone)
         self.model = _FaultyModel(world.llm)
+
         self.feeds: dict[str, list[SourceItem]] = {
             source: [] for source in plan.sources
         }
+
         self.arrivals: dict[str, _Arrival] = {}
         self.outcomes: Counter[str] = Counter()
         self.drawn: Counter[str] = Counter()
@@ -273,6 +277,7 @@ class _Simulation:
         (`verify.too_many_attempts`) counts through `RunRepository`, which is the
         code a run uses to decide whether to try again, so an oracle built on it
         would agree with a wrong count."""
+
         return await self._count(
             "SELECT COUNT(*) FROM runs WHERE started_at >= ? "
             "AND outcome IN ('failed', 'crashed', 'abandoned')",
@@ -290,7 +295,9 @@ class _Simulation:
     async def _delivery_state(self) -> str:
         """The state of model M3, read from the tables and the clock as
         `DeliveryDriver.state` reads it, in the time zone of this week."""
+
         local = self._local(self._now())
+
         sent_today = await self._count(
             "SELECT COUNT(*) FROM digests WHERE delivery_status = 'sent' AND date = ?",
             (local.date().isoformat(),),
@@ -304,6 +311,7 @@ class _Simulation:
 
         day_start = self._day_start()
         failures = await self._failed_since(day_start)
+
         failures += await self._count(
             "SELECT COUNT(*) FROM runs WHERE finished_at IS NULL AND started_at >= ?",
             (to_iso(day_start),),
@@ -318,6 +326,7 @@ class _Simulation:
 
     async def _clock_moved(self) -> None:
         """Reports the steps of M3 that the passing of time makes."""
+
         model = delivery.MODEL
         state = await self._delivery_state()
         today = self._local(self._now()).date()
@@ -350,12 +359,14 @@ class _Simulation:
                 story=new.story,
                 published_at=self._now() - timedelta(minutes=10),
             )
+
             self.feeds[new.source].insert(0, item)
             self.arrivals[item.id] = _Arrival(story=new.story, hour=hour.index)
 
     async def _link(self, click: Click, digest_id: str) -> tuple[str, dict[str, str]]:
         """The path and fields of the link the owner follows; no fields when the
         digest has no such link."""
+
         world = self.world
 
         if click.kind == "quiz":
@@ -364,6 +375,7 @@ class _Simulation:
                 for message in world.email.delivered
                 if message.idempotency_key == digest_id
             )
+
             links = _QUIZ_LINK.findall(sent.html)
 
             if not links:
@@ -384,6 +396,7 @@ class _Simulation:
             ]
         else:
             placements = await world.ctx.digests.list_placements(digest_id)
+
             fields = {
                 "signal": _SIGNALS[click.kind],
                 "event": placements[int(click.pick * len(placements))].event_id,
@@ -404,6 +417,7 @@ class _Simulation:
         """The owner opens one link of the newest digest in the inbox and presses
         its button (FR7.2). Inside a week no link has expired, so the answer is the
         confirmation or "already done"."""
+
         delivered = self.world.email.delivered_keys
 
         if not delivered:
@@ -434,7 +448,9 @@ class _Simulation:
         worked out from what the simulation fed in, not from the service's own
         selection: an undelivered digest of today, or an item in a feed that can be
         read this hour whose story is in no sent digest."""
+
         world = self.world
+
         waiting = await self._count(
             "SELECT COUNT(*) FROM digests WHERE delivery_status != 'sent' AND date = ?",
             (today,),
@@ -448,9 +464,11 @@ class _Simulation:
             "JOIN digests d ON d.id = de.digest_id, "
             "json_each(de.item_ids_json) AS listed WHERE d.delivery_status = 'sent'"
         )
+
         sent_stories = {self.arrivals[str(row["item_id"])].story for row in rows}
         blocked = set((await world.ctx.preferences.interests()).blocked_sources)
         failing = {source for source, _fault in hour.source_faults}
+
         readable = [
             source.id
             for source in await world.ctx.sources.list_enabled()
@@ -481,6 +499,7 @@ class _Simulation:
 
     def _arm(self, hour: HourPlan) -> None:
         """Puts the faults of the plan in the way of the run about to start."""
+
         world = self.world
 
         for source in self.plan.sources:
@@ -574,6 +593,7 @@ class _Simulation:
     async def _run(self, hour: HourPlan) -> tuple[_Before, list[str], bool]:
         """Starts the hour's run, or two at once, and returns what was read before
         it, how each run ended, and whether a fault stopped a database write."""
+
         world = self.world
         before = await self._look(hour)
         run_ids = [f"run-{hour.index:03d}"]
@@ -586,6 +606,7 @@ class _Simulation:
         injected = world.database.injected
         fetched = len(world.adapter.fetched)
         interrupted = len(self.database.interrupted)
+
         results = await asyncio.gather(
             *(
                 run.run_pipeline(
@@ -599,23 +620,27 @@ class _Simulation:
             ),
             return_exceptions=True,
         )
+
         self._count_met(
             hour,
             before,
             world.database.writes - writes,
             len(world.adapter.fetched) - fetched,
         )
+
         world.database.revive()
         world.email.recover()
         self.model.disarm()
         labels = [self._label(result) for result in results]
         self.hours_run += 1
         self.outcomes.update(labels)
+
         self.killed_runs.update(
             run_id
             for run_id, label in zip(run_ids, labels, strict=True)
             if label == KILLED
         )
+
         self._violated(
             hour,
             "run",
@@ -625,6 +650,7 @@ class _Simulation:
                 if label == RAISED
             ],
         )
+
         faulted = world.database.injected > injected
         stopped = self.database.interrupted[interrupted:]
         await self._delivery_step(hour, before, labels, stopped)
@@ -641,6 +667,7 @@ class _Simulation:
         """Reports the run as a step of M3 when it is one: a run with the provider
         refusing, a run killed between the send and its record, or a plain run, and
         the service moved as the model says. Anything else starts a new walk."""
+
         model = delivery.MODEL
         reached = await self._delivery_state()
         event = delivery.RUN_OK
@@ -669,7 +696,9 @@ class _Simulation:
         the next day's digest may repeat their items (`README.md`, Limitations).
         A digest of today is not in this set: the next run sends it again under the
         same key."""
+
         today = self._local(self._now()).date().isoformat()
+
         rows = await self.world.database.fetch_all(
             "SELECT id FROM digests WHERE delivery_status != 'sent' AND date < ?",
             (today,),
@@ -681,6 +710,7 @@ class _Simulation:
         """`invariants.items_delivered_twice` without the digests of
         `_unknown_deliveries`. The state machine drops the whole check once one such
         digest exists; here only that digest is left out."""
+
         known = sorted(
             set(self.world.email.delivered_keys) - await self._unknown_deliveries()
         )
@@ -689,6 +719,7 @@ class _Simulation:
             return []
 
         marks = ",".join("?" * len(known))
+
         rows = await self.world.database.fetch_all(
             "SELECT listed.value AS item_id, COUNT(DISTINCT de.digest_id) AS digests "
             "FROM digest_events de, json_each(de.item_ids_json) AS listed "
@@ -707,19 +738,23 @@ class _Simulation:
         `DELETE` was stopped by a fault or by the death of the process. Such a lease
         runs out after 90 minutes, and the first run after that takes it, so a
         lease that has run out must not outlive an hour whose run met no fault."""
+
         could_not_free = {
             str(params[1])
             for sql, params in self.database.interrupted
             if sql.startswith(observe.RELEASE)
         }
+
         rows = await self.world.database.fetch_all(
             "SELECT holder, expires_at FROM run_lease"
         )
+
         problems = [
             f"lease still held by {row['holder']}, which freed it or never ran"
             for row in rows
             if str(row["holder"]) not in could_not_free
         ]
+
         problems.extend(
             f"the lease of {row['holder']} ran out and a run left it in place"
             for row in rows
@@ -734,20 +769,25 @@ class _Simulation:
         """I4. A run record may be left open only by a run that was killed or whose
         closing write was stopped, and the next run that holds the lease closes
         it."""
+
         could_not_close = self.killed_runs | {
             str(params[-1])
             for sql, params in self.database.interrupted
             if sql.startswith(observe.FINISH)
         }
+
         rows = await self.world.database.fetch_all(
             "SELECT id FROM runs WHERE finished_at IS NULL"
         )
+
         open_runs = [str(row["id"]) for row in rows]
+
         problems = [
             f"run {run_id} has no end and nothing stopped it from closing"
             for run_id in open_runs
             if run_id not in could_not_close
         ]
+
         held_the_lease = any(not label.endswith(LEASE_REFUSED) for label in labels)
 
         if len(open_runs) > 1:
@@ -761,18 +801,23 @@ class _Simulation:
     async def _one_digest_a_day(self) -> list[str]:
         """FR7.1: no local day has two digests recorded as sent, and none has two
         in the inbox."""
+
         world = self.world
+
         rows = await world.database.fetch_all(
             "SELECT date, COUNT(*) AS digests FROM digests "
             "WHERE delivery_status = 'sent' GROUP BY date HAVING COUNT(*) > 1"
         )
+
         problems = [f"{row['digests']} digests sent for {row['date']}" for row in rows]
         delivered = set(world.email.delivered_keys)
+
         dates = Counter(
             str(row["date"])
             for row in await world.database.fetch_all("SELECT id, date FROM digests")
             if str(row["id"]) in delivered
         )
+
         problems.extend(
             f"{count} digests in the inbox for {date}"
             for date, count in dates.items()
@@ -788,6 +833,7 @@ class _Simulation:
         tried, whatever fails. When one is due, there is something to send and
         nothing fails, the run sends it; failing sources are not an excuse
         (FR1.5)."""
+
         world = self.world
         problems: list[str] = []
         tried = len(world.email.attempts) - before.attempts
@@ -798,11 +844,13 @@ class _Simulation:
         today = self._local(self._now()).date().isoformat()
         rows = await world.database.fetch_all("SELECT id, date FROM digests")
         dates = {str(row["id"]): str(row["date"]) for row in rows}
+
         problems.extend(
             f"digest {key} for {dates[key]} reached the owner on {today}"
             for key in world.email.delivered_keys[before.delivered :]
             if dates[key] != today
         )
+
         nothing_failed = (
             not faulted
             and not hour.overlap
@@ -832,6 +880,7 @@ class _Simulation:
     ) -> None:
         world = self.world
         database = world.database
+
         checks = {
             "I1": await invariants.sent_without_email(database, world.email),
             "I2": await invariants.items_sent_twice(world.ctx),
@@ -855,6 +904,7 @@ class _Simulation:
         self.world.clock.set(
             self.plan.start + timedelta(hours=hour.index, seconds=hour.jitter_seconds)
         )
+
         await self._clock_moved()
         self._arrive(hour)
         self._count_drawn(hour)
@@ -879,6 +929,7 @@ class _Simulation:
         """Counts the local days that lie whole inside the week and sorts those with
         no digest in the inbox by reason: no run started from the delivery hour on,
         three runs failed, every run found nothing new, or anything else."""
+
         world = self.world
         plan = self.plan
         end = plan.start + timedelta(hours=len(plan.hours))
@@ -901,6 +952,7 @@ class _Simulation:
             day = first + timedelta(days=offset)
             day_start = datetime(day.year, day.month, day.day, tzinfo=self.zone)
             next_day = day + timedelta(days=1)
+
             day_end = datetime(
                 next_day.year, next_day.month, next_day.day, tzinfo=self.zone
             )
@@ -917,6 +969,7 @@ class _Simulation:
                 "SELECT outcome FROM runs WHERE started_at >= ? AND started_at < ?",
                 (to_iso(day_start), to_iso(day_end)),
             )
+
             ended = Counter(str(row["outcome"]) for row in recorded)
             failed = ended["failed"] + ended["crashed"] + ended["abandoned"]
 
@@ -933,6 +986,7 @@ class _Simulation:
 
     async def _fingerprint(self) -> str:
         world = self.world
+
         kept = {
             "emails": [
                 [message.idempotency_key, message.subject, message.html]
@@ -950,10 +1004,12 @@ class _Simulation:
         world = self.world
         plan = self.plan
         days, without = await self._days_without_digest()
+
         transitions = {
             f"{model} :: {label}": count
             for (model, label), count in sorted(self.recorder.transitions.items())
         }
+
         pairs = {
             f"{model} :: {first} :: {second}": count
             for (model, first, second), count in sorted(self.recorder.pairs.items())
@@ -991,9 +1047,11 @@ class _Simulation:
 async def run_plan(plan: WeekPlan, *, keep_database: Path | None = None) -> WeekResult:
     """Carries a plan out on a fresh world. `keep_database` names a file the
     database is copied to at the end, for `scripts/profile_from_db.py`."""
+
     world = await build_world(start=plan.start, sources=plan.sources)
     recorder = TransitionRecorder()
     database = ObservingDatabase(world.database, world.clock, recorder)
+
     world.ctx = Context(
         http=world.http,
         llm=world.llm,
@@ -1005,13 +1063,16 @@ async def run_plan(plan: WeekPlan, *, keep_database: Path | None = None) -> Week
         ids=world.ids,
         adapters=world.adapters,
     )
+
     profile = await world.ctx.preferences.profile()
+
     await world.ctx.preferences.save_profile(
         profile.model_copy(
             update={"timezone": plan.timezone, "delivery_hour": plan.delivery_hour}
         ),
         now=plan.start,
     )
+
     recorder.start(delivery.MODEL.name)
 
     # Leaving the client closes the context and with it the database.
@@ -1036,6 +1097,7 @@ async def simulate_week(
 ) -> WeekResult:
     """One week drawn from `profile` with `random.Random(seed)` and carried out.
     Nothing else is random: no Hypothesis, no global generator, no wall clock."""
+
     return await run_plan(
         plans.draw_week(seed, profile, days=days), keep_database=keep_database
     )

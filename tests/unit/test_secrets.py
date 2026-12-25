@@ -27,6 +27,7 @@ KEY = settings.RESEND_API_KEY
 class TestTheCanaries:
     def test_every_setting_that_sounds_like_a_secret_is_listed_as_one(self) -> None:
         """A secret setting added later is watched without anyone remembering to."""
+
         sounding = {
             name
             for name in vars(settings)
@@ -35,6 +36,7 @@ class TestTheCanaries:
             and isinstance(getattr(settings, name), str | tuple)
             and name not in secrets.NOT_SECRET
         }
+
         redacted = {*redaction._WHOLE, *redaction._COOKIES, *redaction._LISTS}
 
         assert sounding == set(secrets.SECRET_SETTINGS)
@@ -49,6 +51,7 @@ class TestTheCanaries:
 
     def test_no_canary_is_part_of_another_or_of_any_other_setting(self) -> None:
         found = secrets.canaries()
+
         others = [
             str(value)
             for name, value in vars(settings).items()
@@ -60,6 +63,7 @@ class TestTheCanaries:
 
         for label, value in found.items():
             assert not any(value in other for other in others), label
+
             assert not any(
                 value in second for other, second in found.items() if other != label
             ), label
@@ -71,6 +75,7 @@ class TestTheCanaries:
             "X_COOKIE[0]",
             "X_COOKIE[1]",
         }
+
         assert all(
             found[label] in settings.X_COOKIE for label in found if "X_C" in label
         )
@@ -112,10 +117,12 @@ class TestTheSearch:
 
         assert "; " in cookie
         assert secrets.find(quote(cookie, safe="")) == ["X_COOKIE[0]", "X_COOKIE[1]"]
+
         assert secrets.find(urlencode({"cookie": cookie})) == [
             "X_COOKIE[0]",
             "X_COOKIE[1]",
         ]
+
         assert secrets.find(cookie.split("; ")[1]) == ["X_COOKIE[1]"]
 
     def test_a_value_with_characters_that_get_escaped_is_found_in_each_escape(
@@ -172,6 +179,7 @@ class TestTheWatch:
             built = logging.LogRecord(
                 "app.x", logging.INFO, "f.py", 1, message, (), None
             )
+
             vars(built).update(extra)
 
             return built
@@ -192,6 +200,7 @@ class TestTheWatch:
             "RESEND_API_KEY in log (app.x: Fields.)",
             "OWNER_TOKEN in log (app.x: Request failed.)",
         ]
+
         assert watch.searched == {"log": 4}
 
     def test_a_canary_in_any_part_of_an_email_is_found(self) -> None:
@@ -215,6 +224,7 @@ class TestTheWatch:
 
         watch.response(request="GET /a", status=200, headers={}, body="ok", sent="")
         watch.response(request="GET /b", status=500, headers={}, body=KEY, sent="")
+
         watch.response(
             request="GET /c",
             status=302,
@@ -241,6 +251,7 @@ class TestTheWatch:
             body=page,
             sent=f"/feedback?token={settings.OWNER_TOKEN}",
         )
+
         watch.response(
             request="GET /feedback",
             status=200,
@@ -256,12 +267,15 @@ class TestTheWatch:
         await database.execute("CREATE TABLE clean (id INTEGER, body TEXT)")
         await database.execute("CREATE TABLE notes (id INTEGER, body TEXT, raw BLOB)")
         await database.execute("INSERT INTO clean VALUES (1, 'nothing')")
+
         await database.execute(
             "INSERT INTO notes VALUES (1, ?, ?)", (f"error: {KEY}", b"bytes")
         )
+
         await database.execute(
             "INSERT INTO notes VALUES (2, 'text', ?)", (settings.OWNER_TOKEN.encode(),)
         )
+
         watch = Watch()
 
         await watch.database(database)
@@ -271,6 +285,7 @@ class TestTheWatch:
             "RESEND_API_KEY in database (table notes)",
             "OWNER_TOKEN in database (table notes)",
         ]
+
         assert watch.searched == {"database": 3}
 
     def test_printed_lines_are_searched(self) -> None:

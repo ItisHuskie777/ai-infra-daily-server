@@ -69,6 +69,7 @@ class Dialect:
         worker is taking. Its parameters are those of `where`, then the limit, then
         those of `assignments`. The arguments are fragments written in a repository,
         never values. `returning` names its columns: `*` differs between engines."""
+
         return (
             f"WITH claimable AS MATERIALIZED (SELECT {key} AS claimable_key "  # nosec B608
             f"FROM {table} WHERE {where} ORDER BY {order_by} LIMIT ? "
@@ -164,7 +165,9 @@ class SqliteDatabase(ImplementsDatabase):
         await asyncio.to_thread(
             lambda: Path(self._path).parent.mkdir(parents=True, exist_ok=True)
         )
+
         connection = await aiosqlite.connect(self._path)
+        is_ready = False
 
         try:
             connection.row_factory = sqlite3.Row
@@ -173,12 +176,12 @@ class SqliteDatabase(ImplementsDatabase):
             await connection.execute("PRAGMA foreign_keys = ON")
             await connection.create_function("app_now", 0, self._now_text)
             await connection.create_function("app_now_plus", 1, self._now_text)
-        except BaseException:
+            is_ready = True
+        finally:
             # NOTE: An open connection has a worker thread, and a thread that is
             # left running keeps the process from ending.
-            await connection.close()
-
-            raise
+            if not is_ready:
+                await connection.close()
 
         self._connection = connection
         logger.debug("Connected to the SQLite database.", extra={"path": self._path})
@@ -267,6 +270,7 @@ class SqliteDatabase(ImplementsDatabase):
                 "(name TEXT PRIMARY KEY, "
                 "applied_at TEXT NOT NULL DEFAULT (datetime('now')))"
             )
+
             await connection.commit()
 
             for path in paths:
@@ -296,6 +300,7 @@ class SqliteDatabase(ImplementsDatabase):
 
     def _now_text(self, seconds: float = 0.0) -> str:
         """Runs on the thread of the connection."""
+
         return to_iso(self._clock.now() + timedelta(seconds=seconds))
 
     @asynccontextmanager
@@ -305,6 +310,7 @@ class SqliteDatabase(ImplementsDatabase):
         transaction open, blocking other processes until the next unrelated write
         committed whatever it had half done. Inside the task's own `atomic` block
         the write joins that block, which commits or rolls back at its end."""
+
         if self._in_atomic():
             yield await self._connected()
 
@@ -364,6 +370,7 @@ def _statements(script: str) -> OnSuccess[list[str]]:
     """Splits a migration file into complete statements, so they can run inside one
     transaction; `executescript` would commit before starting. SQL left over after the
     last `;` is an error, not something to skip and record as applied."""
+
     statements: list[str] = []
     buffer = ""
 
@@ -385,6 +392,7 @@ async def _switch_to_write_ahead_log(connection: aiosqlite.Connection) -> None:
     refuses the second at once with "database is locked", whatever the busy timeout
     says, so the statement is asked again until it is granted or the patience runs
     out."""
+
     give_up_at = time.monotonic() + _SET_UP_PATIENCE_SECONDS
 
     while True:
@@ -405,6 +413,7 @@ async def _apply_migration(
     """Checks and records the migration inside an immediate transaction, so a second
     process waits and then finds it recorded; a failing statement rolls the whole
     file back."""
+
     statements = _statements(script)
 
     if is_error(statements):

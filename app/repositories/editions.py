@@ -78,6 +78,7 @@ class EditionRepository(ImplementsEditionRepository):
             "stats_json) VALUES (?, ?, 'draft', app_now(), ?, ?)",
             (draft.id, draft.run_id, len(draft.entries), to_json(draft.stats)),
         )
+
         await self._db.execute_many(
             "INSERT INTO edition_entries (edition_id, event_id, signature, "
             "summary_signature, section, rank, score, topics_json, item_ids_json, "
@@ -85,6 +86,7 @@ class EditionRepository(ImplementsEditionRepository):
             "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
             [_values(draft.id, entry) for entry in draft.entries],
         )
+
         await self._db.execute_many(
             "INSERT INTO edition_pairs (edition_id, event_a, event_b) VALUES (?,?,?)",
             [(draft.id, first, second) for first, second in draft.pairs],

@@ -121,9 +121,11 @@ class TestTopicAffinity:
         weights = {Topic.MODELS: 1.6, Topic.POLICY: 0.4}
 
         assert recommend.topic_affinity([Topic.MODELS], weights) == 1.6
+
         assert recommend.topic_affinity(
             [Topic.MODELS, Topic.POLICY], weights
         ) == pytest.approx(1.0)
+
         assert recommend.topic_affinity(
             [Topic.MODELS, Topic.AGENTS], weights
         ) == pytest.approx(1.3)
@@ -149,6 +151,7 @@ class TestSignalsFor:
                 stored_item("a3", source_id="beta", text=""),
             ],
         )
+
         found = recommend.signals_for(
             event,
             relevance=0.8,
@@ -206,6 +209,7 @@ class TestSignalsFor:
 class TestScore:
     def test_is_the_product_of_the_six_factors(self) -> None:
         interests = Interests(topic_weights={Topic.MODELS: 1.2})
+
         found = recommend.score(
             signals(
                 relevance=0.8,
@@ -244,6 +248,7 @@ class TestScore:
         more: float,
     ) -> None:
         interests = Interests()
+
         base = signals(
             relevance=relevance,
             source_weight=weight,
@@ -251,6 +256,7 @@ class TestScore:
             text_length=length,
             age_hours=age,
         )
+
         found = recommend.score(base, interests)
 
         def with_(**changes: float) -> float:
@@ -370,6 +376,7 @@ class TestDiversify:
 
     def test_just_under_the_threshold_is_kept_and_just_over_is_dropped(self) -> None:
         ranked = [ranked_event("lead"), ranked_event("near"), ranked_event("far")]
+
         vectors = {
             "evt-lead": unit(0),
             "evt-near": planted(0.67),
@@ -383,11 +390,13 @@ class TestDiversify:
     def test_one_32_bit_step_either_side_of_the_threshold(self) -> None:
         below, above = steps_around(settings.REDUNDANCY_SIMILARITY_THRESHOLD)
         ranked = [ranked_event("lead"), ranked_event("under"), ranked_event("over")]
+
         vectors = {
             "evt-lead": unit(0),
             "evt-under": planted_exactly(below, other=1),
             "evt-over": planted_exactly(above, other=2),
         }
+
         assert float(vectors["evt-under"] @ unit(0)) == float(below)
         assert float(vectors["evt-over"] @ unit(0)) == float(above)
         assert float(vectors["evt-over"] @ vectors["evt-under"]) < float(below)
@@ -401,6 +410,7 @@ class TestDiversify:
     ) -> None:
         """No 32-bit cosine equals 0.66, so equality is tested at the 32-bit float
         nearest to it; see `tests/integration/test_threshold_steps.py`."""
+
         threshold = float(numpy.float32(settings.REDUNDANCY_SIMILARITY_THRESHOLD))
         monkeypatch.setattr(settings, "REDUNDANCY_SIMILARITY_THRESHOLD", threshold)
         _, at = steps_around(threshold)
@@ -423,11 +433,13 @@ class TestDiversify:
     def test_a_dropped_event_does_not_hide_others(self) -> None:
         # "second" repeats "first"; "third" is close to "second" only.
         ranked = [ranked_event("first"), ranked_event("second"), ranked_event("third")]
+
         vectors = {
             "evt-first": unit(0),
             "evt-second": planted(0.7, base=0, other=1),
             "evt-third": unit(1),
         }
+
         assert float(vectors["evt-second"] @ vectors["evt-third"]) > 0.66
 
         kept = recommend.diversify(ranked, vectors)
@@ -446,6 +458,7 @@ class TestDiversify:
         pool = settings.DIVERSIFY_POOL_SIZE
         ranked = [ranked_event(f"e{index}") for index in range(pool + 2)]
         same = unit(3)
+
         vectors = {
             f"evt-e{pool - 1}": same,
             f"evt-e{pool}": same,
@@ -470,6 +483,7 @@ class TestDiversify:
         self, cosines: list[float]
     ) -> None:
         ranked = [ranked_event(f"e{index}") for index in range(len(cosines))]
+
         vectors = {
             event.id: planted(cosine)
             for event, cosine in zip(ranked, cosines, strict=True)

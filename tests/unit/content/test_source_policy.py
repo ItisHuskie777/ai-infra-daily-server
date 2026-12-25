@@ -103,6 +103,7 @@ class TestReddit:
         self, world: World
     ) -> None:
         world.http.serve(_TOKEN_URL, json.dumps({"access_token": "t0k"}))
+
         world.http.serve(
             _LISTING_URL,
             self._listing(
@@ -122,6 +123,7 @@ class TestReddit:
                 },
             ),
         )
+
         adapter = RedditApiAdapter(world.http, client_id="id", client_secret="secret")
         source = _source(_SUBREDDIT)
 
@@ -130,9 +132,11 @@ class TestReddit:
 
         assert not is_error(items)
         assert [item.title for item in items] == ["A new model"]
+
         assert items[0].url == (
             "https://www.reddit.com/r/LocalLLaMA/comments/1/a_new_model/"
         )
+
         assert items[0].canonical_url == "https://news.example.org/model"
         assert [post[0] for post in world.http.posts] == [_TOKEN_URL]
         assert world.http.posts[0][2] == {"authorization": "Basic aWQ6c2VjcmV0"}

@@ -43,6 +43,7 @@ class TestStatements:
             await store.execute("UPDATE threads SET pinned = 1 WHERE id > ?", ("a",))
             == 2
         )
+
         assert await store.execute("DELETE FROM threads WHERE id = 'z'") == 0
         assert await store.execute(f"{_INSERT} ('d', 'D', '{_AT}', '{_AT}')") == 1
 
@@ -58,6 +59,7 @@ class TestStatements:
         )
 
         assert rows == [{"id": "a", "day_count": 2}]
+
         assert await store.fetch_one(
             "SELECT day_count FROM threads WHERE id = 'a'"
         ) == {"day_count": 2}
@@ -69,9 +71,11 @@ class TestStatements:
             "SELECT 'it''s?' AS literal /* why? */ FROM threads WHERE id = ? -- or ?",
             ("a",),
         )
+
         await _add(store, "a")
 
         assert row is None
+
         assert await store.fetch_one(
             "SELECT 'it''s?' AS literal /* why? */ FROM threads WHERE id = ? -- or ?",
             ("a",),
@@ -81,11 +85,13 @@ class TestStatements:
         self, store: ImplementsDatabase
     ) -> None:
         payload = bytes(range(256))
+
         await store.execute(
             "INSERT INTO send_batches (id, state, available_at, payload, created_at) "
             "VALUES ('b', 'pending', app_now(), ?, app_now())",
             (payload,),
         )
+
         await store.execute_many(
             "INSERT INTO llm_usage (day, tokens) VALUES (?, ?)",
             [("2026-11-01", 2**40), ("2026-11-02", 1)],
@@ -140,9 +146,11 @@ class TestAtomic:
         async with store.atomic():
             await _add(store, "a")
             await store.transaction([("DELETE FROM threads WHERE id = ?", ("a",))])
+
             returned = await store.execute_returning(
                 f"{_INSERT} (?, 'B', ?, ?) RETURNING id", ("b", _AT, _AT)
             )
+
             inside = await _ids(store)
 
         assert returned == [{"id": "b"}]
@@ -181,6 +189,7 @@ class TestClaim:
     ) -> None:
         await _add(store, "a", "b", "c", "d")
         await store.execute("UPDATE threads SET pinned = 1 WHERE id = 'a'")
+
         statement = store.dialect.claim(
             table="threads",
             where="pinned = ?",

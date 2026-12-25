@@ -111,6 +111,7 @@ class HttpxClient(ImplementsHttp, ImplementsFormPost):
         """`post_origins` are the providers of the configuration, the only addresses
         that may be private, and only for a POST: what is read with GET comes from
         feeds and pages, which could otherwise name a provider's address."""
+
         self._client = client
         self._post_origins = frozenset(filter(None, map(_origin, post_origins)))
 
@@ -125,6 +126,7 @@ class HttpxClient(ImplementsHttp, ImplementsFormPost):
         """Follows redirects one hop at a time, refusing any hop to a private address
         and any oversized body, since source URLs come from feeds. A redirect to
         another site is asked for without the credentials of the first."""
+
         current = url
 
         for _ in range(_MAX_REDIRECTS + 1):
@@ -171,6 +173,7 @@ class HttpxClient(ImplementsHttp, ImplementsFormPost):
         """Connects to the addresses that were checked, one after another until one
         answers. Letting the client resolve the name again would let a hostile DNS
         server answer with a private address the second time."""
+
         for address in addresses[:_MAX_ADDRESSES_TRIED]:
             # NOTE: Only a connection that was never made is tried elsewhere, so a
             # POST cannot arrive twice.
@@ -203,6 +206,7 @@ class HttpxClient(ImplementsHttp, ImplementsFormPost):
         content: bytes | None,
     ) -> OnSuccess[HttpResponse]:
         target = httpx.URL(url)
+
         request = self._client.build_request(
             method,
             target.copy_with(host=address),
@@ -317,6 +321,7 @@ class HttpxClient(ImplementsHttp, ImplementsFormPost):
     ) -> OnSuccess[HttpResponse]:
         """Like `get`, without following a redirect: the body and the headers of a POST
         belong to the address they were written for."""
+
         addresses = await _checked_addresses(url)
 
         if is_error(addresses):
@@ -353,6 +358,7 @@ async def _read_capped(response: httpx.Response) -> bytes | None:
 
 async def is_public_url(url: str) -> bool:
     """Whether `get` would connect to the host now. It asks again at every fetch."""
+
     return len(await _public_addresses(url)) > 0
 
 
@@ -366,6 +372,7 @@ def _without_credentials(headers: Mapping[str, str]) -> dict[str, str]:
 
 def _origin(url: str) -> str | None:
     """Scheme, host and port; None for what is not a web address."""
+
     try:
         parts = urlsplit(url)
         port = parts.port
@@ -397,6 +404,7 @@ async def _checked_addresses(url: str) -> OnSuccess[tuple[str, ...]]:
 async def _public_addresses(url: str) -> tuple[str, ...]:
     """The addresses the host resolves to, or none when the URL is not a web link, does
     not resolve, or resolves to any address that is not on the public internet."""
+
     try:
         parts = urlsplit(url)
         port = parts.port
@@ -430,6 +438,7 @@ def _is_public(address: str) -> bool:
     """A unicast address on the public internet. `is_global` alone also accepts
     multicast groups and NAT64 addresses, and a NAT64 address reaches whatever IPv4
     address its last four bytes name, which can be a private one."""
+
     parsed = ipaddress.ip_address(address)
 
     if isinstance(parsed, ipaddress.IPv6Address) and parsed in _NAT64:

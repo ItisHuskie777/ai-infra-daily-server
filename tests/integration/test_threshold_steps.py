@@ -38,6 +38,7 @@ _NEAR_DUPLICATE = "Item is a near-duplicate of an event member (FR2.3)."
 
 def _planted(cosine: numpy.float32) -> vectors.Vector:
     """The vector, after checking that the service will see exactly this cosine."""
+
     vector = planted_exactly(cosine)
     assert vectors.cosine_similarity(vector, unit(0)) == float(cosine)
 
@@ -220,6 +221,7 @@ class TestThreadThreshold:
         the rule for ties and not a difference in rounding. No requirement names
         the rule; the test records the one the service has, so that it stays one
         rule."""
+
         _, above = steps_around(settings.THREAD_SIMILARITY_THRESHOLD)
         earlier = await _event(world, 1, unit(1))
         await threads.link_events_to_threads(world.ctx, [earlier.id])

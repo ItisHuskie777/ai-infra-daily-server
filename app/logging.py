@@ -49,6 +49,7 @@ class _JsonFormatter(_LoggingFormatter):
 
 def configure(*, level: str) -> None:
     """Installs the JSON handler on the root logger; idempotent."""
+
     global _is_configured  # noqa: PLW0603
 
     if _is_configured:
@@ -69,6 +70,7 @@ def get_logger(name: str) -> _LoggingLogger:
 @contextmanager
 def scoped(**fields: object) -> Iterator[None]:
     """Attaches fields (a run id, a source id) to every log line inside the block."""
+
     token = _context.set({**_context.get({}), **fields})
 
     try:

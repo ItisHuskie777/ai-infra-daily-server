@@ -49,6 +49,7 @@ def _header_number(response: HttpResponse, name: str) -> float | None:
 
 def _linked_url(content: str, discussion_url: str) -> str | None:
     """The page a link post points at; self posts link back to their own thread."""
+
     match = _LINK_ANCHOR.search(content)
 
     if match is None:
@@ -89,6 +90,7 @@ class RedditAdapter(ImplementsSourceAdapter):
             return FetchError.UNSUPPORTED
 
         config = source.config
+
         response = await self._get(
             ctx,
             f"{_REDDIT_BASE}/r/{config.subreddit}/{config.sort}/.rss"
@@ -169,6 +171,7 @@ class RedditAdapter(ImplementsSourceAdapter):
 
     async def _wait_for_window(self, ctx: StageContext, give_up_at: datetime) -> bool:
         """False when Reddit's window opens too late for this fetch to use it."""
+
         if self._ready_at is None:
             return True
 

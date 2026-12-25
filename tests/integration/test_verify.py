@@ -30,6 +30,7 @@ async def verify(
     world: World, capsys: pytest.CaptureFixture[str], *words: str
 ) -> tuple[int, list[str]]:
     """The exit status and the printed lines of `aid verify`."""
+
     args = cli._build_parser().parse_args(["verify", *words])
     capsys.readouterr()
     code = await cli._COMMANDS[args.command](world.ctx, args)
@@ -48,10 +49,12 @@ async def send_digest(world: World) -> str:
 
 async def copy_row(world: World, table: str, changes: dict[str, object]) -> None:
     """Stores the first row of the table again with some columns changed."""
+
     row = await world.database.fetch_one(f"SELECT * FROM {table} LIMIT 1")
     assert row is not None
     copied = {**row, **changes}
     marks = ",".join("?" * len(copied))
+
     await world.database.execute(
         f"INSERT INTO {table} ({','.join(copied)}) VALUES ({marks})",
         tuple(copied.values()),
@@ -62,6 +65,7 @@ async def add_run(
     world: World, run_id: str, *, outcome: str | None, hours_ago: float = 0.0
 ) -> None:
     started = to_iso(world.clock.now() - timedelta(hours=hours_ago))
+
     await world.database.execute(
         "INSERT INTO runs (id, started_at, finished_at, stage, outcome) "
         "VALUES (?,?,?,?,?)",
@@ -115,10 +119,12 @@ class TestI2:
         self, world: World, capsys: pytest.CaptureFixture[str]
     ) -> None:
         await send_digest(world)
+
         placed = await world.database.fetch_one(
             "SELECT json_extract(item_ids_json, '$[0]') AS item, "
             "json_array_length(item_ids_json) AS items FROM digest_events LIMIT 1"
         )
+
         assert placed is not None
         assert placed["items"] == 1
         await copy_row(world, "digests", {"id": "dig-again", "date": "2026-11-03"})
@@ -134,11 +140,13 @@ class TestI2:
         self, world: World, capsys: pytest.CaptureFixture[str], status: str
     ) -> None:
         await send_digest(world)
+
         await copy_row(
             world,
             "digests",
             {"id": "dig-again", "date": "2026-11-03", "delivery_status": status},
         )
+
         await copy_row(world, "digest_events", {"digest_id": "dig-again"})
 
         assert await verify(world, capsys) == (0, _CLEAN)
@@ -174,6 +182,7 @@ class TestI3:
         work: its lease is live and its record, once the schedule has let it start,
         has no end yet. Reporting that would make the command useless from a timer.
         The lease that expires this second is still live, as it is for a run."""
+
         if recorded:
             await add_run(world, "run-now", outcome=None)
 
@@ -234,6 +243,7 @@ class TestI5:
         self, world: World, capsys: pytest.CaptureFixture[str]
     ) -> None:
         """It is 09:00 in London. Four failures ten hours ago were yesterday's."""
+
         for index in range(4):
             await add_run(world, f"run-{index}", outcome="failed", hours_ago=10)
 
@@ -245,10 +255,12 @@ class TestI5:
     ) -> None:
         """A forced run is outside the limit and the run record does not say that a
         run was forced, so the one who forced it says how many there were."""
+
         for index in range(5):
             await add_run(world, f"run-{index}", outcome="failed")
 
         assert await verify(world, capsys, "--forced-runs", "2") == (0, _CLEAN)
+
         assert await verify(world, capsys, "--forced-runs", "1") == (
             1,
             ["I5: 5 failed runs today"],
@@ -281,6 +293,7 @@ class TestI6:
         await world.database.execute(
             "UPDATE sources SET weight = 0.2 WHERE id = 'alpha'"
         )
+
         await world.database.execute(
             "UPDATE sources SET weight = 2.0 WHERE id = 'beta'"
         )
@@ -310,6 +323,7 @@ class TestSeveralAtOnce:
         code, lines = await verify(world, capsys)
 
         assert code == 1
+
         assert lines == [
             "I3: the lease of run-dead ran out and was not released",
             "I4: run run-lost has no end",

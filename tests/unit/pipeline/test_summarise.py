@@ -163,6 +163,7 @@ class TestCaps:
         monkeypatch.setattr(settings, "DIGEST_COMPACT", False)
 
         assert summarise._cap_summary("a" * 1440, DigestStyle.BALANCED) == "a" * 1440
+
         assert (
             summarise._cap_summary("a" * 1441, DigestStyle.BALANCED) == "a" * 1440 + "…"
         )
@@ -191,6 +192,7 @@ class TestPromptParts:
             Comment(id=f"c{score}", text=f"comment {score}", score=score)
             for score in range(10)
         ]
+
         unscored = Comment(id="none", text="no score", score=None)
         subject = stored_item("a", comments=[unscored, *comments])
 
@@ -267,6 +269,7 @@ class TestPromptParts:
         compact = summarise._extras_instruction(DigestStyle.DEEP, TechnicalDepth.DEEP)
         monkeypatch.setattr(settings, "DIGEST_COMPACT", False)
         full = summarise._extras_instruction(DigestStyle.DEEP, TechnicalDepth.DEEP)
+
         brief = summarise._extras_instruction(
             DigestStyle.BRIEF, TechnicalDepth.HIGH_LEVEL
         )
@@ -359,6 +362,7 @@ class TestVerifyTakes:
             source(text, author=f"author{index}", url=f"https://s.example/{index}")
             for index, text in enumerate(texts)
         ]
+
         # Slices of the input, so that some quotes are genuine.
         for text in texts:
             start = data.draw(st.integers(0, len(text)))
@@ -369,18 +373,21 @@ class TestVerifyTakes:
         verified = summarise._verify_takes(takes, sources)
 
         flat = [summarise._normalise_whitespace(text) for text in texts]
+
         genuine = [
             summarise._normalise_whitespace(quote)
             for quote in quotes
             if summarise._normalise_whitespace(quote) != ""
             and any(summarise._normalise_whitespace(quote) in text for text in flat)
         ]
+
         assert [take.quote for take in verified] == genuine
 
         for take in verified:
             holder = next(
                 index for index, text in enumerate(flat) if take.quote in text
             )
+
             assert take.author == f"author{holder}"
             assert take.url == f"https://s.example/{holder}"
 
@@ -493,6 +500,7 @@ class TestSummariseEvent:
     ) -> None:
         monkeypatch.setattr(settings, "DIGEST_COMPACT", False)
         subject = stored_item("a", text="alpha beta gamma delta epsilon", author="ada")
+
         world.llm.on(
             fake_llm.SUMMARY,
             fake_llm.always(
@@ -567,6 +575,7 @@ class TestSummariseEvents:
             return {"title": "Fine", "summary": "A summary."}
 
         world.llm.on(fake_llm.SUMMARY, reply)
+
         placements = [
             placement(ranked_event(name, [stored_item(name)]))
             for name in ("first", "bad", "second", "down", "third")
@@ -584,6 +593,7 @@ class TestSummariseEvents:
             "evt-second",
             "evt-third",
         ]
+
         assert all(event.summary.title == "Fine" for event in events)
         assert len(world.llm.calls_for(fake_llm.SUMMARY)) == 5
 
@@ -591,6 +601,7 @@ class TestSummariseEvents:
         self, world: World
     ) -> None:
         world.llm.fail(fake_llm.SUMMARY, LlmError.INVALID_RESPONSE)
+
         placements = [
             placement(ranked_event(name, [stored_item(name)])) for name in "ab"
         ]

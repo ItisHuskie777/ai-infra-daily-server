@@ -22,6 +22,7 @@ pytestmark = [pytest.mark.requirement("FR5.2"), pytest.mark.requirement("FR5.6")
 
 def _entry(name: str) -> DigestEventPlacement:
     """`r…` is a report, `v…` a voice and `p…` a report of a pinned thread."""
+
     kind = ItemKind.COMMENTARY if name.startswith("v") else ItemKind.MEDIA
     in_thread = thread(name, pinned=True) if name.startswith("p") else None
 
@@ -102,6 +103,7 @@ class TestFreshEventsOrder:
     ) -> None:
         sent = stored_item("already-sent")
         fresh = stored_item("fresh")
+
         events = [
             ranked_event("old", [sent]),
             ranked_event("new", [fresh]),
@@ -115,9 +117,11 @@ class TestFreshEventsOrder:
     def test_a_thin_follow_up_does_not_hide_the_events_after_it(self) -> None:
         """A story sent before that returns with one new discussion item is held back;
         the next event must still be looked at."""
+
         sent = stored_item("sent-report")
         repost = stored_item("one-new-comment", kind=ItemKind.DISCUSSION)
         fresh = stored_item("fresh")
+
         events = [
             ranked_event("follow-up", [sent, repost]),
             ranked_event("new", [fresh]),

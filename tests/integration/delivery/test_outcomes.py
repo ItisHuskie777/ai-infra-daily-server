@@ -20,10 +20,12 @@ from tests.instrumentation import logs
 
 async def _unsubscribe(world: DeliveryWorld, user: str) -> None:
     """As the accounts do it, in one transaction."""
+
     async with world.database.atomic():
         await world.database.execute(
             "UPDATE users SET status = 'unsubscribed' WHERE id = ?", (user,)
         )
+
         await world.database.execute(
             "UPDATE deliveries SET state = 'cancelled' WHERE user_id = ? "
             "AND state IN ('queued', 'claimed', 'built')",
@@ -73,13 +75,17 @@ class TestNotAccepted:
         self, world: DeliveryWorld
     ) -> None:
         await _ready(world, "ann", "ben")
+
         world.email.batches.script(
             BatchFailure(error=EmailError.THROTTLED, retry_after_seconds=1)
         )
+
         await world.deliver()
+
         await world.database.execute(
             "UPDATE users SET status = 'suspended' WHERE id = 'ben'"
         )
+
         await world.advance(seconds=5)
 
         await world.deliver()
@@ -92,9 +98,11 @@ class TestNotAccepted:
         self, world: DeliveryWorld, caplog: pytest.LogCaptureFixture
     ) -> None:
         await _ready(world, "ann", "ben")
+
         world.email.batches.script(
             BatchFailure(error=EmailError.NOT_AUTHORISED, status=403)
         )
+
         before = counted("aid_email_batches_total", outcome="not_authorised")
 
         loop = await world.deliver()
@@ -104,17 +112,22 @@ class TestNotAccepted:
         assert not again
         assert len(world.email.batches.attempts) == 1
         assert counted("aid_breaker_open") == 1
+
         assert (
             counted("aid_email_batches_total", outcome="not_authorised") == before + 1
         )
+
         ann = await world.delivery("ann")
         assert (ann["state"], ann["attempts"]) == ("built", 0)
+
         assert (
             await world.database.fetch_all("SELECT email_hmac FROM suppressions") == []
         )
+
         logged = logs.interface_record(
             caplog, "The provider refuses this service; sending stops for a while."
         )
+
         assert logged["error"] is EmailError.NOT_AUTHORISED
 
 
@@ -144,6 +157,7 @@ class TestUnclear:
         self, world: DeliveryWorld
     ) -> None:
         """It stored no payload, so the messages are rendered again from the pins."""
+
         await _ready(world, "ann", "ben")
         world.email.batches.script(EmailError.TRANSIENT)
         await world.deliver()
@@ -164,9 +178,11 @@ class TestUnclear:
         world.email.batches.script(EmailError.TRANSIENT)
         await world.deliver()
         await world.database.execute("UPDATE send_batches SET payload = NULL")
+
         monkeypatch.setattr(
             settings, "SECRET_KEYS", ("a-new-key-" + "k" * 32, *settings.SECRET_KEYS)
         )
+
         await world.advance(minutes=6)
 
         await world.deliver()
@@ -178,6 +194,7 @@ class TestUnclear:
         self, world: DeliveryWorld
     ) -> None:
         """A new key after the lost answer would send everybody a second digest."""
+
         await _ready(world, "ann")
         world.email.batches.lose_reply()
         world.email.batches.script(EmailError.THROTTLED, EmailError.NOT_AUTHORISED)
@@ -215,9 +232,11 @@ class TestUnclear:
         assert world.recipients == ["ann"]
         assert len(world.email.batches.attempts) == 2
         assert counted("aid_email_conflicts_total") == before + 1
+
         logs.interface_record(
             caplog, "A batch is not rendered as it was the first time."
         )
+
         assert (
             logs.interface_record(caplog, "Batch ended without a known outcome.")[
                 "error"
@@ -249,9 +268,11 @@ class TestUnclear:
         await _ready(world, "ann")
         world.email.batches.script(EmailError.TIMEOUT)
         await world.deliver()
+
         await world.database.execute(
             "UPDATE deliveries SET expires_at = '2026-12-31T00:00:00.000000Z'"
         )
+
         await world.advance(hours=23, minutes=1)
 
         await world.deliver()
@@ -266,9 +287,11 @@ class TestUnclear:
         world.email.batches.script(EmailError.TRANSIENT)
         await world.deliver()
         await world.database.execute("UPDATE send_batches SET payload = NULL")
+
         await world.database.execute(
             "UPDATE users SET email = NULL, status = 'deleted' WHERE id = 'ben'"
         )
+
         await world.advance(minutes=6)
 
         await world.deliver()
@@ -303,9 +326,11 @@ class TestUnclear:
 
         assert (await world.delivery("ann"))["state"] == "sent"
         assert len(world.email.batches.attempts) == 1
+
         logged = logs.interface_records(
             caplog, "The outcome of a request could not be stored; trying again."
         )
+
         assert [entry["attempt"] for entry in logged] == [1, 2]
 
     async def test_a_result_that_is_never_stored_leads_to_a_repeat(
@@ -340,6 +365,7 @@ class TestUnclear:
     ) -> None:
         """The database stored the batch and the connection broke: the worker must
         not make another one."""
+
         await _ready(world, "ann")
         real = batches._store
 
@@ -424,9 +450,11 @@ class TestRefused:
         states = list((await world.states()).values())
         assert states.count("failed") < 20
         assert "expired" not in states
+
         logged = logs.interface_record(
             caplog, "The provider refuses every batch; sending stops for a while."
         )
+
         assert logged["code"] == "validation_error"
 
     async def test_a_refusal_by_a_proxy_ends_no_batch_that_may_be_accepted(
@@ -436,9 +464,11 @@ class TestRefused:
         world.email.batches.lose_reply()
         await world.deliver()
         await world.advance(minutes=6)
+
         world.email.batches.script(
             BatchFailure(error=EmailError.PERMANENT_BATCH, status=413)
         )
+
         await world.deliver()
         await world.advance(minutes=6)
 

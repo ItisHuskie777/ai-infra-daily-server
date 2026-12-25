@@ -321,6 +321,7 @@ class TestProblems:
         lines = self.problems_of({})
 
         assert lines.count("\n") == 4
+
         assert [line[:3] for line in lines.split("\n")] == [
             "- a",
             "- b",
@@ -344,10 +345,12 @@ class TestProblems:
 
 def _corrupted(valid: object) -> st.SearchStrategy[object]:
     """A valid reply, or the same reply with one part removed or replaced."""
+
     if not isinstance(valid, dict) or len(valid) == 0:
         return st.one_of(st.just(valid), st.just([valid]), st.just(None))
 
     keys = sorted(valid)
+
     junk = st.one_of(
         st.none(), st.integers(), st.text(max_size=5), st.lists(st.integers())
     )
@@ -384,6 +387,7 @@ class TestReplySchemas:
         if is_error(answer):
             assert answer is LlmError.INVALID_RESPONSE
             assert len(server.bodies) == 2
+
             with pytest.raises(pydantic.ValidationError):
                 schema.model_validate(reply)
         else:
@@ -461,15 +465,18 @@ class TestWhatOneCallCanCost:
         """The worst sequence: two transport failures and then a reply that does not
         validate, on both attempts. The client is built by `default()`, so the
         retry count is the one production runs with."""
+
         failures = [httpx.Response(500, json={"error": {"message": "busy"}})] * 2
         invalid = completion('{"name": ""}')
         server = Server(*failures, invalid, *failures, invalid, invalid)
         monkeypatch.setattr(settings, "DEEPSEEK_API_KEY", "test-key")
         built = llm.default()
         assert isinstance(built, OpenAiCompatibleLlm)
+
         client = built._client.with_options(
             http_client=httpx.AsyncClient(transport=httpx.MockTransport(server))
         )
+
         # The client waits between retries; the wait is not what is tested.
         monkeypatch.setattr(client, "_calculate_retry_timeout", lambda *_: 0.0)
 

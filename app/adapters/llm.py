@@ -20,6 +20,7 @@ _CHARACTERS_PER_TOKEN = 2
 
 def _estimated_tokens(text: str) -> int:
     """On the high side for English, about right for Chinese and code."""
+
     return len(text) // _CHARACTERS_PER_TOKEN + 1
 
 
@@ -99,6 +100,7 @@ class OpenAiCompatibleLlm(ImplementsLlm):
         temperature: float = 0.2,
     ) -> OnSuccess[M]:
         schema_text = json.dumps(schema.model_json_schema(), ensure_ascii=False)
+
         instructions = (
             f"{system}\n\nReply with a single JSON object that validates against this "
             f"JSON schema and nothing else:\n{schema_text}"
@@ -116,6 +118,7 @@ class OpenAiCompatibleLlm(ImplementsLlm):
                 return schema.model_validate_json(raw)
             except pydantic.ValidationError as error:
                 problems = _problems(error)
+
                 logger.warning(
                     "LLM reply did not match the schema.",
                     extra={
@@ -124,6 +127,7 @@ class OpenAiCompatibleLlm(ImplementsLlm):
                         "problems": problems,
                     },
                 )
+
                 # NOTE: Most callers ask at temperature 0, so the same request would
                 # get the same wrong reply; the retry names what to fix.
                 request = (
@@ -161,6 +165,7 @@ class OpenAiCompatibleLlm(ImplementsLlm):
 
         choice = completion.choices[0] if completion.choices else None
         usage = completion.usage
+
         logger.debug(
             "LLM reply received.",
             extra={

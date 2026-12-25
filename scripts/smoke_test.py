@@ -28,6 +28,7 @@ import sys
 import tempfile
 import uuid
 from asyncio.subprocess import Process
+from base64 import b64encode
 from collections.abc import AsyncGenerator
 from collections.abc import Awaitable
 from collections.abc import Callable
@@ -43,7 +44,9 @@ import asyncpg
 import httpx
 
 from app import metrics
+from app.edition_signals import EntrySignals
 from app.models import DigestSection
+from app.models import ItemKind
 from app.models import Language
 from app.pipeline import render
 
@@ -78,6 +81,7 @@ def _iso(value: datetime) -> str:
 def noon_zone(now: datetime) -> str:
     """A timezone in which it is between 12:00 and 13:00, so that a digest for noon is
     due and midnight is far, whenever the test runs."""
+
     offset = 12 - now.astimezone(UTC).hour
 
     # NOTE: The sign of these names is the opposite of the usual one (POSIX).
@@ -102,7 +106,7 @@ def user_rows(now: datetime) -> list[tuple[object, ...]]:
     ]
 
 
-def entry_rows(edition_id: str) -> list[tuple[object, ...]]:
+def entry_rows(edition_id: str, now: datetime) -> list[tuple[object, ...]]:
     sections = tuple(DigestSection)
     rows: list[tuple[object, ...]] = []
 
@@ -118,16 +122,18 @@ def entry_rows(edition_id: str) -> list[tuple[object, ...]]:
                 url=f"https://example.org/stories/{rank + 1}",
             )
         )
-        # NOTE: The fields of `EventSignals`, and the sources the reader can mute.
-        signals = {
-            "relevance": 0.9,
-            "source_weight": 1.0,
-            "topics": ["models"],
-            "distinct_sources": 1,
-            "text_length": 1_000,
-            "age_hours": 1.0,
-            "source_ids": ["smoke-source"],
-        }
+
+        signals = EntrySignals(
+            relevance=0.9,
+            source_weights={"smoke-source": 1.0},
+            coverage_factor=1.0,
+            substance_factor=1.0,
+            published_at=now - timedelta(hours=1),
+            item_kinds={f"item-{rank}": ItemKind.PRIMARY},
+            keywords_text=headline.lower(),
+            individual_voice=False,
+            lead_source_id="smoke-source",
+        )
 
         rows.append(
             (
@@ -140,7 +146,7 @@ def entry_rows(edition_id: str) -> list[tuple[object, ...]]:
                 0.9,
                 json.dumps(["models"]),
                 json.dumps([f"item-{rank}"]),
-                json.dumps(signals),
+                signals.model_dump_json(),
                 fragment.html,
                 fragment.text,
                 headline.lower(),
@@ -168,13 +174,15 @@ async def write_fixture(app_url: str) -> None:
                 _iso(now - timedelta(minutes=5)),
                 _ENTRIES,
             )
+
             await connection.executemany(
                 "INSERT INTO edition_entries (edition_id, event_id, signature,"
                 " summary_signature, section, rank, score, topics_json, item_ids_json,"
                 " signals_json, html_fragment, text_fragment, title_key)"
                 " VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)",
-                entry_rows(edition_id),
+                entry_rows(edition_id, now),
             )
+
             await connection.executemany(
                 "INSERT INTO users (id, email, status, timezone, delivery_hour,"
                 " digest_style, jitter_slot, created_at, verified_at, updated_at)"
@@ -209,6 +217,9 @@ def _free_port() -> int:
 def environments(app_url: str, *, provider_url: str) -> dict[str, dict[str, str]]:
     """What `serve` and `deliver` are given: the settings they require and, of the
     others, only what the test has to change."""
+
+    webhook_key = b64encode(secrets.token_bytes(32)).decode()
+
     shared = {
         "DATABASE_URL": app_url,
         "SECRET_KEYS": secrets.token_hex(32),
@@ -219,7 +230,7 @@ def environments(app_url: str, *, provider_url: str) -> dict[str, dict[str, str]
     return {
         "serve": shared
         | {
-            "RESEND_WEBHOOK_SECRETS": secrets.token_hex(32),
+            "RESEND_WEBHOOK_SECRETS": f"whsec_{webhook_key}",
             "SIGNUP_ALLOWED_DOMAINS": "example.org",
             "SUPPORT_EMAIL": "support@example.org",
             "PRIVACY_URL": "https://example.org/privacy",
@@ -291,6 +302,7 @@ async def _running(
             str(record),
             environment={},
         )
+
         services.append(Service("fake provider", provider, None))
 
         for name, command in (
@@ -359,12 +371,15 @@ async def _check_metrics(
 
         if not await _answers(client, url):
             failures.append(f"{service.name} does not serve its metrics")
+
             continue
 
         exposed = (await client.get(url)).text
+
         failures.extend(
             f"{service.name} does not show {name}" for name in missing_metrics(exposed)
         )
+
         total += sent_count(exposed)
 
     if total != 1:
@@ -401,6 +416,7 @@ async def _stop(services: list[Service]) -> list[str]:
     for service in services:
         if service.process.returncode is not None:
             failures.append(f"{service.name} had ended by itself")
+
             continue
 
         service.process.send_signal(signal.SIGTERM)
@@ -410,6 +426,7 @@ async def _stop(services: list[Service]) -> list[str]:
                 code = await service.process.wait()
         except TimeoutError:
             failures.append(f"{service.name} did not end after SIGTERM")
+
             continue
 
         # The provider is part of the test and not of the service.

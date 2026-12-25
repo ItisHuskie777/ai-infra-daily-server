@@ -42,6 +42,7 @@ _RESEND = "https://api.resend.com/emails"
 
 def watched(caplog: pytest.LogCaptureFixture) -> Watch:
     """A watch that has seen every record the test logged, at every level."""
+
     watch = Watch()
 
     for record in caplog.records:
@@ -68,9 +69,11 @@ class TestTheEmailProvider:
         """The adapter logs what the provider answered, which helps with a refused
         sender address. A provider, or a proxy in front of it, that answers with the
         headers it was sent then puts the key into that record."""
+
         caplog.set_level(logging.DEBUG)
         http = TableHttp()
         key = settings.RESEND_API_KEY
+
         http.serve(
             _RESEND,
             response(
@@ -80,6 +83,7 @@ class TestTheEmailProvider:
                 status=403,
             ),
         )
+
         mail = ResendEmail(http, api_key=key, sender="Digest <d@example.org>")
 
         sent = await mail.send(
@@ -91,9 +95,11 @@ class TestTheEmailProvider:
         )
 
         assert sent is EmailError.REJECTED
+
         assert [record.getMessage() for record in caplog.records] == [
             "Email provider rejected the message."
         ]
+
         assert watched(caplog).findings == []
 
     async def test_the_request_itself_carries_the_key_in_the_header_and_nowhere_else(
@@ -126,6 +132,7 @@ class TestTheModelProvider:
     ) -> None:
         """The client library puts the body of an error reply into its exception,
         and the adapter logs that exception with its traceback."""
+
         caplog.set_level(logging.DEBUG)
         key = settings.DEEPSEEK_API_KEY
 
@@ -150,6 +157,7 @@ class TestTheModelProvider:
         """What happens with a key that has a carriage return at its end, from an
         environment file written on another system: the HTTP library refuses the
         header and quotes it in the refusal."""
+
         caplog.set_level(logging.DEBUG)
         key = settings.DEEPSEEK_API_KEY
 
@@ -170,6 +178,7 @@ class TestTheModelProvider:
     ) -> None:
         caplog.set_level(logging.DEBUG)
         key = settings.DEEPSEEK_API_KEY
+
         refuse = httpx.MockTransport(
             lambda _request: httpx.Response(
                 401, json={"error": {"message": f"Incorrect API key provided: {key}"}}
@@ -188,8 +197,10 @@ class TestTheModelProvider:
     ) -> None:
         """The problems of a rejected reply go into the log and into the second
         request. They name fields and say what is wrong, without the input."""
+
         caplog.set_level(logging.DEBUG)
         key = settings.DEEPSEEK_API_KEY
+
         echo = httpx.MockTransport(
             lambda _request: completion(f'{{"name": "", "count": "{key}"}}')
         )
@@ -219,9 +230,11 @@ class TestAnExceptionWithASecretInItsText:
 
         watch = watched(caplog)
         await watch.database(world.database)
+
         rows = await world.database.fetch_all(
             "SELECT detail FROM source_runs WHERE source_id = 'beta'"
         )
+
         assert outcome.status is RunStatus.SENT
         assert "Source adapter raised." in [r.getMessage() for r in caplog.records]
         assert watch.findings == []
@@ -236,6 +249,7 @@ class TestAnExceptionWithASecretInItsText:
     ) -> None:
         """A crash is recorded with the text of its exception, and that record is
         shown by `GET /api/runs` and by `aid runs list`."""
+
         caplog.set_level(logging.DEBUG)
         key = settings.DEEPSEEK_API_KEY
 
@@ -263,9 +277,11 @@ class TestAnExceptionWithASecretInItsText:
         (record,) = listed.json()["runs"]
         assert watch.findings == []
         assert record["outcome"] == "crashed"
+
         assert record["detail"] == (
             "RuntimeError(\"Illegal header value b'Bearer [DEEPSEEK_API_KEY]'\")"
         )
+
         assert "[DEEPSEEK_API_KEY]" in printed
 
     def test_a_command_that_crashes_is_logged_and_leaves_no_traceback_of_its_own(
@@ -273,6 +289,7 @@ class TestAnExceptionWithASecretInItsText:
     ) -> None:
         """An exception that leaves `main` is printed by the interpreter, with its
         message as it is, to wherever the standard error of the container goes."""
+
         caplog.set_level(logging.DEBUG)
         key = settings.RESEND_API_KEY
 

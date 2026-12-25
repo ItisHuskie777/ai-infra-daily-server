@@ -44,6 +44,7 @@ async def _columns(store: ImplementsDatabase, kind: str) -> set[tuple[str, str]]
 
 async def _pointing_at_users(store: ImplementsDatabase, kind: str) -> set[str]:
     """Whatever the column is called."""
+
     rows = await store.fetch_all(
         _POSTGRES_POINTERS if kind == "postgres" else _SQLITE_POINTERS
     )
@@ -65,17 +66,20 @@ async def _user_tables(store: ImplementsDatabase) -> set[str]:
 
 async def _fill(site: Site) -> str:
     """A row of Ann in every table that can have one."""
+
     await site.member()
     user_id = await site.user_id()
     delivery_id = await site.add_delivery(user_id)
     await site.add_delivery(user_id, date="2026-12-25", state="queued")
     await site.add_source()
     await site.ctx.user_sources.set_muted(user_id, "alpha", muted=True)
+
     await site.store.execute(
         "INSERT INTO reactions (id, user_id, delivery_id, kind, question, answer, "
         "created_at) VALUES ('r', ?, ?, 'quiz', 'depth', 'deeper', app_now())",
         (user_id, delivery_id),
     )
+
     await site.store.execute(
         "INSERT INTO email_events (id, provider_event_id, user_id, delivery_id, type, "
         "created_at) VALUES ('e', 'p', ?, ?, 'delivered', app_now())",
@@ -87,11 +91,13 @@ async def _fill(site: Site) -> str:
 
 async def _delete(site: Site) -> None:
     browser = await site.member()
+
     answer = await browser.post(
         "/account",
         data={"csrf": await site.csrf(browser), "action": "delete", "sure": "yes"},
         headers=ORIGIN,
     )
+
     assert answer.status_code == 200
 
 
@@ -103,6 +109,7 @@ class TestDeletion:
 
     async def test_it_leaves_nothing_of_the_user_in_any_table(self, site: Site) -> None:
         user_id = await _fill(site)
+
         filled = {
             table
             for table in account_data.TABLES
@@ -138,7 +145,9 @@ class TestDeletion:
         entry = await site.store.fetch_one(
             "SELECT actor, target FROM audit_log WHERE action = 'user.delete'"
         )
+
         assert entry == {"actor": "user", "target": user_id}
+
         assert await site.value("SELECT status FROM users WHERE email = ?", BOB) == (
             "active"
         )
@@ -147,6 +156,7 @@ class TestDeletion:
         self, site: Site
     ) -> None:
         user_id = await _fill(site)
+
         await site.store.execute(
             "UPDATE deliveries SET state = 'sending' WHERE local_date = '2026-12-25'"
         )
@@ -156,14 +166,17 @@ class TestDeletion:
         rows = await site.store.fetch_all(
             "SELECT state FROM deliveries WHERE user_id = ?", (user_id,)
         )
+
         assert rows == [{"state": "sending"}]
 
     async def test_the_suppression_outlives_the_account(self, site: Site) -> None:
         await _fill(site)
         await _delete(site)
+
         await site.ctx.suppressions.add(
             keys.mac(site.ctx.keys.email[0], ANN), SuppressionReason.COMPLAINT
         )
+
         await site.store.execute("DELETE FROM rate_limits")
 
         await site.ask(site.browser(), "/signup", ANN)
@@ -175,9 +188,11 @@ class TestDeletion:
         self, site: Site
     ) -> None:
         user_id = await _fill(site)
+
         await site.ctx.suppressions.add(
             keys.mac(site.ctx.keys.email[0], ANN), SuppressionReason.HARD_BOUNCE
         )
+
         headers = {
             **ORIGIN,
             "authorization": f"Bearer {await _session(site, user_id)}",

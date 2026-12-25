@@ -30,12 +30,14 @@ class LeaseHeartbeat:
     ) -> None:
         """`connect` is called on the new thread and must build a new database object:
         one that is in use belongs to another event loop."""
+
         self._lease = lease
         self._connect = connect
         self._interval = interval
         self._duration = duration
         self._stopped = threading.Event()
         self._lost = threading.Event()
+
         # A daemon, so a server that does not answer cannot keep the process alive.
         self._thread = threading.Thread(
             target=self._beat, name=f"lease-{lease.name}", daemon=True

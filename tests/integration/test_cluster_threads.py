@@ -54,6 +54,7 @@ async def test_clustering_holds_the_linear_algebra_library_to_one_thread(
     world: World,
 ) -> None:
     clock = _SamplingClock(world.clock)
+
     ctx = Context(
         http=world.http,
         llm=world.llm,
@@ -65,10 +66,12 @@ async def test_clustering_holds_the_linear_algebra_library_to_one_thread(
         ids=world.ids,
         adapters=world.adapters,
     )
+
     items = [
         make_item("alpha", f"post-{index}", published_at=world.clock.now())
         for index in range(3)
     ]
+
     await store(world, items, [unit(index) for index in range(3)])
 
     with threadpoolctl.threadpool_limits(limits=_THREADS_OUTSIDE, user_api="blas"):

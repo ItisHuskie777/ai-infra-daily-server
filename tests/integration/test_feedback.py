@@ -95,6 +95,7 @@ class TestSourceWeightLadder:
 
         assert not is_error(outcome)
         assert (await weights(world))["gamma"] == after
+
         assert outcome.source_weight_changes == (
             () if before == after else (("gamma", after),)
         )
@@ -152,6 +153,7 @@ class TestTopicsAndKeywords:
         )
 
         assert not is_error(outcome)
+
         assert outcome.interests.topic_weights == {
             Topic.POLICY: 1.2,
             Topic.AGENTS: after,
@@ -161,6 +163,7 @@ class TestTopicsAndKeywords:
         self, world: World
     ) -> None:
         await sent_story(world)
+
         interests = Interests(
             keywords_include=("vllm",), keywords_exclude=("Release", "gossip")
         )
@@ -170,6 +173,7 @@ class TestTopicsAndKeywords:
         )
 
         assert not is_error(outcome)
+
         # "vllm" is already wanted, so the next three words of the title are taken.
         assert outcome.interests.keywords_include == (
             "vllm",
@@ -177,6 +181,7 @@ class TestTopicsAndKeywords:
             "adds",
             "batching",
         )
+
         assert outcome.interests.keywords_exclude == ("gossip",)
 
     async def test_less_adds_the_title_keywords_to_avoid_and_stops_favouring_them(
@@ -197,6 +202,7 @@ class TestTopicsAndKeywords:
         self, world: World
     ) -> None:
         await sent_story(world)
+
         received = _feedback(world, FeedbackSignal.MORE_LIKE_THIS).model_copy(
             update={"digest_id": None}
         )
@@ -277,9 +283,11 @@ class TestActsOnce:
         self, world: World, signal: FeedbackSignal
     ) -> None:
         await sent_story(world)
+
         first = await feedback.apply_feedback(
             world.ctx, _feedback(world, signal), Interests()
         )
+
         assert not is_error(first)
         after_first = await weights(world)
         writes = world.database.writes
@@ -297,6 +305,7 @@ class TestActsOnce:
         self, world: World
     ) -> None:
         await sent_story(world)
+
         await feedback.apply_feedback(
             world.ctx, _feedback(world, FeedbackSignal.MORE_LIKE_THIS), Interests()
         )

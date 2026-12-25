@@ -45,6 +45,7 @@ class AccountDataRepository:
         """Leaves the row of the user without anything personal, and a digest that is
         with the provider now, whose outcome is still to be recorded. The daily purge
         takes both. MUST run inside an `atomic` block that has locked the user."""
+
         await self._db.execute(
             "UPDATE users SET status = 'deleted', email = NULL, timezone = 'UTC', "
             "delivery_hour = 0, digest_style = 'balanced', interests_json = '{}', "
@@ -56,6 +57,7 @@ class AccountDataRepository:
 
         for table in _EXPORTED:
             unfinished = " AND state <> 'sending'" if table == "deliveries" else ""
+
             await self._db.execute(
                 f"DELETE FROM {table} WHERE user_id = ?{unfinished}",  # nosec B608
                 (user_id,),

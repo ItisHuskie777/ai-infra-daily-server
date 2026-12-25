@@ -53,6 +53,7 @@ def _taste(**changes: object) -> Taste:
 
 def _many(count: int, **changes: object) -> list[Entry]:
     """In falling order of relevance, each led by a source of its own."""
+
     return [
         _PLAIN._replace(
             event_id=f"event-{index:02}",
@@ -154,6 +155,7 @@ class TestChoose:
 
     def test_the_lead_is_the_best_entry_of_all_sections(self) -> None:
         low = _PLAIN._replace(event_id="low", relevance=0.3)
+
         high = _PLAIN._replace(
             event_id="high", relevance=0.8, section=list(DigestSection)[-1]
         )

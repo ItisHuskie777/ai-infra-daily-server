@@ -37,9 +37,11 @@ class TestServe:
 
         assert stopped.value.code == 1
         assert started == []
+
         assert logs.interface_record(
             caplog, "API not started: a secret is too short."
         ) == {"names": ["OWNER_TOKEN", "FEEDBACK_SECRET"], "minimum_length": 20}
+
         assert "short-owner-token" not in caplog.text
         assert "short-secret" not in caplog.text
 
@@ -53,6 +55,7 @@ class TestServe:
         api_app.serve(host="0.0.0.0", port=8000)
 
         assert len(started) == 1
+
         assert (
             logs.interface_record(
                 caplog,
@@ -74,6 +77,7 @@ class TestLifespan:
         (tmp_path / "9999_bad.sql").write_text(
             "INSERT INTO missing VALUES (1);", encoding="utf-8"
         )
+
         monkeypatch.setattr(settings, "MIGRATIONS_DIRECTORY", tmp_path)
         app = api_app.create_app(context_factory=lambda: world.ctx)
 
@@ -82,6 +86,7 @@ class TestLifespan:
                 pytest.fail("the API started")
 
         assert stopped.value.code == 1
+
         assert (
             logs.interface_record(caplog, "API stopped: database migration failed.")
             == {}
@@ -94,6 +99,7 @@ class TestLifespan:
 
         async def never_ends() -> RunOutcome:
             await asyncio.Event().wait()
+
             raise AssertionError("the run was not cancelled")
 
         async with app.router.lifespan_context(app):
@@ -101,6 +107,7 @@ class TestLifespan:
             await asyncio.sleep(0)
 
         assert app.state.run_task.cancelled()
+
         assert (
             logs.interface_record(caplog, "Cancelling the in-flight run for shutdown.")
             == {}

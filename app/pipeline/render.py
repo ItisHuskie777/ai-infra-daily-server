@@ -1,13 +1,13 @@
-"""The email of version 4, in two steps that never meet a model or a database.
-
-`render_entry_fragment` runs once per entry when an edition is assembled. A link that
-belongs to one reader is left as the placeholder `aid-link:<signal>`, a scheme that
-nothing outside the service opens. `render_email` runs for each delivery: it puts
-fragments into the envelope and a signed link into each placeholder.
-
-Equal inputs give equal bytes. A retried batch depends on that, so nothing here reads a
-clock, a setting or a random number. A change that alters the output has to raise
-`RENDER_VERSION`, which a delivery keeps from its first rendering."""
+# NOTE: The email of version 4, in two steps that never meet a model or a database.
+#
+# `render_entry_fragment` runs once per entry when an edition is assembled. A link that
+# belongs to one reader is left as the placeholder `aid-link:<signal>`, a scheme that
+# nothing outside the service opens. `render_email` runs for each delivery: it puts
+# fragments into the envelope and a signed link into each placeholder.
+#
+# Equal inputs give equal bytes. A retried batch depends on that, so nothing here reads
+# a clock, a setting or a random number. A change that alters the output has to raise
+# `RENDER_VERSION`, which a delivery keeps from its first rendering.
 
 import re
 import unicodedata
@@ -172,7 +172,9 @@ def date_label(date: str) -> str:
 def clean_line(text: str) -> str:
     """One line without control and bidirectional characters. A scraped headline could
     otherwise start a new header line, or show its words in another order."""
+
     spaced = " ".join(text.split())
+
     kept = "".join(
         character
         for character in spaced
@@ -191,6 +193,7 @@ def web_link(url: str) -> WebLink | None:
     """None for everything but a plain http or https address. An address with a user
     name (`https://bank.example@evil.example`) is refused, since it is written to be
     misread. The domain is shown in its ASCII form, which cannot imitate another."""
+
     if any(unicodedata.category(character)[0] in "CZ" for character in url):
         return None
 
@@ -215,6 +218,7 @@ def web_link(url: str) -> WebLink | None:
 
 def subject_for(local_date: str, lead_headline: str | None) -> str:
     """The lead story's headline goes in the subject, so the inbox shows the news."""
+
     prefix = f"{DIGEST_NAME}, {date_label(local_date)}"
 
     if lead_headline is None:
@@ -354,6 +358,7 @@ class _Links:
 def _filled(entry: EmailEntry, signer: _Links) -> EntryFragment:
     """The fragment with a link in each placeholder. Such a link has no character that
     HTML escapes: a token is base64url and one dot."""
+
     return EntryFragment(
         html=_HTML_PLACEHOLDER.sub(
             lambda match: f'href="{signer.feedback(match[1], entry)}"',
@@ -430,11 +435,14 @@ def render_email(
 ) -> RenderedEmail:
     """`key` is the link key the delivery is pinned to, and `links_expire_at` comes from
     its due time and not from the clock."""
+
     signer = _Links(
         content, key=key, expires_at=links_expire_at, base_url=public_base_url
     )
+
     subject = _subject(content.subject)
     address = clean_line(company_address)
+
     sections = [
         (
             SECTION_TITLES[section],
@@ -447,6 +455,7 @@ def render_email(
         for section in DigestSection
         if any(entry.section is section for entry in content.entries)
     ]
+
     quizzes = [_quiz_view(quiz, signer) for quiz in content.quizzes]
 
     html = ENVIRONMENT.get_template("email.html.j2").render(

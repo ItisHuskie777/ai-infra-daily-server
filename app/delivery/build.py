@@ -59,6 +59,7 @@ type Summarised = Mapping[tuple[str, str], SummarisedEntry]
 
 def placed_events(placements_json: str) -> list[tuple[str, str]]:
     """The event id and summary signature of each entry, in the order of the email."""
+
     return [(str(row[0]), str(row[1])) for row in json.loads(placements_json)]
 
 
@@ -93,6 +94,7 @@ def _words(interests: Mapping[str, object], *names: str) -> tuple[str, ...]:
 def taste_of(recipient: Recipient) -> Taste:
     """Reads the fields it knows and passes over the others, so a new preference in
     the accounts does not stop the digests."""
+
     parsed = json.loads(recipient.interests_json)
     interests = parsed if isinstance(parsed, dict) else {}
     weights = interests.get("topic_weights")
@@ -117,6 +119,7 @@ def taste_of(recipient: Recipient) -> Taste:
 
 def history_of(received: Collection[str], summarised: Summarised) -> History:
     """From the placements of the digests received."""
+
     summaries: set[tuple[str, str]] = set()
 
     for placements_json in received:
@@ -165,6 +168,7 @@ def build(
     key: DerivedKey,
 ) -> tuple[DeliveryPins, Choice] | None:
     """None when the edition has nothing new for the reader. It uses no clock."""
+
     choice = choose(
         edition.entries,
         similar=edition.similar,
@@ -199,6 +203,7 @@ def render_digest(
     key: DerivedKey,
 ) -> RenderedDigest:
     """The arguments and the settings of the process decide every byte."""
+
     event_ids = [event_id for event_id, _ in placed_events(pins.placements_json)]
 
     rendered = render.render_email(
@@ -245,6 +250,7 @@ def as_digest(message: EmailMessage) -> RenderedDigest:
 
 def batch_sha256(digests: Sequence[RenderedDigest]) -> str:
     """Over the messages in their order."""
+
     return hashlib.sha256(
         b"".join(digest.fingerprint for digest in digests)
     ).hexdigest()

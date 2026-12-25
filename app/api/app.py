@@ -73,6 +73,7 @@ def create_app(
     context_factory: Callable[[], AbstractContext] = _default_context,
 ) -> FastAPI:
     """`context_factory` lets a test serve the API over a context of fakes."""
+
     # NOTE: The generated documentation pages would describe the owner API to anyone
     # who can reach the port, so they are off.
     app = FastAPI(
@@ -82,6 +83,7 @@ def create_app(
         redoc_url=None,
         openapi_url=None,
     )
+
     app.include_router(routes.router)
     # NOTE: The middleware added last runs first, so the headers also go on the
     # refusals of the body limit.
@@ -93,6 +95,7 @@ def create_app(
 
 def _weak_secrets() -> list[str]:
     """An empty secret switches its feature off; a short one could be guessed."""
+
     secrets = {
         "OWNER_TOKEN": settings.OWNER_TOKEN,
         "FEEDBACK_SECRET": settings.FEEDBACK_SECRET,
@@ -113,6 +116,7 @@ def _is_plain_http_on_a_network() -> bool:
 
 def serve(*, host: str, port: int) -> None:
     """Blocks; uvicorn owns the event loop, so this is called from the CLI only."""
+
     weak = _weak_secrets()
 
     if weak:
@@ -120,6 +124,7 @@ def serve(*, host: str, port: int) -> None:
             "API not started: a secret is too short.",
             extra={"names": weak, "minimum_length": settings.MIN_SECRET_LENGTH},
         )
+
         sys.exit(1)
 
     if _is_plain_http_on_a_network():

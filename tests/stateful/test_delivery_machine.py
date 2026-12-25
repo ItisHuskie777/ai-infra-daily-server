@@ -76,11 +76,13 @@ class DeliveryMachine(AsyncMachine):
 
         day_before = self._day_start()
         output = self.do(self.driver.apply(event))
+
         # The model describes one day. A kill late in the evening is followed by a
         # wait of 91 minutes that ends on the next day, where nothing is due yet.
         crossed_midnight = (
             event != delivery.NEXT_DAY and self._day_start() != day_before
         )
+
         expected = delivery.NOT_DUE if crossed_midnight else step.target
 
         self._new_day_check()
@@ -102,16 +104,19 @@ class DeliveryMachine(AsyncMachine):
     def run_with_a_fault_at_the_nth_write(self, fault: str, nth: int) -> None:
         """A run in which one database write fails, is cancelled, or is the last thing
         the process does."""
+
         self.steps += 1
         world = self.world
         world.email.recover()
         world.new_items("alpha", 2)
         world.new_items("beta", 1)
+
         arm = {
             "fail": world.database.fail_at,
             "cancel": world.database.cancel_at,
             "kill": world.database.kill_at,
         }[fault]
+
         arm(nth)
         killed = False
 
@@ -157,11 +162,13 @@ class DeliveryMachine(AsyncMachine):
             -float(RECORDER.uncovered_pairs(delivery.MODEL.name, _WANTED_PAIRS)),
             label="pairs of model M3 still to cover",
         )
+
         super().teardown()
 
     def _wait_out_a_lease_left_behind(self) -> None:
         """A fault at the write that frees the lease, or a kill anywhere, leaves the
         lease held. Nothing runs until it has run out, so the clock moves there."""
+
         left = self.do(invariants.lease_left_behind(self.world.ctx))
 
         if left:
@@ -174,6 +181,7 @@ class DeliveryMachine(AsyncMachine):
                 "SELECT id, date FROM digests WHERE delivery_status != 'sent'"
             )
         )
+
         today = self.world.clock.now().astimezone(schedule.zone_for(settings.TIMEZONE))
         delivered = set(self.world.email.delivered_keys)
 

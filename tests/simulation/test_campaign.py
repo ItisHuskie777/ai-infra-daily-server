@@ -69,6 +69,7 @@ class TestAvailability:
 
         assert row["weeks_with_a_violation"] == 1
         assert row["upper_bound"] == stats.clopper_pearson_upper(1, 3)
+
         assert row["violations"] == [
             "- seed 41, hour 9, I3: lease left (2 in the week)"
         ]
@@ -97,6 +98,7 @@ class TestCoverageLines:
                 "lease :: not a transition": 1,
             }
         )
+
         pairs = Counter(
             {"lease :: free --acquire_a--> live_a :: live_a --release_a--> free": 5}
         )

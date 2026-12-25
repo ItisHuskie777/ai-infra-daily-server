@@ -82,5 +82,6 @@ def create_context(
 
 async def pause(stop: asyncio.Event, seconds: float) -> None:
     """Waits, but no longer than until the stop."""
+
     with suppress(TimeoutError):
         await asyncio.wait_for(stop.wait(), seconds)

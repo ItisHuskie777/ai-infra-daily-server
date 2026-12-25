@@ -71,6 +71,7 @@ class BatchRecorder:
                 f"msg-{idempotency_key}-{index}" for index in range(len(messages))
             )
         )
+
         self._accepted[idempotency_key] = (messages, answer)
         self.delivered.extend(messages)
 
@@ -80,6 +81,7 @@ class BatchRecorder:
         self, messages: Sequence[EmailMessage], idempotency_key: str
     ) -> SentBatch | BatchFailure:
         batch = tuple(messages)
+
         self.attempts.append(
             BatchAttempt(messages=batch, idempotency_key=idempotency_key)
         )
@@ -152,6 +154,7 @@ class RecordingEmail(ImplementsEmail):
             text=text,
             idempotency_key=idempotency_key,
         )
+
         self.attempts.append(message)
 
         if self._failures:

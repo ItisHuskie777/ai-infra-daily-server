@@ -20,6 +20,7 @@ from app.sources.reddit_api import RedditApiAdapter
 
 def _reads_a_private_timeline(source: Source) -> bool:
     """The page that a person's account shows to that person."""
+
     match source.config:
         case XConfig(mode="home") | XiaohongshuConfig(mode="following"):
             return True
@@ -78,6 +79,7 @@ def create_adapters(
 def default_sources() -> list[Source]:
     """The seeds without the private timelines. Reddit starts disabled: it needs
     credentials, and an operator who has them enables it."""
+
     return [
         source.model_copy(update={"enabled": False})
         if isinstance(source.config, RedditConfig)

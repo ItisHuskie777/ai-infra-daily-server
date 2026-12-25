@@ -21,6 +21,7 @@ _FEED_URL = "https://alpha.example.org/feed"
 
 def _feed(*entries: tuple[str, str, str]) -> str:
     """An RSS body with one item per (title, link, date)."""
+
     items = "".join(
         f"<item><title>{title}</title><link>{link}</link>"
         f"<description>Body of {title}.</description><pubDate>{date}</pubDate></item>"
@@ -50,7 +51,9 @@ async def test_an_entry_dated_with_the_zero_time_does_not_end_the_run(
 ) -> None:
     """Before the fix the item reached the database with a date that has no UTC form
     and the run ended as crashed at stage fetch."""
+
     healthy = (world.clock.now() - timedelta(hours=1)).isoformat()
+
     world.http.serve(
         _FEED_URL,
         _feed(
@@ -76,7 +79,9 @@ async def test_an_entry_with_a_malformed_link_is_left_out_and_the_run_goes_on(
 ) -> None:
     """Before the fix the malformed link raised inside the adapter and the source lost
     every entry of that fetch, the healthy ones included."""
+
     healthy = (world.clock.now() - timedelta(hours=1)).isoformat()
+
     world.http.serve(
         _FEED_URL,
         _feed(

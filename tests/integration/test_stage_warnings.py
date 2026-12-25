@@ -39,9 +39,11 @@ async def _events(world: World, count: int) -> list[EventWithItems]:
 
     for index in range(count):
         event_id = f"evt-{index:032x}"
+
         item = make_item(
             "alpha", f"p{index}", text=_LONG, published_at=world.clock.now()
         )
+
         await make_event(world, event_id, [item])
         found = await world.ctx.events.find_by_id(event_id)
         assert not is_error(found)
@@ -66,6 +68,7 @@ async def test_a_failed_ranking_batch_says_the_error_and_how_many_events_it_held
     ranked = await _rank(world, events)
 
     assert all(event.rationale.startswith("Heuristic score") for event in ranked)
+
     assert logs.interface_record(
         caplog, "Relevance scoring failed; falling back to heuristic scores."
     ) == {"error": "rate_limited", "events": 3}
@@ -77,6 +80,7 @@ async def test_each_event_the_ranking_reply_leaves_out_is_named(
 ) -> None:
     events = await _events(world, 4)
     scored = events[2].id
+
     world.llm.on(
         SCORE_SHEET,
         lambda _user: {
@@ -94,6 +98,7 @@ async def test_each_event_the_ranking_reply_leaves_out_is_named(
     ranked = {event.id: event for event in await _rank(world, events)}
 
     assert ranked[scored].rationale == "scripted"
+
     assert logs.interface_records(
         caplog, "Model returned no score for event; using the heuristic score."
     ) == [{"event_id": event.id} for event in events if event.id != scored]
@@ -104,6 +109,7 @@ async def test_an_event_whose_thread_is_gone_is_ranked_without_it_and_the_thread
 ) -> None:
     """The schema forbids an event row that names a missing thread, so the event is
     changed after it was read, as if the thread had been removed in between."""
+
     stored, other = await _events(world, 2)
     orphan = stored.model_copy(update={"thread_id": "thr-gone"})
 
@@ -111,6 +117,7 @@ async def test_an_event_whose_thread_is_gone_is_ranked_without_it_and_the_thread
 
     assert ranked[orphan.id].thread is None
     assert ranked[orphan.id].thread_id == "thr-gone"
+
     assert logs.interface_record(caplog, "Event refers to a missing thread.") == {
         "thread_id": "thr-gone"
     }
@@ -127,14 +134,17 @@ async def test_a_failed_trace_says_the_model_error_and_keeps_the_article(
         text=_ZH_TEXT,
         published_at=world.clock.now(),
     )
+
     assert article.language is Language.ZH
     await make_event(world, "evt-0a", [article])
     placement = await placement_for(world, "evt-0a")
+
     world.http.serve(
         article.url,
         f"<html><body><article><p>{_ZH_TEXT}</p>"
         f'<p><a href="{_ORIGINAL_URL}">原文</a></p></article></body></html>',
     )
+
     world.http.serve(_ORIGINAL_URL, _ORIGINAL_PAGE)
     world.llm.fail(VERDICT, LlmError.UNAUTHORISED)
 
@@ -142,6 +152,7 @@ async def test_a_failed_trace_says_the_model_error_and_keeps_the_article(
 
     assert traced == [placement]
     assert len(world.llm.calls_for(VERDICT)) == 1
+
     assert logs.interface_record(caplog, "Tracing an original failed.") == {
         "error": "unauthorised"
     }

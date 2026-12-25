@@ -184,6 +184,7 @@ class TestFragment:
 
     def test_markup_in_copied_text_stays_text(self) -> None:
         hostile = '<script>alert("x")</script>" onclick="x'
+
         fragment = render.render_entry_fragment(
             changed(headline=hostile, summary=hostile, key_claims=(hostile,))
         )
@@ -194,6 +195,7 @@ class TestFragment:
 
     def test_copied_text_cannot_spell_a_placeholder(self) -> None:
         spelled = "aid-link:more_like_this"
+
         content = changed(
             headline=f'x\n{spelled}\nhref="{spelled}"',
             summary=spelled,
@@ -220,14 +222,17 @@ class TestEmail:
             ("more_like_this", "event-1", "source-1"),
             ("mute_source", "event-1", "source-1"),
         ]
+
         assert [links.split_scope(claims.scope) for claims in quiz] == [
             ("length", "less"),
             ("length", "more"),
         ]
+
         assert {
             (claims.user_id, claims.delivery_id, claims.expires_at)
             for claims in (*feedback, *quiz)
         } == {("user-1", "user-1:2026-11-02", EXPIRY)}
+
         assert "aid-link" not in body
 
     def test_the_headers_let_the_mail_client_unsubscribe_with_one_post(self) -> None:
@@ -256,6 +261,7 @@ class TestEmail:
         other = entry(changed(headline="Third"), name="e3").model_copy(
             update={"section": DigestSection.OTHER}
         )
+
         email = rendered(
             other,
             entry(changed(headline="First"), name="e1"),
@@ -282,10 +288,12 @@ class TestDeterminism:
     def test_the_output_of_this_render_version_is_the_recorded_one(self) -> None:
         """When this fails, raise RENDER_VERSION: a delivery built before a deployment
         must not be sent with other bytes under the same key."""
+
         email = rendered(entry())
         digest = hashlib.sha256(email.model_dump_json().encode()).hexdigest()
 
         assert render.RENDER_VERSION == 1
+
         assert digest == (
             "e99f70b2fffcac2287844229de179ec82d2c1518187d45065f6fb7867f8c842e"
         )
@@ -296,6 +304,7 @@ class TestSubject:
         assert render.subject_for("2026-11-02", None) == (
             "AI Infra Daily, 2 November 2026"
         )
+
         assert render.subject_for("2026-11-02", "A  lab\r\nBcc: x") == (
             "AI Infra Daily, 2 November 2026: A lab Bcc: x"
         )
@@ -317,6 +326,7 @@ class TestSubject:
             for character in subject
             if character not in "\u200c\u200d"
         )
+
         assert "\n" not in subject
         assert render.clean_line(subject) == subject
         assert len(subject) <= 150

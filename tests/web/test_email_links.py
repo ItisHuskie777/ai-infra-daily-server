@@ -21,6 +21,7 @@ _FORM = {"content-type": "application/x-www-form-urlencoded"}
 
 async def _reader(site: Site) -> tuple[str, str]:
     """A subscribed reader with one digest: the ids of both."""
+
     await site.member()
     user_id = await site.user_id()
 
@@ -42,8 +43,10 @@ class TestOneClick:
         self, site: Site, *, is_multipart: bool
     ) -> None:
         """RFC 8058, section 3.1: the answer must not be a redirect."""
+
         user_id, _ = await _reader(site)
         await site.add_delivery(user_id, date="2026-12-25", state="queued")
+
         body, headers = (
             _multipart("List-Unsubscribe", "One-Click")
             if is_multipart
@@ -59,6 +62,7 @@ class TestOneClick:
         states = await site.store.fetch_all(
             "SELECT state FROM deliveries ORDER BY local_date"
         )
+
         assert answer.status_code == 200
         assert "set-cookie" not in answer.headers
         assert await site.value("SELECT status FROM users") == "unsubscribed"
@@ -70,10 +74,12 @@ class TestOneClick:
         user_id, _ = await _reader(site)
         token = site.unsubscribe_token(user_id)
         await site.store.execute("DELETE FROM deliveries")
+
         rotated = keys.create_keyrings(
             secret_keys=("a new key of more than 32 characters", *settings.SECRET_KEYS),
             email_hmac_keys=settings.EMAIL_HMAC_KEYS,
         )
+
         after = Site(
             ctx=context.create_context(
                 site.store,
@@ -108,6 +114,7 @@ class TestOneClick:
         assert {(answer.status_code, answer.text) for answer in answers} == {
             (200, answers[0].text)
         }
+
         assert (
             await site.value(
                 "SELECT count(*) FROM audit_log WHERE action = 'user.unsubscribe'"
@@ -141,6 +148,7 @@ class TestUnsubscribeWithoutToken:
 
     async def test_it_works_while_sign_up_is_paused(self, site: Site) -> None:
         await _reader(site)
+
         await site.ctx.system_flags.change(
             SystemFlag.SIGNUP_PAUSED, is_set=True, actor="ops"
         )
@@ -154,9 +162,11 @@ class TestUnsubscribeWithoutToken:
     ) -> None:
         user_id, _ = await _reader(site)
         browser = site.browser()
+
         await browser.post(
             "/unsubscribe", data={"token": site.unsubscribe_token(user_id)}
         )
+
         await site.ask(browser, "/login", ANN)
         await site.follow(browser, await site.mail(ANN))
         status = await site.value("SELECT status FROM users")
@@ -183,6 +193,7 @@ class TestFeedback:
         user_id, delivery_id = await _reader(site)
         await site.add_story()
         await site.add_source()
+
         token = site.action_token(
             "feedback",
             "more_like_this",
@@ -198,14 +209,18 @@ class TestFeedback:
         assert user is not None
         assert answer.status_code == 200
         assert "quantised" in user.interests.keywords_include
+
         assert list(user.interests.topic_weights.values()) == [
             1 + settings.TOPIC_WEIGHT_STEP
         ]
+
         assert user.interests_version == 1
+
         assert (
             await site.value("SELECT weight FROM user_sources")
             == 1 + settings.SOURCE_WEIGHT_STEP_UP
         )
+
         # What one reader likes is not what the service thinks of the source.
         assert await site.value("SELECT weight FROM sources") == 1
 
@@ -223,6 +238,7 @@ class TestFeedback:
         user_id, delivery_id = await _reader(site)
         await site.add_story()
         await site.add_source()
+
         token = site.action_token(
             "quiz" if purpose == "quiz" else "feedback",
             *scope,
@@ -245,9 +261,11 @@ class TestFeedback:
         user_id, delivery_id = await _reader(site)
         await site.add_story()
         words = '","'.join(f"word{number}" for number in range(50))
+
         await site.store.execute(
             f'UPDATE users SET interests_json = \'{{"keywords_include":["{words}"]}}\''
         )
+
         token = site.action_token(
             "feedback",
             "more_like_this",
@@ -272,9 +290,11 @@ class TestFeedback:
         await site.member(BOB)
         bob = await site.user_id(BOB)
         scope = ("mute_source", "event-1", "alpha")
+
         good = site.action_token(
             "feedback", *scope, user_id=user_id, delivery_id=delivery_id
         )
+
         tokens = [
             good[:-4] + "AAAA",
             "nonsense",
@@ -286,6 +306,7 @@ class TestFeedback:
             ),
             site.unsubscribe_token(user_id),
         ]
+
         before = await site.dump()
 
         answers = [
@@ -296,6 +317,7 @@ class TestFeedback:
         assert {(answer.status_code, answer.text) for answer in answers} == {
             (400, answers[0].text)
         }
+
         assert await site.dump() == before
 
     @pytest.mark.parametrize(
@@ -311,6 +333,7 @@ class TestFeedback:
         self, site: Site, scope: tuple[str, ...], lifetime: int, title: str
     ) -> None:
         user_id, delivery_id = await _reader(site)
+
         token = site.action_token(
             "feedback",
             *scope,
@@ -318,6 +341,7 @@ class TestFeedback:
             delivery_id=delivery_id,
             lifetime=timedelta(days=lifetime),
         )
+
         before = await site.dump()
 
         answer = await site.browser().post("/feedback", data={"token": token})
@@ -332,6 +356,7 @@ class TestReach:
         self, site: Site
     ) -> None:
         user_id, delivery_id = await _reader(site)
+
         links = {
             "/feedback": site.action_token(
                 "feedback",
@@ -350,10 +375,13 @@ class TestReach:
         for path, token in links.items():
             browser = site.browser()
             used = await browser.post(path, data={"token": token})
+
             entered = await browser.post(
                 "/confirm", data={"token": token}, headers=ORIGIN
             )
+
             bearer = {"authorization": f"Bearer {token}"}
+
             codes = [
                 (await browser.request(method, route, headers=bearer)).status_code
                 for method, route in (

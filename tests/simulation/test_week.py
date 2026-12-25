@@ -51,6 +51,7 @@ def _plan(
 ) -> WeekPlan:
     """A week written by hand: three new stories arrive at 06:00 every day, and
     nothing fails except in the hours given."""
+
     changed = {fault.index: fault for fault in faults}
     hours: list[HourPlan] = []
 
@@ -63,6 +64,7 @@ def _plan(
                 for source in _SOURCES
                 for slug in [f"post-{index:03d}-{source}"]
             )
+
             hour = dataclasses.replace(hour, new_items=news)
 
         hours.append(hour)
@@ -147,11 +149,13 @@ class TestWrittenWeeks:
         result = await run_plan(_plan(3))
 
         assert result.violations == ()
+
         assert result.outcomes == {
             "sent": 3,
             "skipped: already_sent_today": 3 * 15,
             "skipped: before_delivery_hour": 3 * 8,
         }
+
         assert (result.digests_sent, result.digests_delivered) == (3, 3)
         assert (result.days, result.days_without_digest) == (3, {})
         assert result.faults_met == {}
@@ -161,6 +165,7 @@ class TestWrittenWeeks:
         result = await run_plan(_plan(2))
 
         assert result.model_disagreements == ()
+
         assert set(result.transitions) >= {
             "delivery :: not_due --run_ok--> not_due",
             "delivery :: not_due --reach_hour--> due",
@@ -175,6 +180,7 @@ class TestWrittenWeeks:
             "run_record :: running --finish_sent--> sent",
             "run_record :: sent --abandon--> sent",
         }
+
         assert result.transitions["delivery :: due --run_ok--> sent"] == 2
 
     async def test_three_refused_sends_use_the_day_up(self) -> None:
@@ -191,6 +197,7 @@ class TestWrittenWeeks:
         assert result.days_without_digest == {"three failed runs": 1}
         assert result.faults_met == {"email_refused": 3}
         assert (result.digests_sent, result.failed_runs) == (1, 3)
+
         assert (
             "delivery :: failed_2 --run_email_fails--> exhausted" in result.transitions
         )
@@ -257,6 +264,7 @@ class TestWrittenWeeks:
         assert result.outcomes["sent"] == 1
         assert result.outcomes["skipped: another run is in progress"] == 1
         assert result.digests_delivered == 1
+
         assert {
             "lease :: live_a --acquire_b--> live_a",
             "lease :: live_b --acquire_a--> live_b",
@@ -396,6 +404,7 @@ class TestFaultAtEveryWrite:
             assert result.violations == (), position
             assert result.model_disagreements == (), position
             assert result.digests_delivered == 2, position
+
             killed_after_send += (
                 "delivery :: due --kill_after_send--> failed_1" in result.transitions
             )
@@ -484,6 +493,7 @@ class TestTheChecksCanFail:
             return 0
 
         monkeypatch.setattr(RunRepository, "count_failed_since", none_failed)
+
         refused = [
             HourPlan(index=_at(0, hour), email=plans.EMAIL_REFUSED)
             for hour in range(8, 13)
@@ -501,6 +511,7 @@ class TestTheChecksCanFail:
             return None
 
         monkeypatch.setattr(DigestRepository, "latest_sent_date", never_sent)
+
         later = HourPlan(
             index=_at(0, 12),
             new_items=(NewItem(source="alpha", slug="late", story="late"),),
@@ -527,6 +538,7 @@ class TestTheChecksCanFail:
 
         assert _rules(result) == {"FR7.1 when due"}
         assert result.violations[0].hour == _at(0, 8)
+
         assert result.violations[0].detail == (
             "a digest was due and the run ended 'skipped: never'"
         )

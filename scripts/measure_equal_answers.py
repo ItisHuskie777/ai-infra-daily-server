@@ -48,6 +48,7 @@ async def _prepare(ctx: WebContext, kind: str, email: str) -> None:
 
 async def _measure(ctx: WebContext, reason: MailReason) -> dict[str, list[float]]:
     taken: dict[str, list[float]] = {kind: [] for kind in _KINDS}
+
     addresses = [
         (kind, f"{reason}-{kind}-{number}@example.org")
         for number in range(_ROUNDS)
@@ -82,6 +83,7 @@ async def _run(address: str) -> None:
         for kind, taken in (await _measure(ctx, reason)).items():
             median = statistics.median(taken)
             high = statistics.quantiles(taken, n=20)[-1]
+
             sys.stdout.write(
                 f"{reason:12} {kind:11} median {median:6.2f} ms  p95 {high:6.2f} ms\n"
             )

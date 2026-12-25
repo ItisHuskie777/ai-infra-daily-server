@@ -37,6 +37,7 @@ def profile(timezone: str = "UTC", delivery_hour: int = DELIVERY_HOUR) -> Profil
 
 def local(zone: str, hour: int, minute: int = 0) -> datetime:
     """10 November 2026 at the given wall-clock time of `zone`."""
+
     return datetime(2026, 11, 10, hour, minute, tzinfo=ZoneInfo(zone))
 
 
@@ -134,6 +135,7 @@ class TestUnknownZone:
         before = schedule.should_send_now(
             profile("Mars/Olympus"), local("UTC", 7, 59), last_sent_date=None
         )
+
         due = schedule.should_send_now(
             profile("Mars/Olympus"), local("UTC", 8, 0), last_sent_date=None
         )
@@ -160,6 +162,7 @@ class TestLondonClockChanges:
         assert (
             schedule.should_send_now(owner, before, last_sent_date=None).send is False
         )
+
         caught_up = schedule.should_send_now(owner, after, last_sent_date=None)
         assert caught_up.send is True
         assert caught_up.local_date == "2026-03-29"
@@ -174,6 +177,7 @@ class TestLondonClockChanges:
             schedule.should_send_now(owner, at_0659_utc, last_sent_date=None).send
             is False
         )
+
         assert (
             schedule.should_send_now(owner, at_0700_utc, last_sent_date=None).send
             is True
@@ -202,6 +206,7 @@ class TestLondonClockChanges:
             schedule.should_send_now(owner, at_0759_utc, last_sent_date=None).send
             is False
         )
+
         assert (
             schedule.should_send_now(owner, at_0800_utc, last_sent_date=None).send
             is True
@@ -223,6 +228,7 @@ class TestLondonClockChanges:
         found = schedule.start_of_local_day("Europe/London", now)
 
         assert found.astimezone(UTC) == start.replace(tzinfo=UTC)
+
         assert (found.hour, found.minute, found.second, found.microsecond) == (
             0,
             0,
@@ -284,6 +290,7 @@ class TestScheduleProperties:
     ) -> None:
         owner = profile(zone, hour)
         first = schedule.should_send_now(owner, now, last_sent_date=None)
+
         later = schedule.should_send_now(
             owner, now + timedelta(hours=1), last_sent_date=None
         )

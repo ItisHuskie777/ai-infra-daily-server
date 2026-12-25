@@ -42,10 +42,12 @@ class TestHowARunEnded:
         outcome = await world.run()
 
         assert outcome.digest_id is not None
+
         assert logs.interface_record(caplog, "Digest sent.") == {
             "digest_id": outcome.digest_id,
             "message_id": f"msg-{outcome.digest_id}",
         }
+
         assert logs.interface_record(caplog, _FINISHED) == {
             "outcome": "sent",
             "reason": "sent",
@@ -60,6 +62,7 @@ class TestHowARunEnded:
             "outcome": "skipped",
             "reason": "nothing new to send",
         }
+
         assert logs.interface_records(caplog, "Digest sent.") == []
 
     async def test_a_failed_delivery_is_an_error_that_carries_the_email_error(
@@ -73,6 +76,7 @@ class TestHowARunEnded:
         assert logs.interface_record(caplog, "Digest delivery failed.") == {
             "error": "rejected"
         }
+
         assert logs.interface_records(caplog, "Digest sent.") == []
 
     async def test_a_dry_run_names_the_digest_it_built_and_did_not_store(
@@ -86,10 +90,12 @@ class TestHowARunEnded:
         assert logs.interface_record(caplog, "Dry run: digest built, not sent.") == {
             "digest_id": "id-0002"
         }
+
         assert logs.interface_record(caplog, _FINISHED) == {
             "outcome": "dry_run",
             "reason": "dry run",
         }
+
         assert outcome.digest_id is None
         assert await digests(world) == []
 
@@ -136,6 +142,7 @@ class TestAFailedRunEndsWithAnError:
         assert logs.interface_record(caplog, "Pipeline run failed.") == {
             "reason": "all_summaries_failed"
         }
+
         assert logs.interface_records(caplog, _FINISHED) == []
 
     async def test_a_run_whose_delivery_failed(
@@ -149,6 +156,7 @@ class TestAFailedRunEndsWithAnError:
         assert logs.interface_record(caplog, "Pipeline run failed.") == {
             "reason": "rejected"
         }
+
         assert logs.interface_records(caplog, _FINISHED) == []
 
     async def test_a_dry_run_that_failed(
@@ -156,6 +164,7 @@ class TestAFailedRunEndsWithAnError:
     ) -> None:
         """The `runs` table records it as a dry run, so that it does not use up the
         day's attempts. The log still says that it failed."""
+
         world.new_items("alpha", 3)
         world.llm.fail(SUMMARY)
 
@@ -164,6 +173,7 @@ class TestAFailedRunEndsWithAnError:
         assert logs.interface_record(caplog, "Pipeline run failed.") == {
             "reason": "all_summaries_failed"
         }
+
         assert logs.interface_records(caplog, _FINISHED) == []
 
 
@@ -193,6 +203,7 @@ class TestWhyNothingWasSent:
         assert logs.interface_record(caplog, "Run skipped by schedule.") == {
             "reason": reason
         }
+
         assert logs.interface_records(caplog, _FINISHED) == []
 
     @pytest.mark.parametrize("force", [False, True])
@@ -233,6 +244,7 @@ class TestWhyNothingWasSent:
         assert logs.interface_record(
             caplog, "Run skipped: today's delivery attempts are used up."
         ) == {"failures": 3}
+
         assert logs.interface_records(caplog, "Digest delivery failed.") == []
 
     async def test_a_run_that_finds_the_lease_taken_says_so(
@@ -241,6 +253,7 @@ class TestWhyNothingWasSent:
         await world.ctx.runs.acquire_lease(
             "another-run", now=world.clock.now(), duration=_HOUR
         )
+
         world.new_items("alpha", 2)
 
         await world.run()
@@ -249,12 +262,14 @@ class TestWhyNothingWasSent:
             logs.interface_record(caplog, "Run skipped: another run holds the lease.")
             == {}
         )
+
         assert world.email.attempts == []
 
     async def test_a_stored_digest_that_is_sent_again_is_named_as_in_other_records(
         self, world: World, caplog: pytest.LogCaptureFixture
     ) -> None:
         """A search of the log for one `digest_id` must find the resend too."""
+
         world.new_items("alpha", 2)
         world.email.fail_next(1)
         failed = await world.run()
@@ -266,6 +281,7 @@ class TestWhyNothingWasSent:
         assert logs.interface_record(
             caplog, "Resending today's undelivered digest."
         ) == {"digest_id": failed.digest_id}
+
         assert logs.interface_record(caplog, "Digest sent.") == {
             "digest_id": failed.digest_id,
             "message_id": f"msg-{failed.digest_id}",
@@ -340,6 +356,7 @@ class TestEveryLineOfARunCarriesItsId:
         # The second run writes two lines: why it was skipped, and its invariant check.
         assert [line.get("run_id") for line in lines].count("id-0001") == len(lines) - 2
         assert len({line["run_id"] for line in lines[-2:]} - {"id-0001"}) == 1
+
         assert [line["message"] for line in lines[-2:]] == [
             "Run skipped by schedule.",
             "Invariants checked.",

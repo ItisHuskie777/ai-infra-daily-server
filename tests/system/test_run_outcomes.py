@@ -38,6 +38,7 @@ _HOUR = timedelta(hours=1)
 
 async def _no_trace(world: World) -> bool:
     """A run the schedule skipped leaves no run record, digest or email."""
+
     return (
         await runs(world) == []
         and await digests(world) == []
@@ -60,6 +61,7 @@ class TestSchedule:
             RunStatus.SKIPPED,
             "before_delivery_hour",
         )
+
         assert outcome.digest_id is None
         assert await _no_trace(world)
         assert world.adapter.fetched == []
@@ -98,6 +100,7 @@ class TestSchedule:
             RunStatus.SKIPPED,
             "already_sent_today",
         )
+
         assert len(world.llm.calls) == calls
         assert len(world.adapter.fetched) == fetched
         assert len(await runs(world)) == 1
@@ -116,6 +119,7 @@ class TestSchedule:
         assert second.status is RunStatus.SENT
         assert second.digest_id != first.digest_id
         pairs = await sent_items(world)
+
         assert sorted(item for digest, item in pairs if digest == second.digest_id) == (
             sorted(item.id for item in late)
         )
@@ -133,6 +137,7 @@ class TestSchedule:
             ),
             now=world.clock.now(),
         )
+
         world.new_items("alpha", 2)
 
         outcome = await world.run(force=force)
@@ -141,6 +146,7 @@ class TestSchedule:
             RunStatus.SKIPPED,
             "no delivery email configured",
         )
+
         assert await _no_trace(world)
 
     async def test_the_delivery_hour_is_the_owners_local_hour(
@@ -155,6 +161,7 @@ class TestSchedule:
             ),
             now=world.clock.now(),
         )
+
         # 23:59 UTC on Sunday is 07:59 on Monday in Shanghai.
         world.clock.set(datetime(2026, 11, 1, 23, 59, tzinfo=UTC))
         world.new_items("alpha", 2)
@@ -178,10 +185,13 @@ class TestNothingToSend:
             RunStatus.SKIPPED,
             "nothing new to send",
         )
+
         recorded = await runs(world)
+
         assert [(run.outcome, run.stage, run.detail) for run in recorded] == [
             (RunStatus.SKIPPED, "originals", "nothing new to send")
         ]
+
         assert recorded[0].finished_at == START
         assert world.email.attempts == []
         assert await digests(world) == []
@@ -212,10 +222,12 @@ class TestModelFailures:
             "all_summaries_failed",
             None,
         )
+
         assert outcome.failed
         assert await digests(world) == []
         assert world.email.attempts == []
         recorded = await runs(world)
+
         assert [(run.outcome, run.stage) for run in recorded] == [
             (RunStatus.FAILED, "summarise")
         ]
@@ -232,6 +244,7 @@ class TestModelFailures:
         outcome = await world.run()
 
         assert outcome.status is RunStatus.SENT
+
         assert sorted(item for _digest, item in await sent_items(world)) == sorted(
             item.id for item in items
         )
@@ -249,6 +262,7 @@ class TestModelFailures:
             RunStatus.FAILED,
             "all_summaries_failed",
         )
+
         assert world.email.attempts == []
 
     async def test_ranking_and_review_down_still_send_a_digest(
@@ -280,9 +294,11 @@ class TestModelFailures:
         first = await world.run()
 
         assert first.status is RunStatus.SENT
+
         assert sorted(item for _digest, item in await sent_items(world)) == sorted(
             item.id for item in good
         )
+
         assert "The title is missing." not in world.email.delivered[0].html
         assert await world.ctx.items.filter_already_sent([bad.id]) == set()
 
@@ -291,6 +307,7 @@ class TestModelFailures:
         second = await world.run()
 
         assert second.status is RunStatus.SENT
+
         assert [
             item
             for digest, item in await sent_items(world)
@@ -311,14 +328,17 @@ class TestDryRun:
             "dry run",
             None,
         )
+
         assert outcome.preview_html is not None
         assert "A scripted headline" in outcome.preview_html
         assert await digests(world) == []
         assert world.email.attempts == []
         recorded = await runs(world)
+
         assert [(run.outcome, run.stage, run.digest_id) for run in recorded] == [
             (RunStatus.DRY_RUN, "compose", None)
         ]
+
         assert await lease_holders(world) == []
 
     async def test_a_dry_run_does_not_stand_in_for_the_days_digest(
@@ -375,13 +395,17 @@ class TestDeliveryFailure:
 
         assert (outcome.status, outcome.reason) == (RunStatus.FAILED, "rejected")
         stored = await digests(world)
+
         assert [(d.id, d.delivery_status, d.delivery_error) for d in stored] == [
             (outcome.digest_id, DeliveryStatus.FAILED, "rejected")
         ]
+
         recorded = await runs(world)
+
         assert [(r.outcome, r.stage, r.digest_id, r.detail) for r in recorded] == [
             (RunStatus.FAILED, "deliver", outcome.digest_id, "rejected")
         ]
+
         assert await sent_items(world) == []
         assert world.email.delivered == []
 
@@ -403,9 +427,11 @@ class TestDeliveryFailure:
         assert world.email.delivered_keys == [failed.digest_id]
         assert world.email.attempts[0] == world.email.attempts[1]
         stored = await digests(world)
+
         assert [(d.delivery_status, d.delivery_error) for d in stored] == [
             (DeliveryStatus.SENT, None)
         ]
+
         assert [run.stage for run in await runs(world)] == ["deliver", "started"]
 
     @pytest.mark.requirement("FR2.2")
@@ -441,6 +467,7 @@ class TestDeliveryFailure:
             (RunStatus.SKIPPED, "delivery attempts used up today"),
             (RunStatus.SKIPPED, "delivery attempts used up today"),
         ]
+
         assert len(world.email.attempts) == 3
         assert len(await runs(world)) == 3
         assert len(await digests(world)) == 1
@@ -477,10 +504,12 @@ class TestDeliveryFailure:
 
         assert outcome.status is RunStatus.SENT
         stored = await digests(world)
+
         assert [(d.date, d.delivery_status) for d in stored] == [
             ("2026-11-02", DeliveryStatus.FAILED),
             ("2026-11-03", DeliveryStatus.SENT),
         ]
+
         # Yesterday's digest never went out, so its items are in today's.
         assert sorted(item for _digest, item in await sent_items(world)) == sorted(
             item.id for item in items
@@ -525,6 +554,7 @@ class TestFailingSources:
         assert "<li>Source gamma: fetch_failed</li>" in html
         assert "Source alpha:" not in html
         stored = (await digests(world))[0]
+
         assert [(h.source_id, h.ok) for h in stored.health] == [
             ("alpha", True),
             ("beta", False),
@@ -566,9 +596,11 @@ class TestCrashes:
             await world.run()
 
         recorded = await runs(world)
+
         assert [(run.outcome, run.stage, run.digest_id) for run in recorded] == [
             (RunStatus.CRASHED, "seed", None)
         ]
+
         assert recorded[0].detail == "InjectedFault('write 5 failed')"
         assert recorded[0].finished_at == START
         assert await lease_holders(world) == []
@@ -600,9 +632,11 @@ class TestCrashes:
             await world.run()
 
         recorded = await runs(world)
+
         assert [(run.outcome, run.stage, run.detail) for run in recorded] == [
             (RunStatus.CANCELLED, "seed", None)
         ]
+
         assert await lease_holders(world) == []
         assert await world.ctx.runs.count_failed_since(START) == 0
 
@@ -632,14 +666,17 @@ class TestCrashes:
             RunStatus.SKIPPED,
             "another run is in progress",
         )
+
         # The lease expires 90 minutes after it was taken and is live until then.
         assert at_expiry.reason == "another run is in progress"
         assert takeover.status is RunStatus.SENT
         recorded = await runs(world)
+
         assert [run.outcome for run in recorded] == [
             RunStatus.ABANDONED,
             RunStatus.SENT,
         ]
+
         assert recorded[0].finished_at == START + timedelta(hours=2)
         assert len(world.email.delivered) == 1
         assert await lease_holders(world) == []
@@ -652,6 +689,7 @@ class TestCrashes:
         """Taking the lease is a write and then a read of who holds it. If the read
         fails, the row is there and no run exists to release it, so every run of the
         next 90 minutes is refused by a run that never started."""
+
         world.new_items("alpha", 2)
         world.database.fail_read_on("SELECT holder FROM run_lease")
 
@@ -676,6 +714,7 @@ class TestCrashes:
             (RunStatus.SENT, "sent"),
             (RunStatus.SKIPPED, "another run is in progress"),
         ]
+
         assert len(world.email.attempts) == 1
         assert len(await runs(world)) == 1
         assert await lease_holders(world) == []
@@ -683,6 +722,7 @@ class TestCrashes:
 
 async def _clean_run() -> tuple[int, int]:
     """The writes and the reads of one run that sends a digest."""
+
     world = await build_world()
     world.new_items("alpha", 2)
     world.new_items("beta", 1)
@@ -707,9 +747,11 @@ async def _day_after_a_fault(nth: int, *, fault: str) -> tuple[int, int]:
     hourly runs. However the first run ended, the day must end with one digest
     delivered. Returns how many faults were injected and how many emails were
     delivered, so the caller can see that every iteration did inject its fault."""
+
     world = await build_world()
     world.new_items("alpha", 2)
     world.new_items("beta", 1)
+
     {
         "kill": world.database.kill_at,
         "fail": world.database.fail_at,

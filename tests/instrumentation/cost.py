@@ -110,10 +110,13 @@ def bound(
     style: DigestStyle,
 ) -> Calls:
     """The most one run may ask for, from what goes into it."""
+
     budget = settings.DIGEST_EVENTS_PER_CATEGORY[style]
+
     selected = min(
         fresh_events, len(DigestSection) * (budget + settings.EDITOR_SPARE_PER_CATEGORY)
     )
+
     traced = min(traced_entries, selected)
 
     return Calls(

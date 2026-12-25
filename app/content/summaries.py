@@ -31,6 +31,7 @@ _MAX_TAKES = 2
 
 def signature_of(item_ids: Sequence[str]) -> str:
     """The same for the same items in any order."""
+
     material = "\n".join(sorted(set(item_ids)))
 
     return hashlib.sha256(material.encode()).hexdigest()[:_SIGNATURE_LENGTH]
@@ -38,6 +39,7 @@ def signature_of(item_ids: Sequence[str]) -> str:
 
 def _tells(summary: StoredSummary, items: Sequence[StoredItem]) -> bool:
     """Whether the text still covers the entry: nothing of weight came after it."""
+
     known = set(summary.item_ids)
     fresh = [item for item in items if item.id not in known]
 
@@ -51,6 +53,7 @@ def usable(
 ) -> StoredSummary | None:
     """The text the entry can keep, or None when it needs a new one. `stored` are the
     texts of its event, newest first."""
+
     signature = signature_of(placement.item_ids)
     exact = next((text for text in stored if text.signature == signature), None)
 
@@ -65,6 +68,7 @@ def usable(
 def _takes_of(summary: EventSummary) -> tuple[SummaryTake, ...]:
     """A quotation is shown word for word or not at all, so one that holds an address
     is left out instead of being cleaned."""
+
     return tuple(
         SummaryTake(
             quote=take.quote,
@@ -108,6 +112,7 @@ async def _write(
 
     items = {item.id: item for item in placement.event.items}
     chosen = [items[item_id] for item_id in placement.item_ids]
+
     summary = StoredSummary(
         event_id=placement.event.id,
         signature=signature_of(placement.item_ids),
@@ -127,6 +132,7 @@ async def _write(
         title_key=select.title_key(chosen[0].title),
         created_at=ctx.clock.now(),
     )
+
     # NOTE: Stored before the next one is asked for, so a run that is stopped loses no
     # text that was paid for.
     await ctx.summaries.save(summary)
@@ -138,6 +144,7 @@ async def write_missing(
     ctx: ContentContext, placements: Sequence[DigestEventPlacement]
 ) -> dict[str, StoredSummary]:
     """By event. An entry whose summary failed, or was not reached, is left out."""
+
     semaphore = asyncio.Semaphore(settings.SUMMARY_CONCURRENCY)
 
     async def written(placement: DigestEventPlacement) -> StoredSummary | None:
@@ -159,6 +166,7 @@ def split_by_need(
     stored: Mapping[str, Sequence[StoredSummary]],
 ) -> tuple[dict[str, StoredSummary], list[DigestEventPlacement]]:
     """The texts that can be used again, by event, and the entries that need one."""
+
     reused: dict[str, StoredSummary] = {}
     missing: list[DigestEventPlacement] = []
 

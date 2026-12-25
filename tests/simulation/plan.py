@@ -94,6 +94,7 @@ class WeekPlan:
     def without_faults_except(self, *indexes: int) -> WeekPlan:
         """The same week with the faults of every other hour removed: the tool for
         cutting a failing week down to the hours that matter."""
+
         kept = tuple(
             hour
             if hour.index in indexes
@@ -125,6 +126,7 @@ def _weighted[T](rng: random.Random, weights: tuple[tuple[T, float], ...]) -> T:
 def _first_at(rng: random.Random, rate: float, *, in_view: int) -> int | None:
     """The position of the first failure when each position fails independently with
     probability `rate`: a geometric draw. One number is drawn whatever the rate."""
+
     drawn = rng.random()
 
     if rate <= 0:
@@ -140,6 +142,7 @@ def _first_at(rng: random.Random, rate: float, *, in_view: int) -> int | None:
 
 def _every_at(rng: random.Random, rate: float, *, in_view: int) -> list[int]:
     """Every failing position up to `in_view`, by geometric gaps."""
+
     positions: list[int] = []
     position = 0
 
@@ -155,6 +158,7 @@ def _every_at(rng: random.Random, rate: float, *, in_view: int) -> list[int]:
 
 def _poisson(rng: random.Random, mean: float) -> int:
     """Knuth's method; the means here are far below one."""
+
     limit = math.exp(-mean)
     count = 0
     product = rng.random()
@@ -218,11 +222,13 @@ class _News:
 
     def arrivals(self, rng: random.Random, hour: int) -> tuple[NewItem, ...]:
         profile = self._profile
+
         self._recent = [
             (seen, story)
             for seen, story in self._recent
             if hour - seen < _STORY_MEMORY_HOURS
         ]
+
         items: list[NewItem] = []
 
         for source in profile.sources:
@@ -243,6 +249,7 @@ class _News:
 def draw_week(seed: int, profile: FaultProfile, *, days: int = 7) -> WeekPlan:
     """The plan of one week. The same seed and profile give the same plan on any
     machine: the generator is seeded with an integer and nothing else is read."""
+
     rng = random.Random(seed)
     timezone = _weighted(rng, profile.timezones)
     delivery_hour = rng.randrange(24)
@@ -252,15 +259,18 @@ def draw_week(seed: int, profile: FaultProfile, *, days: int = 7) -> WeekPlan:
 
     start = _week_start(rng, profile.year, timezone)
     news = _News(profile)
+
     source_starts = (
         (SOURCE_ERROR, profile.source_error),
         (SOURCE_RAISES, profile.source_raises),
         (SOURCE_TIMEOUT, profile.source_timeout),
     )
+
     sources = {
         source: _Outage(source_starts, profile.outage_continues)
         for source in profile.sources
     }
+
     email = _Outage(((EMAIL_REFUSED, profile.email_refused),), profile.outage_continues)
     llm = _Outage((("outage", profile.llm_outage),), profile.outage_continues)
     hours: list[HourPlan] = []
@@ -271,6 +281,7 @@ def draw_week(seed: int, profile: FaultProfile, *, days: int = 7) -> WeekPlan:
             for source, outage in sources.items()
             if (fault := outage.next(rng)) is not None
         )
+
         refused = email.next(rng) is not None
         reply_lost = rng.random() < profile.email_reply_lost
         llm_outage = llm.next(rng) is not None

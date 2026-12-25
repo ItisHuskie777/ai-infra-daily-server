@@ -58,6 +58,7 @@ def _next_tick() -> int:
     clock in every process, and returns its time. A barrier lets its processes go
     one after the other, some tens of microseconds apart; from here they start
     within the time it takes to read the clock."""
+
     tick = (time.monotonic_ns() // _TICK_NANOSECONDS + 2) * _TICK_NANOSECONDS
 
     while (now := time.monotonic_ns()) < tick:
@@ -156,12 +157,14 @@ def _play(path: Path, *, processes: int, rounds: int) -> _Tally:
     names = [f"run-{number}" for number in range(processes)]
     barrier = _SPAWN.Barrier(processes + 1)
     reports: Queue[Report] = _SPAWN.Queue()
+
     children = [
         _SPAWN.Process(
             target=_contender, args=(str(path), name, rounds, barrier, reports)
         )
         for name in names
     ]
+
     tally = _Tally(names)
 
     for child in children:
@@ -181,6 +184,7 @@ def _play(path: Path, *, processes: int, rounds: int) -> _Tally:
             assert len(granted) == 1, f"the lease was granted to {granted}"
             assert _holders(path) == granted
             tally.wins[granted[0]] += 1
+
             tally.overlapping += _overlap(
                 [asked[name][1:] for name in names]  # type: ignore[index]
             )
@@ -217,6 +221,7 @@ def test_of_processes_that_ask_at_the_same_moment_exactly_one_gets_the_lease(
 ) -> None:
     """The winners and the number of overlapping rounds go into the test report
     (`--junitxml`), since they differ from run to run."""
+
     tally = _play(tmp_path / "lease.db", processes=processes, rounds=_ROUNDS)
 
     record_property("wins", tally.wins)
@@ -249,6 +254,7 @@ async def _ask_at(path: str, moments: list[datetime], reports: Queue[Report]) ->
             granted = await runs.acquire_lease(
                 "run-next", now=moment, duration=_DURATION
             )
+
             reports.put(("run-next", "asked", granted))
     finally:
         await database.close()
@@ -275,6 +281,7 @@ def test_the_lease_of_a_killed_process_lasts_until_it_runs_out_and_no_longer(
     connection, its write-ahead log left behind. Another process asks one minute
     later, at the instant the lease runs out and a microsecond after that. The time
     is passed in, as the service passes it, so the boundary is exact."""
+
     path = tmp_path / "lease.db"
     asyncio.run(_migrate(path))
     reports: Queue[Report] = _SPAWN.Queue()
@@ -291,11 +298,13 @@ def test_the_lease_of_a_killed_process_lasts_until_it_runs_out_and_no_longer(
     assert _holders(path) == ["run-killed"]
 
     runs_out = START + _DURATION
+
     moments = [
         START + timedelta(minutes=1),
         runs_out,
         runs_out + timedelta(microseconds=1),
     ]
+
     following = _SPAWN.Process(target=_next_run, args=(str(path), moments, reports))
     following.start()
     following.join(_PATIENCE_SECONDS)

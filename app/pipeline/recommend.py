@@ -89,6 +89,7 @@ def signals_for(
 def topic_affinity(topics: Sequence[Topic], weights: Mapping[Topic, float]) -> float:
     """Mean of the owner's weights for the event's topics; untagged events and topics
     never rated are neutral."""
+
     if len(topics) == 0:
         return _NEUTRAL_WEIGHT
 
@@ -98,6 +99,7 @@ def topic_affinity(topics: Sequence[Topic], weights: Mapping[Topic, float]) -> f
 def coverage_boost(distinct_sources: int) -> float:
     """A story several independent sources carry matters more than one a single feed
     mentions."""
+
     extra = min(max(distinct_sources, 1), settings.COVERAGE_BOOST_MAX_SOURCES) - 1
 
     return 1.0 + settings.COVERAGE_BOOST_PER_SOURCE * extra
@@ -109,6 +111,7 @@ def freshness(age_hours: float) -> float:
 
 def substance(text_length: int) -> float:
     """Holds back events with next to no body text; there is nothing to summarise."""
+
     if text_length < settings.THIN_CONTENT_CHARACTERS:
         return settings.THIN_CONTENT_FACTOR
 
@@ -130,10 +133,12 @@ def adjust_topic_weights(
     weights: Mapping[Topic, float], topics: Sequence[Topic], step: float
 ) -> dict[Topic, float]:
     """Moves each topic's weight by `step`, clamped to the configured range."""
+
     adjusted = dict(weights)
 
     for topic in dict.fromkeys(topics):
         moved = adjusted.get(topic, _NEUTRAL_WEIGHT) + step
+
         adjusted[topic] = round(
             min(settings.TOPIC_WEIGHT_MAX, max(settings.TOPIC_WEIGHT_MIN, moved)), 3
         )
@@ -147,6 +152,7 @@ def diversify(
     """Holds back repeats (FR5.5): walking down the ranking, an event too similar to one
     already kept tells the same story and is dropped. Events beyond the pool, and
     events without a vector, are kept as they are."""
+
     kept: list[RankedEvent] = []
     kept_vectors: list[Vector] = []
 

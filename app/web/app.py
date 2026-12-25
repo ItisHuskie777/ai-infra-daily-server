@@ -20,6 +20,7 @@ from app.web.state import RequestLimiter
 async def _invalid(request: Request, error: Exception) -> JSONResponse:
     """The names of the fields at fault. The framework's own answer repeats the
     values."""
+
     details = error.errors() if isinstance(error, RequestValidationError) else ()
 
     return JSONResponse(
@@ -35,6 +36,7 @@ def _create(ctx: WebContext) -> FastAPI:
     app = FastAPI(
         title="AI Infra Daily", docs_url=None, redoc_url=None, openapi_url=None
     )
+
     app.state.context = ctx
     app.state.limiter = RequestLimiter(ctx)
     app.add_exception_handler(RequestValidationError, _invalid)
@@ -49,6 +51,7 @@ def _create(ctx: WebContext) -> FastAPI:
 
 async def _healthz() -> JSONResponse:
     """Only that the process answers. A restart would not mend a database."""
+
     return JSONResponse({"ok": True})
 
 

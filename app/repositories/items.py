@@ -113,6 +113,7 @@ class ItemRepository(ImplementsItemRepository):
                 f"WHERE id IN ({placeholders(len(chunk))})",
                 chunk,
             )
+
             existing.update(str(row["id"]) for row in rows)
 
         seen: set[str] = set()
@@ -140,6 +141,7 @@ class ItemRepository(ImplementsItemRepository):
                 "ON CONFLICT (id) DO NOTHING RETURNING id",
                 [value for item in piece for value in _values(item, first_seen_at)],
             )
+
             inserted.update(str(row["id"]) for row in rows)
 
         return [item.id for item in new if item.id in inserted]
@@ -157,6 +159,7 @@ class ItemRepository(ImplementsItemRepository):
                 f"WHERE id IN ({placeholders(len(chunk))})",
                 chunk,
             )
+
             by_id.update((str(row["id"]), to_stored_item(row)) for row in rows)
 
         return [by_id[item_id] for item_id in ids if item_id in by_id]
@@ -245,6 +248,7 @@ class ItemRepository(ImplementsItemRepository):
                 f"AND listed.value IN ({placeholders(len(chunk))})",
                 tuple(chunk),
             )
+
             sent.update(str(row["item_id"]) for row in rows)
 
         return sent

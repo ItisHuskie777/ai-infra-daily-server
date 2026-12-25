@@ -55,6 +55,7 @@ type Week = dict[str, object]
 def _quiet() -> None:
     """The service logs every failed run, and most of what a week draws is a
     failure. The log of a campaign would be read by nobody."""
+
     logging.disable(logging.CRITICAL)
 
 
@@ -66,6 +67,7 @@ def run_weeks(
     profile: FaultProfile, seeds: range, *, processes: int
 ) -> tuple[list[Week], float]:
     """The weeks in seed order, and the seconds it took."""
+
     started = time.perf_counter()
 
     with ProcessPoolExecutor(max_workers=processes, initializer=_quiet) as pool:
@@ -104,7 +106,9 @@ def _percent(share: float) -> str:
 
 def bound_lines(failed: int, weeks: int) -> list[str]:
     """The frequentist bound and the Bayesian statements beside it."""
+
     exact = stats.clopper_pearson_upper(failed, weeks)
+
     lines = [
         "| Statement | Value |",
         "| --- | --- |",
@@ -123,6 +127,7 @@ def bound_lines(failed: int, weeks: int) -> list[str]:
         upper = stats.posterior_upper(failed, weeks, prior=prior)
         one = stats.probability_failure_free(failed, weeks, 1, prior=prior)
         year = stats.probability_failure_free(failed, weeks, _YEAR, prior=prior)
+
         lines.extend(
             [
                 f"| 95 % upper credible bound, {name} | {_percent(upper)} |",
@@ -138,22 +143,27 @@ def bound_lines(failed: int, weeks: int) -> list[str]:
 
 def coverage_lines(transitions: Counter[str], pairs: Counter[str]) -> list[str]:
     """Which transitions and pairs of M1 to M3 the weeks executed."""
+
     lines = [
         "| Model | Transitions | Executed by the weeks | Pairs "
         "| Executed by the weeks |",
         "| --- | --- | --- | --- | --- |",
     ]
+
     missing: list[str] = []
 
     for model in _MODELS:
         wanted = {f"{model.name} :: {step.label}" for step in model.transitions}
+
         wanted_pairs = {
             f"{model.name} :: {first} :: {second}"
             for first, second in walks.pair_labels(model)
         }
+
         done = wanted & set(transitions)
         done_pairs = wanted_pairs & set(pairs)
         missing.extend(sorted(wanted - done))
+
         lines.append(
             f"| {model.name} | {len(wanted)} | {len(done)} "
             f"({len(done) / len(wanted):.0%}) | {len(wanted_pairs)} | "
@@ -196,6 +206,7 @@ def _violation_lines(weeks: list[Week]) -> list[str]:
 
         if found:
             first = found[0]
+
             lines.append(
                 f"- seed {week['seed']}, hour {first['hour']}, {first['rule']}: "
                 f"{first['detail']} ({len(found)} in the week)"
@@ -207,6 +218,7 @@ def _violation_lines(weeks: list[Week]) -> list[str]:
 def availability(weeks: list[Week]) -> tuple[int, int, float, float]:
     """Days counted, days without a digest, and the 95 % Wilson interval of the
     share of days with one."""
+
     days = _sum(weeks, "days")
     without = sum(_total(weeks, "days_without_digest").values())
     low, high = stats.wilson_interval(days - without, days)
@@ -231,6 +243,7 @@ def summary(
     zones = Counter(str(week["timezone"]) for week in weeks)
     changes = sum(_has_clock_change(week) for week in weeks)
     first, last = weeks[0]["seed"], weeks[-1]["seed"]
+
     lines = [
         f"# Simulated weeks: {name} profile",
         "",
@@ -326,6 +339,7 @@ def _write_weeks(
 ) -> None:
     """One week a line, without the transition counts, which `coverage.json` adds
     up."""
+
     rows = [
         json.dumps(
             {
@@ -337,6 +351,7 @@ def _write_weeks(
         )
         for week in weeks
     ]
+
     head = json.dumps(
         {
             "profile": profiles.as_mapping(profile),
@@ -344,6 +359,7 @@ def _write_weeks(
             "processes": processes,
         }
     )
+
     path.write_text(
         head[:-1] + ',\n"weeks": [\n' + ",\n".join(rows) + "\n]}\n", encoding="utf-8"
     )
@@ -361,6 +377,7 @@ def campaign(
     weeks, seconds = run_weeks(profile, seeds, processes=processes)
     coverage = (_total(weeks, "transitions"), _total(weeks, "pairs"))
     out.mkdir(parents=True, exist_ok=True)
+
     _write_weeks(
         out / f"weeks{suffix}.json",
         profile,
@@ -368,6 +385,7 @@ def campaign(
         seconds=seconds,
         processes=processes,
     )
+
     (out / f"coverage{suffix}.json").write_text(
         json.dumps(
             {"transitions": coverage[0], "pairs": coverage[1]},
@@ -376,6 +394,7 @@ def campaign(
         ),
         encoding="utf-8",
     )
+
     (out / f"summary{suffix}.md").write_text(
         summary(
             name,
@@ -426,6 +445,7 @@ def sensitivity_table(rows: list[dict[str, object]]) -> list[str]:
             f"{count} {reason}"
             for reason, count in row["reasons"].items()  # type: ignore[attr-defined]
         )
+
         lines.append(
             f"| {row['variant']} | {row['weeks']} | {row['weeks_with_a_violation']} | "
             f"{row['upper_bound']:.2%} | {row['digests_per_week']:.2f} | "
@@ -453,10 +473,12 @@ def sensitivity(
 
     seconds = time.perf_counter() - started
     out.mkdir(parents=True, exist_ok=True)
+
     (out / "sensitivity.json").write_text(
         json.dumps({"seconds": round(seconds, 1), "rows": rows}, indent=1),
         encoding="utf-8",
     )
+
     lines = [
         "# Sensitivity of the simulated weeks to the fault rates",
         "",
@@ -477,6 +499,7 @@ def sensitivity(
         *([line for row in rows for line in row["violations"]] or ["None."]),  # type: ignore[attr-defined]
         "",
     ]
+
     (out / "sensitivity.md").write_text("\n".join(lines), encoding="utf-8")
 
     return sum(int(str(row["weeks_with_a_violation"])) for row in rows)
@@ -484,9 +507,11 @@ def sensitivity(
 
 def replay(profile: FaultProfile, seed: int) -> int:
     """Prints the week's plan where it has a fault, and what the week found."""
+
     _quiet()
     plan = plans.draw_week(seed, profile)
     result = asyncio.run(simulate_week(seed, profile))
+
     print(  # noqa: T201
         f"seed {seed}: {plan.timezone}, delivery hour {plan.delivery_hour}, "
         f"from {plan.start.isoformat()}"
@@ -512,9 +537,11 @@ def main() -> int:
     parser.add_argument("--replay", type=int, metavar="SEED")
     parser.add_argument("--out", type=Path, default=_REPORTS)
     arguments = parser.parse_args()
+
     profile = (
         profiles.BASE if arguments.profile is None else profiles.load(arguments.profile)
     )
+
     seeds = range(arguments.first_seed, arguments.first_seed + arguments.weeks)
 
     if arguments.replay is not None:
@@ -526,6 +553,7 @@ def main() -> int:
         )
     else:
         suffix = "" if arguments.name == "base" else f"-{arguments.name}"
+
         failed = campaign(
             arguments.name,
             profile,

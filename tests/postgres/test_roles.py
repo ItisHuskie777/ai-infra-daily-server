@@ -82,7 +82,9 @@ class TestContentRole:
 
     async def test_it_can_store_a_source_run(self, as_role: As) -> None:
         """The number of the row comes from a sequence, which needs no right."""
+
         content = as_role("aid_content")
+
         await content.execute(
             "INSERT INTO sources (id, name, kind, category, language, config_json, "
             "created_at, updated_at) "
@@ -102,6 +104,7 @@ class TestAppRole:
         self, as_role: As
     ) -> None:
         app = as_role("aid_app")
+
         await app.execute(
             "INSERT INTO audit_log (id, actor, action, created_at) "
             "VALUES ('1', 'ann', 'pause', app_now())"
@@ -142,12 +145,15 @@ class TestMigrator:
     ) -> None:
         """`database` has the roles of the service made already, as the operator does
         for a migrator that may not create any."""
+
         await database.fetch_all("SELECT 1")
         role, name = stores.new_name(), stores.new_name()
         await stores.run(postgres_server, f"CREATE ROLE {role}")
+
         await stores.create(
             postgres_server, name, options=f"OWNER {role} TEMPLATE template0"
         )
+
         migrator = PostgresDatabase(stores.address_of(postgres_server, name, role=role))
 
         applied = await migrator.migrate(stores.MIGRATIONS / "postgres")

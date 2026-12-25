@@ -91,6 +91,7 @@ class FaultyDatabase(ImplementsDatabase):
 
     def revive(self) -> None:
         """A new process starts: pending faults are gone and writes work again."""
+
         self._fail_read_at = None
         self._fail_read_on = None
         self._dead = False
@@ -193,6 +194,7 @@ class FaultyDatabase(ImplementsDatabase):
     @override
     def atomic(self) -> AbstractAsyncContextManager[None]:
         """Not a write: the writes inside the block are counted one by one."""
+
         return self._inner.atomic()
 
     @override

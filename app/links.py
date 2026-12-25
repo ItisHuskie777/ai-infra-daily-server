@@ -1,17 +1,17 @@
-"""Tokens of the links in an email.
-
-A token is `<claims>.<signature>`, both base64url without padding. The claims are a JSON
-object with fixed names in a fixed order, so equal claims give equal bytes, which the
-delivery needs: a retried batch has to be the same as the first. The names and their
-order are the contract; links already sent depend on them.
-
-    k  id of the signing key       d  delivery id   (not in unsubscribe)
-    p  purpose                     s  scope         (not in unsubscribe)
-    u  user id                     e  expiry, Unix  (not in unsubscribe)
-
-An unsubscribe link has no expiry and names no delivery: it has to work for as long as
-somebody keeps the email. A token proves only that this service wrote the link. Whether
-the user is active and owns the delivery is for the caller to check."""
+# NOTE: Tokens of the links in an email.
+#
+# A token is `<claims>.<signature>`, both base64url without padding. The claims are a
+# JSON object with fixed names in a fixed order, so equal claims give equal bytes, which
+# the delivery needs: a retried batch has to be the same as the first. The names and
+# their order are the contract; links already sent depend on them.
+#
+#     k  id of the signing key       d  delivery id   (not in unsubscribe)
+#     p  purpose                     s  scope         (not in unsubscribe)
+#     u  user id                     e  expiry, Unix  (not in unsubscribe)
+#
+# An unsubscribe link has no expiry and names no delivery: it has to work for as long as
+# somebody keeps the email. A token proves only that this service wrote the link.
+# Whether the user is active and owns the delivery is for the caller to check.
 
 import base64
 import binascii
@@ -92,6 +92,7 @@ class _Header(Model):
 
 def join_scope(*parts: str) -> str:
     """A ":" inside a part is escaped, so two different actions never share a scope."""
+
     return ":".join(part.replace("%", "%25").replace(":", "%3A") for part in parts)
 
 
@@ -170,6 +171,7 @@ def _verified_body(ring: Keyring, token: str) -> OnSuccess[tuple[bytes, _Header]
 def sign_action(key: DerivedKey, claims: ActionClaims) -> str:
     """The caller picks the key: the first of the ring, or the one a delivery was
     pinned to, which `keys.find` looks up."""
+
     return _sign(
         key,
         _ActionPayload(
@@ -221,6 +223,7 @@ def verify_action(
 
 def verify_unsubscribe(ring: Keyring, token: str) -> OnSuccess[str]:
     """The user id. There is no check of a delivery and no expiry."""
+
     verified = _verified_body(ring, token)
 
     if is_error(verified):

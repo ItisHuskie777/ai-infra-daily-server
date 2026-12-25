@@ -320,6 +320,7 @@ class Context(AbstractContext):
 def default(adapters: Mapping[str, ImplementsSourceAdapter]) -> Context:
     """The adapters are handed in because they are built on top of this module; the
     entry points pass `registry.ADAPTERS`."""
+
     http_client = http.default()
     needs_browser = settings.XIAOHONGSHU_COOKIE != "" or settings.X_COOKIE != ""
 

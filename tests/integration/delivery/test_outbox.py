@@ -14,6 +14,7 @@ from tests.instrumentation import logs
 
 async def _send(world: DeliveryWorld) -> None:
     """One worker that has not sent anything lately, until nothing is left to do now."""
+
     loop = OutboxLoop(world.context(), asyncio.Event())
 
     while await loop.step():
@@ -184,6 +185,7 @@ class TestFailures:
         self, world: DeliveryWorld, caplog: pytest.LogCaptureFixture
     ) -> None:
         await world.add_mail("ann")
+
         world.email.batches.script(
             BatchFailure(error=EmailError.NOT_AUTHORISED, status=401)
         )
@@ -191,9 +193,11 @@ class TestFailures:
         await _send(world)
 
         assert await _rows(world) == {"ann": "queued"}
+
         logged = logs.interface_record(
             caplog, "The provider refuses the account mails; they wait."
         )
+
         assert logged == {"error": EmailError.NOT_AUTHORISED, "wait_seconds": 300.0}
 
     async def test_a_refused_address_is_suppressed_while_other_mail_goes_out(
@@ -208,6 +212,7 @@ class TestFailures:
         await _send(world)
 
         assert await _rows(world) == {"ann": "failed"}
+
         assert await world.database.fetch_all("SELECT reason FROM suppressions") == [
             {"reason": "invalid_address"}
         ]
@@ -217,6 +222,7 @@ class TestFailures:
     ) -> None:
         await world.add_mail("bad")
         await world.add_mail("good")
+
         await world.database.execute(
             "UPDATE outbox SET payload_json = '{}' WHERE id = 'bad'"
         )
@@ -253,6 +259,7 @@ class TestFailures:
             return await real()
 
         monkeypatch.setattr(OutboxLoop, "step", failing_once)
+
         async with asyncio.timeout(20):
             await loop.run()
 
@@ -276,13 +283,17 @@ class TestRate:
         await loop.step()
 
         assert world.recipients == []
+
         rows = await world.database.fetch_all(
             "SELECT state, claimed_by, available_at FROM outbox"
         )
+
         now = await world.database.now()
+
         assert [(row["state"], row["claimed_by"]) for row in rows] == [
             ("queued", None),
             ("queued", None),
         ]
+
         latest = max(str(row["available_at"]) for row in rows)
         assert latest <= (now + timedelta(seconds=1)).isoformat()

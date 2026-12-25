@@ -1,5 +1,3 @@
-"""The loop that turns queued deliveries into sent digests."""
-
 import asyncio
 import time
 from collections.abc import Coroutine
@@ -83,11 +81,13 @@ class DigestLoop:
         self._ctx = ctx
         self._stop = stop
         self._breaker = pace.Breaker()
+
         self._budget = pace.SendBudget(
             per_second=digests_per_second(),
             capacity=MAX_BATCH_MESSAGES,
             now=time.monotonic(),
         )
+
         self._editions = Editions(ctx)
         self._sender = Sender(ctx, self._breaker)
         self._in_flight: set[asyncio.Task[None]] = set()
@@ -98,6 +98,7 @@ class DigestLoop:
     async def run(self) -> None:
         """Until the stop. Then nothing more is claimed, and the batches the provider
         already has are waited for."""
+
         while not self._stop.is_set():
             try:
                 was_busy = await self.step()
@@ -121,6 +122,7 @@ class DigestLoop:
 
     async def step(self) -> bool:
         """One round. False when there was nothing to do."""
+
         now = await self._ctx.database.now()
         await self._end_overdue(now)
         is_open = self._breaker.is_open(now=time.monotonic())
@@ -157,6 +159,7 @@ class DigestLoop:
 
     async def _end_overdue(self, now: datetime) -> None:
         """Runs while delivery is paused too: a digest whose time is over is over."""
+
         started = time.monotonic()
 
         if (
@@ -166,6 +169,7 @@ class DigestLoop:
             return
 
         self._swept_at = started
+
         ended = await self._ctx.deliveries.end_overdue(
             max_attempts=settings.MAX_DELIVERY_ATTEMPTS, limit=_SWEEP_LIMIT
         )
@@ -188,6 +192,7 @@ class DigestLoop:
     async def _repeat_batches(self, now: datetime) -> bool:
         """Batches of a worker that died, whose outcome is open, or that are half of a
         refused one."""
+
         claimed = await self._ctx.batches.claim(
             self._ctx.worker,
             limit=self._free_slots(),
@@ -215,6 +220,7 @@ class DigestLoop:
     async def _wait_for_budget(self, messages: int) -> bool:
         """False when the worker was stopped, or the breaker opened, before the rate
         allowed so many messages."""
+
         while True:
             now = time.monotonic()
 
@@ -285,6 +291,7 @@ class DigestLoop:
             canary_due_by=None if offers.canary is None else offers.canary.due_by,
             canary_bound=deliveries.canary_bound(settings.CANARY_PERCENT),
         )
+
         metrics.DELIVERIES.increment(len(claimed), state="claimed")
 
         return claimed
@@ -292,6 +299,7 @@ class DigestLoop:
     async def _note_deferred(self, offers: Offers) -> None:
         """Digests that wait for a fresh edition are not claimed, so waiting costs them
         no attempt."""
+
         is_waiting = any(
             offer is None or offer.is_stale for offer in (offers.regular, offers.canary)
         )
@@ -305,6 +313,7 @@ class DigestLoop:
             canary_due_by=None if offers.canary is None else offers.canary.due_by,
             canary_bound=deliveries.canary_bound(settings.CANARY_PERCENT),
         )
+
         metrics.DELIVERY_DEFERRED.increment(noted, reason="stale_edition")
 
     async def _make(
@@ -312,9 +321,11 @@ class DigestLoop:
     ) -> list[_Made]:
         ctx = self._ctx
         user_ids = [delivery.user_id for delivery in claimed]
+
         recipients = await ctx.recipients.read(
             user_ids, canary_bound=deliveries.canary_bound(settings.CANARY_PERCENT)
         )
+
         received = await self._received(user_ids, now)
         orders: list[_Order] = []
         rebuild: list[ClaimedDelivery] = []
@@ -364,6 +375,7 @@ class DigestLoop:
     ) -> PreparedEdition | None:
         """None when the digest that was built cannot be used any more, or the reader's
         group has changed since the claim."""
+
         if delivery.pins is None:
             offer = offers.canary if recipient.is_canary else offers.regular
 
@@ -423,6 +435,7 @@ class DigestLoop:
     ) -> list[tuple[ClaimedDelivery, _Made | str]]:
         """Runs in a thread, away from the event loop. A digest that cannot be made
         costs only its own reader."""
+
         results: list[tuple[ClaimedDelivery, _Made | str]] = []
         key = self._ctx.keyrings.link[0]
 
@@ -436,6 +449,7 @@ class DigestLoop:
                     "A digest could not be built.",
                     extra={"delivery_id": order.delivery.id},
                 )
+
                 results.append((order.delivery, type(error).__name__))
 
                 continue
@@ -455,6 +469,7 @@ class DigestLoop:
             state="skipped",
             error=_NOTHING_NEW,
         )
+
         metrics.DELIVERIES.increment(len(skipped), state="skipped")
         metrics.SECTIONS_UNDER_BUDGET.increment(sum(one.under_budget for one in made))
 
@@ -501,6 +516,7 @@ class DigestLoop:
 
 def digests_per_second() -> float:
     """What this worker may send, after the share kept for confirmation and login."""
+
     return (
         settings.EMAIL_SENDS_PER_SECOND
         * (1 - settings.TRANSACTIONAL_SHARE)
@@ -550,6 +566,7 @@ def _make_one(
 
 def _in_batches(built: Sequence[BuiltDigest]) -> list[list[BuiltDigest]]:
     """Digests of one edition together, within the provider's limits."""
+
     groups: list[list[BuiltDigest]] = []
     size = 0
 

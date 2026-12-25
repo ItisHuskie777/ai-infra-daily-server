@@ -1,11 +1,11 @@
-"""The events of the mail provider, signed the way Svix signs them.
-
-https://docs.svix.com/receiving/verifying-payloads/how-manual (read 2026-12-25):
-the signature is the base64 HMAC-SHA-256 of `<svix-id>.<svix-timestamp>.<raw body>`
-under the base64-decoded part of the secret after `whsec_`; the header lists several,
-separated by spaces, each with its version (`v1,`); a timestamp more than five minutes
-away is refused. The fields of an event are those of
-https://resend.com/docs/webhooks/emails/bounced and its neighbours."""
+# NOTE: The events of the mail provider, signed the way Svix signs them.
+#
+# https://docs.svix.com/receiving/verifying-payloads/how-manual (read 2026-12-25): the
+# signature is the base64 HMAC-SHA-256 of `<svix-id>.<svix-timestamp>.<raw body>` under
+# the base64-decoded part of the secret after `whsec_`; the header lists several,
+# separated by spaces, each with its version (`v1,`); a timestamp more than five minutes
+# away is refused. The fields of an event are those of
+# https://resend.com/docs/webhooks/emails/bounced and its neighbours.
 
 import base64
 import binascii
@@ -84,6 +84,7 @@ class _Event(pydantic.BaseModel):
 
 def key_of(secret: str) -> bytes | None:
     """None for a secret that is not in the provider's format."""
+
     if not secret.startswith(_PREFIX):
         return None
 
@@ -100,6 +101,7 @@ def _is_signed(content: bytes, signatures: str, secrets: Sequence[str]) -> bool:
         for secret in secrets
         if (key := key_of(secret)) is not None
     ]
+
     offered = [
         signature.encode()
         for version, _, signature in (
@@ -107,6 +109,7 @@ def _is_signed(content: bytes, signatures: str, secrets: Sequence[str]) -> bool:
         )
         if version == _VERSION
     ]
+
     found = [hmac.compare_digest(one, other) for one in expected for other in offered]
 
     return any(found)
@@ -169,6 +172,7 @@ async def _suppress(
         await ctx.users.change_status(
             user.id, UserStatus.UNSUBSCRIBED, only_from=(UserStatus.ACTIVE,)
         )
+
         await ctx.deliveries.cancel_open(user.id)
 
     logger.info(
@@ -237,6 +241,7 @@ async def receive(
 ) -> OnSuccess[None]:
     """An event that came before is accepted again, so that the provider stops sending
     it, and changes nothing."""
+
     refused = verify(
         body,
         message_id=message_id,

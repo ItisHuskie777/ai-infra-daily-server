@@ -108,9 +108,11 @@ class _Run:
     async def enter(self, stage: ContentStage) -> None:
         self.leave()
         await self._ctx.runs.set_stage(self.id, stage)
+
         self._ctx.llm.begin_stage(
             stage, seconds=settings.LLM_STAGE_DEADLINE_MINUTES * 60
         )
+
         self._stage = stage
         # NOTE: A duration needs a monotonic timer; the clock of the context is the wall
         # clock, and a test may hold it still.
@@ -122,10 +124,12 @@ class _Run:
 
         seconds = round(time.perf_counter() - self._started, 3)
         self.stage_seconds[self._stage] = seconds
+
         logger.info(
             "Content stage finished.",
             extra={"stage": self._stage.value, "seconds": seconds},
         )
+
         self._stage = None
 
     def figures(self, outcome: ContentOutcome) -> ContentFigures:
@@ -155,6 +159,7 @@ async def _fenced[T](
     ctx: ContentContext, lease: FencedLease, write: Callable[[], Awaitable[T]]
 ) -> OnSuccess[T]:
     """Does `write` as one unit, or nothing when the lease is another's by now."""
+
     async with ctx.database.atomic():
         held = await ctx.leases.fence(lease)
 
@@ -168,9 +173,11 @@ async def _collect(ctx: ContentContext, run: _Run) -> None:
     await run.enter(ContentStage.SEED)
     await ctx.sources.seed(source_policy.default_sources(), now=ctx.clock.now())
     await run.enter(ContentStage.FETCH)
+
     fetched = await fetch_all.fetch_all(
         ctx, await ctx.sources.list_enabled(), adapters=ctx.adapters
     )
+
     await run.enter(ContentStage.INGEST)
     await ingest.store_new_items(ctx, fetched.items)
     await run.enter(ContentStage.EMBED)
@@ -186,6 +193,7 @@ async def _collect(ctx: ContentContext, run: _Run) -> None:
 
 async def _never_sent(_: str) -> bool:
     """What a reader has received is taken out at delivery, for each reader."""
+
     return False
 
 
@@ -193,6 +201,7 @@ async def _traced(
     ctx: ContentContext, placements: list[DigestEventPlacement]
 ) -> list[DigestEventPlacement]:
     """Entries that keep the text they have are not looked up again."""
+
     stored = await ctx.summaries.list_for([entry.event.id for entry in placements])
 
     def is_wanted(placement: DigestEventPlacement) -> bool:
@@ -240,13 +249,16 @@ async def _assembled(
         threads=await rank.load_threads(ctx, [entry.event for entry in placements]),
         now=ctx.clock.now(),
     )
+
     vectors = await rank.centroid_vectors(
         ctx, [entry.event for entry in placements if entry.event.id in texts]
     )
+
     sections = {
         section: sum(entry.section is section for entry in entries)
         for section in dict.fromkeys(entry.section for entry in entries)
     }
+
     quality = EditionQuality(
         entries=len(entries),
         sections=len(sections),
@@ -276,10 +288,12 @@ async def _make_edition(ctx: ContentContext, run: _Run) -> _Assembled | ContentO
     sources = {source.id: source for source in await ctx.sources.list_all()}
     window = await editorial.score_window(ctx, sources)
     await run.enter(ContentStage.POOL)
+
     chosen = pool.build(
         [entry.event for entry in window],
         await ctx.keywords.most_common(limit=settings.POOL_KEYWORDS_MAX),
     )
+
     run.keywords_not_admitted = chosen.keywords_not_admitted
     await run.enter(ContentStage.REVIEW)
     merged = await edit.merge_same_story(ctx, chosen.entries)
@@ -319,6 +333,7 @@ async def _publish(ctx: ContentContext, run: _Run, made: _Assembled) -> ContentO
         run.edition_id = edition_id
 
     await run.enter(ContentStage.GATE)
+
     run.reasons = gate.refusals(
         made.quality,
         recent_entry_counts=await ctx.editions.entry_counts_since(
@@ -336,6 +351,7 @@ async def _publish(ctx: ContentContext, run: _Run, made: _Assembled) -> ContentO
 
     await run.enter(ContentStage.PUBLISH)
     hold = timedelta(minutes=settings.CANARY_HOLD_MINUTES)
+
     published = await _fenced(
         ctx, run.lease, lambda: ctx.editions.publish(edition_id, hold=hold)
     )
@@ -436,6 +452,7 @@ async def run_content(
     overlap: the second of two ends at once with `LEASE_HELD`. Whatever stops a run,
     the scores and texts it has paid for are stored and the next run goes on from them.
     `deadline` replaces the one of the settings."""
+
     run_id = ctx.ids.new()
 
     with logging.scoped(run_id=run_id):
@@ -467,6 +484,7 @@ async def run_content(
                 run = _Run(
                     ctx, run_id, lease=lease, heartbeat=heartbeat, dry_run=dry_run
                 )
+
                 result = await _hold_lease(ctx, run, deadline)
         finally:
             await ctx.leases.release(lease)

@@ -17,6 +17,7 @@ _CONTROLS = {"input", "select", "textarea"}
 
 async def _links(site: Site, user_id: str) -> dict[str, str]:
     """Every page a token opens, with a token it accepts."""
+
     delivery_id = await site.add_delivery(user_id)
     owner = {"user_id": user_id, "delivery_id": delivery_id}
 
@@ -31,12 +32,14 @@ async def _links(site: Site, user_id: str) -> dict[str, str]:
 
 def _get_paths(app: FastAPI) -> set[str]:
     routers = (account_routes.router, link_routes.router, user_api.router)
+
     paths = {
         route.path  # type: ignore[attr-defined]  # Every one is an API route.
         for router in routers
         for route in router.routes
         if "GET" in route.methods  # type: ignore[attr-defined]  # As above.
     }
+
     assert app.docs_url is None
 
     return {*paths, "/healthz", "/readyz"}
@@ -49,12 +52,14 @@ async def _open_all(
     await site.ask(browser, "/login", "ann@example.org")
     tokens["/confirm"] = (await site.mail("ann@example.org")).partition("token=")[2]
     before = await site.dump()
+
     answers = {
         path: await browser.get(
             path, params={"token": tokens[path]} if path in tokens else {}
         )
         for path in sorted(_get_paths(create_public_app(site.ctx)))
     }
+
     assert await site.dump() == before
 
     return answers
@@ -106,11 +111,13 @@ class TestAccessibility:
     async def test_every_page_passes_the_checks(self, site: Site) -> None:
         await site.add_source()
         answers = await _open_all(site, await site.member(), with_tokens=True)
+
         errors = [
             await site.ask(site.browser(), "/signup", "nonsense"),
             await site.ask(site.browser(), "/login", "nonsense"),
             await site.browser().post("/signup"),
         ]
+
         pages = [
             answer
             for answer in (*answers.values(), *errors)
@@ -145,6 +152,7 @@ class TestPreferencePage:
         self, site: Site, browser: httpx.AsyncClient, **changes: str
     ) -> dict[str, str]:
         """The form as the page shows it."""
+
         page = Page((await browser.get("/preferences")).text)
         fields: dict[str, str] = {}
 
@@ -173,6 +181,7 @@ class TestPreferencePage:
     ) -> None:
         await site.add_source()
         browser = await site.member()
+
         await site.store.execute(
             "UPDATE users SET interests_json = ?",
             (
@@ -180,6 +189,7 @@ class TestPreferencePage:
                 '"topic_weights":{"inference":1.12}}',
             ),
         )
+
         user_id = await site.user_id()
         before = await site.ctx.users.find_by_id(user_id)
 
@@ -197,6 +207,7 @@ class TestPreferencePage:
     async def test_a_change_of_everything_is_saved(self, site: Site) -> None:
         await site.add_source()
         browser = await site.member()
+
         fields = await self._fields(
             site,
             browser,
@@ -264,6 +275,7 @@ class TestPreferencePage:
     async def test_what_a_reader_wrote_is_shown_as_text(self, site: Site) -> None:
         browser = await site.member()
         script = "<script>alert(1)</script>"
+
         await browser.post(
             "/preferences",
             data=await self._fields(site, browser, keywords_include=script),

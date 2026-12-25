@@ -50,6 +50,7 @@ class ReactionRepository:
     async def add(self, reaction_id: str, reaction: Reaction) -> bool:
         """False when the reader has given this answer before. A quiz question counts
         as answered whatever the answer was."""
+
         # The bare form: the unique index is on expressions, which cannot be named.
         added = await self._db.execute(
             "INSERT INTO reactions (id, user_id, delivery_id, kind, event_id, "
@@ -72,6 +73,7 @@ class ReactionRepository:
 
     async def exists(self, reaction: Reaction) -> bool:
         """Compares what the unique index compares."""
+
         row = await self._db.fetch_one(
             "SELECT 1 AS found FROM reactions "
             "WHERE user_id = ? AND delivery_id = ? AND kind = ? "
@@ -92,6 +94,7 @@ class ReactionRepository:
 
     async def event_taste(self, event_id: str) -> EventTaste | None:
         """From the newest summary of the event, which outlives the edition."""
+
         row = await self._db.fetch_one(
             "SELECT headline, topics_json FROM event_summaries WHERE event_id = ? "
             "ORDER BY created_at DESC, signature LIMIT 1",

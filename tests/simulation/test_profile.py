@@ -31,6 +31,7 @@ class TestVariants:
             *(f"{field} x10" for field in profile.FAULT_RATES),
             "all x10",
         ]
+
         assert variants["base"] == BASE
 
     def test_all_together_raises_every_fault_rate(self) -> None:
@@ -54,6 +55,7 @@ class TestVariants:
             "link_followed",
             "delivery_hour_as_deployed",
         }
+
         floats = {
             field.name
             for field in dataclasses.fields(BASE)

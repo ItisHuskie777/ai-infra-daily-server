@@ -48,12 +48,15 @@ def refusals(
 ) -> tuple[GateReason, ...]:
     """Why the edition is worse than keeping the one readers have; none lets it
     through."""
+
     has_history = len(recent_entry_counts) >= _MIN_EDITIONS_FOR_MEDIAN
+
     floor = (
         settings.EDITION_MIN_MEDIAN_RATIO * median(recent_entry_counts)
         if has_history
         else 0.0
     )
+
     checks = {
         GateReason.TOO_FEW_ENTRIES: quality.entries < settings.EDITION_MIN_ENTRIES,
         GateReason.TOO_FEW_SECTIONS: (

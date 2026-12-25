@@ -143,6 +143,7 @@ class TestPublicAddresses:
         """The partition, checked by counting. The classes are the blocks the address
         registries set aside, as the standard library lists them, and each must hold
         one of the literals of the three tests above."""
+
         refused = [
             ipaddress.ip_address(str(host).strip("[]"))
             for test in (
@@ -279,6 +280,7 @@ class TestGetRedirects:
 
     async def chain(self, hops: int) -> tuple[object, list[str]]:
         """A server that redirects `hops` times and then answers 200."""
+
         paths: list[str] = []
 
         def handler(request: httpx.Request) -> httpx.Response:
@@ -396,6 +398,7 @@ class TestGetRedirects:
     async def test_each_phase_of_the_request_has_the_timeout_asked_for(self) -> None:
         """The total time is cut at three timeouts; a connect or a read that stalls
         must give up after one."""
+
         seen: list[httpx.Request] = []
 
         def handler(request: httpx.Request) -> httpx.Response:
@@ -406,6 +409,7 @@ class TestGetRedirects:
         await client_over(handler).get(f"http://{PUBLIC}/", timeout_seconds=7.5)
 
         (request,) = seen
+
         assert request.extensions["timeout"] == {
             "connect": 7.5,
             "read": 7.5,
@@ -737,6 +741,7 @@ class TestPostGuard:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         resolve_to(monkeypatch, {"model.example": ["10.0.0.5"]})
+
         client = client_over(
             lambda _: httpx.Response(200),
             post_origins=("http://model.example:8000/v1",),

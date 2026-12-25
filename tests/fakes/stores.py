@@ -67,6 +67,7 @@ async def drop(server_url: str, name: str) -> None:
 
 async def migrate(database: ImplementsDatabase) -> None:
     """Applies the 4.0 schema of the engine and closes the database."""
+
     applied = await database.migrate(MIGRATIONS / database.dialect.name)
     assert not is_error(applied)
     await database.close()

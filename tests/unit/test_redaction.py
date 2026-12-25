@@ -38,6 +38,7 @@ class TestRedact:
         assert redaction.redact(f"cookie: {header}") == (
             f"cookie: {first_name}=[{name}]; {second_name}=[{name}]"
         )
+
         assert redaction.redact(f"bad cookie {second}") == (
             f"bad cookie {second_name}=[{name}]"
         )
@@ -55,9 +56,11 @@ class TestRedact:
         monkeypatch.setattr(settings, "DATABASE_URL", url)
 
         assert redaction.redact(f"cannot reach {url}") == "cannot reach [DATABASE_URL]"
+
         assert redaction.redact("bad password dummy%2Fword-1") == (
             "bad password [DATABASE_URL]"
         )
+
         assert redaction.redact("bad password dummy/word-1") == (
             "bad password [DATABASE_URL]"
         )
@@ -83,6 +86,7 @@ class TestRedact:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.setattr(settings, "OWNER_TOKEN", "shared-secret-0123456789")
+
         monkeypatch.setattr(
             settings, "FEEDBACK_SECRET", "shared-secret-0123456789-longer"
         )
@@ -102,6 +106,7 @@ class TestRedact:
 
     def test_an_encoded_secret_is_not_found(self) -> None:
         """The stated limit: the secret is replaced as the settings write it."""
+
         encoded = settings.OWNER_TOKEN.encode().hex()
 
         assert redaction.redact(encoded) == encoded

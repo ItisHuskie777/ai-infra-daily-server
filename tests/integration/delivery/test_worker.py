@@ -15,6 +15,7 @@ async def test_a_worker_does_all_its_work_until_it_is_told_to_stop(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Also after a tick that failed."""
+
     await world.add_user("ann")
     await world.add_mail("login")
     await world.add_edition()

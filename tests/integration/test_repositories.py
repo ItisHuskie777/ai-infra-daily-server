@@ -75,6 +75,7 @@ class TestFilterAlreadySent:
         items = _one(world, "alpha", "a")
         await make_event(world, "evt-a", items)
         await save_digest(world, "d1", ["evt-a"], status=DeliveryStatus.FAILED)
+
         await save_digest(
             world, "d2", ["evt-a"], status=DeliveryStatus.SENT, date="2026-11-03"
         )
@@ -92,16 +93,20 @@ class TestFilterAlreadySent:
         asked = [f"item-{index:04d}" for index in range(count)]
         # Every second id was sent, and so were the ids at the edges of each chunk.
         edges = {0, 498, 499, 500, 501, 999, 1000, count - 1}
+
         was_sent = {
             item_id
             for index, item_id in enumerate(asked)
             if index % 2 == 0 or index in edges
         }
+
         placement = await placement_for(world, "evt-a")
+
         await world.ctx.digests.save(
             digest("d1", date="2026-11-02", created_at=world.clock.now()),
             [placement.model_copy(update={"item_ids": tuple(sorted(was_sent))})],
         )
+
         await world.ctx.digests.set_delivery_status("d1", DeliveryStatus.SENT, None)
 
         assert await world.ctx.items.filter_already_sent(asked) == was_sent
@@ -127,6 +132,7 @@ class TestSentTitles:
 
         now = world.clock.now()
         since = now - timedelta(days=7)
+
         await save_digest(
             world,
             "d-early",
@@ -134,12 +140,15 @@ class TestSentTitles:
             status=DeliveryStatus.SENT,
             created_at=since - timedelta(microseconds=1),
         )
+
         await save_digest(
             world, "d-edge", ["evt-edge"], status=DeliveryStatus.SENT, created_at=since
         )
+
         await save_digest(
             world, "d-late", ["evt-late"], status=DeliveryStatus.SENT, created_at=now
         )
+
         await save_digest(
             world, "d-pending", ["evt-pending"], status=DeliveryStatus.PENDING
         )
@@ -161,6 +170,7 @@ class TestInsertNew:
 
         first = await world.ctx.items.insert_new(items, first_seen_at=world.clock.now())
         world.clock.advance(timedelta(hours=1))
+
         second = await world.ctx.items.insert_new(
             items, first_seen_at=world.clock.now()
         )
@@ -187,6 +197,7 @@ class TestInsertNew:
             "https://Alpha.example.org/post/?utm_source=x&b=2&a=1#top",
             "https://alpha.example.org/post?a=1&b=2",
         ]
+
         items = [
             normalise.build_item(
                 source_id="alpha",
@@ -198,6 +209,7 @@ class TestInsertNew:
             )
             for url in spellings
         ]
+
         assert not any(is_error(item) for item in items)
 
         inserted = await world.ctx.items.insert_new(
@@ -228,6 +240,7 @@ class TestInsertNew:
         assert stored.model_dump(exclude={"first_seen_at", "event_id"}) == (
             item.model_dump()
         )
+
         assert stored.event_id is None
 
 
@@ -254,6 +267,7 @@ class TestItemQueries:
             )
             for age in (3, 1, 2)
         ]
+
         await store(world, items)
 
         queue = await world.ctx.items.list_unembedded(limit=2)
@@ -302,6 +316,7 @@ class TestStoredVectors:
         """The column holds little-endian float32 bytes and is read back as such. A
         vector that arrives as 64-bit floats must be narrowed on the way in, or it
         comes back twice as long and as different numbers."""
+
         item = make_item("alpha", "wide", published_at=world.clock.now())
         await store(world, [item])
         wide = numpy.array([0.6, 0.8, 0.0, 0.0], dtype="float64")
@@ -357,6 +372,7 @@ class TestDigests:
     async def test_a_digest_and_its_placements_read_back(self, world: World) -> None:
         await make_event(world, "evt-a", _one(world, "alpha", "a"))
         await make_event(world, "evt-b", _one(world, "beta", "b"))
+
         placements = [
             await placement_for(
                 world,
@@ -368,16 +384,19 @@ class TestDigests:
             ),
             await placement_for(world, "evt-a", position=1, relevance=0.75),
         ]
+
         saved = digest("d1", date="2026-11-02", created_at=world.clock.now())
 
         await world.ctx.digests.save(saved, placements)
 
         assert await world.ctx.digests.find_by_id("d1") == saved
         listed = await world.ctx.digests.list_placements("d1")
+
         assert [(p.event_id, p.section, p.position) for p in listed] == [
             ("evt-a", DigestSection.MODELS, 1),
             ("evt-b", DigestSection.RESEARCH, 0),
         ]
+
         assert listed[1].topics == (Topic.RESEARCH, Topic.AGENTS)
         assert listed[1].relevance_score == 0.25
         assert listed[1].rationale == "planted"
@@ -409,12 +428,15 @@ class TestDigests:
         await save_digest(
             world, "d1", [], status=DeliveryStatus.SENT, date="2026-11-01"
         )
+
         await save_digest(
             world, "d0", [], status=DeliveryStatus.SENT, date="2026-10-30"
         )
+
         await save_digest(
             world, "d2", [], status=DeliveryStatus.PENDING, date="2026-11-02"
         )
+
         await save_digest(
             world, "d3", [], status=DeliveryStatus.FAILED, date="2026-11-03"
         )
@@ -427,6 +449,7 @@ class TestDigests:
         await world.ctx.digests.set_delivery_status(
             "d1", DeliveryStatus.FAILED, "network"
         )
+
         failed = await world.ctx.digests.find_by_id("d1")
         await world.ctx.digests.set_delivery_status("d1", DeliveryStatus.SENT, None)
         sent = await world.ctx.digests.find_by_id("d1")
@@ -441,6 +464,7 @@ class TestDigests:
     ) -> None:
         now = world.clock.now()
         await save_digest(world, "d1", [], status=DeliveryStatus.FAILED, created_at=now)
+
         await save_digest(
             world,
             "d2",
@@ -448,6 +472,7 @@ class TestDigests:
             status=DeliveryStatus.PENDING,
             created_at=now + timedelta(hours=1),
         )
+
         await save_digest(
             world, "other", [], status=DeliveryStatus.SENT, date="2026-11-03"
         )
@@ -456,9 +481,11 @@ class TestDigests:
 
         assert not is_error(found)
         assert found.id == "d2"
+
         assert (
             await world.ctx.digests.find_by_date("2026-11-04") is StoreError.NOT_FOUND
         )
+
         assert await world.ctx.digests.find_by_id("missing") is StoreError.NOT_FOUND
 
     async def test_recent_digests_are_newest_first_and_limited(
@@ -516,9 +543,11 @@ class TestActsOnce:
         self, world: World
     ) -> None:
         await save_digest(world, "d1", [], status=DeliveryStatus.SENT)
+
         await save_digest(
             world, "d2", [], status=DeliveryStatus.SENT, date="2026-11-03"
         )
+
         variants = [
             self._feedback(world),
             self._feedback(world, FeedbackSignal.LESS_LIKE_THIS),
@@ -531,6 +560,7 @@ class TestActsOnce:
         outcomes = [
             await world.ctx.digests.record_feedback(variant) for variant in variants
         ]
+
         repeats = [
             await world.ctx.digests.record_feedback(variant) for variant in variants
         ]
@@ -540,23 +570,29 @@ class TestActsOnce:
 
     async def test_a_question_takes_one_answer_per_digest(self, world: World) -> None:
         await save_digest(world, "d1", [], status=DeliveryStatus.SENT)
+
         await save_digest(
             world, "d2", [], status=DeliveryStatus.SENT, date="2026-11-03"
         )
+
         now = world.clock.now()
         record = world.ctx.digests.record_quiz_answer
 
         assert await record("d1", QuizQuestion.LENGTH, "less", now=now) is None
+
         assert (
             await record("d1", QuizQuestion.LENGTH, "more", now=now)
             is StoreError.CONFLICT
         )
+
         assert await record("d1", QuizQuestion.DEPTH, "less", now=now) is None
         assert await record("d2", QuizQuestion.LENGTH, "less", now=now) is None
+
         rows = await world.database.fetch_all(
             "SELECT answer FROM quiz_answers WHERE digest_id = 'd1' "
             "AND question = 'length'"
         )
+
         assert rows == [{"answer": "less"}]
 
 
@@ -570,6 +606,7 @@ class TestSources:
         await world.ctx.sources.set_weight("alpha", weight=1.7, now=now)
         found = await world.ctx.sources.find_by_id("alpha")
         assert not is_error(found)
+
         changed = found.model_copy(
             update={
                 "name": "Renamed",
@@ -606,9 +643,11 @@ class TestSources:
         everything = await world.ctx.sources.list_all()
 
         assert [source.id for source in enabled] == ["alpha", "beta", "gamma"]
+
         assert [source.id for source in everything] == sorted(
             source.id for source in everything
         )
+
         assert "aardvark" in {source.id for source in everything}
 
     async def test_editing_an_unknown_source_is_not_found(self, world: World) -> None:
@@ -619,10 +658,12 @@ class TestSources:
             await world.ctx.sources.set_enabled("nope", enabled=True, now=now)
             is StoreError.NOT_FOUND
         )
+
         assert (
             await world.ctx.sources.set_weight("nope", weight=1.0, now=now)
             is StoreError.NOT_FOUND
         )
+
         assert await world.ctx.sources.find_by_id("nope") is StoreError.NOT_FOUND
         # An edit is one conditional statement, so it is sent and changes no row.
         assert await world.ctx.sources.list_all() == before
@@ -631,6 +672,7 @@ class TestSources:
         now = world.clock.now()
 
         assert await world.ctx.sources.set_weight("alpha", weight=0.2, now=now) is None
+
         assert (
             await world.ctx.sources.set_enabled("beta", enabled=False, now=now) is None
         )
@@ -672,10 +714,12 @@ class TestRuns:
         since = world.clock.now()
 
         assert await world.ctx.runs.count_failed_since(since) == 1
+
         assert (
             await world.ctx.runs.count_failed_since(since + timedelta(microseconds=1))
             == 0
         )
+
         assert await world.ctx.runs.count_failed_since(since - timedelta(days=1)) == 1
 
     async def test_a_run_record_follows_the_run(self, world: World) -> None:
@@ -684,6 +728,7 @@ class TestRuns:
         started = (await world.ctx.runs.list_recent(limit=1))[0]
         await world.ctx.runs.set_stage("r1", "fetch")
         world.clock.advance(timedelta(minutes=5))
+
         await world.ctx.runs.finish(
             "r1",
             now=world.clock.now(),
@@ -691,6 +736,7 @@ class TestRuns:
             detail="sent",
             digest_id="d1",
         )
+
         finished = (await world.ctx.runs.list_recent(limit=1))[0]
 
         assert started.model_dump() == {
@@ -702,6 +748,7 @@ class TestRuns:
             "detail": None,
             "digest_id": None,
         }
+
         assert finished.model_dump() == {
             "id": "r1",
             "started_at": START,
@@ -746,6 +793,7 @@ class TestRuns:
         await self._finished(world, "old", RunStatus.SENT, minutes=-1)
         await self._finished(world, "old-open", None, minutes=-1)
         await self._finished(world, "edge", RunStatus.SENT)
+
         await world.database.execute(
             "INSERT INTO source_runs (source_id, started_at, finished_at, ok, "
             "item_count) VALUES ('alpha', ?, ?, 1, 0), ('alpha', ?, ?, 1, 0)",
@@ -776,18 +824,21 @@ class TestPreferences:
             delivery_hour=8,
             digest_style=DigestStyle.BALANCED,
         )
+
         assert await world.ctx.preferences.interests() == Interests()
 
     async def test_saved_preferences_read_back_and_the_last_save_wins(
         self, world: World
     ) -> None:
         now = world.clock.now()
+
         profile = Profile(
             email="me@example.org",
             timezone="Asia/Shanghai",
             delivery_hour=23,
             digest_style=DigestStyle.DEEP,
         )
+
         interests = Interests(
             topics=("agents",),
             keywords_include=("vllm",),
@@ -799,6 +850,7 @@ class TestPreferences:
         await world.ctx.preferences.save_profile(
             profile.model_copy(update={"delivery_hour": 1}), now=now
         )
+
         await world.ctx.preferences.save_profile(profile, now=now)
         await world.ctx.preferences.save_interests(interests, now=now)
 
@@ -812,6 +864,7 @@ class TestEvents:
     async def test_scores_are_kept_per_event(self, world: World) -> None:
         await make_event(world, "evt-a", _one(world, "alpha", "a"))
         await make_event(world, "evt-b", _one(world, "beta", "b"))
+
         score = EventScore(
             relevance=0.6, rationale="r", topics=(Topic.MODELS,), signature="sig"
         )
@@ -821,6 +874,7 @@ class TestEvents:
         assert await world.ctx.events.scores(["evt-a", "evt-b", "x"]) == {
             "evt-a": score
         }
+
         assert await world.ctx.events.scores([]) == {}
 
     async def test_creation_times_are_returned_for_known_events(
@@ -837,10 +891,13 @@ class TestEvents:
         self, world: World
     ) -> None:
         since = world.clock.now()
+
         await make_event(
             world, "evt-old", _one(world, "alpha", "o"), at=since - timedelta(seconds=1)
         )
+
         await make_event(world, "evt-edge", _one(world, "alpha", "e"), at=since)
+
         await make_event(
             world, "evt-new", _one(world, "alpha", "n"), at=since + timedelta(hours=1)
         )
@@ -867,11 +924,13 @@ class TestEvents:
 
         found = await world.ctx.events.find_by_id("evt-a")
         assert not is_error(found)
+
         assert (found.title, found.updated_at, found.created_at) == (
             "New title",
             later,
             START,
         )
+
         assert found.centroid_item_id is None
         assert await world.ctx.events.find_by_id("missing") is StoreError.NOT_FOUND
 
@@ -891,6 +950,7 @@ class TestThreads:
     async def test_a_pipeline_update_cannot_change_a_pin(self, world: World) -> None:
         thread = self._thread("t1")
         await world.ctx.threads.create(thread)
+
         assert (
             await world.ctx.threads.set_pinned("t1", pinned=True, query="vllm release")
             is None
@@ -902,6 +962,7 @@ class TestThreads:
 
         found = await world.ctx.threads.find_by_id("t1")
         assert not is_error(found)
+
         assert found == thread.model_copy(
             update={
                 "day_count": 4,
@@ -924,6 +985,7 @@ class TestThreads:
             await world.ctx.threads.set_pinned("nope", pinned=True, query="q")
             is StoreError.NOT_FOUND
         )
+
         assert await world.ctx.threads.find_by_id("nope") is StoreError.NOT_FOUND
 
     @pytest.mark.requirement("FR4.2")
@@ -959,6 +1021,7 @@ class TestThreads:
                 _one(world, "alpha", event_id),
                 at=START + timedelta(hours=hours),
             )
+
             await world.ctx.events.update(event.model_copy(update={"thread_id": "t1"}))
 
         await make_event(world, "evt-other", _one(world, "beta", "o"))
@@ -972,6 +1035,7 @@ def _one_more_than_a_statement_takes() -> int:
     """SQLite refuses a statement with more bound values than its build allows (999
     in old builds, 32,766 in current ones). The number is read from the library, so
     the test asks one more than whatever the runner's build takes."""
+
     connection = sqlite3.connect(":memory:")
     limit = connection.getlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER)
     connection.close()
@@ -992,6 +1056,7 @@ class TestMoreIdsThanOneStatementTakes:
     ) -> None:
         count = _one_more_than_a_statement_takes()
         published = world.clock.now() - timedelta(hours=1)
+
         items = [
             make_item("alpha", f"n{index}", published_at=published)
             for index in range(count)
@@ -1009,6 +1074,7 @@ class TestMoreIdsThanOneStatementTakes:
     ) -> None:
         items = _one(world, "alpha", "a")
         await store(world, items)
+
         asked = [
             f"absent-{index}" for index in range(_one_more_than_a_statement_takes())
         ]
@@ -1023,6 +1089,7 @@ class TestMoreIdsThanOneStatementTakes:
         items = _one(world, "alpha", "a")
         await make_event(world, "evt-a", _one(world, "beta", "b"))
         await store(world, items)
+
         asked = [
             f"absent-{index}" for index in range(_one_more_than_a_statement_takes())
         ]
@@ -1035,6 +1102,7 @@ class TestMoreIdsThanOneStatementTakes:
         self, world: World
     ) -> None:
         await make_event(world, "evt-a", _one(world, "alpha", "a"))
+
         asked = [
             f"absent-{index}" for index in range(_one_more_than_a_statement_takes())
         ]
@@ -1045,6 +1113,7 @@ class TestMoreIdsThanOneStatementTakes:
         self, world: World
     ) -> None:
         await make_event(world, "evt-a", _one(world, "alpha", "a"))
+
         asked = [
             f"absent-{index}" for index in range(_one_more_than_a_statement_takes())
         ]

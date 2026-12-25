@@ -1,8 +1,8 @@
-"""Which entries of an edition one reader gets, and in what order.
-
-It runs for every reader over the whole edition, so it works on tuples, dictionaries and
-sets. The rules are those of `app/pipeline/select.py` and `recommend.py`, applied to one
-reader's taste, history and sources."""
+# NOTE: Which entries of an edition one reader gets, and in what order.
+#
+# It runs for every reader over the whole edition, so it works on tuples, dictionaries
+# and sets. The rules are those of `app/pipeline/select.py` and `recommend.py`, applied
+# to one reader's taste, history and sources.
 
 import math
 from collections.abc import Mapping
@@ -80,6 +80,7 @@ class Choice:
 def _source_weight(entry: Entry, taste: Taste) -> float | None:
     """The best weight among the sources the reader has not muted, or None when all
     are muted."""
+
     best: float | None = None
 
     for source_id, weight in entry.sources:
@@ -128,6 +129,7 @@ def score(entry: Entry, taste: Taste) -> float:
 def is_new(entry: Entry, history: History) -> bool:
     """A story the reader had comes back only when it has enough new items, or a new
     report, and has been written again since."""
+
     if (
         (entry.event_id, entry.summary_signature) in history.summaries
         or entry.event_id in history.event_ids
@@ -150,6 +152,7 @@ def _without_repeats(
 ) -> list[Entry]:
     """Walking down the ranking, an entry that tells the story of one already kept is
     dropped."""
+
     kept: list[Entry] = []
     held_back: set[str] = set()
 
@@ -166,6 +169,7 @@ def _without_repeats(
 def _prefer_variety(queue: Sequence[Entry]) -> list[Entry]:
     """In the order given, but entries from forums alone, and entries led by one
     source, go to the back once a category has a few of them."""
+
     preferred: list[Entry] = []
     overflow: list[Entry] = []
     community = 0
@@ -192,6 +196,7 @@ def _prefer_variety(queue: Sequence[Entry]) -> list[Entry]:
 def _with_voice_share(queue: Sequence[Entry], *, limit: int) -> list[Entry]:
     """The first `limit`, in which entries with an individual voice take the last
     places of others until they have their share."""
+
     chosen = set(range(min(limit, len(queue))))
     voices = sum(queue[index].has_voice for index in chosen)
     wanted = math.ceil(limit * settings.INDIVIDUAL_VOICE_MIN_SHARE)
@@ -221,6 +226,7 @@ def choose(
         for entry in entries
         if entry.event_id not in unpublished and is_new(entry, history)
     ]
+
     ranked = [
         entry
         for _, entry in sorted(
@@ -228,12 +234,14 @@ def choose(
             key=lambda pair: (-pair[0], pair[1].event_id),
         )
     ]
+
     queues: dict[DigestSection, list[Entry]] = {}
 
     for entry in _without_repeats(ranked, similar):
         queues.setdefault(entry.section, []).append(entry)
 
     limit = settings.DIGEST_EVENTS_PER_CATEGORY[taste.style]
+
     placements = [
         Placement(entry, position)
         for section in DigestSection
@@ -242,6 +250,7 @@ def choose(
             _with_voice_share(_prefer_variety(queues[section]), limit=limit)
         )
     ]
+
     chosen = {placement.entry.event_id for placement in placements}
 
     return Choice(

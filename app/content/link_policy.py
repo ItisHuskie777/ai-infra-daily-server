@@ -8,6 +8,7 @@ from app.pipeline import render
 def is_blocked(url: str) -> bool:
     """Whether the operator keeps readers away from this address. A blocked domain
     includes its subdomains."""
+
     link = render.web_link(url)
 
     if link is None:
@@ -27,6 +28,7 @@ def _is_allowed(item: StoredItem) -> bool:
 
 def allowed_items[E: EventWithItems](event: E) -> E | None:
     """The event without the items at a blocked address; None when none is left."""
+
     items = tuple(item for item in event.items if _is_allowed(item))
 
     return event.model_copy(update={"items": items}) if items else None

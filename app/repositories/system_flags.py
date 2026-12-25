@@ -54,6 +54,7 @@ class SystemFlagRepository(ImplementsSystemFlagRepository):
         rows = await self._db.fetch_all(
             "SELECT name, value, updated_at, updated_by FROM system_flags"
         )
+
         stored = {str(row["name"]): row for row in rows}
         states: list[SystemFlagState] = []
 

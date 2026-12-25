@@ -6,6 +6,7 @@ _DIRECTORY = Path("data")
 
 async def write(html: str, date: str) -> Path:
     """Where a dry run leaves its digest, for the command line and the API alike."""
+
     path = _DIRECTORY / f"digest-{date}.html"
 
     def write_file() -> None:

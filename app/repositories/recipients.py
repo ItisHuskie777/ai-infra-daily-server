@@ -51,6 +51,7 @@ class RecipientRepository:
 
             for row in rows:
                 id = str(row["id"])
+
                 found[id] = Recipient(
                     id=id,
                     email=None if row["email"] is None else str(row["email"]),
@@ -66,6 +67,7 @@ class RecipientRepository:
         """MUST be called in an `atomic` block, at whose end the locks go. A user whose
         row is being changed, or is in a batch another worker is opening, is missing
         from the answer."""
+
         found: dict[str, LockedRecipient] = {}
 
         for ids in _common.id_lists(user_ids):
@@ -78,6 +80,7 @@ class RecipientRepository:
 
             for row in rows:
                 id = str(row["id"])
+
                 found[id] = LockedRecipient(
                     id=id,
                     email=None if row["email"] is None else str(row["email"]),
@@ -88,6 +91,7 @@ class RecipientRepository:
 
     async def suppressed(self, email_hmacs: Sequence[str]) -> set[str]:
         """The ones of `email_hmacs` that must get no mail."""
+
         found: set[str] = set()
 
         for hmacs in _common.id_lists(email_hmacs):
@@ -96,12 +100,14 @@ class RecipientRepository:
                 f"WHERE email_hmac IN ({_common.placeholders(len(hmacs))})",
                 hmacs,
             )
+
             found.update(str(row["email_hmac"]) for row in rows)
 
         return found
 
     async def suppress_invalid(self, email_hmac: str) -> None:
         """An earlier reason stays: a complaint weighs more than a bad address."""
+
         await self._db.execute(
             "INSERT INTO suppressions (email_hmac, reason, created_at) "
             "VALUES (?, 'invalid_address', app_now()) "

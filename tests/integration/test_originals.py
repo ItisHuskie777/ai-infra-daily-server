@@ -80,11 +80,13 @@ class TestOriginalFound:
         assert len(traced) == 1
         assert traced[0].item_ids == (original_id, *placement.item_ids)
         lead = traced[0].event.items[0]
+
         assert (lead.id, lead.kind, lead.source_id) == (
             original_id,
             ItemKind.PRIMARY,
             "alpha",
         )
+
         assert lead.title == "We release a new model"
         assert lead.language is Language.EN
         assert lead.published_at == placement.event.items[0].published_at
@@ -97,11 +99,13 @@ class TestOriginalFound:
     ) -> None:
         placement = await _zh_placement(world, 1)
         article_date = placement.event.items[0].published_at
+
         dated = _ORIGINAL_PAGE.replace(
             "<head>",
             '<head><meta property="article:published_time" '
             f'content="{(article_date - timedelta(days=2)).isoformat()}">',
         )
+
         world.http.serve(_article_url(placement), _zh_page(_ORIGINAL_URL))
         world.http.serve(_ORIGINAL_URL, dated)
         world.llm.on(VERDICT, always({"original": 0}))
@@ -115,6 +119,7 @@ class TestOriginalFound:
     ) -> None:
         """The verdict names a page by its number, so the numbers in the prompt are
         part of the exchange and not wording."""
+
         other_url = "https://news.example.net/story/lab-model"
         other = _ORIGINAL_PAGE.replace("We release a new model", "Lab ships a model")
         placement = await _zh_placement(world, 1)
@@ -134,12 +139,14 @@ class TestOriginalFound:
         self, world: World
     ) -> None:
         report_url = "https://news.example.net/story/lab-model"
+
         report = (
             "<html><head><title>Lab ships a model</title></head><body><article>"
             + "<p>The lab shipped a model today, the company said.</p>" * 4
             + f'<p>See the <a href="{_ORIGINAL_URL}">announcement</a>.</p>'
             + "</article></body></html>"
         )
+
         placement = await _zh_placement(world, 1)
         world.http.serve(_article_url(placement), _zh_page(report_url))
         world.http.serve(report_url, report)
@@ -209,6 +216,7 @@ class TestEntryLeftAlone:
         other = "https://other.example.cn/news/1"
         placement = await _zh_placement(world, 1)
         world.http.serve(_article_url(placement), _zh_page(other))
+
         world.http.serve(
             other, f"<html><head><title>另一篇报道</title></head>{_zh_page()}</html>"
         )
@@ -262,10 +270,13 @@ class TestEntryDropped:
             first.event.id,
             english.event.id,
         ]
+
         assert traced[1] == english
+
         rows = await world.database.fetch_all(
             "SELECT id FROM items WHERE kind = 'primary'"
         )
+
         assert rows == [{"id": normalise.item_id_for(_ORIGINAL_URL)}]
 
     async def test_two_translations_of_one_original_give_one_entry(
@@ -294,6 +305,7 @@ class TestEntryDropped:
             text="text",
             published_at=world.clock.now(),
         )
+
         assert isinstance(sent, SourceItem)
         await make_event(world, "evt-0d", [sent])
         await save_digest(world, "d1", ["evt-0d"], status=DeliveryStatus.SENT)

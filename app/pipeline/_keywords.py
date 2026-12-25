@@ -82,6 +82,7 @@ _STOPWORDS = frozenset(
 
 def extract_keywords(title: str, existing: Sequence[str]) -> list[str]:
     """The first few distinctive words of a title that `existing` does not hold yet."""
+
     known = {keyword.lower() for keyword in existing}
     keywords: list[str] = []
 

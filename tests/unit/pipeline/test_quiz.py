@@ -149,6 +149,7 @@ class TestTopicAnswers:
         )
 
         label = recommend.TOPIC_LABELS[topic].lower()
+
         assert outcome == quiz.QuizOutcome(
             profile=profile(),
             interests=Interests(topic_weights={topic: 1.3}),
@@ -164,6 +165,7 @@ class TestTopicAnswers:
         )
 
         label = recommend.TOPIC_LABELS[topic].lower()
+
         assert outcome == quiz.QuizOutcome(
             profile=profile(),
             interests=Interests(topic_weights={topic: 0.7}),
@@ -178,6 +180,7 @@ class TestTopicAnswers:
         )
 
         assert isinstance(outcome, quiz.QuizOutcome)
+
         assert outcome.interests.topic_weights == {
             Topic.POLICY: 0.55,
             Topic.MODELS: 1.6,
@@ -238,11 +241,13 @@ class TestInvalidAnswers:
         outcome = quiz.resolve_answer(question, answer, owner, interests)
 
         assert (owner.model_dump(), interests.model_dump()) == before
+
         valid = (
             answer in {topic.value for topic in Topic}
             if question in {QuizQuestion.TOPICS, QuizQuestion.FEWER_TOPICS}
             else answer in {"less", "same", "more"}
         )
+
         assert isinstance(outcome, quiz.QuizOutcome) is valid
         assert (outcome is QuizError.INVALID) is not valid
 
@@ -266,6 +271,7 @@ class TestBuildQuizzes:
         assert [q.question for q in quiz.build_quizzes([], date=DAY_LENGTH)] == [
             QuizQuestion.LENGTH
         ]
+
         assert [q.question for q in quiz.build_quizzes(one_topic, date=DAY_DEPTH)] == [
             QuizQuestion.DEPTH
         ]
@@ -312,12 +318,14 @@ class TestBuildQuizzes:
             "tooling",
             "policy",
         ]
+
         assert [option.label for option in more.options] == [
             "Agents",
             "Model releases",
             "Developer tools",
             "Safety and policy",
         ]
+
         assert fewer.options == more.options
         assert more.prompt == "Which of today's topics do you want more of?"
         assert fewer.prompt == "Which of today's topics do you want less of?"
@@ -335,6 +343,7 @@ class TestBuildQuizzes:
 
         assert [option.answer for option in length.options] == ["less", "same", "more"]
         assert [option.answer for option in depth.options] == ["less", "same", "more"]
+
         assert [option.label for option in length.options] == [
             "Too long",
             "About right",
@@ -360,6 +369,7 @@ class TestBuildQuizzes:
                 outcome = quiz.resolve_answer(
                     asked.question, option.answer, profile(), Interests()
                 )
+
                 assert isinstance(outcome, quiz.QuizOutcome)
 
 
@@ -441,6 +451,7 @@ class TestApplyAnswer:
                 interests=Interests(),
                 now=world.clock.now(),
             )
+
             assert isinstance(outcome, quiz.QuizOutcome)
 
 
@@ -455,6 +466,7 @@ class TestQuizzesForStories:
 
         assert asked[0] == asked[2] != asked[1]
         assert all(questions[0] is QuizQuestion.TOPICS for questions in asked)
+
         assert {questions[1] for questions in asked} == {
             QuizQuestion.FEWER_TOPICS,
             QuizQuestion.LENGTH,

@@ -136,6 +136,7 @@ class TestClaim:
 
         async with database.atomic():
             await database.execute_returning(_CLAIM, (1, 5))
+
             other = await asyncio.wait_for(
                 rivals[0].execute_returning(_CLAIM, (10, 6)), 10
             )
@@ -149,6 +150,7 @@ class TestFailures:
         self, database: PostgresDatabase, rivals: list[PostgresDatabase]
     ) -> None:
         """Two transactions take two rows in opposite order; the server ends one."""
+
         await _add_days(database, 2)
         first = ("UPDATE llm_usage SET tokens = tokens + 1 WHERE day = '0000'", ())
         pause = ("SELECT pg_sleep(0.3)", ())
@@ -166,6 +168,7 @@ class TestFailures:
     ) -> None:
         """The server is not waited for, so the read meets the connection at every
         stage of its end; one round would meet one stage."""
+
         await _add_days(database, 1)
 
         for _ in range(50):
@@ -187,6 +190,7 @@ class TestFailures:
         self, database: PostgresDatabase, rivals: list[PostgresDatabase]
     ) -> None:
         await _add_days(database, 1)
+
         slow = asyncio.create_task(
             database.execute(
                 "UPDATE llm_usage SET tokens = tokens + 1 FROM pg_sleep(30)"
@@ -218,6 +222,7 @@ class TestFailures:
         waits = logs.interface_records(
             caplog, "The database cannot be reached; trying again."
         )
+
         assert waits == [{"delay_seconds": 0.1}, {"delay_seconds": 0.2}]
         await database.close()
 

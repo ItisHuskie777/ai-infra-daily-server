@@ -86,6 +86,7 @@ class ContentContext:
         connect: Callable[[], ImplementsDatabase],
     ) -> Self:
         """`tokens` is the counter that `llm` adds to."""
+
         database = connect()
         items = ItemRepository(database)
 

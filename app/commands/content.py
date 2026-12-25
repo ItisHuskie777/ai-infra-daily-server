@@ -22,6 +22,7 @@ def configure(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--once", action="store_true", help="run once and exit, as the timer does"
     )
+
     parser.add_argument(
         "--dry-run", action="store_true", help="assemble an edition but publish nothing"
     )
@@ -42,6 +43,7 @@ async def _run_once(*, dry_run: bool) -> int:
         await ctx.close()
 
     figures = result.figures
+
     print(
         f"{figures.outcome}: {figures.entries} entries, "
         f"{figures.summaries_written} summaries written, "
@@ -57,6 +59,7 @@ async def _run_once(*, dry_run: bool) -> int:
 async def _run_every_hour(*, dry_run: bool) -> int:
     """Every run has a context of its own, so the embedding model is not kept in memory
     from one hour to the next."""
+
     try:
         while True:
             try:
@@ -74,6 +77,7 @@ async def _run_every_hour(*, dry_run: bool) -> int:
 async def run(args: argparse.Namespace) -> int:
     """SIGTERM cancels the work, and a run that is cancelled records that and gives its
     lease back. That is the normal end of the loop, and an interruption of `--once`."""
+
     task = asyncio.current_task()
     assert task is not None
     asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, task.cancel)

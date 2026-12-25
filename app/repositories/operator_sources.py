@@ -10,6 +10,7 @@ class OperatorSourceRepository:
 
     async def add(self, source: Source, *, terms_reference: str | None) -> bool:
         """False when the id is taken; the stored source is left as it is."""
+
         added = await self._db.execute(
             "INSERT INTO sources (id, name, kind, category, language, enabled, weight, "
             "config_json, terms_reference, created_at, updated_at) "

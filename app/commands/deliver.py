@@ -17,6 +17,7 @@ from app.delivery.metrics_port import MetricsPort
 async def run(args: argparse.Namespace) -> int:
     """Until SIGTERM or SIGINT. Then it claims nothing more, waits for the batches the
     provider has, gives back the rest and exits with 0."""
+
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
 

@@ -91,6 +91,7 @@ class TestReadFaults:
         self, database: FaultyDatabase
     ) -> None:
         """The tests of a killed run look at the database before they revive it."""
+
         database.kill_at(1)
 
         with pytest.raises(ProcessKilled):

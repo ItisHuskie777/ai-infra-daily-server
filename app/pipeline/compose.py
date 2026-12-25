@@ -83,6 +83,7 @@ def _by_section(
     events: Sequence[SummarisedEvent],
 ) -> list[tuple[DigestSection, list[SummarisedEvent]]]:
     """The sections that have events, in the order the email shows them."""
+
     grouped = [
         (section, [event for event in events if event.placement.section is section])
         for section in DigestSection
@@ -112,6 +113,7 @@ def _feedback_url(
     event_id = event.placement.event.id
     source_id = None if primary is None else primary.source_id
     item_id = None if primary is None else primary.id
+
     parameters = {
         "token": sign(
             feedback_token.feedback_scope(signal.value, event_id, source_id, item_id)
@@ -164,6 +166,7 @@ def _text_language(text: str, summary_language: Language) -> str:
     """The language a screen reader should read a quote or its stance in. A text too
     short or too mixed to tell is taken to be in the language of the story around
     it."""
+
     detected = normalise.detect_language(text)
 
     return (summary_language if detected is Language.OTHER else detected).value
@@ -198,6 +201,7 @@ def _event_view(
 
 def _subject_for(date: str, title: str | None) -> str:
     """The lead story's headline goes in the subject, so the inbox shows the news."""
+
     if title is None:
         return f"{_DIGEST_NAME}, {_date_label(date)}"
 
@@ -300,6 +304,7 @@ def plain_text(html: str) -> str:
     say different things: every heading is a line and every link keeps its address.
     A reader without HTML (a text-only client, a watch, a screen reader set to plain
     text) gets the same digest, and a mail filter sees a message with both parts."""
+
     writer = _TextPart()
     writer.feed(html)
 
@@ -322,8 +327,10 @@ def compose_digest_html(
         if events
         else None
     )
+
     subject = _subject_for(date, top_title)
     base_url = feedback_base_url.rstrip("/")
+
     views = [
         _SectionView(
             title=_SECTION_TITLES[section],
@@ -334,7 +341,9 @@ def compose_digest_html(
         )
         for section, members in _by_section(events)
     ]
+
     failed = [source for source in health if not source.ok]
+
     html = render.ENVIRONMENT.get_template("digest.html.j2").render(
         digest_name=_DIGEST_NAME,
         subject=subject,

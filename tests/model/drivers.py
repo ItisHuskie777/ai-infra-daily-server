@@ -201,6 +201,7 @@ class DeliveryDriver:
 
     async def prepare(self) -> None:
         """Two hours before the delivery hour of the first day."""
+
         self._world.clock.set(self._local_day_start() + timedelta(hours=6))
 
     def _local_now(self) -> datetime:
@@ -212,7 +213,9 @@ class DeliveryDriver:
     async def state(self) -> str:
         """Read from the tables and the clock. It does not ask the service's own
         schedule function, which is the code these tests check."""
+
         local = self._local_now()
+
         sent_today = await self._world.database.fetch_one(
             "SELECT COUNT(*) AS digests FROM digests WHERE delivery_status = 'sent' "
             "AND date = ?",
@@ -229,11 +232,13 @@ class DeliveryDriver:
 
         day_start = self._local_day_start()
         failures = await invariants.failed_runs_since(self._world.ctx, day_start)
+
         open_runs = await self._world.database.fetch_one(
             "SELECT COUNT(*) AS runs FROM runs WHERE finished_at IS NULL "
             "AND started_at >= ?",
             (to_iso(day_start),),
         )
+
         failures += 0 if open_runs is None else int(str(open_runs["runs"]))
 
         if failures >= settings.MAX_DAILY_DELIVERY_ATTEMPTS:
@@ -257,6 +262,7 @@ class DeliveryDriver:
                 due_at = self._local_day_start() + timedelta(
                     hours=settings.DELIVERY_HOUR
                 )
+
                 world.clock.set(max(world.clock.now(), due_at))
 
                 return None
@@ -333,6 +339,7 @@ class LinkDriver:
         outcome = await world.run(force=True)
         assert outcome.digest_id is not None
         self.digest_id = outcome.digest_id
+
         self._expires_at = world.clock.now() + timedelta(
             days=settings.FEEDBACK_TOKEN_DAYS
         )
@@ -344,10 +351,13 @@ class LinkDriver:
         else:
             placement = (await world.ctx.digests.list_placements(self.digest_id))[0]
             signal = FeedbackSignal.MORE_LIKE_THIS.value
+
             scope = feedback_token.feedback_scope(
                 signal, placement.event_id, None, None
             )
+
             self._fields = {"signal": signal, "event": placement.event_id}
+
             self._other = {
                 "signal": FeedbackSignal.LESS_LIKE_THIS.value,
                 "event": placement.event_id,
@@ -362,10 +372,12 @@ class LinkDriver:
 
     async def state(self) -> str:
         table = "quiz_answers" if self._kind == "quiz" else "feedback"
+
         row = await self._world.database.fetch_one(
             f"SELECT COUNT(*) AS used FROM {table} WHERE digest_id = ?",
             (self.digest_id,),
         )
+
         applied = row is not None and int(str(row["used"])) > 0
         expired = self._world.clock.now() >= self._expires_at.replace(microsecond=0)
 
@@ -412,6 +424,7 @@ class ItemDriver:
 
     def __init__(self, world: World) -> None:
         self._world = world
+
         self._item: SourceItem = make_item(
             "alpha",
             "the-item",
@@ -485,8 +498,10 @@ class SourceDriver:
 
     async def _digest(self) -> str:
         """An empty digest for the feedback to refer to."""
+
         self._count += 1
         digest_id = f"digest-{self.source_id}-{self._count}"
+
         await self._world.ctx.digests.save(
             Digest(
                 id=digest_id,
@@ -506,13 +521,17 @@ class SourceDriver:
 
     async def _event(self) -> str:
         """An event with one item of the source."""
+
         ctx = self._world.ctx
         now = ctx.clock.now()
+
         reported = make_item(
             self.source_id, f"feedback-{self._count}", published_at=now
         )
+
         await ctx.items.insert_new([reported], first_seen_at=now)
         event_id = cluster.event_id_for(reported.id)
+
         await ctx.events.create(
             Event(
                 id=event_id,
@@ -523,6 +542,7 @@ class SourceDriver:
                 centroid_item_id=reported.id,
             )
         )
+
         await ctx.items.assign_event([reported.id], event_id)
 
         return event_id
@@ -531,6 +551,7 @@ class SourceDriver:
         ctx = self._world.ctx
         digest_id = await self._digest()
         on_source = signal is FeedbackSignal.MUTE_SOURCE
+
         received = Feedback(
             created_at=ctx.clock.now(),
             digest_id=digest_id,
@@ -539,19 +560,24 @@ class SourceDriver:
             source_id=self.source_id if on_source else None,
             signal=signal,
         )
+
         outcome = await feedback.apply_feedback(
             ctx, received, await ctx.preferences.interests()
         )
+
         assert not is_error(outcome)
         await ctx.preferences.save_interests(outcome.interests, now=ctx.clock.now())
 
     async def _edit_blocked(self, action: str) -> None:
         """What `aid prefs block` and `aid prefs unblock` do."""
+
         ctx = self._world.ctx
+
         edited = cli._edit_interests(
             await ctx.preferences.interests(),
             argparse.Namespace(action=action, value=self.source_id, exclude=False),
         )
+
         await ctx.preferences.save_interests(edited, now=ctx.clock.now())
 
     async def apply(self, event: str) -> str | None:
@@ -574,6 +600,7 @@ class SourceDriver:
             case _:
                 found = await ctx.sources.find_by_id(self.source_id)
                 assert not is_error(found)
+
                 await ctx.sources.seed(
                     [found.model_copy(update={"enabled": True, "weight": 1.0})],
                     now=now,
@@ -597,12 +624,14 @@ class LadderDriver:
 
     def __init__(self, model: Model) -> None:
         self.model = model
+
         self._profile = Profile(
             email="owner@example.org",
             timezone="Europe/London",
             delivery_hour=8,
             digest_style=DigestStyle.BALANCED,
         )
+
         self._interests = Interests()
 
     async def state(self) -> str:
@@ -621,6 +650,7 @@ class LadderDriver:
                 if event == ladders.MORE
                 else QuizQuestion.FEWER_TOPICS
             )
+
             answer = Topic.MODELS.value
         else:
             question = (
@@ -628,6 +658,7 @@ class LadderDriver:
                 if self.model is ladders.STYLE
                 else QuizQuestion.DEPTH
             )
+
             answer = event
 
         outcome = quiz.resolve_answer(question, answer, self._profile, self._interests)

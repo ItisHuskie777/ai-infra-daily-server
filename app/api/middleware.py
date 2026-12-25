@@ -85,6 +85,7 @@ class SecurityHeaders:
 
 async def _refuse(send: Send, status: int, reason: bytes) -> None:
     body = b'{"error":"' + reason + b'"}'
+
     await send(
         {
             "type": "http.response.start",
@@ -96,4 +97,5 @@ async def _refuse(send: Send, status: int, reason: bytes) -> None:
             ],
         }
     )
+
     await send({"type": "http.response.body", "body": body})

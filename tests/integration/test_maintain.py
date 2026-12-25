@@ -18,6 +18,7 @@ from tests.integration.conftest import store
 async def _finished_run(world: World, run_id: str, age: timedelta) -> None:
     started = world.clock.now() - age
     await world.ctx.runs.start(run_id, now=started)
+
     await world.ctx.runs.finish(
         run_id, now=started, outcome=RunStatus.SENT, detail=None, digest_id=None
     )
@@ -32,9 +33,11 @@ class TestPruning:
         self, world: World, tmp_path: Path
     ) -> None:
         now = world.clock.now()
+
         old = make_item(
             "alpha", "old", published_at=now - timedelta(days=30, seconds=1)
         )
+
         edge = make_item("alpha", "edge", published_at=now - timedelta(days=30))
         await store(world, [old, edge])
         await _finished_run(world, "old-run", timedelta(days=60, seconds=1))
@@ -67,6 +70,7 @@ class TestBackups:
 
         assert outcome.backup == directory / "aid-2026-11-02.sqlite3"
         assert outcome.removed_backups == 0
+
         with sqlite3.connect(outcome.backup) as copy:
             enabled = copy.execute(
                 "SELECT id FROM sources WHERE enabled = 1 ORDER BY id"

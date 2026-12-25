@@ -76,6 +76,7 @@ class TestLease:
         assert not is_error(renewed)
         assert renewed.expires_at > await store.now()
         assert renewed.epoch == lease.epoch
+
         assert (
             await leases.acquire("content", holder="b", duration=_MINUTE)
             is LeaseError.HELD
@@ -86,6 +87,7 @@ class TestLease:
         self, store: ImplementsDatabase, next_holder: str
     ) -> None:
         """The same name as holder does not help: the epoch is another one."""
+
         leases = LeaseRepository(store)
         stale = await _acquired(leases, "a")
         await _expire(store)
@@ -149,6 +151,7 @@ class TestHeartbeat:
             assert await _until(noticed)
 
         assert await leases.fence(current) is None
+
         assert logs.interface_record(caplog, "Another holder took the lease.") == {
             "lease": "content"
         }
@@ -180,6 +183,7 @@ class TestHeartbeat:
             assert await _until(renewed)
 
         assert not heartbeat.is_lost
+
         assert logs.interface_records(caplog, "The lease could not be renewed.")[0] == {
             "lease": "content"
         }

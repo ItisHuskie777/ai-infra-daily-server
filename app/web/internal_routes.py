@@ -41,6 +41,7 @@ async def _record(
 ) -> None:
     """Refused calls too. The address is the direct peer: this port has no proxy whose
     word on it could be taken."""
+
     await ctx.audit_log.add(
         ctx.ids.new(),
         actor="refused" if token_index is None else f"operator-token-{token_index}",
@@ -64,6 +65,7 @@ type Index = Annotated[int | None, Depends(access.operator_index)]
 async def change_flag(request: Request, ctx: Ctx, index: Index) -> JSONResponse:
     """Reads the body itself: the framework would answer a malformed one before this
     could check the token and write the audit log."""
+
     if index is None:
         await _record(ctx, request, "internal.flags", None)
 
@@ -80,6 +82,7 @@ async def change_flag(request: Request, ctx: Ctx, index: Index) -> JSONResponse:
         await ctx.system_flags.change(
             change.flag, is_set=change.value, actor=f"operator-token-{index}"
         )
+
         await _record(
             ctx,
             request,
@@ -96,6 +99,7 @@ async def change_flag(request: Request, ctx: Ctx, index: Index) -> JSONResponse:
 async def start_content_run(request: Request, ctx: Ctx, index: Index) -> JSONResponse:
     """The schema has no place for a request that the content command would pick up, and
     this process has no right to start a job."""
+
     await _record(ctx, request, "internal.content-run", index)
 
     if index is None:

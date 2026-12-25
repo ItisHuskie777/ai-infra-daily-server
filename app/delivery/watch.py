@@ -18,6 +18,7 @@ async def pause_if_unwelcome(ctx: DeliveryContext) -> bool:
     The ratios are of `SENDS` digests also while there were fewer, so one bounce among
     the first ten stops nothing. Digests sent before the flag was last changed do not
     count: an operator who resumed has seen them."""
+
     states = {state.flag: state for state in await ctx.flags.list_all()}
     flag = states[SystemFlag.DELIVERY_PAUSED]
 

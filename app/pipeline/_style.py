@@ -67,6 +67,7 @@ def tidy(text: str, language: Language) -> str:
     becomes a hyphen, a pair of dashes around an aside becomes parentheses, any other
     dash becomes a comma, and English text gets straight quotes. Tidying text that is
     already tidy changes nothing."""
+
     # NOTE: One pass can leave work behind in two ways. A tab or a run of spaces
     # between "a" and "r/" becomes one space only after the article was looked for,
     # and of two spaced hyphens that share a space only the first is replaced. The

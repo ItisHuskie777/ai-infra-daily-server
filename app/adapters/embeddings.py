@@ -49,6 +49,7 @@ class FastembedEmbeddings(ImplementsEmbeddings):
             return []
 
         model = await self._loaded()
+
         # NOTE: ONNX inference is CPU-bound and synchronous, so it runs in a thread.
         embedded = await asyncio.to_thread(
             lambda: list(model.embed(list(texts), batch_size=_INFERENCE_BATCH_SIZE))
@@ -70,6 +71,7 @@ class FastembedEmbeddings(ImplementsEmbeddings):
                 logger.info(
                     "Loading the embedding model.", extra={"model": self._model_name}
                 )
+
                 self._model = await asyncio.to_thread(_load, self._model_name)
 
             return self._model

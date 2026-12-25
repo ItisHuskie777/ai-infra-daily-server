@@ -25,6 +25,7 @@ _EVENT = "evt-000000000000000000000000000feed"
 
 async def _event_of_alpha_and_beta(world: World) -> None:
     now = world.clock.now()
+
     await make_event(
         world,
         _EVENT,

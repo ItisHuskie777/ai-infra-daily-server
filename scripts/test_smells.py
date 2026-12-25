@@ -59,6 +59,7 @@ def _functions(tree: ast.AST) -> list[Function]:
 
 def _called(node: ast.AST) -> set[str]:
     """The last name of everything the node calls: `walk` for `await drivers.walk()`."""
+
     names: set[str] = set()
 
     for call in ast.walk(node):
@@ -83,6 +84,7 @@ def asserting_functions(trees: list[ast.AST]) -> set[str]:
     """The names of the functions that assert, directly or through a function that
     does. Calls are matched by name alone, which is generous: a helper is taken to
     assert when any function of that name does."""
+
     functions = [function for tree in trees for function in _functions(tree)]
     known = {function.name for function in functions if _asserts_itself(function)}
     grown = True
@@ -130,6 +132,7 @@ def _guards(function: Function) -> list[ast.If]:
     """The `if` statements without `else` whose body asserts. An `if` inside a loop
     over generated cases is the same fault: the cases that fail the condition are not
     checked."""
+
     return [
         node
         for node in ast.walk(function)
@@ -141,6 +144,7 @@ def _guards(function: Function) -> list[ast.If]:
 
 def never_true(path: str, source: str, executed: set[int]) -> list[Finding]:
     """The guarded assertions of the file whose body no test run executed."""
+
     return sorted(
         (path, guard.lineno, "never-true", function.name)
         for function in _functions(ast.parse(source))
@@ -183,6 +187,7 @@ def _shadowed(path: str, tree: ast.Module) -> list[Finding]:
 
 def _is_real_sleep(call: ast.Call) -> bool:
     function = call.func
+
     waits_for_nothing = (
         len(call.args) == 1
         and isinstance(call.args[0], ast.Constant)
@@ -221,6 +226,7 @@ def _in_calls(path: str, tree: ast.Module) -> list[Finding]:
 
 def smells(path: str, source: str, asserting: set[str]) -> list[Finding]:
     """Every finding in one file as (path, line, smell, what)."""
+
     tree = ast.parse(source)
     found = [*_shadowed(path, tree), *_in_calls(path, tree)]
 
@@ -241,7 +247,9 @@ def smells(path: str, source: str, asserting: set[str]) -> list[Finding]:
         for node in ast.walk(tree)
         if isinstance(node, ast.Assert) and _cannot_fail(node.test)
     )
+
     lines = ["", *source.splitlines()]
+
     kept = [
         finding
         for finding in found
@@ -255,6 +263,7 @@ def smells(path: str, source: str, asserting: set[str]) -> list[Finding]:
 def excused(source: str) -> int:
     """The number of comments that write an exception down. Only comments count: the
     same words inside a string are test data."""
+
     reader = io.StringIO(source).readline
 
     return sum(
@@ -290,6 +299,7 @@ def main() -> int:
         for text in sources.values()
         for function in _functions(ast.parse(text))
     )
+
     sys.stderr.write(
         f"{tests} test functions in {len(files)} files: {len(found)} findings, "
         f"{written_down} exceptions written down.\n"

@@ -27,6 +27,7 @@ async def _race(rivals: list[PostgresDatabase], round_: int) -> list[FencedLease
             for number, rival in enumerate(rivals)
         )
     )
+
     winners = [outcome for outcome in outcomes if is_success(outcome)]
     assert outcomes.count(LeaseError.HELD) == len(rivals) - len(winners)
 
@@ -35,6 +36,7 @@ async def _race(rivals: list[PostgresDatabase], round_: int) -> list[FencedLease
 
 async def _publish(database: PostgresDatabase, lease: FencedLease, run: str) -> bool:
     """A fenced write as the content run makes it."""
+
     async with database.atomic():
         if is_error(await LeaseRepository(database).fence(lease)):
             return False
@@ -92,17 +94,21 @@ class TestFence:
     ) -> None:
         """Without the lock, a takeover between the check and the write would let the
         old holder publish after the new one began."""
+
         lease = (await _race(rivals, 0))[0]
         await database.execute("UPDATE leases SET expires_at = app_now_plus(-1)")
 
         async with rivals[0].atomic():
             fenced = await LeaseRepository(rivals[0]).fence(lease)
+
             takeover = asyncio.create_task(
                 LeaseRepository(rivals[1]).acquire(
                     "content", holder="next", duration=_MINUTE
                 )
             )
+
             waited = await asyncio.wait({takeover}, timeout=0.3)
+
             await rivals[0].execute(
                 "INSERT INTO editions (id, run_id, state, created_at) "
                 "VALUES ('old', 'old', 'published', app_now())"

@@ -179,6 +179,7 @@ MESSAGES = [
 async def refusal(status: int, body: str = "", **headers: str) -> object:
     http = TableHttp()
     named = {key.replace("_", "-"): value for key, value in headers.items()}
+
     http.serve(
         BATCH_ENDPOINT, response(BATCH_ENDPOINT, body, status=status, headers=named)
     )
@@ -199,6 +200,7 @@ class TestResendBatch:
         ((url, payload, headers),) = http.posts
         assert url == BATCH_ENDPOINT
         assert headers == {"authorization": "Bearer re_key", "idempotency-key": "b1"}
+
         assert payload == [
             {
                 "from": "Digest <digest@news.example.org>",
@@ -222,6 +224,7 @@ class TestResendBatch:
         record = logs.interface_record(
             caplog, "Email provider accepted a batch without an id per message."
         )
+
         assert record["messages"] == 2
 
     @pytest.mark.parametrize(
@@ -286,9 +289,11 @@ class TestResendBatch:
         assert await mail.send_batch(MESSAGES * 51, idempotency_key="b1") == refused
         assert await mail.send_batch(MESSAGES, idempotency_key="") == refused
         assert await mail.send_batch(MESSAGES, idempotency_key="k" * 257) == refused
+
         assert await adapter(http, api_key="").send_batch(
             MESSAGES, idempotency_key="b1"
         ) == BatchFailure(error=EmailError.NOT_CONFIGURED)
+
         assert http.posts == []
 
     async def test_a_refusal_is_logged_without_the_body_that_quotes_an_address(
@@ -315,10 +320,12 @@ class TestBatchRecorder:
 
         assert isinstance(first, SentBatch)
         assert second == first
+
         assert mail.batches.recipients == [
             "reader-0@example.org",
             "reader-1@example.org",
         ]
+
         assert len(mail.batches.attempts) == 2
 
     async def test_a_key_used_for_other_messages_is_a_conflict(self) -> None:
@@ -348,6 +355,7 @@ class TestBatchRecorder:
             BatchFailure(error=EmailError.TIMEOUT),
             SentBatch(message_ids=("msg-b1-0", "msg-b1-1")),
         ]
+
         assert len(mail.batches.delivered) == 2
 
     async def test_more_than_a_hundred_messages_are_refused(self) -> None:

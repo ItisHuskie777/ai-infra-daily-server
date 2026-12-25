@@ -1,5 +1,5 @@
-"""Fills the gauges from the database, and exports what the content runs stored: such a
-run is a job that is gone before anybody reads its metrics."""
+# NOTE: Fills the gauges from the database, and exports what the content runs stored:
+# such a run is a job that is gone before anybody reads its metrics.
 
 import asyncio
 import math
@@ -23,6 +23,7 @@ def _age(now: datetime, moment: datetime | None) -> float:
 
 def _figures_of(run: FinishedRun) -> ContentFigures | None:
     """None for a run that ended without writing any, or wrote them in another form."""
+
     if run.detail is None:
         return None
 
@@ -99,6 +100,7 @@ class FiguresLoop:
         metrics.DELIVERY_OLDEST_QUEUED_SECONDS.set(
             _age(now, await figures.oldest_claimable())
         )
+
         waiting = await figures.waiting_mail()
         metrics.OUTBOX_DEPTH.set(waiting.count)
         metrics.OUTBOX_OLDEST_SECONDS.set(_age(now, waiting.oldest_at))
@@ -106,10 +108,12 @@ class FiguresLoop:
     async def _read_content(self, now: datetime) -> None:
         figures = self._ctx.figures
         edition = await figures.newest_edition()
+
         # Without an edition the age is infinite, so that its alert is raised.
         metrics.EDITION_AGE_SECONDS.set(
             math.inf if edition is None else _age(now, edition.published_at)
         )
+
         metrics.EDITION_ENTRIES.set(0 if edition is None else edition.entry_count)
         published = await figures.last_publication()
 

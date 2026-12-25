@@ -19,6 +19,7 @@ class UserSourceRepository:
 
     async def list_for(self, user_id: str) -> list[UserSource]:
         """Every source in use, with the reader's choice or the neutral one."""
+
         rows = await self._db.fetch_all(
             "SELECT s.id, s.name, s.category, s.language, "
             "COALESCE(c.weight, 1.0) AS weight, COALESCE(c.muted, 0) AS muted "
@@ -50,6 +51,7 @@ class UserSourceRepository:
 
     async def set_weight(self, user_id: str, source_id: str, weight: float) -> bool:
         """False when there is no such source."""
+
         changed = await self._db.execute(
             "INSERT INTO user_sources (user_id, source_id, weight) "
             "SELECT ?, s.id, CAST(? AS DOUBLE PRECISION) FROM sources s "
@@ -62,6 +64,7 @@ class UserSourceRepository:
 
     async def set_muted(self, user_id: str, source_id: str, *, muted: bool) -> bool:
         """False when there is no such source."""
+
         changed = await self._db.execute(
             "INSERT INTO user_sources (user_id, source_id, muted) "
             "SELECT ?, s.id, CAST(? AS INTEGER) FROM sources s "

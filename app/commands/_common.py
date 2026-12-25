@@ -17,6 +17,7 @@ def not_implemented(command: str) -> int:
 
 def open_database() -> ImplementsDatabase:
     """A new database object each time: one belongs to the event loop that uses it."""
+
     return PostgresDatabase(
         settings.DATABASE_URL,
         pool_min=settings.DATABASE_POOL_MIN,

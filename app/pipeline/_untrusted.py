@@ -14,4 +14,5 @@ RULE = (
 def fence(text: str) -> str:
     """Wraps scraped text for a prompt; tags inside the text are removed so it cannot
     close the fence early."""
+
     return f"<{_TAG}>{_TAG_PATTERN.sub(' ', text)}</{_TAG}>"

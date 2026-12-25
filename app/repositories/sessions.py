@@ -36,6 +36,7 @@ class SessionRepository:
 
     async def find(self, token_hash: str) -> Session | None:
         """None too when the session has ended or its user may not sign in."""
+
         row = await self._db.fetch_one(
             "SELECT s.created_at > app_now_plus(?) AS is_recent, "
             "s.last_seen_at < app_now_plus(?) AS is_stale, "

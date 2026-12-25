@@ -31,6 +31,7 @@ TABLES = (
 
 async def dump(world: World) -> dict[str, list[dict[str, object]]]:
     """Every row of the tables an API request may change, without item vectors."""
+
     return {
         table: [
             dict(row)

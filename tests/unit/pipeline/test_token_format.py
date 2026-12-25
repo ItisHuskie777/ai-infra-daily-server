@@ -45,6 +45,7 @@ class TestEncoding:
             expires_at=datetime(2026, 11, 16, 9, 0, tzinfo=UTC),
             scope="quiz:length:more",
         )
+
         body = token.split(".")[0]
         decoded = base64.urlsafe_b64decode(body + "=" * (-len(body) % 4))
 
@@ -91,6 +92,7 @@ class TestWhichErrorAMalformedTokenGives:
     ) -> None:
         """An empty signature is well-formed base64 of no bytes, so it is a wrong
         signature and not a malformed token."""
+
         result = feedback_token.verify(
             _SECRET, token, now=_NOW, scope="quiz:length:more"
         )

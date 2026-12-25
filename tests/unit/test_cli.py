@@ -40,6 +40,7 @@ async def aid(world: World, *words: str) -> int:
 class TestParser:
     def test_every_command_has_a_function(self) -> None:
         parser = cli._build_parser()
+
         (commands,) = [
             action
             for action in parser._actions
@@ -171,6 +172,7 @@ class TestPrefs:
         assert profile.email == "new@example.org"
         assert profile.delivery_hour == 23
         assert profile.digest_style is DigestStyle.DEEP
+
         assert capsys.readouterr().out.splitlines() == [
             "preferences updated (set-email)",
             "preferences updated (set-hour)",
@@ -247,6 +249,7 @@ class TestEditInterests:
 
     def test_exclude_decides_which_keyword_list_grows(self) -> None:
         included = edit(Interests(), "add-keyword", "gpu")
+
         excluded = cli._edit_interests(
             Interests(),
             argparse.Namespace(action="add-keyword", value="gpu", exclude=True),
@@ -298,6 +301,7 @@ class TestRunAndLists:
         assert await aid(world, "runs", "list") == 0
 
         assert outcome.status is RunStatus.SENT
+
         assert capsys.readouterr().out == (
             f"2026-11-02 09:00 -> 09:00   {'sent':<9} {'deliver':<9} sent\n"
         )
@@ -337,6 +341,7 @@ class TestRunAndLists:
     ) -> None:
         published = (world.clock.now() - timedelta(hours=1)).isoformat()
         world.adapters.update(registry.ADAPTERS)
+
         world.http.serve(
             "https://alpha.example.org/feed",
             '<?xml version="1.0"?><rss version="2.0"><channel><title>Alpha</title>'
@@ -353,6 +358,7 @@ class TestRunAndLists:
             "  beta: 0 error: fetch_failed",
             "  gamma: 0 error: fetch_failed",
         ]
+
         rows = await world.database.fetch_all("SELECT title FROM items")
         assert [row["title"] for row in rows] == ["A story"]
 
@@ -369,6 +375,7 @@ class TestRunAndLists:
     ) -> None:
         assert await aid(world, "migrate") == 0
         assert await aid(world, "seed") == 0
+
         assert capsys.readouterr().out == (
             "applied 0 migration(s)\nseeded 0 new source(s)\n"
         )
@@ -394,6 +401,7 @@ class TestThreads:
         unpinned = await world.ctx.threads.find_by_id(thread_id)
 
         assert (pinned.pinned, unpinned.pinned) == (True, False)
+
         assert capsys.readouterr().out == (
             f"thread {thread_id} pinned\nthread {thread_id} unpinned\n"
         )
@@ -487,6 +495,7 @@ class TestMain:
         """`docker stop` sends SIGTERM. The command checks that a handler is in place
         before it signals its own process, so a missing handler fails the test and
         does not end the test run."""
+
         closed: list[str] = []
         execute = cli._execute
 
@@ -559,9 +568,11 @@ class TestVerify:
             found: cli.Command, args: argparse.Namespace
         ) -> int:
             world = await build_world()
+
             await world.database.execute(
                 "UPDATE sources SET weight = ? WHERE id = 'alpha'", (weight,)
             )
+
             monkeypatch.setattr(context, "default", lambda _adapters: world.ctx)
 
             return await execute(found, args)
@@ -577,6 +588,7 @@ class TestVerify:
             stopped = exit_.code
 
         assert stopped == status
+
         assert capsys.readouterr().out.splitlines() == (
             ["no invariant is violated"]
             if status is None

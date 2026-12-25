@@ -43,6 +43,7 @@ async def test_every_stage_record_carries_a_duration_in_seconds(
     seconds = [
         logs.field(record, "seconds") for record in logs.records(caplog, _MESSAGE)
     ]
+
     assert len(seconds) == len(run_record.STAGES)
     assert all(isinstance(value, float) and value >= 0.0 for value in seconds)
 

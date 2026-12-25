@@ -143,6 +143,7 @@ def _build_item(
     canonical_url = _canonical_tweet_url(card.handle, card.id)
     text = _social.optional_string(card.text) or ""
     first_line = next((line for line in text.split("\n") if line.strip() != ""), "")
+
     title = (
         first_line[:_TITLE_LENGTH] if first_line != "" else f"Post by @{card.handle}"
     )

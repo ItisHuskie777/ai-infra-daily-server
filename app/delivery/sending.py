@@ -1,5 +1,3 @@
-"""Asks the provider for a batch and stores what became of it."""
-
 import asyncio
 import time
 from collections.abc import Awaitable
@@ -38,6 +36,7 @@ async def stored(action: Callable[[], Awaitable[bool]], *, wait_seconds: float) 
     the change took effect, so it is made again: each names the claim, and one that did
     take effect ended the claim, so the second changes nothing. After the last failure
     the exception goes on, and the batch is claimed again when its time is up."""
+
     for attempt in range(1, _STORE_ATTEMPTS):
         try:
             return await action()
@@ -75,6 +74,7 @@ async def suppress_if_invalid(
 ) -> bool:
     """For a message refused on its own. Without other mail accepted lately, the fault
     can be in every message, and then no address is to blame."""
+
     if failure.code != _INVALID_MESSAGE or not await ctx.batches.any_sent_since(
         now - _ACCEPTED_WITHIN
     ):
@@ -94,6 +94,7 @@ class Sender:
 
     async def send(self, opened: OpenBatch) -> None:
         """No transaction is open while the provider works."""
+
         if len(opened.addressed) == 0:
             # Its edition or its readers are gone.
             await self.give_up(opened.batch, was_asked=opened.is_repeat, error="gone")
@@ -101,9 +102,11 @@ class Sender:
             return
 
         started = time.monotonic()
+
         outcome = await self._ctx.email.send_batch(
             opened.messages, idempotency_key=opened.batch.id
         )
+
         count_answer(outcome, seconds=time.monotonic() - started)
 
         if isinstance(outcome, SentBatch):
@@ -117,6 +120,7 @@ class Sender:
     async def give_up(self, batch: SendBatch, *, was_asked: bool, error: str) -> None:
         """Ends a batch that must not be repeated. If the provider was asked, its
         digests may have gone out, so they count as sent and are not made again."""
+
         state = "unknown" if was_asked else "expired"
 
         async def end() -> bool:
@@ -161,10 +165,12 @@ class Sender:
                     if entry.delivery_id is not None
                 },
             )
+
             # A member without a message in this attempt can have had one in the first.
             left = await ctx.deliveries.end_batch(
                 opened.batch.id, state="unknown", error="account_changed"
             )
+
             now = await ctx.database.now()
 
         due = [entry.due_at for entry in opened.addressed if entry.due_at is not None]
@@ -196,6 +202,7 @@ class Sender:
                     "The provider refuses this service; sending stops for a while.",
                     extra={"error": failure.error, "wait_seconds": wait},
                 )
+
                 await self._not_accepted(opened, wait, reason="batch_dissolved")
             case EmailError.PERMANENT_BATCH if not opened.is_repeat or failure.code:
                 await self._refused(opened, failure)
@@ -224,6 +231,7 @@ class Sender:
         """The provider took nothing this time. If it cannot have taken the batch
         before either, the batch is dissolved, and its readers are looked at again when
         the digests are put into another one. Otherwise only its own key can tell."""
+
         if opened.is_repeat:
             packed = await asyncio.to_thread(payload.pack, opened.messages)
 
@@ -254,11 +262,13 @@ class Sender:
 
     async def _refused(self, opened: OpenBatch, failure: BatchFailure) -> None:
         """A message in the batch is at fault, so halves find out which."""
+
         if self._breaker.refused(now=time.monotonic()):
             logger.error(
                 "The provider refuses every batch; sending stops for a while.",
                 extra={"code": failure.code},
             )
+
             await self._not_accepted(
                 opened, LONG_WAIT_SECONDS, reason="batch_dissolved"
             )
@@ -275,6 +285,7 @@ class Sender:
 
         async def split() -> bool:
             ctx = self._ctx
+
             halves = {
                 ctx.ids.new(): half for half in (ids[:middle], ids[middle:]) if half
             }
@@ -317,6 +328,7 @@ class Sender:
                 is_invalid = await suppress_if_invalid(
                     ctx, opened.addressed[0].message.to, failure, now=now
                 )
+
                 count = await ctx.deliveries.end_batch(
                     opened.batch.id,
                     state="failed",

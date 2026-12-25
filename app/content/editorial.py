@@ -49,15 +49,19 @@ class ScoredEvent(Model):
 
 def rubric() -> Rubric:
     has_field = settings.RESEARCH_FIELD_ENABLED
+
     system_prompt = (
         f"{_INTRODUCTION}{rank.SCALE_RULE}{rank.FORUM_RULE}{rank.TAG_RULE}"
         f"{_FIELD_RULE if has_field else ''}{_untrusted.RULE}"
     )
+
     preface = ("Editorial brief:", settings.EDITORIAL_BRIEF)
+
     topics = {
         **recommend.TOPIC_DESCRIPTIONS,
         Topic.RESEARCH: _FIELD_RESEARCH if has_field else _ANY_RESEARCH,
     }
+
     material = [system_prompt, *preface, *(f"{key}: {topics[key]}" for key in topics)]
 
     return Rubric(
@@ -77,6 +81,7 @@ def editorial_score(
     now: datetime,
 ) -> float:
     """The recommendation score of a reader who has set nothing."""
+
     signals = recommend.signals_for(
         event, relevance=relevance, topics=topics, sources=sources, now=now
     )
@@ -97,20 +102,25 @@ async def score_window(
     ctx: StageContext, sources: dict[str, Source]
 ) -> list[ScoredEvent]:
     """Every event of the window, best first."""
+
     now = ctx.clock.now()
+
     stored = await ctx.events.list_updated_since(
         now - timedelta(hours=settings.EVENT_WINDOW_HOURS)
     )
+
     events = [
         allowed
         for event in stored
         if (allowed := link_policy.allowed_items(event)) is not None
     ]
+
     paper_sources = {
         source.id
         for source in sources.values()
         if source.category is SourceCategory.PAPER
     }
+
     judged_by = rubric()
     scored: list[ScoredEvent] = []
 
@@ -132,6 +142,7 @@ async def score_window(
                 sources=sources,
                 now=now,
             )
+
             scored.append(
                 ScoredEvent(
                     event=RankedEvent(
@@ -147,6 +158,7 @@ async def score_window(
             )
 
     scored.sort(key=lambda entry: (-entry.event.relevance_score, entry.event.id))
+
     logger.info(
         "Scored the event window.",
         extra={

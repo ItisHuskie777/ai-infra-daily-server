@@ -87,6 +87,7 @@ def check(preferences: Preferences) -> PreferenceError | None:
 
 def within_bounds(interests: Interests) -> Interests:
     """What was learned from an answer can go over the limit; the oldest words go."""
+
     return interests.model_copy(
         update={
             name: tuple(entry[:MAX_ENTRY_LENGTH] for entry in getattr(interests, name))[
@@ -106,6 +107,7 @@ async def save(
     sources: Sequence[SourceChange] = (),
 ) -> OnSuccess[None]:
     """All of it or nothing. `version` is the one the reader was shown."""
+
     refused = check(preferences)
 
     if refused is not None:

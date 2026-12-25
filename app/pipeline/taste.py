@@ -19,6 +19,7 @@ def with_preference(
     interests: Interests, title: str | None, direction: Direction
 ) -> Interests:
     """Learns the distinctive words of a title that the reader wants more or less of."""
+
     if direction == "more":
         include = _keywords.extract_keywords(title or "", interests.keywords_include)
 

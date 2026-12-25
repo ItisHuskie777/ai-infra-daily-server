@@ -360,4 +360,5 @@ async def seed_default_sources(ctx: StageContext) -> int:
     """Inserts the seeds the database lacks and brings the others up to date with this
     file, so a corrected feed address reaches a database seeded earlier. The owner's
     `enabled` and `weight` are never overwritten."""
+
     return await ctx.sources.seed(DEFAULT_SOURCES, now=ctx.clock.now())

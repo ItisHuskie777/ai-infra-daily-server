@@ -61,6 +61,7 @@ def load(environment: Mapping[str, str]) -> ModuleType:
     spec = importlib.util.spec_from_file_location(
         "settings_under_test", settings.__file__
     )
+
     assert spec is not None
     assert spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -101,6 +102,7 @@ class TestRequire:
             return {*settings.REQUIRED[command], *settings.OPTIONAL[command]}
 
         assert not used("serve") & {"LLM_API_KEY", "RESEND_API_KEY"}
+
         assert not used("content") & {
             "SECRET_KEYS",
             "EMAIL_HMAC_KEYS",
@@ -108,6 +110,7 @@ class TestRequire:
             "RESEND_API_KEY",
             "RESEND_WEBHOOK_SECRETS",
         }
+
         assert "LLM_API_KEY" not in used("deliver")
 
     def test_the_settings_of_the_test_run_are_enough_for_version_3(self) -> None:
@@ -127,9 +130,11 @@ class TestRequire:
         loaded = load({**COMMON, "DATABASE_POOL_MAX": value})
 
         assert loaded.DATABASE_POOL_MAX == 10
+
         assert loaded.require("admin") == (
             "DATABASE_POOL_MAX must be a whole number from 1 to 1000",
         )
+
         assert loaded.require("migrate") == ()
 
     @pytest.mark.parametrize("value", ["nan", "inf", "-0.1", "1.1", "half"])
@@ -152,6 +157,7 @@ class TestRequire:
             "DATABASE_URL": "mysql://aid:canary@db.example/aid",
             "PUBLIC_BASE_URL": "http://canary.example.org",
         }
+
         found = problems("serve", changes)
 
         assert len(found) == 4
@@ -252,6 +258,7 @@ class TestValues:
 
         assert loaded.SECRET_KEYS == ("b", "a")
         assert loaded.SIGNUP_ALLOWED_DOMAINS == ("b.example", "a.example")
+
         assert (
             ip_network("10.0.0.0/8"),
             ip_network("2001:db8::1/128"),
@@ -262,12 +269,14 @@ class TestValues:
     ) -> None:
         source = Path(settings.__file__).read_text(encoding="utf-8")
         example = (ROOT / ".env.example").read_text(encoding="utf-8")
+
         read = set(
             re.findall(
                 r"_(?:text|integer|decimal|switch|list|networks)\(\s*\"([A-Z_0-9]+)\"",
                 source,
             )
         )
+
         used = {
             name
             for table in (settings.REQUIRED, settings.OPTIONAL)
@@ -277,6 +286,7 @@ class TestValues:
 
         assert len(read) > 60
         assert read - used == {"DELIVERY_HOUR"}
+
         assert {
             name
             for name in read
@@ -291,6 +301,7 @@ class TestValues:
 
         assert len(shown) > 40
         assert written._INVALID == {}
+
         assert {name: getattr(written, name) for name in shown} == {
             name: getattr(defaults, name) for name in shown
         }

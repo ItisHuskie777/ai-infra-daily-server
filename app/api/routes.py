@@ -184,6 +184,7 @@ def _log_run_result(run_id: str, task: asyncio.Task[run.RunOutcome]) -> None:
             return
 
         outcome = task.result()
+
         logger.info(
             "Manual run finished.",
             extra={"digest_id": outcome.digest_id, "reason": outcome.reason},
@@ -206,6 +207,7 @@ async def _manual_run(
             path = await preview.write(
                 outcome.preview_html, f"{ctx.clock.now():%Y-%m-%d}"
             )
+
             logger.info("Dry run preview written.", extra={"path": str(path)})
 
         return outcome
@@ -222,6 +224,7 @@ async def _manual_run(
 async def health(ctx: Ctx) -> HealthResponse:
     """Answers from the database, so it also says whether the pipeline is alive: the
     last run attempted and the last day a digest went out."""
+
     runs = await ctx.runs.list_recent(limit=1)
     last = runs[0] if runs else None
 
@@ -274,10 +277,12 @@ def _confirm_page(
 ) -> HTMLResponse:
     """Email links only show this page; the change happens when the owner presses the
     button, so mail scanners that open every link change nothing."""
+
     hidden = "".join(
         f'<input type="hidden" name="{escape(name)}" value="{escape(value)}">'
         for name, value in fields.items()
     )
+
     html = (
         '<!doctype html><html lang="en"><head><meta charset="utf-8">'
         '<meta name="robots" content="noindex">'
@@ -293,11 +298,13 @@ def _confirm_page(
 def _link_result(result: OnSuccess[str], *, link: str) -> HTMLResponse:
     if is_error(result):
         reason = result if isinstance(result, LinkError) else LinkError.FAILED
+
         # NOTE: The page tells the owner little on purpose, so the reason is logged.
         # The token is not: it would still open the link for whoever reads the log.
         logger.warning(
             "Email link refused.", extra={"link": link, "reason": str(reason)}
         )
+
         title, body, status = _LINK_PAGES[reason]
 
         return _page(title, body, status=status)
@@ -525,10 +532,12 @@ async def start_run(
         return _error("a run is already in progress", 409)
 
     run_id = ctx.ids.new()
+
     task = asyncio.create_task(
         _manual_run(ctx, run_id, force=body.force, dry_run=body.dry_run),
         name=f"run-{run_id}",
     )
+
     task.add_done_callback(functools.partial(_log_run_result, run_id))
     state.run_task = task
     logger.info("Manual run started.", extra={"run_id": run_id})

@@ -54,6 +54,7 @@ async def test_a_run_logs_one_error_record_for_each_violation_it_finds(
     """The second run of the day is skipped by the schedule, as twenty-three of the
     day's twenty-four are. If only a run that sends checked, a state broken at noon
     would be reported the next morning."""
+
     caplog.set_level("INFO")
     world.new_items("alpha", 2)
     await world.run()
@@ -64,10 +65,12 @@ async def test_a_run_logs_one_error_record_for_each_violation_it_finds(
     outcome = await world.run()
 
     records = logs.records(caplog, _MESSAGE)
+
     assert _violations(caplog) == [
         ("I6", "source alpha has weight 2.5"),
         ("I6", "source beta has weight 0.1"),
     ]
+
     assert {record.levelname for record in records} == {"ERROR"}
     assert {record.name for record in records} == {"app.pipeline.run"}
     assert (outcome.status, outcome.reason) == (RunStatus.SKIPPED, "already_sent_today")
@@ -80,11 +83,13 @@ async def test_a_violation_does_not_change_what_the_run_does(
     are in two sent digests. The check reports that. Refusing to send, repairing the
     rows or failing the run would each be a decision about the owner's digest made
     from a diagnosis."""
+
     world.new_items("alpha", 2)
     await world.run()
     row = await world.database.fetch_one("SELECT * FROM digests")
     placed = await world.database.fetch_all("SELECT * FROM digest_events")
     assert row is not None
+
     copies = [{**row, "id": "dig-again", "date": "2026-11-01"}] + [
         {**placement, "digest_id": "dig-again"} for placement in placed
     ]
@@ -118,6 +123,7 @@ async def test_a_run_that_crashes_reports_the_state_it_crashed_on(
     """A weight outside its range cannot be read into a `Source`, so every run that
     reaches the sources crashes on it. The run record says `ValidationError`; the
     violation record says which source and which weight."""
+
     caplog.set_level("INFO")
     world.new_items("alpha", 2)
     await world.database.execute("UPDATE sources SET weight = 2.5 WHERE id = 'gamma'")
@@ -137,6 +143,7 @@ async def test_a_run_that_repairs_a_state_does_not_report_it(
     """A run killed an hour and a half ago left its lease and an open record. The
     next run takes the lease over and closes the record before it does anything
     else, so at its end there is nothing to report."""
+
     caplog.set_level("INFO")
     world.new_items("alpha", 2)
     world.database.kill_at(8)
@@ -159,6 +166,7 @@ async def test_a_lease_left_by_a_run_without_a_record_is_reported_by_that_run(
     release fails the lease stays, and nothing stored says that its holder is over:
     only the run itself knows. Found by three mutants that passed no run id to the
     check and survived."""
+
     caplog.set_level("INFO")
     world.new_items("alpha", 2)
     await world.run()
@@ -172,9 +180,11 @@ async def test_a_lease_left_by_a_run_without_a_record_is_reported_by_that_run(
     holders = await lease_holders(world)
 
     assert len(holders) == 1
+
     assert _violations(caplog) == [
         ("I3", f"the lease is still held by {holders[0]}, which has ended")
     ]
+
     assert [run.outcome for run in await runs(world)] == [RunStatus.SENT]
 
 

@@ -63,6 +63,7 @@ async def _feed_source(world: World, source_id: str, url: str) -> Source:
     source = (await world.add_source(source_id)).model_copy(
         update={"config": RssConfig(url=url)}
     )
+
     await world.ctx.sources.seed([source], now=world.clock.now())
 
     return source
@@ -77,7 +78,9 @@ async def test_a_feed_that_redirects_to_a_private_address_is_a_failed_source(
             _OTHER_PUBLIC: httpx.Response(200, text=_FEED),
         }
     )
+
     ctx = _context_with_real_http(world, network)
+
     sources = [
         await _feed_source(world, "redirecting", f"http://{_PUBLIC}/feed"),
         await _feed_source(world, "healthy", f"http://{_OTHER_PUBLIC}/feed"),
@@ -86,10 +89,12 @@ async def test_a_feed_that_redirects_to_a_private_address_is_a_failed_source(
     outcome = await fetch_all.fetch_all(ctx, sources, adapters={"rss": RssAdapter()})
 
     assert "10.0.0.1" not in network.contacted
+
     assert {health.source_id: health.ok for health in outcome.health} == {
         "redirecting": False,
         "healthy": True,
     }
+
     assert [item.title for item in outcome.items] == ["A report from the healthy feed"]
 
 

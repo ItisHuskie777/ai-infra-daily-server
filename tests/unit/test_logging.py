@@ -22,6 +22,7 @@ def record(
     built = stdlib_logging.LogRecord(
         "app.test", stdlib_logging.WARNING, "file.py", 1, message, (), None
     )
+
     built.created = 0.0
     vars(built).update(extra)
 
@@ -99,6 +100,7 @@ class TestScoped:
             "b",
             "alpha",
         )
+
         assert outer["stage"] == "a"
         assert "source" not in outer
 
@@ -118,6 +120,7 @@ class TestScoped:
 @pytest.fixture
 def clean_root(monkeypatch: pytest.MonkeyPatch) -> Iterator[stdlib_logging.Logger]:
     """The root logger as before `configure`, put back afterwards."""
+
     root = stdlib_logging.getLogger()
     handlers = list(root.handlers)
     level = root.level
@@ -169,15 +172,18 @@ class TestSecretsInALine:
             built = record(
                 f"Refused {key}.", headers={"authorization": f"Bearer {key}"}
             )
+
             built.exc_info = sys.exc_info()
 
         line = logging._JsonFormatter().format(built)
 
         assert key not in line
         assert json.loads(line)["message"] == "Refused [DEEPSEEK_API_KEY]."
+
         assert json.loads(line)["headers"] == {
             "authorization": "Bearer [DEEPSEEK_API_KEY]"
         }
+
         assert "Bearer [DEEPSEEK_API_KEY]'" in json.loads(line)["exception"]
 
     def test_a_field_of_the_scope_is_searched_too(self) -> None:

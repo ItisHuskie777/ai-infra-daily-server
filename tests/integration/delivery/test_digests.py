@@ -45,6 +45,7 @@ class TestMorning:
         await world.morning()
 
         stored = json.loads(str((await world.delivery("ann"))["placements_json"]))
+
         assert stored[:3] == [
             ["event-0", "item-0", "models", 0],
             ["event-7", "item-7", "models", 1],
@@ -68,6 +69,7 @@ class TestMorning:
         by_size = [
             len(attempt.messages) for attempt in world.email.batches.attempts[2:]
         ]
+
         assert sorted(by_count) == [5, 100]
         assert max(by_size) == 2
         assert sum(by_size) == 105
@@ -98,6 +100,7 @@ class TestWhatWasReceived:
         await world.morning()
         await world.advance(days=1)
         now = await world.database.now()
+
         await world.add_edition(
             "next",
             custom=[
@@ -119,6 +122,7 @@ class TestWhatWasReceived:
             "UPDATE edition_entries SET title_key = title_key || 'again' "
             "WHERE edition_id = 'next'"
         )
+
         await world.morning()
 
         assert await _placed(world, "ann", "2026-12-08") == {"event-1", "event-2"}
@@ -133,9 +137,11 @@ class TestWhatWasReceived:
         await world.advance(days=1)
         await world.add_edition("next", first=1, entries=4)
         await world.enqueue()
+
         await world.database.execute(
             "UPDATE deliveries SET state = ? WHERE local_date = '2026-12-07'", (state,)
         )
+
         ctx = world.context()
 
         received = await ctx.deliveries.received(["ann"], first_date="2026-12-01")
@@ -188,9 +194,11 @@ class TestDailyCap:
         await world.deliver()
 
         assert len(world.recipients) == 3
+
         waiting = [
             state for state in (await world.states()).values() if state != "sent"
         ]
+
         assert waiting == ["built", "built"]
 
 
@@ -248,6 +256,7 @@ class TestFailuresOfTheWorker:
             return await real()
 
         monkeypatch.setattr(DigestLoop, "step", lambda _: failing_once())
+
         async with asyncio.timeout(20):
             await loop.run()
 

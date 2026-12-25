@@ -116,12 +116,15 @@ async def fetch_all(
 ) -> FetchOutcome:
     """Fetches every enabled source; a failure is recorded and reported in source order,
     never propagated (FR1.5). Items are deduplicated by id across sources."""
+
     enabled = [source for source in sources if source.enabled]
     started_at = ctx.clock.now()
     semaphore = asyncio.Semaphore(settings.SOURCE_FETCH_CONCURRENCY)
+
     settled = await asyncio.gather(
         *(_fetch_one(ctx, source, adapters, semaphore) for source in enabled)
     )
+
     seen: set[str] = set()
     items: list[SourceItem] = []
     health: list[SourceHealth] = []

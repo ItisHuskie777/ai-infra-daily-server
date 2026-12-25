@@ -56,6 +56,7 @@ class TestEmbed:
     ) -> None:
         """Two batches are stored and the vectors of the third are dropped, so the
         fourth request for pending items returns the third batch again."""
+
         store_embeddings = ItemRepository.store_embeddings
         calls = 0
 
@@ -69,6 +70,7 @@ class TestEmbed:
                 await store_embeddings(self, vectors)
 
         monkeypatch.setattr(ItemRepository, "store_embeddings", drop_the_third)
+
         await store(
             world,
             [_item(world, "alpha", f"p{index}", hours_old=index) for index in range(6)],
@@ -77,6 +79,7 @@ class TestEmbed:
         await embed.embed_pending_items(world.ctx, batch_size=2)
 
         assert [len(call) for call in world.embeddings.calls] == [2, 2, 2]
+
         assert logs.interface_record(
             caplog,
             "Items did not leave the unembedded set after being stored; stopping.",
@@ -91,6 +94,7 @@ class TestCluster:
         old = _item(world, "alpha", "old", hours_old=2)
         new = _item(world, "beta", "new")
         await store(world, [old, new], [unit(0), planted(0.9)])
+
         await _without_foreign_keys(
             world, "UPDATE items SET event_id = ? WHERE id = ?", _GONE_EVENT, old.id
         )
@@ -100,6 +104,7 @@ class TestCluster:
         assert logs.interface_record(
             caplog, "Item refers to a missing event; placing it afresh."
         ) == {"item_id": new.id, "event_id": _GONE_EVENT}
+
         assert outcome.created == (cluster.event_id_for(new.id),)
         assert await event_of(world, new) == cluster.event_id_for(new.id)
 
@@ -127,11 +132,13 @@ class TestCluster:
         """Three events exist. Seven items arrive: two start events of their own,
         four are near-duplicates spread over two of the old events, and one joins
         the third old event at a lower similarity."""
+
         caplog.set_level("INFO", logger="app.pipeline.cluster")
         old = [_item(world, "alpha", f"old{axis}", hours_old=3) for axis in range(3)]
         await store(world, old, [unit(axis) for axis in range(3)])
         await cluster.cluster_recent_items(world.ctx)
         caplog.clear()
+
         arrivals = {
             "own-a": unit(3),
             "own-b": unit(4),
@@ -141,6 +148,7 @@ class TestCluster:
             "dup-d": planted(0.99, base=1, other=13),
             "join": planted(0.9, base=2, other=14),
         }
+
         await store(
             world,
             [_item(world, "beta", slug) for slug in arrivals],
@@ -155,7 +163,9 @@ class TestCluster:
             "events_updated": 3,
             "near_duplicates": 4,
         }
+
         assert (len(outcome.created), len(outcome.updated)) == (2, 3)
+
         assert (
             len(
                 logs.interface_records(
@@ -178,6 +188,7 @@ class TestThreads:
         )
 
         assert linked == 1
+
         assert logs.interface_record(caplog, "Event to link was not found.") == {
             "event_id": "evt-missing"
         }
@@ -186,6 +197,7 @@ class TestThreads:
         self, world: World, caplog: pytest.LogCaptureFixture
     ) -> None:
         await make_event(world, "evt-orphan", [_item(world, "alpha", "orphan")])
+
         await _without_foreign_keys(
             world,
             "UPDATE events SET thread_id = ? WHERE id = ?",
@@ -198,6 +210,7 @@ class TestThreads:
         assert logs.interface_record(
             caplog, "Event refers to a missing thread; relinking it."
         ) == {"event_id": "evt-orphan", "thread_id": _GONE_THREAD}
+
         assert linked == 1
         found = await world.ctx.events.find_by_id("evt-orphan")
         assert not is_error(found)
@@ -207,6 +220,7 @@ class TestThreads:
         self, world: World, caplog: pytest.LogCaptureFixture
     ) -> None:
         caplog.set_level("INFO", logger="app.pipeline.threads")
+
         await world.ctx.threads.create(
             Thread(
                 id="thr-followed",

@@ -14,6 +14,7 @@ from tests.fakes.delivery import DeliveryWorld
 @pytest.fixture(autouse=True)
 def quick_settings(monkeypatch: pytest.MonkeyPatch) -> None:
     """A rate that no test waits for, and no canaries by chance."""
+
     monkeypatch.setattr(settings, "EMAIL_SENDS_PER_SECOND", 10_000.0)
     monkeypatch.setattr(settings, "DELIVERY_WORKERS", 1)
     monkeypatch.setattr(settings, "CANARY_PERCENT", 0.0)
@@ -33,6 +34,7 @@ def world_address(request: pytest.FixtureRequest, tmp_path: Path) -> str:
 @pytest.fixture
 async def world(world_address: str) -> AsyncGenerator[DeliveryWorld]:
     """At eight in the morning in London, on each engine."""
+
     if world_address.startswith("postgresql://"):
         built = await delivery.create_world(delivery.postgres(world_address))
     else:

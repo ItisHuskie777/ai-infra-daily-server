@@ -36,6 +36,7 @@ def _describe(index: int, placement: DigestEventPlacement) -> str:
     items = sorted(
         placement.event.items, key=lambda item: item.published_at, reverse=True
     )
+
     headlines = " | ".join(_untrusted.fence(item.title) for item in items[:3])
 
     return f"[{index}] ({placement.section}) {headlines}"
@@ -82,6 +83,7 @@ def _merged(
 
     for other in others:
         items.update({item.id: item for item in other.event.items})
+
         item_ids.extend(
             item_id for item_id in other.item_ids if item_id not in item_ids
         )
@@ -102,6 +104,7 @@ def apply_plan(
     """Pure: each group collapses into its highest-scoring member, which takes the
     others' items, and repeats are dropped. Out-of-range or reused numbers are
     ignored, so a sloppy reply cannot remove the wrong story."""
+
     valid = range(len(placements))
     merged: dict[int, DigestEventPlacement] = {}
     dropped: set[int] = set()
@@ -137,6 +140,7 @@ async def review(
     """One model call over the whole selection: stories reported several times today
     become one entry, and stories that only repeat recent days are left out. When the
     call fails the selection goes out unchanged."""
+
     if len(placements) < 2:
         return list(placements)
 
@@ -155,6 +159,7 @@ async def review(
         return list(placements)
 
     reviewed = apply_plan(placements, plan.same_story, plan.repeats)
+
     logger.info(
         "Editor review applied.",
         extra={
@@ -173,6 +178,7 @@ async def merge_same_story(
 ) -> list[DigestEventPlacement]:
     """The part of `review` that is the same for every reader. What a reader has
     received before is not known here, and no entry is dropped for it."""
+
     if len(placements) < 2:
         return list(placements)
 

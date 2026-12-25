@@ -66,6 +66,7 @@ class Keyrings:
 
 def hkdf(secret: bytes, *, salt: bytes, info: bytes, length: int) -> bytes:
     """HKDF with SHA-256 (RFC 5869)."""
+
     pseudorandom = hmac.digest(salt or bytes(_HASH_LENGTH), secret, _HASH)
     block = b""
     output = b""
@@ -82,6 +83,7 @@ def hkdf(secret: bytes, *, salt: bytes, info: bytes, length: int) -> bytes:
 def derive(secret: str, purpose: KeyPurpose) -> DerivedKey:
     """The key id is derived from the secret alone, so reordering or extending the list
     of secrets does not change it."""
+
     raw = secret.encode()
 
     return DerivedKey(
@@ -112,17 +114,20 @@ def find(ring: Keyring, key_id: str) -> DerivedKey | None:
 
 def mac(key: DerivedKey, message: str) -> str:
     """For an address, `message` MUST be what `normalise_email` returned."""
+
     return hmac.new(key.value, message.encode(), _HASH).hexdigest()
 
 
 def macs(ring: Keyring, message: str) -> tuple[str, ...]:
     """What `mac` gives under every key, for a lookup: the row may have been written
     before the last rotation."""
+
     return tuple(mac(key, message) for key in ring)
 
 
 def mac_matches(ring: Keyring, message: str, candidate: str) -> bool:
     """Compares with every key, without stopping at the first match."""
+
     found = [
         hmac.compare_digest(expected.encode(), candidate.encode())
         for expected in macs(ring, message)
@@ -134,6 +139,7 @@ def mac_matches(ring: Keyring, message: str, candidate: str) -> bool:
 def _is_plain(text: str) -> bool:
     """No white space, control, format (bidirectional marks, joiners), private-use,
     surrogate or unassigned characters."""
+
     return all(unicodedata.category(character)[0] not in "CZ" for character in text)
 
 
@@ -171,6 +177,7 @@ def _folded(text: str) -> str:
 
 def normalise_email(text: str) -> OnSuccess[str]:
     """The one spelling of an address that is stored, compared, hashed and mailed."""
+
     trimmed = text.strip(" ")
 
     # NOTE: The limit is checked before the text is worked on, since anyone can post it.

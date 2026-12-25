@@ -206,6 +206,7 @@ class Provider:
     def _seconds_until_admitted(self) -> int | None:
         """None admits the request and counts it. A refused one does not count, so a
         client that waits as told is let in."""
+
         now = self._clock()
 
         while self._admitted and now - self._admitted[0] >= _WINDOW_SECONDS:
@@ -264,6 +265,7 @@ class Provider:
 
     def _write(self, key: str | None, messages: list[_Message], ids: list[str]) -> None:
         at = datetime.now(UTC).isoformat()
+
         lines = [
             json.dumps(
                 {
@@ -279,6 +281,7 @@ class Provider:
             for index, (message, id) in enumerate(zip(messages, ids, strict=True))
             for recipient in message.recipients
         ]
+
         self._record.write(("\n".join(lines) + "\n").encode())
 
 
@@ -354,6 +357,7 @@ def main() -> None:
             error_rate=args.error_rate,
             seed=args.seed,
         )
+
         uvicorn.run(
             create_app(provider), host="127.0.0.1", port=args.port, log_level="warning"
         )

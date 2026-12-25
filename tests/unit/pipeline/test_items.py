@@ -31,6 +31,7 @@ class TestEngagementValue:
 class TestChosenItems:
     def test_only_the_picked_items_in_event_order(self) -> None:
         first, second, third = (stored_item(name) for name in "abc")
+
         entry = placement(
             ranked_event("e", [first, second, third]), item_ids=[third.id, first.id]
         )
@@ -59,4 +60,5 @@ class TestKindTables:
             ItemKind.COMMENTARY,
             ItemKind.DISCUSSION,
         ]
+
         assert frozenset({ItemKind.PRIMARY, ItemKind.MEDIA}) == _items.REPORT_KINDS

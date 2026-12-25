@@ -49,6 +49,7 @@ LINK_TOKEN_KINDS = [f"feedback:{signal.value}" for signal in FeedbackSignal] + [
 
 def link_token(world: World, sent: Sent, kind: str) -> str:
     """A token the service would accept on its own route at this moment."""
+
     family, _, detail = kind.partition(":")
     valid_for = timedelta(days=settings.FEEDBACK_TOKEN_DAYS)
 
@@ -71,6 +72,7 @@ def link_token(world: World, sent: Sent, kind: str) -> str:
 def link_fields(world: World, sent: Sent, path: str) -> dict[str, str]:
     """The fields of a link the service would apply, so that in the tests below the
     token is the only thing wrong with the request."""
+
     if path == "/quiz":
         return dict(quiz_links(world)[0])
 
@@ -81,6 +83,7 @@ def link_fields(world: World, sent: Sent, path: str) -> dict[str, str]:
 class TestALinkTokenIsNotAnOwnerToken:
     def test_the_kinds_cover_every_signal_and_both_scopes(self) -> None:
         assert len(LINK_TOKEN_KINDS) == len(FeedbackSignal) + 3
+
         assert {kind.partition(":")[0] for kind in LINK_TOKEN_KINDS} == {
             "feedback",
             "quiz",
@@ -91,6 +94,7 @@ class TestALinkTokenIsNotAnOwnerToken:
         self, world: World, kind: str
     ) -> None:
         """Without this the refusals below could be refusals of a malformed token."""
+
         sent = await send_digest(world)
         token = link_token(world, sent, kind)
 
@@ -128,6 +132,7 @@ class TestALinkTokenIsNotAnOwnerToken:
     ) -> None:
         """The other secret of the service. An operator who mixed the two settings up
         would otherwise have a working owner API and no sign of the mistake."""
+
         before = await dump(world)
 
         response = await send(
@@ -162,6 +167,7 @@ class TestTheOwnerTokenIsNotALinkToken:
     ) -> None:
         sent = await send_digest(world)
         fields = link_fields(world, sent, path)
+
         scope = (
             feedback_token.quiz_scope(fields["question"], fields["answer"])
             if path == "/quiz"
@@ -169,6 +175,7 @@ class TestTheOwnerTokenIsNotALinkToken:
                 fields["signal"], fields["event"], fields["source"], fields["item"]
             )
         )
+
         token = {
             "bare": settings.OWNER_TOKEN,
             "as bearer text": f"Bearer {settings.OWNER_TOKEN}",
@@ -183,6 +190,7 @@ class TestTheOwnerTokenIsNotALinkToken:
                 scope=scope,
             ),
         }[shape]
+
         before = await dump(world)
 
         response = await client.post(path, data={**fields, "token": token})
@@ -200,6 +208,7 @@ class TestTheOwnerTokenIsNotALinkToken:
         """A confirm page checks nothing and shows the fields it was given, whatever
         they are; the refusal is at the button. What matters here is that opening it
         does nothing and that the page offers no other way in."""
+
         sent = await send_digest(world)
         fields = {**link_fields(world, sent, path), "token": settings.OWNER_TOKEN}
         before = await dump(world)
@@ -222,6 +231,7 @@ class TestTheOwnerTokenIsNotALinkToken:
     ) -> None:
         """A link with no token and the owner's header: being the owner does not
         stand in for the token of the link."""
+
         sent = await send_digest(world)
         fields = {**link_fields(world, sent, path), "token": ""}
         assert set(fields) <= set(parameters)

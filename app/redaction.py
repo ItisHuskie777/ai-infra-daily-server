@@ -1,15 +1,15 @@
-"""Takes the service's secrets out of text that leaves it.
-
-The service never writes a secret into a log line or a record itself. Others do: a
-provider that answers a refused request with the headers it was sent, a client
-library whose exception quotes the header it could not send, a browser that names
-the cookie it could not set. That text reaches the log with the exception and the
-database with the run record, and from there the owner API and the command line.
-
-`redact` is therefore applied at the two places where text leaves: the log formatter,
-for every line whoever wrote it, and the two places that store the text of an
-exception. It replaces a secret as it is written in the settings. It does not find
-one that was encoded on the way (base64, percent-encoding)."""
+# NOTE: Takes the service's secrets out of text that leaves it.
+#
+# The service never writes a secret into a log line or a record itself. Others do: a
+# provider that answers a refused request with the headers it was sent, a client library
+# whose exception quotes the header it could not send, a browser that names the cookie
+# it could not set. That text reaches the log with the exception and the database with
+# the run record, and from there the owner API and the command line.
+#
+# `redact` is therefore applied at the two places where text leaves: the log formatter,
+# for every line whoever wrote it, and the two places that store the text of an
+# exception. It replaces a secret as it is written in the settings. It does not find one
+# that was encoded on the way (base64, percent-encoding).
 
 import json
 from urllib.parse import unquote
@@ -41,6 +41,7 @@ _MIN_LENGTH = 8
 def _database_secrets() -> list[tuple[str, str]]:
     """The address as a whole and its password alone, as written and decoded: a driver
     quotes the one, a server the other."""
+
     url = settings.DATABASE_URL
     credentials = url.partition("://")[2].rpartition("@")[0]
     password = credentials.partition(":")[2]
@@ -70,6 +71,7 @@ def _secrets() -> list[tuple[str, str]]:
 def redact(text: str) -> str:
     """`text` with `[NAME_OF_THE_SETTING]` in the place of each secret, also where
     the secret is written with the escapes of a JSON string."""
+
     for value, name in _secrets():
         text = text.replace(value, f"[{name}]")
         text = text.replace(json.dumps(value, ensure_ascii=False)[1:-1], f"[{name}]")

@@ -15,16 +15,19 @@ async def lease_holders(world: World) -> list[str]:
 
 async def runs(world: World) -> list[RunRecord]:
     """Oldest first."""
+
     return list(reversed(await world.ctx.runs.list_recent(limit=1000)))
 
 
 async def digests(world: World) -> list[Digest]:
     """Oldest first."""
+
     return list(reversed(await world.ctx.digests.list_recent(limit=1000)))
 
 
 async def sent_items(world: World) -> list[tuple[str, str]]:
     """One `(digest id, item id)` pair for every item of every digest that was sent."""
+
     rows = await world.database.fetch_all(
         "SELECT d.id AS digest_id, listed.value AS item_id FROM digest_events de "
         "JOIN digests d ON d.id = de.digest_id, json_each(de.item_ids_json) AS listed "

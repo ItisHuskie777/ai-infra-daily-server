@@ -78,6 +78,7 @@ _PLACEHOLDER_OR_OPAQUE = re.compile(
 def translate(sql: str) -> str:
     """Numbers the `?` placeholders as `$1`, `$2` and so on. A question mark inside a
     literal, a quoted name or a comment stays as it is."""
+
     count = 0
 
     def numbered(match: re.Match[str]) -> str:
@@ -264,6 +265,7 @@ class PostgresDatabase(ImplementsDatabase):
     @override
     async def backup(self, path: Path) -> OnSuccess[None]:
         """A copy of a PostgreSQL database is made by `pg_dump` or by the platform."""
+
         return DatabaseError.NOT_SUPPORTED
 
     async def _run[T](
@@ -276,6 +278,7 @@ class PostgresDatabase(ImplementsDatabase):
         the pool, where it is a unit of its own and is done again after an error that
         proves it changed nothing. A block is never repeated from here: only its
         owner knows what it had done before the statement that failed."""
+
         task = asyncio.current_task()
         block = None if task is None else self._blocks.get(task)
 
@@ -337,6 +340,7 @@ class PostgresDatabase(ImplementsDatabase):
 def _bindable(params: Params) -> tuple[object, ...]:
     """PostgreSQL refuses a text that holds the character NUL, which a fetched page
     can contain and SQLite stores."""
+
     return tuple(
         value.replace("\x00", "") if isinstance(value, str) else value
         for value in params
@@ -345,6 +349,7 @@ def _bindable(params: Params) -> tuple[object, ...]:
 
 def _changed_rows(status: str) -> int:
     """`UPDATE 3` and `INSERT 0 3` end with the count; `CREATE TABLE` has none."""
+
     count = status.rpartition(" ")[2]
 
     return int(count) if count.isdecimal() else 0
@@ -356,6 +361,7 @@ def _to_number(text: str) -> int | float:
 
 async def _read_numeric_as_number(connection: _Connection) -> None:
     """The sum of a BIGINT column is NUMERIC, which would arrive as a `Decimal`."""
+
     await connection.set_type_codec(
         "numeric",
         schema="pg_catalog",
@@ -367,6 +373,7 @@ async def _read_numeric_as_number(connection: _Connection) -> None:
 
 async def _lock_migrations(connection: _Connection) -> None:
     """Held until the transaction ends, so a process that dies lets it go."""
+
     await connection.execute(
         "SELECT pg_advisory_xact_lock($1)",
         _MIGRATION_LOCK,
@@ -377,6 +384,7 @@ async def _lock_migrations(connection: _Connection) -> None:
 async def _create_record_of_migrations(connection: _Connection) -> None:
     async with connection.transaction():
         await _lock_migrations(connection)
+
         await connection.execute(
             "CREATE TABLE IF NOT EXISTS schema_migrations "
             "(name TEXT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT now())"
@@ -388,9 +396,11 @@ async def _apply_migration(
 ) -> OnSuccess[bool]:
     """The file and its record are one transaction under the lock, so a second process
     waits and then finds the file recorded."""
+
     try:
         async with connection.transaction():
             await _lock_migrations(connection)
+
             recorded = await connection.fetchval(
                 "SELECT 1 FROM schema_migrations WHERE name = $1", name
             )
@@ -399,6 +409,7 @@ async def _apply_migration(
                 return False
 
             await connection.execute(script, timeout=_MIGRATION_TIMEOUT_SECONDS)
+
             await connection.execute(
                 "INSERT INTO schema_migrations (name) VALUES ($1)", name
             )
