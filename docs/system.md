@@ -58,6 +58,12 @@ pool, which is about 45,000 tokens at 600 entries. Its last answer is kept in `p
 with a fingerprint of the entries, their items and the model, and is used again while the
 fingerprint is the same.
 
+An operator can take an event back with `aid admin event unpublish`. The mark is a row in
+`withdrawn_events` and lives as long as the event. The score step leaves the event out, and
+`publish` checks the draft again in its own transaction. The command and the writes of a run
+take the same lock, that of the run's lease, so one of the two always sees the other. Items of
+a source that is switched off are left out as well, with the texts written from them.
+
 Text from the internet is data for the model: it is marked as such in the prompt, answers are
 checked against a schema, and addresses are removed from what the model writes.
 
