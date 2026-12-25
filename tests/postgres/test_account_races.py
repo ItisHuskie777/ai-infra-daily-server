@@ -133,12 +133,13 @@ class TestSignUp:
 
         assert {answer.status_code for answer in answers} == {303}
         assert await sites[0].value("SELECT count(*) FROM users") == 1
-        assert await sites[0].value("SELECT count(*) FROM login_tokens") == 1
 
-        assert (
-            await sites[0].value("SELECT count(*) FROM outbox")
-            == settings.SIGNUP_MAILS_PER_ADDRESS_PER_HOUR
-        )
+        # One token for each mail, since each browser has a link of its own.
+        for table in ("outbox", "login_tokens"):
+            assert (
+                await sites[0].value(f"SELECT count(*) FROM {table}")
+                == settings.SIGNUP_MAILS_PER_ADDRESS_PER_HOUR
+            )
 
     async def test_the_limit_of_all_mail_is_exact(
         self, sites: list[Site], monkeypatch: pytest.MonkeyPatch
@@ -298,9 +299,11 @@ class TestLoad:
         self, sites: list[Site], monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """A whole company behind one address, through the default limit of requests.
-        The limit of mail is raised: its default lets 2,000 out in an hour."""
+        The limits of mail are raised: their defaults let 2,000 out in an hour, and
+        1,000 of them for one client."""
 
         monkeypatch.setattr(settings, "SIGNUP_MAILS_PER_HOUR", 5_000)
+        monkeypatch.setattr(settings, "SIGNUP_ADDRESSES_PER_IP_PER_HOUR", 5_000)
         browsers = [site.browser() for site in sites]
 
         async def sign_up(turn: int) -> set[int]:

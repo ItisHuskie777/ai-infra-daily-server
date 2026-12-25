@@ -20,9 +20,11 @@ from app.web.context import WebContext
 # and for the whole site, so a sibling domain cannot plant one.
 SESSION_COOKIE = "__Host-session"
 LOGIN_COOKIE = "__Host-login"
+KNOWN_BROWSER_COOKIE = "__Host-known"
 CSRF_HEADER = "x-csrf-token"
 _SESSION_SECONDS = 30 * 24 * 3_600
 _LOGIN_SECONDS = 15 * 60
+_KNOWN_BROWSER_SECONDS = 365 * 24 * 3_600
 _BEARER = "bearer "
 _DEFAULT_PORTS = {"http": 80, "https": 443}
 
@@ -69,6 +71,19 @@ def is_own_origin(request: Request) -> bool:
 
 def csrf_token(keyrings: Keyrings, session: Session) -> str:
     return keys.mac(keyrings.csrf[0], session.token_hash)
+
+
+def _known_browser_message(email: str) -> str:
+    return f"known browser\n{email}"
+
+
+def is_known_browser(ctx: WebContext, request: Request, email: str) -> bool:
+    """Whether the browser was logged in to the address before. It opens nothing; it
+    only keeps the owner's requests for a link apart from those of strangers."""
+
+    given = request.cookies.get(KNOWN_BROWSER_COOKIE, "")
+
+    return keys.mac_matches(ctx.keys.rate_limit, _known_browser_message(email), given)
 
 
 def address_of(request: Request) -> str:
@@ -163,6 +178,16 @@ def set_session(response: Response, token: str) -> None:
 
 def set_login_nonce(response: Response, nonce: str) -> None:
     _set_cookie(response, LOGIN_COOKIE, nonce, seconds=_LOGIN_SECONDS)
+
+
+def set_known_browser(response: Response, ctx: WebContext, email: str) -> None:
+    proof = keys.mac(ctx.keys.rate_limit[0], _known_browser_message(email))
+    _set_cookie(response, KNOWN_BROWSER_COOKIE, proof, seconds=_KNOWN_BROWSER_SECONDS)
+
+
+def forget_browser(response: Response) -> None:
+    clear_session(response)
+    _set_cookie(response, KNOWN_BROWSER_COOKIE, "", seconds=0)
 
 
 def clear_session(response: Response) -> None:

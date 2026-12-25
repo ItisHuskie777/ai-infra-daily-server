@@ -913,8 +913,12 @@ RECORDS: tuple[Record, ...] = (
         "app.web.account_mail",
         "warning",
         "Hourly limit of account mail reached.",
-        {"limit": "SIGNUP_MAILS_PER_HOUR"},
-        "No more account mail goes out this hour; the pages say what they always say.",
+        {
+            "budget": "`sign_up`, `login`, `known_browser` or `unsubscribe`",
+            "limit": "SIGNUP_MAILS_PER_HOUR",
+        },
+        "No more account mail of this kind goes out this hour; the pages say what they "
+        "always say.",
         "anomaly",
     ),
     Record(

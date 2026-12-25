@@ -1,6 +1,7 @@
 from typing import override
 
 from app import logging
+from app.models import Model
 from app.repositories.login_tokens import LoginPurpose
 from app.repositories.sessions import Session
 from app.repositories.users import UserStatus
@@ -23,6 +24,11 @@ class SignInError(ServiceError):
         return "sign_in"
 
 
+class SignedIn(Model):
+    session_token: str
+    email: str
+
+
 async def address_of(ctx: WebContext, *, token: str, nonce: str) -> OnSuccess[str]:
     """The account a link would open. It uses nothing up."""
 
@@ -35,9 +41,9 @@ async def address_of(ctx: WebContext, *, token: str, nonce: str) -> OnSuccess[st
 
 async def open_session(
     ctx: WebContext, *, token: str, nonce: str, replaces: str | None
-) -> OnSuccess[str]:
-    """Uses the link up and returns the token of a new session. `replaces` is the
-    token of the session the browser has now, which ends here."""
+) -> OnSuccess[SignedIn]:
+    """Uses the link up and opens a session. `replaces` is the token of the session the
+    browser has now, which ends here."""
 
     session_token = tokens.new()
 
@@ -75,7 +81,7 @@ async def open_session(
         "Signed in.", extra={"user_id": used.user_id, "purpose": used.purpose.value}
     )
 
-    return session_token
+    return SignedIn(session_token=session_token, email=user.email)
 
 
 async def find_session(ctx: WebContext, token: str) -> Session | None:

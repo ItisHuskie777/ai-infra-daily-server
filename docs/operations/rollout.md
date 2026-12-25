@@ -47,6 +47,11 @@ The cap limits the digests of a day over all workers. It is a safety net and not
 choose who takes part: readers above it get no digest that day. Limit the audience by
 `SIGNUP_ALLOWED_DOMAINS` and by whom you tell.
 
+A company often reaches the service from one IP address. In an hour, one client can ask for
+mail to 1,000 different addresses (`SIGNUP_ADDRESSES_PER_IP_PER_HOUR`), and 2,000 sign-up mails
+go out in all (`SIGNUP_MAILS_PER_HOUR`). Before telling more people than that at once, raise
+both, and set them back afterwards. Whoever is refused sees a page that says so.
+
 Go to the next stage only if, over the whole stage:
 
 - the objective for digests was met on every day ([slo.md](slo.md));

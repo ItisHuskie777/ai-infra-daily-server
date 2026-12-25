@@ -34,10 +34,15 @@ class LoginTokenRepository:
         purpose: LoginPurpose,
         lifetime: timedelta,
     ) -> None:
-        """Ends every earlier token of the user. For an id that no user has, both
+        """Ends the earlier tokens of that browser. Those of other browsers stay, since
+        anybody can ask in the name of the user. For an id that no user has, both
         statements run and change nothing."""
 
-        await self._db.execute("DELETE FROM login_tokens WHERE user_id = ?", (user_id,))
+        await self._db.execute(
+            "DELETE FROM login_tokens WHERE user_id = ? "
+            "AND (nonce_hash = ? OR expires_at <= app_now())",
+            (user_id, nonce_hash),
+        )
 
         await self._db.execute(
             "INSERT INTO login_tokens (token_hash, user_id, email_hmac, purpose, "

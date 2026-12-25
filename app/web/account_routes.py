@@ -96,7 +96,18 @@ async def _send_link(
     if len(nonce) != tokens.LENGTH:
         nonce = tokens.new()
 
-    await account_mail.request(ctx, reason=reason, email=email, ip=ip, nonce=nonce)
+    asked = await account_mail.request(
+        ctx,
+        reason=reason,
+        email=email,
+        ip=ip,
+        nonce=nonce,
+        is_known_browser=access.is_known_browser(ctx, request, email),
+    )
+
+    if is_error(asked):
+        return pages.too_many_requests()
+
     response = _redirect("/signup/sent")
     access.set_login_nonce(response, nonce)
 
@@ -210,7 +221,8 @@ async def use_link(
         return pages.message("Link not valid", _LINK_INVALID, status=400)
 
     response = _redirect("/preferences")
-    access.set_session(response, opened)
+    access.set_session(response, opened.session_token)
+    access.set_known_browser(response, ctx, opened.email)
 
     return response
 
@@ -356,7 +368,7 @@ async def change_account(
                 "was already on its way may still arrive.",
             )
 
-            access.clear_session(response)
+            access.forget_browser(response)
 
             return response
         case _:

@@ -1,5 +1,6 @@
 from datetime import timedelta
 from enum import StrEnum
+from typing import override
 
 from app import keys
 from app import links
@@ -10,8 +11,11 @@ from app.repositories.login_tokens import LoginPurpose
 from app.repositories.outbox_queue import OutboxKind
 from app.repositories.users import User
 from app.repositories.users import UserStatus
+from app.result import OnSuccess
+from app.result import ServiceError
 from app.web import privacy
 from app.web import tokens
+from app.web.client_address import network_of
 from app.web.context import WebContext
 
 logger = logging.get_logger(__name__)
@@ -27,7 +31,6 @@ CONSENT_TEXT = (
 TOKEN_LIFETIME = timedelta(minutes=15)
 # An unsubscribe link does not expire, but a mail that is an hour late helps nobody.
 _UNSUBSCRIBE_MAIL_LIFETIME = timedelta(hours=1)
-_ALL_MAIL = "all-mail"
 # No user has this id, so a statement about it runs and changes nothing.
 _NOBODY = "00000000-0000-0000-0000-000000000000"
 
@@ -38,6 +41,34 @@ class MailReason(StrEnum):
     UNSUBSCRIBE = "unsubscribe"
 
 
+class AccountMailError(ServiceError):
+    # It says something about the client and nothing about the address.
+    TOO_MANY_ADDRESSES = "too_many_addresses"
+
+    @override
+    def service(self) -> str:
+        return "account_mail"
+
+
+class _Budget(StrEnum):
+    """Mails are counted apart by what they are for, so that a flood of one kind leaves
+    the others alone."""
+
+    SIGN_UP = "sign_up"
+    LOGIN = "login"
+    # Logins from a browser that has been logged in to the same address before. Only its
+    # owner can spend this, whatever strangers ask for in their name.
+    KNOWN_BROWSER = "known_browser"
+    UNSUBSCRIBE = "unsubscribe"
+
+
+# The counts a request touches, in the order in which it locks them.
+_COUNTED = {
+    _Budget.SIGN_UP: (_Budget.SIGN_UP,),
+    _Budget.LOGIN: (_Budget.SIGN_UP, _Budget.LOGIN),
+    _Budget.KNOWN_BROWSER: (_Budget.SIGN_UP, _Budget.KNOWN_BROWSER),
+    _Budget.UNSUBSCRIBE: (_Budget.UNSUBSCRIBE,),
+}
 # The mail for each reason and state. Where there is none here, nothing is sent.
 _KINDS = {
     (MailReason.SIGN_UP, UserStatus.PENDING): OutboxKind.CONFIRM,
@@ -59,12 +90,53 @@ def _kind(
     return _KINDS.get((reason, user.status))
 
 
-async def _count(ctx: WebContext, bucket: str, amount: int) -> int:
+def _budget_of(reason: MailReason, *, is_known_browser: bool) -> _Budget:
+    match reason:
+        case MailReason.SIGN_UP:
+            return _Budget.SIGN_UP
+        case MailReason.UNSUBSCRIBE:
+            return _Budget.UNSUBSCRIBE
+        case _:
+            return _Budget.KNOWN_BROWSER if is_known_browser else _Budget.LOGIN
+
+
+async def _count(
+    ctx: WebContext, *bucket: str, amount: int, is_daily: bool = False
+) -> int:
     window = ctx.clock.now().replace(minute=0, second=0, microsecond=0)
 
     return await ctx.rate_limits.add(
-        keys.mac(ctx.keys.rate_limit[0], bucket), window=window, amount=amount
+        keys.mac(ctx.keys.rate_limit[0], "\n".join(bucket)),
+        window=window.replace(hour=0) if is_daily else window,
+        amount=amount,
     )
+
+
+async def _is_within_all_mail(
+    ctx: WebContext, budget: _Budget, *, kind: OutboxKind | None
+) -> bool:
+    """Counts the mail, if there is one. A login of an address that never confirmed is
+    paid for as a sign-up: anybody can sign up addresses and ask for their logins."""
+
+    paying = _Budget.SIGN_UP if kind is OutboxKind.CONFIRM else budget
+    limit = settings.SIGNUP_MAILS_PER_HOUR
+    sent = 0
+
+    # NOTE: Always every count of the budget, since which one pays tells the state of
+    # the address.
+    for counted in _COUNTED[budget]:
+        is_paying = kind is not None and counted is paying
+        count = await _count(ctx, "all-mail", counted, amount=int(is_paying))
+        sent = count if is_paying else sent
+
+    # NOTE: Only the first mail over the limit, so a flood does not fill the log too.
+    if sent == limit + 1:
+        logger.warning(
+            "Hourly limit of account mail reached.",
+            extra={"budget": paying, "limit": limit},
+        )
+
+    return sent <= limit
 
 
 async def _add_login_mail(
@@ -110,18 +182,36 @@ async def _add_unsubscribe_mail(ctx: WebContext, user_id: str) -> None:
 
 
 async def request(
-    ctx: WebContext, *, reason: MailReason, email: str, ip: str, nonce: str
-) -> None:
+    ctx: WebContext,
+    *,
+    reason: MailReason,
+    email: str,
+    ip: str,
+    nonce: str,
+    is_known_browser: bool = False,
+) -> OnSuccess[None]:
     """Queues the mail an address asked for. `email` MUST be normalised.
 
-    The caller learns nothing, and neither does whoever measures the time: for one
-    reason the same statements run in the same order for every address, in one
-    transaction that always writes. Where there is no mail to send they are about a user
-    who does not exist."""
+    The caller learns nothing of the address, and neither does whoever measures the
+    time: for one reason the same statements run in the same order for every address, in
+    one transaction that always writes. Where there is no mail to send they are about a
+    user who does not exist. The one error depends on what the client asked for before.
+    """
+
+    budget = _budget_of(reason, is_known_browser=is_known_browser)
+    # Whoever has the proof of a known browser is the owner, from any network.
+    client = f"browser of {email}" if is_known_browser else network_of(ip)
 
     async with ctx.database.atomic():
-        # First, since it makes requests about one address wait for each other.
-        asked = await _count(ctx, f"address:{email}", 1)
+        asked = await _count(ctx, "address and client", budget, email, client, amount=1)
+        is_asked_often = asked > settings.SIGNUP_MAILS_PER_ADDRESS_PER_HOUR
+
+        # NOTE: What one client asks for in vain does not count here, or it could use up
+        # the day of the address alone. This row also makes requests about one address
+        # wait for each other.
+        asked_today = await _count(
+            ctx, "address", budget, email, amount=int(not is_asked_often), is_daily=True
+        )
 
         if reason is MailReason.SIGN_UP:
             await ctx.users.add_pending(
@@ -141,18 +231,18 @@ async def request(
         )
 
         kind = _kind(reason, user, is_suppressed=is_suppressed)
+        addresses = await _count(ctx, "client", budget, client, amount=int(asked == 1))
+        is_over_client = addresses > settings.SIGNUP_ADDRESSES_PER_IP_PER_HOUR
 
-        if asked > settings.SIGNUP_MAILS_PER_ADDRESS_PER_HOUR:
+        if (
+            is_asked_often
+            or asked_today > settings.SIGNUP_MAILS_PER_ADDRESS_PER_DAY
+            or is_over_client
+        ):
             kind = None
 
-        sent = await _count(ctx, _ALL_MAIL, 0 if kind is None else 1)
-
-        is_queued = (
-            user is not None
-            and kind is not None
-            and sent <= settings.SIGNUP_MAILS_PER_HOUR
-        )
-
+        is_within = await _is_within_all_mail(ctx, budget, kind=kind)
+        is_queued = user is not None and kind is not None and is_within
         user_id = user.id if user is not None and is_queued else _NOBODY
 
         if reason is MailReason.SIGN_UP:
@@ -170,13 +260,6 @@ async def request(
                 ctx, user_id, email=email, kind=kind or OutboxKind.LOGIN, nonce=nonce
             )
 
-    # NOTE: Only the first mail over the limit, so a flood does not fill the log too.
-    if kind is not None and sent == settings.SIGNUP_MAILS_PER_HOUR + 1:
-        logger.warning(
-            "Hourly limit of account mail reached.",
-            extra={"limit": settings.SIGNUP_MAILS_PER_HOUR},
-        )
-
     logger.info(
         "Account mail requested.",
         extra={
@@ -185,3 +268,5 @@ async def request(
             "is_queued": is_queued,
         },
     )
+
+    return AccountMailError.TOO_MANY_ADDRESSES if is_over_client else None
