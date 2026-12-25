@@ -25,9 +25,14 @@ aid = "app.cli:main"
 
 [dependency-groups]
 dev = [
+    "allpairspy>=2.5.1",
+    "bandit>=1.9.4",
     "coverage>=7.17.2",
     "hypothesis>=6.170.14",
+    "hypothesis-jsonschema>=0.23.2",
+    "lark>=1.3.1",
     "mypy>=2.4.1",
+    "pip-audit>=2.10.1",
     "pre-commit>=4.7.0",
     "pytest>=9.2.0",
     "pytest-asyncio>=1.4.1.post1",
@@ -59,6 +64,8 @@ known-first-party = ["app"]
 "app/cli.py" = ["T201"]
 # The Chinese writing rules are written with Chinese punctuation on purpose.
 "app/pipeline/_style.py" = ["RUF001"]
+# The model tables read as `T(source, event, target)`.
+"tests/models/*.py" = ["N817"]
 
 [tool.mypy]
 python_version = "3.14"
@@ -75,7 +82,25 @@ ignore_missing_imports = true
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests"]
+asyncio_default_fixture_loop_scope = "function"
+markers = [
+    "requirement(id): the requirement in docs/requirements.md that the test checks",
+    "model(name): the state model in tests/models that the test is derived from",
+    "slow: left out of the fast run",
+]
+
+[tool.bandit]
+# The scanner reads the service. B101 is `assert`, which the service uses in one place
+# to narrow a type and nowhere to check input.
+skips = ["B101"]
 
 [tool.coverage.run]
 branch = true
 source = ["app"]
+
+[tool.coverage.report]
+# The measured level is 98 %. The gate sits one point under it and is raised, never
+# lowered, when the measured level rises.
+fail_under = 97
+show_missing = true
+skip_covered = true
