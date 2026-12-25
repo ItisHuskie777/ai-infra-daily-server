@@ -121,7 +121,7 @@ def _ask_for_address(*, error: str = "", email: str = "") -> HTMLResponse:
         ),
         action="/unsubscribe",
         label="Send me the link",
-        consent="",
+        hint="",
         error=error,
         email=email,
         status=400 if error else 200,
@@ -162,9 +162,12 @@ async def _mail_the_link(
             error="Please enter a valid email address.", email=email
         )
 
-    await account_mail.request(
+    asked = await account_mail.request(
         ctx, reason=MailReason.UNSUBSCRIBE, email=address, ip=ip, nonce=tokens.new()
     )
+
+    if is_error(asked):
+        return pages.too_many_requests()
 
     return pages.message(
         "Check your inbox",

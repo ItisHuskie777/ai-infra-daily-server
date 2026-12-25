@@ -49,7 +49,7 @@ def client_address(
     return str(found)
 
 
-def _bucket(address: str) -> str:
+def network_of(address: str) -> str:
     """One IPv6 customer has at least a /64 and could use a new address each time."""
 
     parsed = _parsed(address)
@@ -75,7 +75,7 @@ class AddressLimiter:
 
     def admits(self, address: str, *, limit: int, now: datetime) -> bool:
         window = int(now.timestamp()) // _WINDOW_SECONDS
-        bucket = _bucket(address)
+        bucket = network_of(address)
         counted_in, count = self._counts.pop(bucket, (window, 0))
         count = count + 1 if counted_in == window else 1
         self._counts[bucket] = (window, count)

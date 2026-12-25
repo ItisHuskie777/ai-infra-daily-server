@@ -10,12 +10,13 @@ notice for readers. Every decision marked **open** belongs to the company and ha
 | --- | --- | --- | --- |
 | Email address, status, timezone, delivery hour, length of the digest | `users` | To send the digest | Until deletion or unsubscription; then the address goes at once on deletion, and the row after 30 days. A sign-up that nobody confirmed: 7 days |
 | Topics and keywords of interest | `users.interests_json` | To choose the stories | As above |
-| Version of the consent text, times of request and confirmation, IP address | `consents` | To show that the reader asked for it | With the account |
+| Version of the consent text, time of the request for the mail, time of the consent, IP address the consent came from | `consents` | To show that the reader agreed | With the account |
 | Muted sources and weights | `user_sources` | To choose the stories | With the account |
 | Which stories were sent, when, with what result | `deliveries` | To send nothing twice | 30 days; the list of stories 14 days |
 | Answers to feedback and quiz links | `reactions` | To choose the stories | With the account |
 | Bounces, complaints and delivery reports | `email_events` | To stop mail that is not wanted | 90 days, or with the account |
 | Sessions, login tokens (only as hashes) | `sessions`, `login_tokens` | To sign in | Until they expire: 30 days and 15 minutes at most |
+| Keyed hash of the address, as proof that this browser was logged in to it | Cookie `__Host-known`, in the browser only | So that strangers cannot use up the login mails of a reader | One year, or until the account is deleted there |
 | Address and purpose of a login mail | `outbox` | To send it | Deleted when sent, after one hour at the latest |
 | Keyed hash of an address, reason | `suppressions` | To never write again to somebody who complained | Not limited; survives the account |
 | Keyed hash of an address or client, count | `rate_limits` | Against abuse | 1 day |
@@ -35,8 +36,10 @@ query strings would hold tokens; see the check in
 
 ## Lawful basis
 
-**Open.** The software records consent (sign-up, then a confirmation by mail) and lets it be
-withdrawn in one step. Whether consent is the right basis for the staff of a company, or whether
+**Open.** The software asks for consent on the page that the link in the mail opens, shows the
+text there above the button "Subscribe", and stores the record together with the activation of
+the account. Without the button there is no subscription: signing up an address, or opening the
+link, stores no consent. It can be withdrawn in one step. Whether consent is the right basis for the staff of a company, or whether
 another one applies, is for the company to decide, and for its works council where there is one.
 The text of the consent and the privacy notice have to match that decision.
 
@@ -63,6 +66,11 @@ The service does not use it, and nothing in this repository can switch it off or
 | To correct | The settings page. A changed address needs a new account |
 | To erase | "Delete" in the account, or `aid admin user delete <email> --actor <name>` |
 | To object | The unsubscribe link in every digest, the button of the mail client, or the form |
+
+A reader whose address bounced, or who reported a digest as spam, gets no mail at all, the login
+link included, and so cannot reach the account unless still logged in. The page after a login
+request says so to everybody and names the support address. An operator then exports or deletes
+the account with the commands above.
 
 What stays after deletion is the keyed hash of the address if it had bounced or complained, and
 the entry in the audit log, which has the id only. Copies in backups stay until the backup is

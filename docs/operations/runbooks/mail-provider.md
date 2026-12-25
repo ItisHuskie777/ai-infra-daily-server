@@ -42,9 +42,9 @@ aid admin resume delivery_paused --actor <name>
 ```
 
 An address suppressed by mistake, or one that works again, gets mail after
-`aid admin user unsuppress <email> --actor <name>`. A reader who was suspended can sign in and
-confirm again after `aid admin user unsuspend <email> --actor <name>`; the digests do not start
-by themselves. Both are written to the audit log.
+`aid admin user unsuppress <email> --actor <name>`. A reader who was suspended can sign in
+after `aid admin user unsuspend <email> --actor <name>`. The digests start only when they sign up
+again and press "Subscribe". Both are written to the audit log.
 
 Watch the ratios for the next hour. If the workers pause again, leave it.
 

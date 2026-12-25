@@ -36,9 +36,6 @@ from app.web.preferences import SourceChange
 logger = logging.get_logger(__name__)
 
 _ACTOR = "aid import-legacy"
-# The reader confirms by the link in the mail and has not seen the text of the sign-up
-# page, so the consent does not name the version of that text.
-_CONSENT_TEXT = "import-legacy"
 _WORD_LISTS = ("topics", "keywords_include", "keywords_exclude")
 
 
@@ -219,11 +216,7 @@ async def _add_user(
         current = await ctx.sources.list_all()
         changes = source_changes(found.sources, current)
         await _store_sources(ctx, user_id, changes)
-
-        await ctx.consents.request(
-            ctx.ids.new(), user_id=user_id, text_version=_CONSENT_TEXT, ip=None
-        )
-
+        # An import is no consent: the page that the link opens asks for it.
         await account_mail.add_confirmation(ctx, user_id, email=email)
 
         await ctx.audit_log.add(

@@ -206,6 +206,16 @@ class TestSecurityHeaders:
 
         assert dict(sent.headers) == EXPECTED_HEADERS
 
+    async def test_with_https_a_browser_is_told_to_keep_to_it(self) -> None:
+        sent = Sent()
+
+        await SecurityHeaders(Inner(), is_https=True)(http_scope(), no_body, sent)
+
+        assert dict(sent.headers) == {
+            **EXPECTED_HEADERS,
+            b"strict-transport-security": b"max-age=31536000",
+        }
+
     async def test_the_body_message_is_passed_on_unchanged(self) -> None:
         sent = Sent()
 

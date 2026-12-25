@@ -70,7 +70,7 @@ def _takes_of(summary: EventSummary) -> tuple[SummaryTake, ...]:
         SummaryTake(
             quote=take.quote,
             language=normalise.detect_language(take.quote),
-            author=take.author or "",
+            author=clean_text(take.author or ""),
             url=take.url,
             stance=clean_text(take.stance),
         )

@@ -85,11 +85,18 @@ class TestUsers:
 
         assert await _run(site, f"user unsuspend {ANN}") == 0
 
-        undone = await site.value("SELECT status FROM users")
+        browser = site.browser(peer="192.0.2.44")
+        await site.ask(browser, "/login", ANN)
+        await site.follow(browser, await site.mail(ANN))
+
+        # A login is no consent.
+        assert await site.value("SELECT status FROM users") == "unsubscribed"
+        assert await site.value("SELECT count(*) FROM consents") == 1
+
         await site.member()
 
-        assert undone == "unsubscribed"
         assert await site.value("SELECT status FROM users") == "active"
+        assert await site.value("SELECT count(*) FROM consents") == 2
 
         assert await _audit(site) == [
             ("ops", "user.suspend", user_id),

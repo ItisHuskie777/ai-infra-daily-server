@@ -422,6 +422,18 @@ RECORDS: tuple[Record, ...] = (
         "anomaly",
     ),
     Record(
+        "app.pipeline.same_story",
+        "warning",
+        "The model grouped stories that are not alike; they stay apart.",
+        {
+            "entries": "number of places in the groups that were refused",
+            "groups": "number of groups in the reply",
+        },
+        "The vectors do not confirm a group of the review, or it is too large. A page "
+        "may have told the model to make it.",
+        "anomaly",
+    ),
+    Record(
         "app.pipeline.rank",
         "warning",
         "Event refers to a missing thread.",
@@ -636,8 +648,12 @@ RECORDS: tuple[Record, ...] = (
         "app.web.account_mail",
         "warning",
         "Hourly limit of account mail reached.",
-        {"limit": "SIGNUP_MAILS_PER_HOUR"},
-        "No more account mail goes out this hour; the pages say what they always say.",
+        {
+            "budget": "`sign_up`, `login`, `known_browser` or `unsubscribe`",
+            "limit": "SIGNUP_MAILS_PER_HOUR",
+        },
+        "No more account mail of this kind goes out this hour; the pages say what they "
+        "always say.",
         "anomaly",
     ),
     Record(

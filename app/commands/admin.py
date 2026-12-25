@@ -240,7 +240,8 @@ async def _suspend(ctx: WebContext, user: User, actor: str) -> int:
 async def _unsuspend(ctx: WebContext, user: User, actor: str) -> int:
     async with ctx.database.atomic():
         # NOTE: Not active. An unsubscription or a bounce during the suspension changed
-        # nothing, so mail starts again when the user confirms it at the next sign-in.
+        # nothing, and a sign-in starts no mail: the user signs up again and agrees to
+        # it on the page that the link opens.
         changed = await ctx.users.change_status(
             user.id, UserStatus.UNSUBSCRIBED, only_from=(UserStatus.SUSPENDED,)
         )
@@ -253,7 +254,9 @@ async def _unsuspend(ctx: WebContext, user: User, actor: str) -> int:
     if not changed:
         return _failed(f"user {user.id} is not suspended")
 
-    return _done(f"user {user.id} may sign in again, which starts the digests")
+    return _done(
+        f"user {user.id} may sign in; the digests start when they sign up again"
+    )
 
 
 async def _unsuppress(ctx: WebContext, args: argparse.Namespace) -> int:

@@ -40,7 +40,9 @@ class _JsonFormatter(_LoggingFormatter):
                 payload[key] = value
 
         if record.exc_info is not None:
-            payload["exception"] = self.formatException(record.exc_info)
+            payload["exception"] = redaction.without_values(
+                self.formatException(record.exc_info), record.exc_info[1]
+            )
 
         # NOTE: The whole line, since a secret can come in the message of a library,
         # in a field or in a traceback, and none of the three is written here.

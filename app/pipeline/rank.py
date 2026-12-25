@@ -1,6 +1,7 @@
 import asyncio
 import hashlib
 import math
+from collections.abc import Collection
 from collections.abc import Mapping
 from collections.abc import Sequence
 
@@ -26,6 +27,13 @@ logger = logging.get_logger(__name__)
 
 _RANK_BATCH_SIZE = 15
 _ITEMS_PER_EVENT_IN_PROMPT = 5
+# A batch is asked about again when at least this share of it is as good as thrown away.
+_MAX_WORTHLESS_RATIO = 0.8
+# Of fewer events, all can well be worthless.
+_MIN_EVENTS_FOR_RATIO = 5
+# In these parts, whose answers are believed. A batch then costs six calls instead of
+# one, and a hostile title reaches two other events.
+_SMALL_BATCH_SIZE = 3
 # The parts of the instructions that do not depend on whom the events are ranked for.
 SCALE_RULE = (
     "Use the whole range: most events deserve less than 0.6 "
@@ -175,12 +183,27 @@ def _heuristic_topics(text: str) -> tuple[Topic, ...]:
     return tuple(topic for _, topic in ordered[:_MAX_TOPICS_PER_EVENT])
 
 
+def _is_wiped_out(scores: Collection[Judgement]) -> bool:
+    """One title in the batch can tell the model to score all others zero. It can also
+    be fifteen papers that deserve no better, so the answer is only asked for again."""
+
+    worthless = sum(
+        score.relevance <= settings.MIN_RECOMMENDATION_SCORE for score in scores
+    )
+
+    return len(
+        scores
+    ) >= _MIN_EVENTS_FOR_RATIO and worthless >= _MAX_WORTHLESS_RATIO * len(scores)
+
+
 async def _score_batch(
     ctx: StageContext,
     rubric: Rubric,
     events: Sequence[EventWithItems],
     sources: Mapping[str, Source],
-) -> dict[str, Judgement]:
+) -> dict[str, Judgement] | None:
+    """None when the answer is one to ask for again in small batches."""
+
     generated = await ctx.llm.complete_json(
         system=rubric.system_prompt,
         user=_build_rank_prompt(rubric, events, sources),
@@ -196,6 +219,8 @@ async def _score_batch(
 
         return {event.id: _heuristic_score(event) for event in events}
 
+    asked = {event.id for event in events}
+
     scores = {
         score.event_id: Judgement(
             relevance=_clamped(score.relevance),
@@ -203,7 +228,11 @@ async def _score_batch(
             topics=_known_topics(score.topics),
         )
         for score in generated.scores
+        if score.event_id in asked
     }
+
+    if _is_wiped_out(scores.values()):
+        return None
 
     for event in events:
         if event.id not in scores:
@@ -250,17 +279,33 @@ async def judge(
     pending = [event for event in events if event.id not in scores]
     semaphore = asyncio.Semaphore(settings.RANK_CONCURRENCY)
 
-    async def scored(batch: Sequence[EventWithItems]) -> dict[str, Judgement]:
+    async def scored(batch: Sequence[EventWithItems]) -> dict[str, Judgement] | None:
         async with semaphore:
             return await _score_batch(ctx, rubric, batch, sources)
 
-    batches = [
-        pending[start : start + _RANK_BATCH_SIZE]
-        for start in range(0, len(pending), _RANK_BATCH_SIZE)
-    ]
+    async def score_all(
+        waiting: Sequence[EventWithItems], *, size: int
+    ) -> list[EventWithItems]:
+        """Returns the events to ask about again."""
 
-    for fresh in await asyncio.gather(*(scored(batch) for batch in batches)):
-        scores.update(fresh)
+        batches = [
+            waiting[start : start + size] for start in range(0, len(waiting), size)
+        ]
+
+        answers = await asyncio.gather(*(scored(batch) for batch in batches))
+        again: list[EventWithItems] = []
+
+        for batch, fresh in zip(batches, answers, strict=True):
+            if fresh is None:
+                again.extend(batch)
+            else:
+                scores.update(fresh)
+
+        return again
+
+    doubtful = await score_all(pending, size=_RANK_BATCH_SIZE)
+    # NOTE: Too few in a batch to be doubted, so this ends here.
+    await score_all(doubtful, size=_SMALL_BATCH_SIZE)
 
     await ctx.events.save_scores(
         {
@@ -277,7 +322,11 @@ async def judge(
 
     logger.info(
         "Scored events.",
-        extra={"events": len(events), "reused": len(events) - len(pending)},
+        extra={
+            "events": len(events),
+            "reused": len(events) - len(pending),
+            "asked_again": len(doubtful),
+        },
     )
 
     return scores

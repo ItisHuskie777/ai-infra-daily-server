@@ -7,6 +7,8 @@ from app.content import summaries
 from app.content.context import ContentContext
 from app.models import DigestEventPlacement
 from app.pipeline import edit
+from app.pipeline import rank
+from app.pipeline import same_story
 from app.repositories.pool_reviews import PoolReview
 from app.result import is_error
 
@@ -22,6 +24,22 @@ def _fingerprint(placements: Sequence[DigestEventPlacement]) -> str:
     return hashlib.sha256(
         "\n".join([settings.LLM_MODEL, *entries]).encode()
     ).hexdigest()
+
+
+async def _merged(
+    ctx: ContentContext,
+    placements: Sequence[DigestEventPlacement],
+    groups: Sequence[Sequence[str]],
+) -> list[DigestEventPlacement]:
+    """A stored answer passes the same check as a new one, so that a changed check
+    counts at once."""
+
+    if len(groups) == 0:
+        return list(placements)
+
+    vectors = await rank.centroid_vectors(ctx, [entry.event for entry in placements])
+
+    return edit.apply_groups(placements, same_story.plausible_groups(groups, vectors))
 
 
 async def merge_same_story(
@@ -43,7 +61,7 @@ async def merge_same_story(
             extra={"entries": len(placements)},
         )
 
-        return edit.apply_groups(placements, latest.same_story)
+        return await _merged(ctx, placements, latest.same_story)
 
     found = await edit.find_same_story(ctx, placements)
 
@@ -52,4 +70,4 @@ async def merge_same_story(
 
     await ctx.reviews.replace(PoolReview(fingerprint=fingerprint, same_story=found))
 
-    return edit.apply_groups(placements, found)
+    return await _merged(ctx, placements, found)
