@@ -356,6 +356,8 @@ CREATE TABLE email_events (
   created_at TEXT NOT NULL
 );
 CREATE INDEX email_events_user ON email_events (user_id);
+-- For the daily purge: three months hold some millions of events.
+CREATE INDEX email_events_created ON email_events (created_at);
 
 CREATE TABLE audit_log (
   id TEXT NOT NULL PRIMARY KEY,

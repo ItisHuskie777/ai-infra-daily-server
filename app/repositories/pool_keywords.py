@@ -1,5 +1,6 @@
 from abc import ABC
 from abc import abstractmethod
+from collections.abc import Sequence
 from typing import override
 
 from app.adapters.database import ImplementsDatabase
@@ -27,3 +28,14 @@ class PoolKeywordRepository(ImplementsPoolKeywordRepository):
         )
 
         return [str(row["keyword"]) for row in rows]
+
+    async def replace(self, keywords: Sequence[tuple[str, int]]) -> None:
+        """Each with the number of readers who have it. Only the maintenance calls
+        this, which is why it is not part of what the content run may use."""
+
+        async with self._db.atomic():
+            await self._db.execute("DELETE FROM pool_keywords")
+
+            await self._db.execute_many(
+                "INSERT INTO pool_keywords (keyword, users) VALUES (?, ?)", keywords
+            )
