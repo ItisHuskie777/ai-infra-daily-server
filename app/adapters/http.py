@@ -26,6 +26,7 @@ logger = logging.get_logger(__name__)
 _MAX_REDIRECTS = 5
 _REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
 _DEFAULT_PORTS = {"http": 80, "https": 443}
+_CREDENTIAL_HEADERS = frozenset({"authorization", "cookie"})
 _MAX_ADDRESSES_TRIED = 3
 _NAT64 = ipaddress.ip_network("64:ff9b::/96")
 # The per-phase timeout never trips on a server that drips bytes; this bounds the whole
@@ -122,7 +123,8 @@ class HttpxClient(ImplementsHttp, ImplementsFormPost):
         timeout_seconds: float = settings.SOURCE_FETCH_TIMEOUT_SECONDS,
     ) -> OnSuccess[HttpResponse]:
         """Follows redirects one hop at a time, refusing any hop to a private address
-        and any oversized body, since source URLs come from feeds."""
+        and any oversized body, since source URLs come from feeds. A redirect to
+        another site is asked for without the credentials of the first."""
         current = url
 
         for _ in range(_MAX_REDIRECTS + 1):
@@ -148,6 +150,9 @@ class HttpxClient(ImplementsHttp, ImplementsFormPost):
                 return response
 
             current = urljoin(current, location)
+
+            if _origin(current) != _origin(url):
+                headers = _without_credentials(headers or {})
 
         logger.warning("HTTP redirects did not end.", extra={"url": url})
 
@@ -344,6 +349,14 @@ async def _read_capped(response: httpx.Response) -> bytes | None:
         chunks.append(chunk)
 
     return b"".join(chunks)
+
+
+def _without_credentials(headers: Mapping[str, str]) -> dict[str, str]:
+    return {
+        name: value
+        for name, value in headers.items()
+        if name.lower() not in _CREDENTIAL_HEADERS
+    }
 
 
 def _origin(url: str) -> str | None:
