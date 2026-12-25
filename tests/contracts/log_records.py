@@ -70,6 +70,31 @@ RECORDS: tuple[Record, ...] = (
         traceback=True,
     ),
     Record(
+        "app.adapters.postgres",
+        "error",
+        "PostgreSQL migration failed.",
+        {"migration": "file name of the migration"},
+        "PostgreSQL rejected a statement of a migration; the file is rolled back.",
+        "anomaly",
+        traceback=True,
+    ),
+    Record(
+        "app.adapters.postgres",
+        "warning",
+        "The database cannot be reached; trying again.",
+        {"delay_seconds": "the wait before the next attempt"},
+        "The server refused a connection, or no server answered.",
+        "anomaly",
+    ),
+    Record(
+        "app.adapters.postgres",
+        "warning",
+        "Database connections were still in use at closing.",
+        {},
+        "The process ends while a statement runs; its connection is cut.",
+        "anomaly",
+    ),
+    Record(
         "app.adapters.email",
         "error",
         "Email provider rejected the message.",
@@ -756,6 +781,25 @@ RECORDS: tuple[Record, ...] = (
         "Skipped a note that did not normalise.",
         {"note_id": "id of the note", "error": "the normalise error"},
         "A note of the feed could not be made into an item.",
+        "anomaly",
+    ),
+    # The heartbeat of a lease.
+    Record(
+        "app.lease_heartbeat",
+        "error",
+        "The lease could not be renewed.",
+        {"lease": "name of the lease"},
+        "The database failed during a renewal; the next one is tried as usual.",
+        "anomaly",
+        traceback=True,
+    ),
+    Record(
+        "app.lease_heartbeat",
+        "error",
+        "Another holder took the lease.",
+        {"lease": "name of the lease"},
+        "The lease expired unrenewed and another process has it, so this run can "
+        "publish nothing.",
         "anomaly",
     ),
 )

@@ -255,7 +255,7 @@ Expected failures are returned as values (`OnSuccess[T]`), never raised.
 │   ├── logging.py            # JSON logging with scoped fields (run_id, source_id)
 │   ├── redaction.py          # Takes the secrets out of log lines and stored error text
 │   └── settings.py           # Flat configuration read from the environment at import time
-├── migrations/               # Numbered SQL files applied by `aid migrate`
+├── migrations/               # Numbered SQL files applied by `aid migrate`; version 4 is in `sqlite/` and `postgres/`
 ├── templates/                # The Jinja template of the email
 ├── deploy/                   # Dockerfile, scheduler script, optional systemd units, Caddyfile
 ├── compose.yaml              # The api and scheduler services
@@ -426,12 +426,17 @@ uv run coverage report                                   # fails under 97 %
 | `tests/models`, `tests/model` | State models of the lease, the run record, delivery, links, sources and items as tables, and walks that drive the service along every transition and every pair of transitions |
 | `tests/stateful` | Hypothesis state machines that compare the service with the same models over random sequences |
 | `tests/integration` | Stages and repositories on a real SQLite database: clustering, threads, ranking, links, every completion order of concurrent calls, two processes on one lease |
+| `tests/postgres` | Processes that race on a real PostgreSQL server: the lease, claims, migrations, and what each database role may do |
 | `tests/api` | The HTTP API through the FastAPI app: owner routes, link routes, tokens, log records |
 | `tests/system` | Whole runs of the pipeline over fakes: outcomes, hostile input, secrets, the log, the composed email |
 | `tests/simulation` | Weeks of hourly runs drawn from a fault profile, with the invariants checked after every hour |
 | `tests/performance` | Timed runs at the load of QA1 (60 sources, 2,000 items) and the number of model calls at that load |
 | `tests/contracts` | The log records that are part of the service's interface, and the scan that compares them with the code |
 | `tests/fakes`, `tests/instrumentation` | The fakes of every adapter, and the helpers that watch for secrets, count model calls and check invariants |
+
+The tests of version 4 run on SQLite and PostgreSQL. They use the server of
+`TEST_DATABASE_URL`, or else start a private one (`scripts/local_postgres.py`);
+`-m "not postgres"` leaves them out.
 
 A test names the requirement it checks with `@pytest.mark.requirement("FR2.1")`; the ids
 are those of [`docs/requirements.md`](docs/requirements.md). Tests marked `slow` are

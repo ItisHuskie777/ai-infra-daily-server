@@ -14,10 +14,12 @@ import asyncio
 from collections.abc import Iterable
 from collections.abc import Sequence
 from contextlib import AbstractAsyncContextManager
+from datetime import datetime
 from pathlib import Path
 from typing import override
 
 from app.adapters.clock import ImplementsClock
+from app.adapters.database import Dialect
 from app.adapters.database import ImplementsDatabase
 from app.adapters.database import Params
 from app.adapters.database import Row
@@ -178,6 +180,11 @@ class ObservingDatabase(ImplementsDatabase):
 
         return changed
 
+    @property
+    @override
+    def dialect(self) -> Dialect:
+        return self._inner.dialect
+
     @override
     async def connect(self) -> None:
         await self._inner.connect()
@@ -225,12 +232,29 @@ class ObservingDatabase(ImplementsDatabase):
                 self.interrupted.append((sql, ()))
 
     @override
+    async def execute_returning(self, sql: str, params: Params = ()) -> list[Row]:
+        finished = False
+
+        try:
+            rows = await self._inner.execute_returning(sql, params)
+            finished = True
+        finally:
+            if not finished:
+                self.interrupted.append((sql, tuple(params)))
+
+        return rows
+
+    @override
     async def fetch_one(self, sql: str, params: Params = ()) -> Row | None:
         return await self._inner.fetch_one(sql, params)
 
     @override
     async def fetch_all(self, sql: str, params: Params = ()) -> list[Row]:
         return await self._inner.fetch_all(sql, params)
+
+    @override
+    async def now(self) -> datetime:
+        return await self._inner.now()
 
     @override
     async def transaction(self, statements: Sequence[tuple[str, Params]]) -> None:
@@ -254,5 +278,5 @@ class ObservingDatabase(ImplementsDatabase):
         return await self._inner.migrate(directory)
 
     @override
-    async def backup(self, path: Path) -> None:
-        await self._inner.backup(path)
+    async def backup(self, path: Path) -> OnSuccess[None]:
+        return await self._inner.backup(path)

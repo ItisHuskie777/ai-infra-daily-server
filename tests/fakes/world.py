@@ -72,7 +72,7 @@ class World:
         self.email = RecordingEmail() if gate is None else GatedEmail(gate)
         self.embeddings = HashEmbeddings() if gate is None else GatedEmbeddings(gate)
         self.http = TableHttp() if gate is None else GatedHttp(gate)
-        self.database = FaultyDatabase(SqliteDatabase(database_path))
+        self.database = FaultyDatabase(SqliteDatabase(database_path, clock=self.clock))
         self.adapter = ScriptedAdapter() if gate is None else GatedAdapter(gate)
         # The context reads this dictionary, so a test can put its own adapter in.
         self.adapters: dict[str, ImplementsSourceAdapter] = {

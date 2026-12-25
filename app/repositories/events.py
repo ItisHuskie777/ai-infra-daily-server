@@ -11,8 +11,8 @@ from app.models import Event
 from app.models import EventScore
 from app.models import EventWithItems
 from app.repositories._common import StoreError
-from app.repositories._common import chunks
 from app.repositories._common import from_iso
+from app.repositories._common import id_lists
 from app.repositories._common import placeholders
 from app.repositories._common import to_iso
 from app.repositories.items import ImplementsItemRepository
@@ -91,11 +91,11 @@ class EventRepository(ImplementsEventRepository):
 
         found: dict[str, EventScore] = {}
 
-        for chunk in chunks(event_ids):
+        for chunk in id_lists(event_ids):
             rows = await self._db.fetch_all(
                 "SELECT id, score_json FROM events WHERE score_json IS NOT NULL "  # nosec B608
                 f"AND id IN ({placeholders(len(chunk))})",
-                tuple(chunk),
+                chunk,
             )
             found.update(
                 (str(row["id"]), EventScore.model_validate_json(str(row["score_json"])))
@@ -118,11 +118,11 @@ class EventRepository(ImplementsEventRepository):
 
         found: dict[str, datetime] = {}
 
-        for chunk in chunks(event_ids):
+        for chunk in id_lists(event_ids):
             rows = await self._db.fetch_all(
                 "SELECT id, created_at FROM events "  # nosec B608
                 f"WHERE id IN ({placeholders(len(chunk))})",
-                tuple(chunk),
+                chunk,
             )
             found.update((str(row["id"]), from_iso(row["created_at"])) for row in rows)
 
@@ -140,7 +140,7 @@ class EventRepository(ImplementsEventRepository):
     @override
     async def list_updated_since(self, since: datetime) -> list[EventWithItems]:
         rows = await self._db.fetch_all(
-            "SELECT * FROM events WHERE updated_at >= ? ORDER BY updated_at DESC",
+            "SELECT * FROM events WHERE updated_at >= ? ORDER BY updated_at DESC, id",
             (to_iso(since),),
         )
 
@@ -149,7 +149,8 @@ class EventRepository(ImplementsEventRepository):
     @override
     async def list_by_thread(self, thread_id: str) -> list[EventWithItems]:
         rows = await self._db.fetch_all(
-            "SELECT * FROM events WHERE thread_id = ? ORDER BY created_at", (thread_id,)
+            "SELECT * FROM events WHERE thread_id = ? ORDER BY created_at, id",
+            (thread_id,),
         )
 
         return [await self._with_items(row) for row in rows]

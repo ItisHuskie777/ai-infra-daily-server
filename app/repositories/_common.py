@@ -1,13 +1,11 @@
 import json
 from collections.abc import Iterator
 from collections.abc import Sequence
-from datetime import UTC
-from datetime import datetime
 from typing import override
 
 from app.result import ServiceError
-
-_ISO_UTC = "%Y-%m-%dT%H:%M:%S.%fZ"
+from app.timestamps import from_iso  # noqa: F401  # For the repositories.
+from app.timestamps import to_iso  # noqa: F401
 
 
 class StoreError(ServiceError):
@@ -17,15 +15,6 @@ class StoreError(ServiceError):
     @override
     def service(self) -> str:
         return "store"
-
-
-def to_iso(value: datetime) -> str:
-    """UTC with a fixed width, so stored timestamps order correctly as text."""
-    return value.astimezone(UTC).strftime(_ISO_UTC)
-
-
-def from_iso(value: object) -> datetime:
-    return datetime.fromisoformat(str(value))
 
 
 def to_json(value: object) -> str:
@@ -49,3 +38,16 @@ def chunks[T](values: Sequence[T]) -> Iterator[Sequence[T]]:
     """`values` in pieces of at most `QUERY_CHUNK`, in order."""
     for start in range(0, len(values), QUERY_CHUNK):
         yield values[start : start + QUERY_CHUNK]
+
+
+_LIST_SIZES = (1, 10, 50, QUERY_CHUNK)
+
+
+def id_lists(ids: Sequence[str]) -> Iterator[tuple[str, ...]]:
+    """`ids` in pieces whose lengths come from a few fixed sizes, each filled up with
+    its last id. PostgreSQL prepares and keeps one plan for each text of a statement,
+    and a list of any length would be a new text for every length."""
+    for chunk in chunks(ids):
+        size = next(size for size in _LIST_SIZES if size >= len(chunk))
+
+        yield (*chunk, *[chunk[-1]] * (size - len(chunk)))
