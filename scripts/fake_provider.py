@@ -1,7 +1,8 @@
 """A mail provider for tests: a separate HTTP process with the batch endpoint of Resend.
 
     uv run python -m scripts.fake_provider --port 8025 --record sent.jsonl
-        [--requests-per-second 10] [--latency-ms 0] [--error-rate 0] [--seed 0]
+        [--requests-per-second 10] [--latency-ms 0] [--error-rate 0]
+        [--throttle-rate 0] [--stall-rate 0] [--stall-seconds 70] [--seed 0]
 
 It listens on the loopback address and sends nothing. `POST /emails/batch` keeps the
 documented limits (https://resend.com/docs/api-reference/emails/send-batch-emails):
@@ -15,7 +16,10 @@ documented limits (https://resend.com/docs/api-reference/emails/send-batch-email
 
 `--error-rate` is the share of the requests within the limits that end in a 500. Half
 of them fail before the batch is accepted and half after, when only the answer is lost.
-The seed fixes the order of the outcomes.
+`--throttle-rate` is the share answered with 429 although the limit is not reached, as a
+provider does that is busy itself. `--stall-rate` is the share accepted at once and
+answered only after `--stall-seconds`, which should be longer than the client waits. The
+seed fixes the order of the outcomes.
 
 Every accepted recipient is one line of JSON in the `--record` file, with the fields
 `at`, `key`, `index`, `id`, `to`, `from` and `subject`. The lines of a batch are handed
@@ -23,7 +27,8 @@ to the operating system in one write before the answer, so killing this process 
 none. The file is appended to. The keys live in memory: a restarted provider has
 forgotten them, and would accept a repeated batch again.
 
-`GET /healthz` answers once the process can take requests."""
+`GET /healthz` answers once the process can take requests. `GET /outcomes` counts the
+requests by what became of them, so that a test can tell whether its faults happened."""
 
 import argparse
 import asyncio
@@ -34,6 +39,7 @@ import random
 import re
 import time
 import uuid
+from collections import Counter
 from collections import deque
 from collections.abc import Awaitable
 from collections.abc import Callable
@@ -75,6 +81,8 @@ class Answer(pydantic.BaseModel):
     status: int
     body: dict[str, object]
     headers: dict[str, str] = {}
+    # How long the answer is held back after everything else is done.
+    stall_seconds: float = 0
 
 
 class RecordFile(Protocol):
@@ -137,6 +145,9 @@ class Provider:
         requests_per_second: int,
         latency_seconds: float,
         error_rate: float,
+        throttle_rate: float = 0,
+        stall_rate: float = 0,
+        stall_seconds: float = 0,
         seed: int,
         clock: Callable[[], float] = time.monotonic,
         wait: Callable[[float], Awaitable[None]] = asyncio.sleep,
@@ -145,6 +156,9 @@ class Provider:
         self._requests_per_second = requests_per_second
         self._latency_seconds = latency_seconds
         self._error_rate = error_rate
+        self._throttle_rate = throttle_rate
+        self._stall_rate = stall_rate
+        self._stall_seconds = stall_seconds
         # The outcomes of a test must be repeatable, not hard to guess.
         self._random = random.Random(seed)
         self._clock = clock
@@ -152,9 +166,18 @@ class Provider:
         self._admitted: deque[float] = deque()
         self._answers: dict[str, tuple[bytes, Answer]] = {}
         self._running: set[str] = set()
+        self.outcomes: Counter[str] = Counter()
 
     async def send_batch(
         self, *, authorisation: str | None, key: str | None, body: bytes
+    ) -> Answer:
+        answer = await self._send_batch(authorisation, key, body)
+        self.outcomes[str(answer.status)] += 1
+
+        return answer
+
+    async def _send_batch(
+        self, authorisation: str | None, key: str | None, body: bytes
     ) -> Answer:
         refused = self._refused(authorisation, key)
 
@@ -225,12 +248,33 @@ class Provider:
         await self._wait(self._latency_seconds)
 
         if draw < self._error_rate / 2:
+            self.outcomes["failed_before_accepting"] += 1
+
             return _refusal(500, "internal_server_error", "Failed before accepting.")
+
+        throttled_from = 1 - self._throttle_rate
+
+        if draw >= throttled_from:
+            self.outcomes["throttled_at_random"] += 1
+
+            return _refusal(
+                429,
+                "rate_limit_exceeded",
+                "The provider is busy.",
+                headers={"retry-after": "1"},
+            )
 
         answer = self._answered(key, digest, body)
 
         if draw < self._error_rate:
+            self.outcomes["failed_after_accepting"] += 1
+
             return _refusal(500, "internal_server_error", "Failed after accepting.")
+
+        if draw >= throttled_from - self._stall_rate:
+            self.outcomes["stalled_after_accepting"] += 1
+
+            return answer.model_copy(update={"stall_seconds": self._stall_seconds})
 
         return answer
 
@@ -292,6 +336,10 @@ def create_app(provider: Provider) -> FastAPI:
     async def health() -> dict[str, str]:
         return {"status": "ok"}
 
+    @app.get("/outcomes")
+    async def outcomes() -> dict[str, int]:
+        return dict(provider.outcomes)
+
     @app.post("/emails/batch")
     async def send_batch(request: Request) -> Response:
         answer = await provider.send_batch(
@@ -299,6 +347,10 @@ def create_app(provider: Provider) -> FastAPI:
             key=request.headers.get("idempotency-key"),
             body=await request.body(),
         )
+
+        # Here and not in the provider: the key is free again, as it is at a provider
+        # whose answer got lost.
+        await asyncio.sleep(answer.stall_seconds)
 
         return Response(
             json.dumps(answer.body),
@@ -340,6 +392,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--requests-per-second", type=_at_least(1), default=10)
     parser.add_argument("--latency-ms", type=_at_least(0), default=0)
     parser.add_argument("--error-rate", type=_share, default=0.0)
+    parser.add_argument("--throttle-rate", type=_share, default=0.0)
+    parser.add_argument("--stall-rate", type=_share, default=0.0)
+    parser.add_argument("--stall-seconds", type=_at_least(0), default=70)
     parser.add_argument("--seed", type=int, default=0)
 
     return parser
@@ -355,6 +410,9 @@ def main() -> None:
             requests_per_second=args.requests_per_second,
             latency_seconds=args.latency_ms / 1000,
             error_rate=args.error_rate,
+            throttle_rate=args.throttle_rate,
+            stall_rate=args.stall_rate,
+            stall_seconds=args.stall_seconds,
             seed=args.seed,
         )
 

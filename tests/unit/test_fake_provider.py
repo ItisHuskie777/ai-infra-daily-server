@@ -76,6 +76,8 @@ def _provider(
     *,
     requests_per_second: int = 1_000,
     error_rate: float = 0,
+    throttle_rate: float = 0,
+    stall_rate: float = 0,
     seed: int = 0,
 ) -> Provider:
     return Provider(
@@ -83,6 +85,9 @@ def _provider(
         requests_per_second=requests_per_second,
         latency_seconds=0.25,
         error_rate=error_rate,
+        throttle_rate=throttle_rate,
+        stall_rate=stall_rate,
+        stall_seconds=70,
         seed=seed,
         clock=clock,
         wait=clock.wait,
@@ -279,6 +284,28 @@ class TestErrors:
 
         assert runs[0] == runs[1]
         assert set(runs[0]) == {200, 500}
+
+    async def test_a_busy_provider_accepts_nothing_and_asks_to_wait(self) -> None:
+        record = _Record()
+        provider = _provider(record, _Clock(), throttle_rate=1)
+
+        answer = await _send(provider)
+
+        assert (answer.status, answer.headers) == (429, {"retry-after": "1"})
+        assert record.lines == []
+        assert provider.outcomes["throttled_at_random"] == 1
+
+    async def test_a_stalled_answer_is_of_an_accepted_batch(self) -> None:
+        record = _Record()
+        provider = _provider(record, _Clock(), stall_rate=1)
+
+        stalled = await _send(provider)
+        repeated = await _send(provider)
+
+        assert (stalled.status, stalled.stall_seconds) == (200, 70)
+        assert repeated.body == stalled.body
+        assert len(record.lines) == 1
+        assert provider.outcomes["stalled_after_accepting"] == 2
 
 
 @pytest.mark.parametrize(

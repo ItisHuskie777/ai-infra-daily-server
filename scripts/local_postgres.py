@@ -23,6 +23,7 @@ import sys
 import tempfile
 import threading
 from collections.abc import Iterator
+from collections.abc import Mapping
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -86,14 +87,17 @@ def _create(programs: Path, folder: Path, password: str) -> None:
 
 
 @contextmanager
-def running(*, durable: bool = False) -> Iterator[str]:
-    """The address of a server that lives as long as the block."""
+def running(
+    *, durable: bool = False, changes: Mapping[str, str] | None = None
+) -> Iterator[str]:
+    """The address of a server that lives as long as the block. `changes` are settings
+    of PostgreSQL whose values have no spaces."""
 
     programs = _programs()
     folder = Path(tempfile.mkdtemp(prefix="aid-postgres-"))
     password = secrets.token_hex(16)
     port = _free_port()
-    settings = _SETTINGS | ({} if durable else _FAST)
+    settings = _SETTINGS | ({} if durable else _FAST) | dict(changes or {})
     options = [f"-c {name}={value}" for name, value in settings.items()]
     control = [programs / "pg_ctl", f"--pgdata={folder / 'data'}", "--silent", "-w"]
 
