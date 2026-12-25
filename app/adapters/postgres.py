@@ -59,6 +59,8 @@ _BROKEN = (
     asyncpg.PostgresConnectionError,
     asyncpg.AdminShutdownError,
     asyncpg.CrashShutdownError,
+    # The server has said goodbye on an idle connection that is not closed yet.
+    asyncpg.InternalClientError,
 )
 
 _PLACEHOLDER_OR_OPAQUE = re.compile(

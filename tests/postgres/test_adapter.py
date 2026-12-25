@@ -24,6 +24,12 @@ _CLAIM = postgres.POSTGRES.claim(
     returning="day",
 )
 
+_END_THE_OTHERS = (
+    "SELECT pg_terminate_backend(pid, {patience}) FROM pg_stat_activity "
+    "WHERE datname = current_database() AND pid <> pg_backend_pid() "
+    "AND backend_type = 'client backend'"
+)
+
 
 async def _add_days(database: ImplementsDatabase, count: int) -> None:
     await database.execute_many(
@@ -155,17 +161,26 @@ class TestFailures:
 
         assert await _tokens(database) == {"0000": 2, "0001": 2}
 
-    async def test_a_read_survives_the_loss_of_every_connection(
+    async def test_a_read_survives_the_loss_of_its_connection(
+        self, database: PostgresDatabase, rivals: list[PostgresDatabase]
+    ) -> None:
+        """The server is not waited for, so the read meets the connection at every
+        stage of its end; one round would meet one stage."""
+        await _add_days(database, 1)
+
+        for _ in range(50):
+            await rivals[0].fetch_all(_END_THE_OTHERS.format(patience=0))
+            assert await _tokens(database) == {"0000": 0}
+
+    async def test_a_write_after_the_loss_of_its_connection_gets_a_new_one(
         self, database: PostgresDatabase, rivals: list[PostgresDatabase]
     ) -> None:
         await _add_days(database, 1)
-        await rivals[0].fetch_all(
-            "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
-            "WHERE datname = current_database() AND pid <> pg_backend_pid()"
-        )
+        await rivals[0].fetch_all(_END_THE_OTHERS.format(patience=5000))
+        await _tokens(database)
 
-        assert await _tokens(database) == {"0000": 0}
         await _add_tokens(database, "0000")
+
         assert await _tokens(database) == {"0000": 1}
 
     async def test_a_write_cut_off_half_way_is_reported_and_not_repeated(
