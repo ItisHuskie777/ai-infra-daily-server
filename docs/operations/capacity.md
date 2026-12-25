@@ -179,11 +179,11 @@ is within the objective. This was not run.
    pass the provider's 10 requests in a second. Three to five requests per morning got a 429. They
    are repeated by themselves.
 5. **Long digests may be cut by mail programs.** The digests of the test have 140 to 290 KB of
-   HTML. Gmail cuts a message at about 100 KB, and the link to unsubscribe is at its end. The
-   header for unsubscribing does not depend on this. How long real digests are has not been
-   measured.
+   HTML. Gmail cuts a message at about 100 KB, and the link to unsubscribe was only at its end.
+   Since this test the links to unsubscribe and to the preferences are also at the top. The
+   stories after the cut are still a click away. How long real digests are has not been measured.
 
-Nothing of this is changed here.
+Only the fifth point was changed after the test. The others are on the [roadmap](../roadmap.md).
 
 ## What the test cannot say
 

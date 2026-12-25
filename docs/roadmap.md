@@ -37,3 +37,13 @@ Found while preparing the operation:
   accounts only; the rest is SQL by hand.
 - An alert for a failed migration, which needs kube-state-metrics. A maintenance that keeps
   failing has one, from the database.
+
+Found in the [load test](operations/capacity.md#what-was-found), which met its targets without
+them:
+
+- Claiming digests in the order of their due time. Those the provider puts off now go behind the
+  backlog.
+- A breaker that opens after several failures in a row and does not count requests from before it
+  opened. A single error now costs a worker 5 to 60 seconds.
+- A shorter `CANARY_HOLD_MINUTES` for an edition that is late. One that is published more than
+  about 11 minutes after the hour now misses the objective for 50,000 readers.

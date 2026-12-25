@@ -232,6 +232,11 @@ class TestEmail:
 
         assert "aid-link" not in body
 
+    def test_a_message_cut_before_its_end_still_shows_how_to_unsubscribe(self) -> None:
+        html = rendered(entry()).html
+
+        assert f"{BASE}/unsubscribe?token=" in html[: html.index("<h2")]
+
     def test_the_headers_let_the_mail_client_unsubscribe_with_one_post(self) -> None:
         email = rendered(entry())
         headers = dict(email.headers)
@@ -289,10 +294,10 @@ class TestDeterminism:
         email = rendered(entry())
         digest = hashlib.sha256(email.model_dump_json().encode()).hexdigest()
 
-        assert render.RENDER_VERSION == 1
+        assert render.RENDER_VERSION == 2
 
         assert digest == (
-            "4d9226627436be785155055967d6e83424f246547b659ba2af389c64ce1338e0"
+            "d8068d19c3ec1c9685a893401a7bd4f05feb82d0c977105f37aa30ac96650df4"
         )
 
 

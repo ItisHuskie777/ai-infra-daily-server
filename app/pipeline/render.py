@@ -31,7 +31,7 @@ from app.models import Language
 from app.models import Model
 from app.pipeline.quiz import Quiz
 
-RENDER_VERSION = 1
+RENDER_VERSION = 2
 DIGEST_NAME = "AI Infra Daily"
 PLACEHOLDER_SCHEME = "aid-link"
 SECTION_TITLES: dict[DigestSection, str] = {
@@ -396,9 +396,15 @@ def _email_text(
     signer: _Links,
     company_address: str,
 ) -> str:
+    links = (
+        f"Change your preferences:\n{signer.preferences()}\n"
+        f"Unsubscribe:\n{signer.unsubscribe()}"
+    )
+
     blocks = [
         f"{DIGEST_NAME}\n{date_label(content.local_date)}, "
-        f"{_story_count(len(content.entries))}"
+        f"{_story_count(len(content.entries))}",
+        links,
     ]
 
     if not sections:
@@ -421,8 +427,7 @@ def _email_text(
 
     blocks.append(
         f"You get this email because you signed up for {DIGEST_NAME}.\n"
-        f"Change your preferences:\n{signer.preferences()}\n"
-        f"Unsubscribe:\n{signer.unsubscribe()}\n"
+        f"{links}\n"
         f"{company_address}"
     )
 

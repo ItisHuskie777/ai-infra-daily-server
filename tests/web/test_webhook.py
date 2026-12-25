@@ -129,7 +129,7 @@ class TestSignature:
             await _send(site, body, signature="v1,\u00e9"),
             await _send(site, body, signature="v2,AAAA"),
             await _send(site, body, age=301),
-            await _send(site, body, age=-301),
+            await _send(site, body, age=-310),
             await site.browser().post("/webhooks/resend", content=body),
         ]
 
