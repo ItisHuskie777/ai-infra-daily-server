@@ -8,6 +8,10 @@ from .events import ImplementsEventRepository
 from .items import EmbeddedItem
 from .items import ImplementsItemRepository
 from .items import ItemRepository
+from .leases import FencedLease
+from .leases import ImplementsLeaseRepository
+from .leases import LeaseError
+from .leases import LeaseRepository
 from .preferences import ImplementsPreferenceRepository
 from .preferences import PreferenceRepository
 from .runs import ImplementsRunRepository
@@ -18,5 +22,9 @@ from .sources import ImplementsSourceRepository
 from .sources import SourceRepository
 from .sources import SourceRun
 from .sources import SourceWeight
+from .system_flags import ImplementsSystemFlagRepository
+from .system_flags import SystemFlag
+from .system_flags import SystemFlagRepository
+from .system_flags import SystemFlagState
 from .threads import ImplementsThreadRepository
 from .threads import ThreadRepository
