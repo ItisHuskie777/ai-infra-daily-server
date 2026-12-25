@@ -12,6 +12,8 @@ from logging import StreamHandler as _LoggingStreamHandler
 from logging import getLogger as _get_stdlib_logger  # noqa: N813
 from typing import override
 
+from app import redaction
+
 _STANDARD_ATTRIBUTES = frozenset(vars(_LoggingRecord("", 0, "", 0, "", (), None))) | {
     "message",
     "asctime",
@@ -40,7 +42,9 @@ class _JsonFormatter(_LoggingFormatter):
         if record.exc_info is not None:
             payload["exception"] = self.formatException(record.exc_info)
 
-        return json.dumps(payload, default=str, ensure_ascii=False)
+        # NOTE: The whole line, since a secret can come in the message of a library,
+        # in a field or in a traceback, and none of the three is written here.
+        return redaction.redact(json.dumps(payload, default=str, ensure_ascii=False))
 
 
 def configure(*, level: str) -> None:

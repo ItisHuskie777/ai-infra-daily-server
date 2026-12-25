@@ -14,7 +14,8 @@ _SCHEME = "Bearer "
 
 def _is_owner(authorization: str) -> bool:
     # NOTE: An empty OWNER_TOKEN switches the owner API off rather than opening it.
-    if settings.OWNER_TOKEN == "" or not authorization.startswith(_SCHEME):
+    # The scanner reads a comparison with "" as a password in the code (B105).
+    if settings.OWNER_TOKEN == "" or not authorization.startswith(_SCHEME):  # nosec B105
         return False
 
     return hmac.compare_digest(

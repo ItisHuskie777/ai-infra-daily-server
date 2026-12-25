@@ -24,6 +24,7 @@ _MAX_REDIRECTS = 5
 _REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
 _ALLOWED_SCHEMES = frozenset({"http", "https"})
 _MAX_ADDRESSES_TRIED = 3
+_NAT64 = ipaddress.ip_network("64:ff9b::/96")
 # The per-phase timeout never trips on a server that drips bytes; this bounds the whole
 # request.
 _TOTAL_TIMEOUT_FACTOR = 3
@@ -105,8 +106,12 @@ class HttpxClient(ImplementsHttp):
             addresses = await _public_addresses(current)
 
             if not addresses:
+                # NOTE: No address is also what a URL that is not a web link and a
+                # host that does not resolve give, so the message names none of the
+                # three causes as the one.
                 logger.warning(
-                    "Refused a request to a private address.", extra={"url": current}
+                    "Refused a request to a URL with no public address.",
+                    extra={"url": current},
                 )
 
                 return HttpError.FORBIDDEN_ADDRESS
@@ -125,6 +130,8 @@ class HttpxClient(ImplementsHttp):
 
             current = urljoin(current, location)
 
+        logger.warning("HTTP redirects did not end.", extra={"url": url})
+
         return HttpError.TOO_MANY_REDIRECTS
 
     async def _get_pinned(
@@ -142,6 +149,10 @@ class HttpxClient(ImplementsHttp):
 
             if response is not HttpError.UNREACHABLE:
                 return response
+
+        # NOTE: Each refused connection was a debug line; the request as a whole
+        # failed, and that is what the caller is told.
+        logger.warning("HTTP request failed.", extra={"url": url})
 
         return HttpError.NETWORK
 
@@ -252,7 +263,13 @@ async def _read_capped(response: httpx.Response) -> bytes | None:
 async def _public_addresses(url: str) -> tuple[str, ...]:
     """The addresses the host resolves to, or none when the URL is not a web link, does
     not resolve, or resolves to any address that is not on the public internet."""
-    parts = urlsplit(url)
+    try:
+        parts = urlsplit(url)
+        port = parts.port
+    except ValueError:
+        # NOTE: urlsplit raises on a malformed host or port; links come from feeds
+        # and pages, so a malformed one is refused like any other bad address.
+        return ()
 
     if parts.scheme not in _ALLOWED_SCHEMES or parts.hostname is None:
         return ()
@@ -260,7 +277,7 @@ async def _public_addresses(url: str) -> tuple[str, ...]:
     try:
         found = await asyncio.get_running_loop().getaddrinfo(
             parts.hostname,
-            parts.port or (443 if parts.scheme == "https" else 80),
+            port or (443 if parts.scheme == "https" else 80),
             type=socket.SOCK_STREAM,
         )
     except OSError, UnicodeError:
@@ -269,10 +286,22 @@ async def _public_addresses(url: str) -> tuple[str, ...]:
 
     addresses = tuple(dict.fromkeys(str(entry[4][0]) for entry in found))
 
-    if not all(ipaddress.ip_address(address).is_global for address in addresses):
+    if not all(_is_public(address) for address in addresses):
         return ()
 
     return addresses
+
+
+def _is_public(address: str) -> bool:
+    """A unicast address on the public internet. `is_global` alone also accepts
+    multicast groups and NAT64 addresses, and a NAT64 address reaches whatever IPv4
+    address its last four bytes name, which can be a private one."""
+    parsed = ipaddress.ip_address(address)
+
+    if isinstance(parsed, ipaddress.IPv6Address) and parsed in _NAT64:
+        parsed = ipaddress.IPv4Address(int(parsed) & 0xFFFFFFFF)
+
+    return parsed.is_global and not parsed.is_multicast
 
 
 def _to_response(response: httpx.Response) -> HttpResponse:

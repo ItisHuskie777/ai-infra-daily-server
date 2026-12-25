@@ -62,9 +62,11 @@ def matches_pinned_query(query: str, text: str) -> bool:
 
 
 def touch_thread(thread: Thread, event: Event, *, zone: tzinfo) -> Thread:
-    """Moves the thread's last activity to the event's time; a changed local date counts
-    as a new day of the story (FR4.1)."""
-    is_new_day = _local_date(event.updated_at, zone) != _local_date(
+    """Moves the thread's last activity to the event's time; a later local date counts
+    as a new day of the story (FR4.1). An event older than the thread's last activity
+    adds no day."""
+    # NOTE: ISO dates order as text.
+    is_new_day = _local_date(event.updated_at, zone) > _local_date(
         thread.last_seen_at, zone
     )
 

@@ -1,7 +1,9 @@
 from collections.abc import Callable
 from collections.abc import Sequence
 from datetime import date as date_type
+from html.parser import HTMLParser
 from pathlib import Path
+from typing import override
 from urllib.parse import urlencode
 
 from jinja2 import Environment
@@ -12,6 +14,7 @@ from app.models import DigestEventPlacement
 from app.models import DigestSection
 from app.models import FeedbackSignal
 from app.models import ItemKind
+from app.models import Language
 from app.models import Model
 from app.models import SourceHealth
 from app.models import StoredItem
@@ -20,6 +23,7 @@ from app.pipeline import _items
 from app.pipeline import feedback_token
 from app.pipeline.quiz import Quiz
 from app.pipeline.summarise import SummarisedEvent
+from app.sources import normalise
 
 type LinkSigner = Callable[[str], str]
 """Returns the token for one link, given the scope that link is allowed to act on."""
@@ -41,6 +45,10 @@ _FEEDBACK_LABELS: dict[FeedbackSignal, str] = {
     FeedbackSignal.MUTE_SOURCE: "mute source",
     FeedbackSignal.PIN_THREAD: "pin thread",
 }
+_TEXT_UNSEEN = frozenset({"head", "style", "script"})
+_TEXT_SPACED = frozenset({"h1", "h2", "div"})
+_TEXT_BLOCKS = frozenset({"p", "h3", "li", "ul", "blockquote", "br"})
+_SEPARATORS = " \u00b7"
 _ENVIRONMENT = Environment(loader=FileSystemLoader(_TEMPLATES), autoescape=True)
 
 
@@ -56,9 +64,12 @@ class _FeedbackLink(Model):
 
 class _TakeView(Model):
     quote: str
+    # A take is quoted as written, so its language is its own and not the summary's.
+    language: str
     author: str
     url: str
     stance: str
+    stance_language: str
 
 
 class _EventView(Model):
@@ -168,6 +179,15 @@ def _day_badge(thread: Thread | None) -> str | None:
     return f"Day {thread.day_count} of this story"
 
 
+def _text_language(text: str, summary_language: Language) -> str:
+    """The language a screen reader should read a quote or its stance in. A text too
+    short or too mixed to tell is taken to be in the language of the story around
+    it."""
+    detected = normalise.detect_language(text)
+
+    return (summary_language if detected is Language.OTHER else detected).value
+
+
 def _event_view(
     event: SummarisedEvent, *, base_url: str, sign: LinkSigner
 ) -> _EventView:
@@ -183,9 +203,11 @@ def _event_view(
         takes=tuple(
             _TakeView(
                 quote=take.quote,
+                language=_text_language(take.quote, event.summary.language),
                 author=take.author or "unattributed",
                 url=take.url,
                 stance=take.stance,
+                stance_language=_text_language(take.stance, event.summary.language),
             )
             for take in event.summary.takes
         ),
@@ -229,6 +251,84 @@ def _quiz_view(quiz: Quiz, *, base_url: str, sign: LinkSigner) -> _QuizView:
             for option in quiz.options
         ),
     )
+
+
+class _TextPart(HTMLParser):
+    """Writes the email down as lines of text: a block starts a line, a list entry
+    starts with a dash, and the address of a link is the line after its text."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.lines: list[str] = []
+        self._line = ""
+        self._unseen = 0
+        self._targets: list[str] = []
+
+    def _end_line(self) -> None:
+        # NOTE: The HTML separates the links of a row with a middle dot; with each
+        # link on a line of its own the dot is left over at an end of the line.
+        line = " ".join(self._line.split()).strip(_SEPARATORS).strip()
+        self._line = ""
+
+        if line not in {"", "-"}:
+            self.lines.append(line)
+
+    def _blank_line(self) -> None:
+        self._end_line()
+
+        if self.lines and self.lines[-1] != "":
+            self.lines.append("")
+
+    def finish(self) -> list[str]:
+        self.close()
+        self._end_line()
+
+        return self.lines
+
+    @override
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        attributes = dict(attrs)
+
+        if tag in _TEXT_UNSEEN:
+            self._unseen += 1
+        elif tag in _TEXT_SPACED:
+            self._blank_line()
+        elif tag in _TEXT_BLOCKS or "display:" in (attributes.get("style") or ""):
+            # NOTE: The badge and the line under a quote are spans shown as blocks.
+            self._end_line()
+
+        if tag == "li":
+            self._line = "- "
+
+        if tag == "a":
+            self._end_line()
+            self._targets.append(attributes.get("href") or "")
+
+    @override
+    def handle_endtag(self, tag: str) -> None:
+        if tag in _TEXT_UNSEEN:
+            self._unseen -= 1
+        elif tag == "a":
+            self._end_line()
+            self.lines.append(self._targets.pop())
+        elif tag in _TEXT_SPACED or tag in _TEXT_BLOCKS:
+            self._end_line()
+
+    @override
+    def handle_data(self, data: str) -> None:
+        if self._unseen == 0:
+            self._line += data
+
+
+def plain_text(html: str) -> str:
+    """The text part of the email, written from its HTML part, so the two cannot
+    say different things: every heading is a line and every link keeps its address.
+    A reader without HTML (a text-only client, a watch, a screen reader set to plain
+    text) gets the same digest, and a mail filter sees a message with both parts."""
+    writer = _TextPart()
+    writer.feed(html)
+
+    return "\n".join(writer.finish()).strip() + "\n"
 
 
 def compose_digest_html(

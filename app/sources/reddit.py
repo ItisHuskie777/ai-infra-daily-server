@@ -10,6 +10,7 @@ from app import logging
 from app import settings
 from app.adapters.http import HttpResponse
 from app.context import AbstractContext
+from app.context import ImplementsSourceAdapter
 from app.models import ItemKind
 from app.models import RedditConfig
 from app.models import Source
@@ -20,7 +21,7 @@ from app.result import is_error
 from app.sources import normalise
 from app.sources import rss
 from app.sources._common import FetchError
-from app.sources._common import ImplementsSourceAdapter
+from app.sources._common import answered
 
 type Sleep = Callable[[float], Awaitable[None]]
 
@@ -98,7 +99,7 @@ class RedditAdapter(ImplementsSourceAdapter):
         if response is FetchError.RATE_LIMITED:
             return response
 
-        if is_error(response) or not response.ok:
+        if not answered(response):
             return FetchError.FETCH_FAILED
 
         entries = rss.parse_feed(response.body)

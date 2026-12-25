@@ -12,7 +12,7 @@ from app.models import Feedback
 from app.models import FeedbackSignal
 from app.models import Interests
 from app.models import Model
-from app.models import Thread
+from app.models import Source
 from app.models import Topic
 from app.pipeline import _keywords
 from app.pipeline import recommend
@@ -41,10 +41,27 @@ class FeedbackOutcome(Model):
     source_weight_changes: tuple[tuple[str, float], ...]
 
 
-class _Targets(Model):
-    source_ids: tuple[str, ...]
+class _Preference(Model):
+    direction: _Direction
+    sources: tuple[Source, ...]
     title: str | None
     topics: tuple[Topic, ...] = ()
+
+
+class _Mute(Model):
+    source_id: str
+
+
+class _Pin(Model):
+    thread_id: str
+
+
+class _Targets(Model):
+    event: EventWithItems | None
+    source: Source | None
+
+
+type _Action = _Preference | _Mute | _Pin
 
 
 def _clamp_weight(weight: float) -> float:
@@ -59,15 +76,6 @@ def _without_keywords(
     return tuple(keyword for keyword in current if keyword.lower() not in removed)
 
 
-async def _find_event(ctx: AbstractContext, event_id: str) -> OnSuccess[EventWithItems]:
-    event = await ctx.events.find_by_id(event_id)
-
-    if is_error(event):
-        return FeedbackError.NOT_FOUND
-
-    return event
-
-
 async def _placed_topics(ctx: AbstractContext, feedback: Feedback) -> tuple[Topic, ...]:
     """Topics the ranking gave the event in the digest the feedback came from."""
     if feedback.digest_id is None:
@@ -80,50 +88,110 @@ async def _placed_topics(ctx: AbstractContext, feedback: Feedback) -> tuple[Topi
     return ()
 
 
-async def _targets_for(ctx: AbstractContext, feedback: Feedback) -> OnSuccess[_Targets]:
-    if feedback.event_id is not None:
-        event = await _find_event(ctx, feedback.event_id)
+async def _sources_of(
+    ctx: AbstractContext, event: EventWithItems
+) -> tuple[Source, ...]:
+    """An item's source is a foreign key, so every id is among the stored sources."""
+    stored = {source.id: source for source in await ctx.sources.list_all()}
 
-        if is_error(event):
-            return event
+    source_ids = dict.fromkeys(item.source_id for item in event.items)
 
-        source_ids = tuple(dict.fromkeys(item.source_id for item in event.items))
+    return tuple(stored[source_id] for source_id in source_ids)
 
-        return _Targets(
-            source_ids=source_ids,
+
+async def _preference(
+    ctx: AbstractContext,
+    feedback: Feedback,
+    event: EventWithItems | None,
+    source: Source | None,
+    direction: _Direction,
+) -> OnSuccess[_Preference]:
+    if event is not None:
+        return _Preference(
+            direction=direction,
+            sources=await _sources_of(ctx, event),
             title=event.title,
             topics=await _placed_topics(ctx, feedback),
         )
 
-    if feedback.source_id is not None:
-        return _Targets(source_ids=(feedback.source_id,), title=None)
+    if source is not None:
+        return _Preference(direction=direction, sources=(source,), title=None)
 
     return FeedbackError.INVALID
 
 
+async def _stored_targets(
+    ctx: AbstractContext, feedback: Feedback
+) -> OnSuccess[_Targets]:
+    event: EventWithItems | None = None
+    source: Source | None = None
+
+    if feedback.event_id is not None:
+        found = await ctx.events.find_by_id(feedback.event_id)
+
+        if is_error(found):
+            return FeedbackError.NOT_FOUND
+
+        event = found
+
+    if feedback.source_id is not None:
+        stored = await ctx.sources.find_by_id(feedback.source_id)
+
+        if is_error(stored):
+            return FeedbackError.NOT_FOUND
+
+        source = stored
+
+    return _Targets(event=event, source=source)
+
+
+def _pin(event: EventWithItems | None) -> OnSuccess[_Pin]:
+    if event is None:
+        return FeedbackError.INVALID
+
+    if event.thread_id is None:
+        return FeedbackError.NOT_FOUND
+
+    return _Pin(thread_id=event.thread_id)
+
+
+async def _action_for(ctx: AbstractContext, feedback: Feedback) -> OnSuccess[_Action]:
+    """What the feedback will do, worked out before anything is stored. An error when a
+    target does not exist or the one its signal needs is missing; nothing after this
+    can refuse."""
+    targets = await _stored_targets(ctx, feedback)
+
+    if is_error(targets):
+        return targets
+
+    event, source = targets.event, targets.source
+
+    match feedback.signal:
+        case FeedbackSignal.MORE_LIKE_THIS:
+            return await _preference(ctx, feedback, event, source, "more")
+        case FeedbackSignal.LESS_LIKE_THIS:
+            return await _preference(ctx, feedback, event, source, "less")
+        case FeedbackSignal.MUTE_SOURCE:
+            return (
+                FeedbackError.INVALID if source is None else _Mute(source_id=source.id)
+            )
+        case FeedbackSignal.PIN_THREAD:
+            return _pin(event)
+
+
 async def _adjust_weights(
-    ctx: AbstractContext, source_ids: Sequence[str], delta: float
+    ctx: AbstractContext, sources: Sequence[Source], delta: float
 ) -> list[tuple[str, float]]:
     changes: list[tuple[str, float]] = []
 
-    for source_id in source_ids:
-        source = await ctx.sources.find_by_id(source_id)
-
-        if is_error(source):
-            logger.warning(
-                "Skipping weight change for unknown source.",
-                extra={"source_id": source_id},
-            )
-
-            continue
-
+    for source in sources:
         weight = _clamp_weight(source.weight + delta)
 
         if weight == source.weight:
             continue
 
-        await ctx.sources.set_weight(source_id, weight=weight, now=ctx.clock.now())
-        changes.append((source_id, weight))
+        await ctx.sources.set_weight(source.id, weight=weight, now=ctx.clock.now())
+        changes.append((source.id, weight))
 
     return changes
 
@@ -154,34 +222,21 @@ def _with_preference(
 
 
 async def _apply_preference(
-    ctx: AbstractContext,
-    feedback: Feedback,
-    interests: Interests,
-    direction: _Direction,
-) -> OnSuccess[FeedbackOutcome]:
-    targets = await _targets_for(ctx, feedback)
-
-    if is_error(targets):
-        return targets
-
+    ctx: AbstractContext, action: _Preference, interests: Interests
+) -> FeedbackOutcome:
+    more = action.direction == "more"
     delta = (
-        settings.SOURCE_WEIGHT_STEP_UP
-        if direction == "more"
-        else -settings.SOURCE_WEIGHT_STEP_DOWN
+        settings.SOURCE_WEIGHT_STEP_UP if more else -settings.SOURCE_WEIGHT_STEP_DOWN
     )
-    changes = await _adjust_weights(ctx, targets.source_ids, delta)
-    step = (
-        settings.TOPIC_WEIGHT_STEP
-        if direction == "more"
-        else -settings.TOPIC_WEIGHT_STEP
-    )
-    preferred = _with_preference(interests, targets.title, direction)
+    changes = await _adjust_weights(ctx, action.sources, delta)
+    step = settings.TOPIC_WEIGHT_STEP if more else -settings.TOPIC_WEIGHT_STEP
+    preferred = _with_preference(interests, action.title, action.direction)
 
     return FeedbackOutcome(
         interests=preferred.model_copy(
             update={
                 "topic_weights": recommend.adjust_topic_weights(
-                    preferred.topic_weights, targets.topics, step
+                    preferred.topic_weights, action.topics, step
                 )
             }
         ),
@@ -190,22 +245,13 @@ async def _apply_preference(
 
 
 async def _mute_source(
-    ctx: AbstractContext, feedback: Feedback, interests: Interests
-) -> OnSuccess[FeedbackOutcome]:
-    if feedback.source_id is None:
-        return FeedbackError.INVALID
-
-    disabled = await ctx.sources.set_enabled(
-        feedback.source_id, enabled=False, now=ctx.clock.now()
-    )
-
-    if is_error(disabled):
-        return FeedbackError.NOT_FOUND
-
+    ctx: AbstractContext, action: _Mute, interests: Interests
+) -> FeedbackOutcome:
+    await ctx.sources.set_enabled(action.source_id, enabled=False, now=ctx.clock.now())
     blocked = interests.blocked_sources
 
-    if feedback.source_id not in blocked:
-        blocked = (*blocked, feedback.source_id)
+    if action.source_id not in blocked:
+        blocked = (*blocked, action.source_id)
 
     return FeedbackOutcome(
         interests=interests.model_copy(update={"blocked_sources": blocked}),
@@ -213,36 +259,11 @@ async def _mute_source(
     )
 
 
-async def _find_thread(ctx: AbstractContext, feedback: Feedback) -> OnSuccess[Thread]:
-    if feedback.event_id is None:
-        return FeedbackError.INVALID
-
-    event = await _find_event(ctx, feedback.event_id)
-
-    if is_error(event):
-        return event
-
-    if event.thread_id is None:
-        return FeedbackError.NOT_FOUND
-
-    thread = await ctx.threads.find_by_id(event.thread_id)
-
-    if is_error(thread):
-        return FeedbackError.NOT_FOUND
-
-    return thread
-
-
 async def _pin_thread(
-    ctx: AbstractContext, feedback: Feedback, interests: Interests
-) -> OnSuccess[FeedbackOutcome]:
-    thread = await _find_thread(ctx, feedback)
-
-    if is_error(thread):
-        return thread
-
-    if is_error(await threads.set_pinned(ctx, thread.id, pinned=True)):
-        return FeedbackError.NOT_FOUND
+    ctx: AbstractContext, action: _Pin, interests: Interests
+) -> FeedbackOutcome:
+    # The thread id is a foreign key of the event, so the thread is there to pin.
+    await threads.set_pinned(ctx, action.thread_id, pinned=True)
 
     return FeedbackOutcome(interests=interests, source_weight_changes=())
 
@@ -250,17 +271,22 @@ async def _pin_thread(
 async def apply_feedback(
     ctx: AbstractContext, feedback: Feedback, interests: Interests
 ) -> OnSuccess[FeedbackOutcome]:
-    """Records the feedback first so a later failure never loses the signal (FR7.2);
-    a link that already acted changes nothing. The caller persists the interests."""
+    """Feedback that has nothing to act on is refused and leaves no trace, so its link
+    still works once the cause is gone. A link that already acted changes nothing
+    (FR7.2b). The caller persists the interests, and makes this call and that write
+    one unit with `database.atomic`, so a failure in either leaves the link unused."""
+    action = await _action_for(ctx, feedback)
+
+    if is_error(action):
+        return action
+
     if is_error(await ctx.digests.record_feedback(feedback)):
         return FeedbackError.ALREADY_APPLIED
 
-    match feedback.signal:
-        case FeedbackSignal.MORE_LIKE_THIS:
-            return await _apply_preference(ctx, feedback, interests, "more")
-        case FeedbackSignal.LESS_LIKE_THIS:
-            return await _apply_preference(ctx, feedback, interests, "less")
-        case FeedbackSignal.MUTE_SOURCE:
-            return await _mute_source(ctx, feedback, interests)
-        case FeedbackSignal.PIN_THREAD:
-            return await _pin_thread(ctx, feedback, interests)
+    match action:
+        case _Preference():
+            return await _apply_preference(ctx, action, interests)
+        case _Mute():
+            return await _mute_source(ctx, action, interests)
+        case _Pin():
+            return await _pin_thread(ctx, action, interests)

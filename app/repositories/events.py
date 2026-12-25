@@ -11,11 +11,15 @@ from app.models import Event
 from app.models import EventScore
 from app.models import EventWithItems
 from app.repositories._common import StoreError
+from app.repositories._common import chunks
 from app.repositories._common import from_iso
 from app.repositories._common import placeholders
 from app.repositories._common import to_iso
 from app.repositories.items import ImplementsItemRepository
 from app.result import OnSuccess
+
+# NOTE: The security scanner flags every statement built with an f-string (B608). The
+# two marked below put only a list of question marks into the text.
 
 
 class ImplementsEventRepository(ABC):
@@ -85,16 +89,20 @@ class EventRepository(ImplementsEventRepository):
         if len(event_ids) == 0:
             return {}
 
-        rows = await self._db.fetch_all(
-            "SELECT id, score_json FROM events WHERE score_json IS NOT NULL "
-            f"AND id IN ({placeholders(len(event_ids))})",
-            tuple(event_ids),
-        )
+        found: dict[str, EventScore] = {}
 
-        return {
-            str(row["id"]): EventScore.model_validate_json(str(row["score_json"]))
-            for row in rows
-        }
+        for chunk in chunks(event_ids):
+            rows = await self._db.fetch_all(
+                "SELECT id, score_json FROM events WHERE score_json IS NOT NULL "  # nosec B608
+                f"AND id IN ({placeholders(len(chunk))})",
+                tuple(chunk),
+            )
+            found.update(
+                (str(row["id"]), EventScore.model_validate_json(str(row["score_json"])))
+                for row in rows
+            )
+
+        return found
 
     @override
     async def save_scores(self, scores: Mapping[str, EventScore]) -> None:
@@ -108,13 +116,17 @@ class EventRepository(ImplementsEventRepository):
         if len(event_ids) == 0:
             return {}
 
-        rows = await self._db.fetch_all(
-            "SELECT id, created_at FROM events "
-            f"WHERE id IN ({placeholders(len(event_ids))})",
-            tuple(event_ids),
-        )
+        found: dict[str, datetime] = {}
 
-        return {str(row["id"]): from_iso(row["created_at"]) for row in rows}
+        for chunk in chunks(event_ids):
+            rows = await self._db.fetch_all(
+                "SELECT id, created_at FROM events "  # nosec B608
+                f"WHERE id IN ({placeholders(len(chunk))})",
+                tuple(chunk),
+            )
+            found.update((str(row["id"]), from_iso(row["created_at"])) for row in rows)
+
+        return found
 
     @override
     async def find_by_id(self, event_id: str) -> OnSuccess[EventWithItems]:

@@ -36,21 +36,37 @@ class FeedbackClaims(Model):
     expires_at: datetime
 
 
+# The last second of year 9999, the latest moment a datetime can hold.
+_MAX_EXPIRY = 253_402_300_799
+
+
 class _Payload(Model):
     digest_id: str = Field(min_length=1)
-    exp: int = Field(gt=0)
+    # NOTE: A larger value cannot be turned into a datetime, so it is not a token.
+    exp: int = Field(gt=0, le=_MAX_EXPIRY)
     scope: str = Field(min_length=1)
+
+
+def _part(value: str | None) -> str:
+    """One field of a scope. The fields are joined with ":", so a ":" inside a field
+    is written as an escape; two different actions then never share a scope."""
+    return (value or "").replace("%", "%25").replace(":", "%3A")
 
 
 def feedback_scope(
     signal: str, event_id: str | None, source_id: str | None, item_id: str | None
 ) -> str:
     """What one feedback link may do: one signal on one event, source and item."""
-    return f"feedback:{signal}:{event_id or ''}:{source_id or ''}:{item_id or ''}"
+    return ":".join(
+        [
+            "feedback",
+            *(_part(value) for value in (signal, event_id, source_id, item_id)),
+        ]
+    )
 
 
 def quiz_scope(question: str, answer: str) -> str:
-    return f"quiz:{question}:{answer}"
+    return f"quiz:{_part(question)}:{_part(answer)}"
 
 
 def _to_base64url(data: bytes) -> str:
@@ -64,11 +80,16 @@ def _from_base64url(text: str) -> bytes | None:
     padded = text + "=" * (-len(text) % 4)
 
     try:
-        return base64.urlsafe_b64decode(padded)
+        decoded = base64.urlsafe_b64decode(padded)
     except binascii.Error:
         # NOTE: The base64 module has no non-raising decoder; a rejected body is a
         # malformed token.
         return None
+
+    # NOTE: The last character of an unpadded encoding carries spare bits that the
+    # decoder ignores, so several texts decode to the same bytes. Only the spelling
+    # `sign` writes is a token; otherwise a changed token would still verify.
+    return decoded if _to_base64url(decoded) == text else None
 
 
 def _signature(secret: str, body: str) -> bytes:
@@ -121,7 +142,7 @@ def verify(
     secret: str, token: str, *, now: datetime, scope: str
 ) -> OnSuccess[FeedbackClaims]:
     # NOTE: An empty secret would let anyone sign tokens; it means links are disabled.
-    if secret == "":
+    if secret == "":  # nosec B105
         return FeedbackTokenError.NOT_CONFIGURED
 
     payload = _signed_payload(secret, token)

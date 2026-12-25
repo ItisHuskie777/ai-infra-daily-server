@@ -1,4 +1,4 @@
-# AI Infra Daily — Requirements
+# AI Infra Daily: Requirements
 
 Status: v3, 2026-11-10. Requirements for the Python service in this repository; it replaces an earlier Cloudflare Workers prototype.
 
@@ -52,7 +52,7 @@ top-voted comments.
 
 - FR5.1 Relevance is scored by an LLM against the owner's interest profile (topics, keywords, followed authors, blocked sources, technical depth).
 - FR5.2 Individual-voice content is scored separately from media so it is not crowded out; the digest guarantees a minimum share (default 30 %) for author posts and comments when available.
-- FR5.3 Comments are selected by engagement (likes/upvotes) and by LLM judgement of whether they add a distinct viewpoint, not just agreement.
+- FR5.3 Comments are selected by engagement (likes/upvotes) and by LLM judgement of whether they add a distinct viewpoint beyond agreement.
 - FR5.4 The ranking model also tags every event with one or two topics from a fixed taxonomy. The final recommendation score is the product of the model's relevance, the strongest source weight, the owner's learned weight for the event's topics, a boost for coverage by several independent sources, a freshness decay and a penalty for events with almost no body text.
 - FR5.5 An event that repeats a story already ranked higher (embedding similarity above a threshold) is held back, so the digest does not carry one story twice.
 - FR5.6 The digest is organised by category (models, research, infrastructure, agents and tools, business and products, policy and safety, other), taken from each event's main topic. Every category gets its best events up to a per-category budget (10, 15 or 20 by digest style), so no single category fills the digest; a category with less news shows what it has.
@@ -75,6 +75,7 @@ top-voted comments.
 - FR7.2a "More like this" and "less like this" also move the owner's weight for the event's topics.
 - FR7.2b The foot of each email carries at most two multiple-choice questions: which of the day's topics to see more of, and (alternating by day) whether the digest was too long or too short, or how technical the summaries should be. One tap answers; each question accepts one answer per digest.
 - FR7.2c The default layout is compact: each event is a title and a summary of one or two sentences, and taste is collected by the quiz alone, which keeps a digest of sixty events below the size at which mail clients clip a message. Key claims, quoted takes and the per-event feedback links belong to the full layout (`DIGEST_COMPACT = False`).
+- FR7.2d A link from the email is applied wholly or not at all. When a write fails part-way, nothing of the link is stored and the link can still be used.
 - FR7.3 (Not implemented in this version.) A chat interface that lets the owner change preferences, ask "why was this included" and see a thread's history through structured tool calls. Today preferences change through the email questions, `aid prefs` and `PUT /api/preferences`, and the rationale of each placed event is stored with the digest.
 
 ## Quality attributes (measurable)
@@ -83,14 +84,36 @@ top-voted comments.
 - QA2 A source outage affects only that source; the run succeeds with ≥ 1 healthy source.
 - QA3 Duplicate rate in the sent digest (same URL or same event twice) is 0; near-duplicate rate (same story as separate events) under 5 % measured over a week.
 - QA4 Monthly running cost under USD 10 on the free/low tiers of the chosen platforms (excluding any paid social API).
+- QA4a The number of model calls in a run stays under a bound derived from what its stages are given (new items, events, selected entries), so the cost of a run follows from its input.
 - QA5 All LLM outputs are schema-validated; a malformed response is retried, never emailed.
 - QA6 Secrets (API keys, platform cookies) are never committed; they live in platform secret stores.
+- QA6a No secret value (API key, owner token, feedback secret, platform cookie) appears in a log record, an email, an API response or a stored row.
+- QA7 The operator can see what the service did and whether its stored state is sound. Every failure path leaves a log record at warning level or above that names what failed, every record of a run carries its `run_id`, and the service checks the invariants below on its own database, after each run and on request (`aid verify`), and reports each violation.
+
+Invariants of the stored state:
+
+- I1 A digest recorded as sent was accepted by the email provider, and no digest is delivered twice (FR7.1).
+- I2 No item is in two digests whose status is `sent` (FR2.2, QA3).
+- I3 The run lease is held only by a run that is at work. A lease left by a killed run runs out, so the next run can take it (S1).
+- I4 No run is left without an end once a later run has finished.
+- I5 At most three failed delivery runs in a local day, forced runs aside (FR7.1).
+- I6 Every source weight is inside [0.2, 2.0] (FR1.4).
 
 ## Qualitative requirements
 
 - QR1 Content is for the owner's reading only; nothing is republished or shared, and fetch rates stay well under each platform's limits.
 - QR2 The system degrades gracefully: when social bridges are blocked, the digest still ships with RSS sources.
 - QR3 Code follows the project style guide (`skill.md`, kept outside the repository).
+- QR4 The email is readable in any mail client and with a screen reader: it has a plain-text part beside the HTML part, declares the language of the body and of each part in another language, and keeps a text contrast of at least 4.5 to 1 (WCAG 2.1).
+
+## Safety and security requirements
+
+- S1 At any moment at most one run holds an unexpired run lease. A lease left by a dead run can be taken again after 90 minutes (`RUN_LEASE_MINUTES`).
+- S1b Of several processes that ask for the lease on one database file at the same moment, exactly one gets it, and none is refused the database.
+- S2 The HTTP client connects only to public addresses, on the first request and on every redirect. Private, loopback, link-local and multicast addresses, and public-looking addresses that map to them, are refused.
+- S3 Every owner route answers 401 unless the request carries `Authorization: Bearer` followed by `OWNER_TOKEN`. An empty `OWNER_TOKEN` refuses every request.
+- S3b A link token from the email opens no owner route, and the owner token opens no link route.
+- S4 A run stores and sends the same whatever the order in which its concurrent calls finish.
 
 ## Source feasibility (as of 2026-11)
 

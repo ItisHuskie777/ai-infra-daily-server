@@ -14,3 +14,6 @@ data/
 *:Zone.Identifier
 .claude/
 skill.md
+
+# Written by test runs and by the scripts that report on them.
+reports/

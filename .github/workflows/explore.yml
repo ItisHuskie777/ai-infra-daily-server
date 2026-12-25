@@ -1,0 +1,86 @@
+name: Explore
+
+on:
+  # Sundays. Pull requests replay the same generated cases on every run; this run
+  # draws new ones and runs the timed tests.
+  schedule:
+    - cron: "17 3 * * 0"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  explore:
+    name: explore
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      HYPOTHESIS_PROFILE: nightly
+      # The 500 seeded schedules of a whole run and the slow simulated weeks.
+      LONG_SCHEDULES: "1"
+    steps:
+      # Actions are pinned to a commit; a tag can be moved to different code.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+        with:
+          enable-cache: true
+
+      # Hypothesis keeps the cases that failed and tries them first in the next run.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .hypothesis
+          key: hypothesis-${{ github.run_id }}
+          restore-keys: hypothesis-
+
+      - name: Install
+        run: uv sync --all-groups --locked
+
+      # 2,000 new cases per property and 2,000 runs of 50 steps per state machine.
+      - name: Random exploration
+        run: >
+          uv run --env-file tests/test.env pytest tests --ignore=tests/performance
+          --hypothesis-show-statistics
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: exploration
+          path: .hypothesis/
+          retention-days: 30
+
+  performance:
+    name: performance
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      PERFORMANCE_FILE: reports/performance/runs.json
+      PERFORMANCE_SCALING_FILE: reports/performance/scaling.json
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+        with:
+          enable-cache: true
+
+      - name: Install
+        run: uv sync --all-groups --locked
+
+      - name: 59 timed runs over 60 sources and 2,040 items, and runs at four loads
+        run: uv run --env-file tests/test.env pytest tests/performance
+
+      - name: Statistics
+        if: always()
+        run: uv run python scripts/stats.py
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: performance
+          path: reports/
+          retention-days: 30

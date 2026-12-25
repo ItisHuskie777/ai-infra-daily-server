@@ -1,0 +1,48 @@
+"""Takes the service's secrets out of text that leaves it.
+
+The service never writes a secret into a log line or a record itself. Others do: a
+provider that answers a refused request with the headers it was sent, a client
+library whose exception quotes the header it could not send, a browser that names
+the cookie it could not set. That text reaches the log with the exception and the
+database with the run record, and from there the owner API and the command line.
+
+`redact` is therefore applied at the two places where text leaves: the log formatter,
+for every line whoever wrote it, and the two places that store the text of an
+exception. It replaces a secret as it is written in the settings. It does not find
+one that was encoded on the way (base64, percent-encoding)."""
+
+import json
+
+from app import settings
+
+_WHOLE = ("DEEPSEEK_API_KEY", "RESEND_API_KEY", "OWNER_TOKEN", "FEEDBACK_SECRET")
+# A cookie setting holds several `name=value` pairs. An error about one cookie quotes
+# that pair alone, so each value is replaced by itself.
+_COOKIES = ("XIAOHONGSHU_COOKIE", "X_COOKIE")
+# A shorter cookie value ("1", "en") is a word of ordinary text and no secret.
+_MIN_LENGTH = 8
+
+
+def _secrets() -> list[tuple[str, str]]:
+    found = [(str(getattr(settings, name)), name) for name in _WHOLE]
+
+    for name in _COOKIES:
+        for pair in str(getattr(settings, name)).split(";"):
+            _, _, value = pair.strip().partition("=")
+            found.append((value, name))
+
+    # The longest first, so that a secret that contains another is replaced whole.
+    return sorted(
+        ((value, name) for value, name in found if len(value) >= _MIN_LENGTH),
+        key=lambda secret: -len(secret[0]),
+    )
+
+
+def redact(text: str) -> str:
+    """`text` with `[NAME_OF_THE_SETTING]` in the place of each secret, also where
+    the secret is written with the escapes of a JSON string."""
+    for value, name in _secrets():
+        text = text.replace(value, f"[{name}]")
+        text = text.replace(json.dumps(value, ensure_ascii=False)[1:-1], f"[{name}]")
+
+    return text

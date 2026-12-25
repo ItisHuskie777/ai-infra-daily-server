@@ -270,33 +270,42 @@ async def _store(
     return stored[0].model_copy(update={"event_id": event_id})
 
 
-async def _with_original(
+async def _original_of(
     ctx: AbstractContext, placement: DigestEventPlacement
-) -> DigestEventPlacement | None:
-    """The placement led by the original of its article, the placement unchanged when
-    no original is found, or None when the original was already sent."""
+) -> SourceItem | None:
+    """The original of the first article of the entry that has one. Only reads and
+    asks the model, so the lookups of several entries can run side by side."""
     for item in articles_to_trace(placement):
         found = await _find_original(ctx, item)
 
-        if found is None:
-            continue
+        if found is not None:
+            return found
 
-        original = await _store(ctx, found, placement.event.id)
+    return None
 
-        if original is None:
-            continue
 
-        if await ctx.items.filter_already_sent([original.id]):
-            logger.info(
-                "Dropped a translation of a story already sent.",
-                extra={"event_id": placement.event.id, "original": original.url},
-            )
+async def _led_by(
+    ctx: AbstractContext, placement: DigestEventPlacement, found: SourceItem | None
+) -> DigestEventPlacement | None:
+    """The placement led by the original found for it, the placement unchanged when
+    none was found, or None when the original was already sent."""
+    if found is None:
+        return placement
 
-            return None
+    original = await _store(ctx, found, placement.event.id)
 
-        return lead_with(placement, original)
+    if original is None:
+        return placement
 
-    return placement
+    if await ctx.items.filter_already_sent([original.id]):
+        logger.info(
+            "Dropped a translation of a story already sent.",
+            extra={"event_id": placement.event.id, "original": original.url},
+        )
+
+        return None
+
+    return lead_with(placement, original)
 
 
 def lead_with(
@@ -350,14 +359,21 @@ async def attach_originals(
     An entry stays as it is when the article links no original."""
     semaphore = asyncio.Semaphore(settings.ORIGINAL_LOOKUP_CONCURRENCY)
 
-    async def traced(placement: DigestEventPlacement) -> DigestEventPlacement | None:
+    async def traced(placement: DigestEventPlacement) -> SourceItem | None:
         if len(articles_to_trace(placement)) == 0:
-            return placement
+            return None
 
         async with semaphore:
-            return await _with_original(ctx, placement)
+            return await _original_of(ctx, placement)
 
-    results = await asyncio.gather(*(traced(placement) for placement in placements))
+    found = await asyncio.gather(*(traced(placement) for placement in placements))
+    # NOTE: Stored one entry after the other, in the order of the digest. Two entries
+    # can trace to the same page; the page then belongs to the first of them, which
+    # is the one the digest keeps, whichever lookup answered first.
+    results = [
+        await _led_by(ctx, placement, original)
+        for placement, original in zip(placements, found, strict=True)
+    ]
     kept = without_shared_originals(placements, results)
     logger.info(
         "Originals attached.",

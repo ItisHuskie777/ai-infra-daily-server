@@ -1,5 +1,6 @@
 from abc import ABC
 from abc import abstractmethod
+from collections.abc import Mapping
 from typing import override
 
 from app import settings
@@ -19,6 +20,9 @@ from app.adapters.embeddings import ImplementsEmbeddings
 from app.adapters.http import ImplementsHttp
 from app.adapters.ids import ImplementsIds
 from app.adapters.llm import ImplementsLlm
+from app.models import Source
+from app.models import SourceItem
+from app.models import SourceKind
 from app.repositories import DigestRepository
 from app.repositories import EventRepository
 from app.repositories import ImplementsDigestRepository
@@ -33,6 +37,7 @@ from app.repositories import PreferenceRepository
 from app.repositories import RunRepository
 from app.repositories import SourceRepository
 from app.repositories import ThreadRepository
+from app.result import OnSuccess
 
 
 class AbstractContext(ABC):
@@ -103,6 +108,27 @@ class AbstractContext(ABC):
     @abstractmethod
     def runs(self) -> ImplementsRunRepository: ...
 
+    @property
+    @abstractmethod
+    def adapters(self) -> Mapping[str, ImplementsSourceAdapter]:
+        """The adapter for each source kind a run may fetch."""
+
+
+class ImplementsSourceAdapter(ABC):
+    """One per source kind. `fetch` returns the newest items the source currently
+    exposes, or the reason it cannot run (missing cookie, browser or config) before
+    doing any I/O; the caller caps, dedupes and records health. It is declared here
+    because it and the context refer to each other."""
+
+    @property
+    @abstractmethod
+    def kind(self) -> SourceKind: ...
+
+    @abstractmethod
+    async def fetch(
+        self, ctx: AbstractContext, source: Source
+    ) -> OnSuccess[list[SourceItem]]: ...
+
 
 class Repositories:
     __slots__ = (
@@ -137,6 +163,7 @@ class Context(AbstractContext):
         clock: ImplementsClock,
         database: ImplementsDatabase,
         ids: ImplementsIds,
+        adapters: Mapping[str, ImplementsSourceAdapter],
     ) -> None:
         self._http = http
         self._llm = llm
@@ -146,6 +173,7 @@ class Context(AbstractContext):
         self._clock = clock
         self._database = database
         self._ids = ids
+        self._adapters = adapters
         self._repositories = Repositories(database)
 
     @property
@@ -223,6 +251,11 @@ class Context(AbstractContext):
     def runs(self) -> ImplementsRunRepository:
         return self._repositories.runs
 
+    @property
+    @override
+    def adapters(self) -> Mapping[str, ImplementsSourceAdapter]:
+        return self._adapters
+
     @override
     async def close(self) -> None:
         if self._browser is not None:
@@ -233,7 +266,9 @@ class Context(AbstractContext):
         await self._database.close()
 
 
-def default() -> Context:
+def default(adapters: Mapping[str, ImplementsSourceAdapter]) -> Context:
+    """The adapters are handed in because they are built on top of this module; the
+    entry points pass `registry.ADAPTERS`."""
     http_client = http.default()
     needs_browser = settings.XIAOHONGSHU_COOKIE != "" or settings.X_COOKIE != ""
 
@@ -246,4 +281,5 @@ def default() -> Context:
         clock=clock.default(),
         database=database.default(),
         ids=ids.default(),
+        adapters=adapters,
     )

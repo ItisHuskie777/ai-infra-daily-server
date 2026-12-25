@@ -172,7 +172,12 @@ def same_site(first: str, second: str) -> bool:
 
 
 def _is_article_address(url: str) -> bool:
-    parts = urlsplit(url)
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        # NOTE: urlsplit raises on a malformed bracketed host; such a link is no
+        # article.
+        return False
 
     if parts.scheme.lower() not in {"http", "https"} or parts.hostname is None:
         return False
@@ -191,7 +196,11 @@ def _outbound_links(
     links: dict[str, PageLink] = {}
 
     for href, label in [*found, *written_out]:
-        url = urljoin(base_url, href.strip())
+        try:
+            url = urljoin(base_url, href.strip())
+        except ValueError:
+            # NOTE: urljoin splits the link and raises on a malformed host.
+            continue
 
         if not _is_article_address(url) or same_site(url, base_url):
             continue

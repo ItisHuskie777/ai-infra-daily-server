@@ -1,4 +1,5 @@
 import asyncio
+import functools
 from html import escape
 from typing import Annotated
 
@@ -36,7 +37,6 @@ from app.repositories import StoreError
 from app.result import OnSuccess
 from app.result import ServiceError
 from app.result import is_error
-from app.sources import registry
 
 logger = logging.get_logger(__name__)
 
@@ -164,27 +164,30 @@ def _page(title: str, body: str, *, status: int = 200) -> HTMLResponse:
     return HTMLResponse(html, status_code=status)
 
 
-def _log_run_result(task: asyncio.Task[run.RunOutcome]) -> None:
-    if task.cancelled():
-        logger.warning("Manual run cancelled.", extra={"task": task.get_name()})
+def _log_run_result(run_id: str, task: asyncio.Task[run.RunOutcome]) -> None:
+    # NOTE: A done callback runs in the context of the request that added it, not
+    # in the task's, so the run id the pipeline scoped is gone here.
+    with logging.scoped(run_id=run_id):
+        if task.cancelled():
+            logger.warning("Manual run cancelled.", extra={"task": task.get_name()})
 
-        return
+            return
 
-    error = task.exception()
+        error = task.exception()
 
-    if error is not None:
-        logger.error(
-            "Manual run crashed.",
-            extra={"task": task.get_name(), "error": repr(error)},
+        if error is not None:
+            logger.error(
+                "Manual run crashed.",
+                extra={"task": task.get_name(), "error": repr(error)},
+            )
+
+            return
+
+        outcome = task.result()
+        logger.info(
+            "Manual run finished.",
+            extra={"digest_id": outcome.digest_id, "reason": outcome.reason},
         )
-
-        return
-
-    outcome = task.result()
-    logger.info(
-        "Manual run finished.",
-        extra={"digest_id": outcome.digest_id, "reason": outcome.reason},
-    )
 
 
 async def _manual_run(
@@ -193,7 +196,7 @@ async def _manual_run(
     try:
         outcome = await run.run_pipeline(
             ctx,
-            adapters=registry.ADAPTERS,
+            adapters=ctx.adapters,
             force=force,
             dry_run=dry_run,
             run_id=run_id,
@@ -287,14 +290,15 @@ def _confirm_page(
     return HTMLResponse(html)
 
 
-def _link_result(result: OnSuccess[str]) -> HTMLResponse:
-    if isinstance(result, LinkError):
-        title, body, status = _LINK_PAGES[result]
-
-        return _page(title, body, status=status)
-
+def _link_result(result: OnSuccess[str], *, link: str) -> HTMLResponse:
     if is_error(result):
-        title, body, status = _LINK_PAGES[LinkError.FAILED]
+        reason = result if isinstance(result, LinkError) else LinkError.FAILED
+        # NOTE: The page tells the owner little on purpose, so the reason is logged.
+        # The token is not: it would still open the link for whoever reads the log.
+        logger.warning(
+            "Email link refused.", extra={"link": link, "reason": str(reason)}
+        )
+        title, body, status = _LINK_PAGES[reason]
 
         return _page(title, body, status=status)
 
@@ -342,7 +346,8 @@ async def apply_feedback(
             event_id=event or None,
             source_id=source or None,
             item_id=item or None,
-        )
+        ),
+        link="feedback",
     )
 
 
@@ -372,7 +377,8 @@ async def apply_quiz(
             token=token,
             question=question,
             answer=answer,
-        )
+        ),
+        link="quiz",
     )
 
 
@@ -523,7 +529,7 @@ async def start_run(
         _manual_run(ctx, run_id, force=body.force, dry_run=body.dry_run),
         name=f"run-{run_id}",
     )
-    task.add_done_callback(_log_run_result)
+    task.add_done_callback(functools.partial(_log_run_result, run_id))
     state.run_task = task
     logger.info("Manual run started.", extra={"run_id": run_id})
 

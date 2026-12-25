@@ -3,6 +3,7 @@ from urllib.parse import quote
 
 from app import logging
 from app.context import AbstractContext
+from app.context import ImplementsSourceAdapter
 from app.models import ItemKind
 from app.models import Source
 from app.models import SourceItem
@@ -13,7 +14,6 @@ from app.result import is_error
 from app.sources import normalise
 from app.sources import rss
 from app.sources._common import FetchError
-from app.sources._common import ImplementsSourceAdapter
 
 logger = logging.get_logger(__name__)
 

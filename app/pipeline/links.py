@@ -104,9 +104,17 @@ async def apply_feedback_link(
         source_id=source_id,
         signal=FeedbackSignal(signal),
     )
-    outcome = await feedback.apply_feedback(
-        ctx, received, await ctx.preferences.interests()
-    )
+
+    # NOTE: The feedback row, the source weights and the interests are written by
+    # three repositories. Inside one unit a failure of any of them leaves the link
+    # unused (FR7.2d).
+    async with ctx.database.atomic():
+        outcome = await feedback.apply_feedback(
+            ctx, received, await ctx.preferences.interests()
+        )
+
+        if not is_error(outcome):
+            await ctx.preferences.save_interests(outcome.interests, now=now)
 
     if outcome is feedback.FeedbackError.ALREADY_APPLIED:
         return LinkError.ALREADY_APPLIED
@@ -116,10 +124,43 @@ async def apply_feedback_link(
 
         return LinkError.FAILED
 
-    await ctx.preferences.save_interests(outcome.interests, now=now)
     logger.info("Feedback recorded.", extra={"signal": signal, "event_id": event_id})
 
     return "Tomorrow's digest will take this into account."
+
+
+async def _answer_and_save(
+    ctx: AbstractContext,
+    *,
+    digest_id: str,
+    question: QuizQuestion,
+    answer: str,
+    now: datetime,
+) -> OnSuccess[quiz.QuizOutcome]:
+    """The answer row and the preferences it changes, stored as one unit."""
+    async with ctx.database.atomic():
+        profile = await ctx.preferences.profile()
+        interests = await ctx.preferences.interests()
+        outcome = await quiz.apply_answer(
+            ctx,
+            digest_id=digest_id,
+            question=question,
+            answer=answer,
+            profile=profile,
+            interests=interests,
+            now=now,
+        )
+
+        if is_error(outcome):
+            return outcome
+
+        if outcome.profile != profile:
+            await ctx.preferences.save_profile(outcome.profile, now=now)
+
+        if outcome.interests != interests:
+            await ctx.preferences.save_interests(outcome.interests, now=now)
+
+        return outcome
 
 
 async def apply_quiz_link(
@@ -141,33 +182,20 @@ async def apply_quiz_link(
     if is_error(digest_id):
         return digest_id
 
-    profile = await ctx.preferences.profile()
-    interests = await ctx.preferences.interests()
-    outcome = await quiz.apply_answer(
+    outcome = await _answer_and_save(
         ctx,
         digest_id=digest_id,
         question=QuizQuestion(question),
         answer=answer,
-        profile=profile,
-        interests=interests,
         now=now,
     )
 
-    match outcome:
-        case quiz.QuizError.ALREADY_ANSWERED:
-            return LinkError.ALREADY_APPLIED
-        case quiz.QuizError.INVALID:
-            return LinkError.INVALID
+    if outcome is quiz.QuizError.ALREADY_ANSWERED:
+        return LinkError.ALREADY_APPLIED
 
+    # NOTE: An answer is refused as given before or as invalid. There is no third
+    # error, so a quiz link has no failure to report.
     if is_error(outcome):
-        logger.error("Applying a quiz answer failed.", extra={"error": str(outcome)})
-
-        return LinkError.FAILED
-
-    if outcome.profile != profile:
-        await ctx.preferences.save_profile(outcome.profile, now=now)
-
-    if outcome.interests != interests:
-        await ctx.preferences.save_interests(outcome.interests, now=now)
+        return LinkError.INVALID
 
     return outcome.message

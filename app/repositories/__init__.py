@@ -2,6 +2,7 @@ from ._common import StoreError
 from .digests import DigestPlacementRecord
 from .digests import DigestRepository
 from .digests import ImplementsDigestRepository
+from .digests import RepeatedItem
 from .events import EventRepository
 from .events import ImplementsEventRepository
 from .items import EmbeddedItem
@@ -10,10 +11,12 @@ from .items import ItemRepository
 from .preferences import ImplementsPreferenceRepository
 from .preferences import PreferenceRepository
 from .runs import ImplementsRunRepository
+from .runs import Lease
 from .runs import RunRecord
 from .runs import RunRepository
 from .sources import ImplementsSourceRepository
 from .sources import SourceRepository
 from .sources import SourceRun
+from .sources import SourceWeight
 from .threads import ImplementsThreadRepository
 from .threads import ThreadRepository

@@ -15,16 +15,16 @@
 {% for section in sections %}
 <h2 style="margin:32px 0 12px 0;padding-bottom:6px;border-bottom:2px solid #e5e7eb;font-size:18px;line-height:1.3;">{{ section.title }}</h2>
 {% for event in section.events %}
-<div style="margin:0 0 28px 0;" lang="{{ event.language }}">
+<div style="margin:0 0 28px 0;">
 {% if event.day_badge %}
 <span style="display:inline-block;margin:0 0 6px 0;padding:2px 8px;border-radius:10px;background-color:#fef3c7;color:#92400e;font-size:12px;font-weight:bold;">{{ event.day_badge }}</span>
 {% endif %}
-<h3 style="margin:0 0 6px 0;font-size:17px;line-height:1.35;">
+<h3 lang="{{ event.language }}" style="margin:0 0 6px 0;font-size:17px;line-height:1.35;">
 {% if event.url %}<a href="{{ event.url }}" style="color:#1d4ed8;text-decoration:none;">{{ event.title }}</a>{% else %}{{ event.title }}{% endif %}
 </h3>
-<p style="margin:0 0 8px 0;">{{ event.summary }}</p>
+<p lang="{{ event.language }}" style="margin:0 0 8px 0;">{{ event.summary }}</p>
 {% if event.key_claims %}
-<ul style="margin:0 0 8px 20px;padding:0;">
+<ul lang="{{ event.language }}" style="margin:0 0 8px 20px;padding:0;">
 {% for claim in event.key_claims %}
 <li>{{ claim }}</li>
 {% endfor %}
@@ -33,8 +33,8 @@
 {% if event.takes %}
 <p style="margin:12px 0 4px 0;font-size:14px;font-weight:bold;color:#374151;">Different takes</p>
 {% for take in event.takes %}
-<blockquote style="margin:6px 0;padding:6px 12px;border-left:3px solid #d1d5db;color:#374151;">&ldquo;{{ take.quote }}&rdquo;
-<span style="display:block;margin-top:4px;font-size:13px;color:#6b7280;">{{ take.author }}{% if take.stance %} &middot; {{ take.stance }}{% endif %} &middot; <a href="{{ take.url }}" style="color:#6b7280;">source</a></span></blockquote>
+<blockquote style="margin:6px 0;padding:6px 12px;border-left:3px solid #d1d5db;color:#374151;"><span lang="{{ take.language }}">&ldquo;{{ take.quote }}&rdquo;</span>
+<span style="display:block;margin-top:4px;font-size:13px;color:#6b7280;">{{ take.author }}{% if take.stance %} &middot; <span lang="{{ take.stance_language }}">{{ take.stance }}</span>{% endif %} &middot; <a href="{{ take.url }}" style="color:#6b7280;">source</a></span></blockquote>
 {% endfor %}
 {% endif %}
 {% if event.feedback %}

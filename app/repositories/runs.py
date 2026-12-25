@@ -8,8 +8,10 @@ from app.adapters.database import ImplementsDatabase
 from app.adapters.database import Row
 from app.models import Model
 from app.models import RunStatus
+from app.repositories._common import StoreError
 from app.repositories._common import from_iso
 from app.repositories._common import to_iso
+from app.result import OnSuccess
 
 _PIPELINE_LEASE = "pipeline"
 _FAILED_OUTCOMES = (RunStatus.FAILED, RunStatus.CRASHED, RunStatus.ABANDONED)
@@ -24,6 +26,11 @@ class RunRecord(Model):
     outcome: RunStatus | None
     detail: str | None
     digest_id: str | None
+
+
+class Lease(Model):
+    holder: str
+    expires_at: datetime
 
 
 class ImplementsRunRepository(ABC):
@@ -41,6 +48,10 @@ class ImplementsRunRepository(ABC):
     async def release_lease(self, holder: str) -> None: ...
 
     @abstractmethod
+    async def lease(self) -> Lease | None:
+        """The pipeline lease as stored, live or not; None when nobody holds it."""
+
+    @abstractmethod
     async def abandon_unfinished(self, *, except_id: str, now: datetime) -> None:
         """Runs left open by a killed process; only called while holding the lease."""
 
@@ -50,6 +61,14 @@ class ImplementsRunRepository(ABC):
     @abstractmethod
     async def list_recent(self, *, limit: int) -> list[RunRecord]:
         """Newest first. A run the schedule skipped leaves no record."""
+
+    @abstractmethod
+    async def list_unfinished(self) -> list[RunRecord]:
+        """Runs without an end, oldest first: the run in progress and any run a
+        killed process left open."""
+
+    @abstractmethod
+    async def find_by_id(self, run_id: str) -> OnSuccess[RunRecord]: ...
 
     @abstractmethod
     async def prune_before(self, before: datetime) -> int:
@@ -103,6 +122,18 @@ class RunRepository(ImplementsRunRepository):
         )
 
     @override
+    async def lease(self) -> Lease | None:
+        row = await self._db.fetch_one(
+            "SELECT holder, expires_at FROM run_lease WHERE name = ?",
+            (_PIPELINE_LEASE,),
+        )
+
+        if row is None:
+            return None
+
+        return Lease(holder=str(row["holder"]), expires_at=from_iso(row["expires_at"]))
+
+    @override
     async def abandon_unfinished(self, *, except_id: str, now: datetime) -> None:
         await self._db.execute(
             "UPDATE runs SET finished_at = ?, outcome = ? "
@@ -127,6 +158,23 @@ class RunRepository(ImplementsRunRepository):
         )
 
         return [_to_record(row) for row in rows]
+
+    @override
+    async def list_unfinished(self) -> list[RunRecord]:
+        rows = await self._db.fetch_all(
+            "SELECT * FROM runs WHERE finished_at IS NULL ORDER BY started_at, rowid"
+        )
+
+        return [_to_record(row) for row in rows]
+
+    @override
+    async def find_by_id(self, run_id: str) -> OnSuccess[RunRecord]:
+        row = await self._db.fetch_one("SELECT * FROM runs WHERE id = ?", (run_id,))
+
+        if row is None:
+            return StoreError.NOT_FOUND
+
+        return _to_record(row)
 
     @override
     async def prune_before(self, before: datetime) -> int:

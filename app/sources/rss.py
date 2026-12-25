@@ -5,6 +5,7 @@ import feedparser
 
 from app import logging
 from app.context import AbstractContext
+from app.context import ImplementsSourceAdapter
 from app.models import ItemKind
 from app.models import Model
 from app.models import RssConfig
@@ -16,7 +17,7 @@ from app.result import OnSuccess
 from app.result import is_error
 from app.sources import normalise
 from app.sources._common import FetchError
-from app.sources._common import ImplementsSourceAdapter
+from app.sources._common import answered
 
 logger = logging.get_logger(__name__)
 
@@ -102,7 +103,8 @@ def parse_feed(body: bytes) -> OnSuccess[list[FeedEntry]]:
     parsed = feedparser.parse(body)
     entries = [_to_entry(entry) for entry in parsed.entries]
 
-    if not entries and not parsed.version:
+    # NOTE: For an empty body feedparser returns a result with no `version` at all.
+    if not entries and not getattr(parsed, "version", ""):
         return FetchError.PARSE_FAILED
 
     return entries
@@ -115,7 +117,7 @@ def item_kind_for(category: SourceCategory) -> ItemKind:
 async def fetch_feed(ctx: AbstractContext, url: str) -> OnSuccess[list[FeedEntry]]:
     response = await ctx.http.get(url)
 
-    if is_error(response) or not response.ok:
+    if not answered(response):
         return FetchError.FETCH_FAILED
 
     return parse_feed(response.body)

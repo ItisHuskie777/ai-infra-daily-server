@@ -4,8 +4,10 @@ from collections.abc import Sequence
 from datetime import datetime
 
 from app import logging
+from app import redaction
 from app import settings
 from app.context import AbstractContext
+from app.context import ImplementsSourceAdapter
 from app.models import Model
 from app.models import Source
 from app.models import SourceHealth
@@ -13,7 +15,6 @@ from app.models import SourceItem
 from app.repositories import SourceRun
 from app.result import is_error
 from app.sources._common import FetchError
-from app.sources._common import ImplementsSourceAdapter
 
 logger = logging.get_logger(__name__)
 
@@ -48,24 +49,32 @@ async def _fetch_one(
     if adapter is None:
         return _Settled(error=str(FetchError.UNSUPPORTED), detail=source.kind)
 
+    # NOTE: Each fetch is a task of its own, so the scope covers this source only.
+    # The adapters below log URLs; the scope is what ties a line to its source.
     async with semaphore:
-        # NOTE: Adapter boundary; a vendor exception becomes a value so siblings keep
-        # running (FR1.5).
-        try:
-            async with asyncio.timeout(settings.SOURCE_DEADLINE_SECONDS):
-                fetched = await adapter.fetch(ctx, source)
-        except asyncio.CancelledError:
-            raise
-        except TimeoutError:
-            logger.warning(
-                "Source fetch hit its deadline.", extra={"source": source.id}
-            )
+        with logging.scoped(source_id=source.id):
+            # NOTE: Adapter boundary; a vendor exception becomes a value so siblings
+            # keep running (FR1.5).
+            try:
+                async with asyncio.timeout(settings.SOURCE_DEADLINE_SECONDS):
+                    fetched = await adapter.fetch(ctx, source)
+            except asyncio.CancelledError:
+                raise
+            except TimeoutError:
+                logger.warning(
+                    "Source fetch hit its deadline.", extra={"source": source.id}
+                )
 
-            return _Settled(error=str(FetchError.FETCH_FAILED), detail="deadline")
-        except Exception as cause:
-            logger.exception("Source adapter raised.", extra={"source": source.id})
+                return _Settled(error=str(FetchError.FETCH_FAILED), detail="deadline")
+            except Exception as cause:
+                logger.exception("Source adapter raised.", extra={"source": source.id})
 
-            return _Settled(error=str(FetchError.FETCH_FAILED), detail=str(cause))
+                # NOTE: The text of the exception is a library's, and is stored with
+                # the source run. A browser names the cookie it could not set.
+                return _Settled(
+                    error=str(FetchError.FETCH_FAILED),
+                    detail=redaction.redact(str(cause)),
+                )
 
     if is_error(fetched):
         return _Settled(error=str(fetched))

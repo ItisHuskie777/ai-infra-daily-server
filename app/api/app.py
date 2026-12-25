@@ -19,6 +19,7 @@ from app.api.middleware import SecurityHeaders
 from app.context import AbstractContext
 from app.pipeline.run import RunOutcome
 from app.result import is_error
+from app.sources import registry
 
 logger = logging.get_logger(__name__)
 
@@ -64,8 +65,12 @@ async def _stop_run(task: asyncio.Task[RunOutcome] | None) -> None:
         await task
 
 
+def _default_context() -> AbstractContext:
+    return context.default(registry.ADAPTERS)
+
+
 def create_app(
-    context_factory: Callable[[], AbstractContext] = context.default,
+    context_factory: Callable[[], AbstractContext] = _default_context,
 ) -> FastAPI:
     """`context_factory` lets a test serve the API over a context of fakes."""
     # NOTE: The generated documentation pages would describe the owner API to anyone
@@ -78,8 +83,10 @@ def create_app(
         openapi_url=None,
     )
     app.include_router(routes.router)
-    app.add_middleware(SecurityHeaders)
+    # NOTE: The middleware added last runs first, so the headers also go on the
+    # refusals of the body limit.
     app.add_middleware(BodyLimit, max_bytes=settings.MAX_REQUEST_BYTES)
+    app.add_middleware(SecurityHeaders)
 
     return app
 

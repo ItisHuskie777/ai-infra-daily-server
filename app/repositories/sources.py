@@ -28,6 +28,11 @@ class SourceRun(Model):
     item_count: int
 
 
+class SourceWeight(Model):
+    source_id: str
+    weight: float
+
+
 class ImplementsSourceRepository(ABC):
     @abstractmethod
     async def list_all(self) -> list[Source]: ...
@@ -37,6 +42,13 @@ class ImplementsSourceRepository(ABC):
 
     @abstractmethod
     async def find_by_id(self, source_id: str) -> OnSuccess[Source]: ...
+
+    @abstractmethod
+    async def weights_outside(
+        self, *, minimum: float, maximum: float
+    ) -> list[SourceWeight]:
+        """The stored weights outside the range, by source id. Read without building
+        a `Source`, which refuses such a weight."""
 
     @abstractmethod
     async def seed(self, sources: Sequence[Source], *, now: datetime) -> int:
@@ -88,6 +100,20 @@ class SourceRepository(ImplementsSourceRepository):
             return StoreError.NOT_FOUND
 
         return _to_source(row)
+
+    @override
+    async def weights_outside(
+        self, *, minimum: float, maximum: float
+    ) -> list[SourceWeight]:
+        rows = await self._db.fetch_all(
+            "SELECT id, weight FROM sources WHERE weight < ? OR weight > ? ORDER BY id",
+            (minimum, maximum),
+        )
+
+        return [
+            SourceWeight(source_id=str(row["id"]), weight=float(str(row["weight"])))
+            for row in rows
+        ]
 
     @override
     async def seed(self, sources: Sequence[Source], *, now: datetime) -> int:

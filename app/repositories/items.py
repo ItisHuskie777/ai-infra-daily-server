@@ -13,6 +13,7 @@ from app.models import Comment
 from app.models import Engagement
 from app.models import SourceItem
 from app.models import StoredItem
+from app.repositories._common import chunks
 from app.repositories._common import from_iso
 from app.repositories._common import from_json
 from app.repositories._common import placeholders
@@ -22,9 +23,12 @@ from app.vectors import Vector
 
 _COMMENTS = TypeAdapter(tuple[Comment, ...])
 _ENGAGEMENT = TypeAdapter(Engagement)
+# NOTE: The security scanner flags every statement built with an f-string (B608).
+# Each one in this file puts only `_COLUMNS`, a constant, or a list of question marks
+# into the text, and every value is bound. The lines are marked one by one, so a new
+# statement built from anything else is flagged.
 
 
-_QUERY_CHUNK = 500
 # Every column of a stored item except the vector, which is several kilobytes a row and
 # only wanted by the clustering queries that ask for it.
 _COLUMNS = (
@@ -100,13 +104,16 @@ class ItemRepository(ImplementsItemRepository):
         if len(items) == 0:
             return []
 
-        ids = [item.id for item in items]
-        existing = {
-            str(row["id"])
-            for row in await self._db.fetch_all(
-                f"SELECT id FROM items WHERE id IN ({placeholders(len(ids))})", ids
+        existing: set[str] = set()
+
+        for chunk in chunks([item.id for item in items]):
+            rows = await self._db.fetch_all(
+                "SELECT id FROM items "  # nosec B608
+                f"WHERE id IN ({placeholders(len(chunk))})",
+                tuple(chunk),
             )
-        }
+            existing.update(str(row["id"]) for row in rows)
+
         seen: set[str] = set()
         new: list[SourceItem] = []
 
@@ -120,7 +127,11 @@ class ItemRepository(ImplementsItemRepository):
         await self._db.execute_many(
             "INSERT INTO items (id, source_id, kind, url, canonical_url, title, "
             "author, language, published_at, first_seen_at, text, engagement_json, "
-            "comments_json, tags_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "comments_json, tags_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) "
+            # NOTE: Two tasks of one run can store the same new item side by side
+            # (the originals stage does); the second insert is then a no-op instead
+            # of a constraint error that ends the run.
+            "ON CONFLICT(id) DO NOTHING",
             [
                 (
                     item.id,
@@ -151,18 +162,22 @@ class ItemRepository(ImplementsItemRepository):
         if len(ids) == 0:
             return []
 
-        rows = await self._db.fetch_all(
-            f"SELECT {_COLUMNS} FROM items WHERE id IN ({placeholders(len(ids))})",
-            list(ids),
-        )
-        by_id = {str(row["id"]): to_stored_item(row) for row in rows}
+        by_id: dict[str, StoredItem] = {}
+
+        for chunk in chunks(ids):
+            rows = await self._db.fetch_all(
+                f"SELECT {_COLUMNS} FROM items "  # nosec B608
+                f"WHERE id IN ({placeholders(len(chunk))})",
+                tuple(chunk),
+            )
+            by_id.update((str(row["id"]), to_stored_item(row)) for row in rows)
 
         return [by_id[item_id] for item_id in ids if item_id in by_id]
 
     @override
     async def list_unembedded(self, *, limit: int) -> list[StoredItem]:
         rows = await self._db.fetch_all(
-            f"SELECT {_COLUMNS} FROM items WHERE embedding IS NULL "
+            f"SELECT {_COLUMNS} FROM items WHERE embedding IS NULL "  # nosec B608
             "ORDER BY published_at DESC LIMIT ?",
             (limit,),
         )
@@ -184,7 +199,7 @@ class ItemRepository(ImplementsItemRepository):
         self, published_after: datetime
     ) -> list[EmbeddedItem]:
         rows = await self._db.fetch_all(
-            f"SELECT {_COLUMNS}, embedding FROM items "
+            f"SELECT {_COLUMNS}, embedding FROM items "  # nosec B608
             "WHERE length(embedding) > 0 AND published_at >= ? ORDER BY published_at",
             (to_iso(published_after),),
         )
@@ -206,7 +221,8 @@ class ItemRepository(ImplementsItemRepository):
     @override
     async def list_by_event(self, event_id: str) -> list[StoredItem]:
         rows = await self._db.fetch_all(
-            f"SELECT {_COLUMNS} FROM items WHERE event_id = ? ORDER BY published_at",
+            f"SELECT {_COLUMNS} FROM items "  # nosec B608
+            "WHERE event_id = ? ORDER BY published_at",
             (event_id,),
         )
 
@@ -217,10 +233,11 @@ class ItemRepository(ImplementsItemRepository):
         if len(item_ids) == 0:
             return
 
-        await self._db.execute(
-            "UPDATE items SET event_id = ? "
-            f"WHERE id IN ({placeholders(len(item_ids))})",
-            [event_id, *item_ids],
+        # One statement per item inside one transaction, so the assignment is whole
+        # however many items there are.
+        await self._db.execute_many(
+            "UPDATE items SET event_id = ? WHERE id = ?",
+            [(event_id, item_id) for item_id in item_ids],
         )
 
     @override
@@ -231,10 +248,9 @@ class ItemRepository(ImplementsItemRepository):
         sent: set[str] = set()
         unique = list(dict.fromkeys(ids))
 
-        for start in range(0, len(unique), _QUERY_CHUNK):
-            chunk = unique[start : start + _QUERY_CHUNK]
+        for chunk in chunks(unique):
             rows = await self._db.fetch_all(
-                "SELECT DISTINCT listed.value AS item_id FROM digest_events de "
+                "SELECT DISTINCT listed.value AS item_id FROM digest_events de "  # nosec B608
                 "JOIN digests d ON d.id = de.digest_id, "
                 "json_each(de.item_ids_json) AS listed "
                 "WHERE d.delivery_status = 'sent' "

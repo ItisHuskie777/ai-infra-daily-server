@@ -27,10 +27,11 @@ class EmailError(ServiceError):
 class ImplementsEmail(ABC):
     @abstractmethod
     async def send(
-        self, *, to: str, subject: str, html: str, idempotency_key: str
+        self, *, to: str, subject: str, html: str, text: str, idempotency_key: str
     ) -> OnSuccess[str]:
         """Returns the provider's message id. A repeated key is not sent twice, so a
-        retry after a timeout that the provider did accept cannot duplicate the mail."""
+        retry after a timeout that the provider did accept cannot duplicate the mail.
+        `text` is the plain-text part, for a reader or a client without HTML."""
 
 
 class ResendEmail(ImplementsEmail):
@@ -43,14 +44,20 @@ class ResendEmail(ImplementsEmail):
 
     @override
     async def send(
-        self, *, to: str, subject: str, html: str, idempotency_key: str
+        self, *, to: str, subject: str, html: str, text: str, idempotency_key: str
     ) -> OnSuccess[str]:
         if self._api_key == "":
             return EmailError.NOT_CONFIGURED
 
         response = await self._http.post_json(
             _RESEND_ENDPOINT,
-            {"from": self._sender, "to": [to], "subject": subject, "html": html},
+            {
+                "from": self._sender,
+                "to": [to],
+                "subject": subject,
+                "html": html,
+                "text": text,
+            },
             headers={
                 "authorization": f"Bearer {self._api_key}",
                 "idempotency-key": idempotency_key,

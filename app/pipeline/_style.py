@@ -43,14 +43,12 @@ _RANGE_DASH = re.compile(r"(?<=\w)[–—](?=\w)")
 _CURLY = str.maketrans({"“": '"', "”": '"', "‘": "'", "’": "'"})
 _ARTICLE_BEFORE_SUBREDDIT = re.compile(r"\b([Aa]) (?=r/)")
 _SPACES = re.compile(r"[ \t]+")
+_OUTER = re.compile(r"^[\s,，]+|[\s,，]+$")
 _ZH_COMMA = "，"
 _ZH_FULL_STOP = "。"
 
 
-def tidy(text: str, language: Language) -> str:
-    """Mechanical fixes the model does not apply reliably: a dash between two numbers
-    becomes a hyphen, a pair of dashes around an aside becomes parentheses, any other
-    dash becomes a comma, and English text gets straight quotes."""
+def _tidy_once(text: str, language: Language) -> str:
     comma = _ZH_COMMA if language is Language.ZH else ", "
     cleaned = _RANGE_DASH.sub("-", text.strip())
 
@@ -61,7 +59,19 @@ def tidy(text: str, language: Language) -> str:
 
     cleaned = _SPACED_DASH.sub(comma, cleaned)
 
-    return _SPACES.sub(" ", cleaned).replace(" ,", ",").strip(" ," + _ZH_COMMA)
+    return _OUTER.sub("", _SPACES.sub(" ", cleaned).replace(" ,", ","))
+
+
+def tidy(text: str, language: Language) -> str:
+    """Mechanical fixes the model does not apply reliably: a dash between two numbers
+    becomes a hyphen, a pair of dashes around an aside becomes parentheses, any other
+    dash becomes a comma, and English text gets straight quotes. Tidying text that is
+    already tidy changes nothing."""
+    # NOTE: One pass can leave work behind in two ways. A tab or a run of spaces
+    # between "a" and "r/" becomes one space only after the article was looked for,
+    # and of two spaced hyphens that share a space only the first is replaced. The
+    # second pass does both and makes no new case of either, so it is the last.
+    return _tidy_once(_tidy_once(text, language), language)
 
 
 def tidy_headline(title: str, language: Language) -> str:

@@ -24,6 +24,7 @@ from app.pipeline import maintain
 from app.pipeline import preview
 from app.pipeline import run
 from app.pipeline import threads
+from app.pipeline import verify
 from app.result import is_error
 from app.sources import fetch_all
 from app.sources import registry
@@ -64,7 +65,7 @@ async def _seed(ctx: AbstractContext, args: argparse.Namespace) -> int:
 
 async def _run(ctx: AbstractContext, args: argparse.Namespace) -> int:
     outcome = await run.run_pipeline(
-        ctx, adapters=registry.ADAPTERS, force=args.force, dry_run=args.dry_run
+        ctx, adapters=ctx.adapters, force=args.force, dry_run=args.dry_run
     )
 
     if outcome.preview_html is not None:
@@ -82,9 +83,7 @@ async def _stage(ctx: AbstractContext, args: argparse.Namespace) -> int:
     match args.name:
         case "fetch":
             sources = await ctx.sources.list_enabled()
-            fetched = await fetch_all.fetch_all(
-                ctx, sources, adapters=registry.ADAPTERS
-            )
+            fetched = await fetch_all.fetch_all(ctx, sources, adapters=ctx.adapters)
             new_ids = await ingest.store_new_items(ctx, fetched.items)
             print(f"fetched {len(fetched.items)} item(s), {len(new_ids)} new")
 
@@ -288,6 +287,20 @@ async def _maintain(ctx: AbstractContext, args: argparse.Namespace) -> int:
     return 0
 
 
+async def _verify(ctx: AbstractContext, args: argparse.Namespace) -> int:
+    violations = await verify.check_at_rest(ctx, forced_runs=args.forced_runs)
+
+    for violation in violations:
+        print(violation.line())
+
+    if violations:
+        return 1
+
+    print("no invariant is violated")
+
+    return 0
+
+
 async def _execute(command: Command, args: argparse.Namespace) -> int:
     # NOTE: `docker stop` sends SIGTERM, which asyncio does not turn into a
     # cancellation by itself. Cancelling here lets a stopped run record itself as
@@ -297,7 +310,7 @@ async def _execute(command: Command, args: argparse.Namespace) -> int:
     if task is not None:
         asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, task.cancel)
 
-    ctx = context.default()
+    ctx = context.default(registry.ADAPTERS)
 
     try:
         return await command(ctx, args)
@@ -368,6 +381,17 @@ def _build_parser() -> argparse.ArgumentParser:
         thread_actions.add_parser(action).add_argument("id")
 
     commands.add_parser("maintain", help="prune old data and back up the database")
+    verify_parser = commands.add_parser(
+        "verify",
+        help="check the invariants of the stored state; exits 1 on a violation",
+    )
+    verify_parser.add_argument(
+        "--forced-runs",
+        type=int,
+        default=0,
+        metavar="COUNT",
+        help="runs started with --force today, which are outside the daily limit",
+    )
     commands.add_parser("serve", help="serve the HTTP API")
 
     return parser
@@ -384,6 +408,7 @@ _COMMANDS: dict[str, Command] = {
     "runs": _runs,
     "threads": _threads,
     "maintain": _maintain,
+    "verify": _verify,
 }
 
 
@@ -409,6 +434,12 @@ def main() -> None:
         code = asyncio.run(_execute(command, args))
     except asyncio.CancelledError:
         sys.exit(_EXIT_TERMINATED)
+    except Exception:
+        # NOTE: An exception that leaves here is printed by the interpreter as it is.
+        # Its text is a library's and can quote a key or a cookie, so it goes through
+        # the log, which takes them out.
+        logger.exception("Command crashed.")
+        sys.exit(1)
 
     if code != 0:
         sys.exit(code)
