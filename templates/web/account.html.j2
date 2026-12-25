@@ -1,0 +1,52 @@
+{% extends "base.html.j2" %}
+{% block content %}
+{% if error %}
+<p class="error" role="alert">{{ error }}</p>
+{% endif %}
+<p>You are logged in as <strong>{{ email }}</strong>.</p>
+{% if is_subscribed %}
+<p>You receive the daily email.</p>
+<form method="post" action="/account">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<input type="hidden" name="action" value="unsubscribe">
+<button type="submit">Stop the daily email</button>
+</form>
+{% else %}
+<p>You do not receive the daily email. To start it again, <a href="/">sign up</a> with the same address.</p>
+{% endif %}
+<h2>Last emails</h2>
+{% if deliveries %}
+<table>
+<thead><tr><th scope="col">Date</th><th scope="col">State</th><th scope="col">Subject</th></tr></thead>
+<tbody>
+{% for delivery in deliveries %}
+<tr><td>{{ delivery.local_date }}</td><td>{{ delivery.state }}</td><td>{{ delivery.subject or "" }}</td></tr>
+{% endfor %}
+</tbody>
+</table>
+{% else %}
+<p>There are none yet.</p>
+{% endif %}
+<h2>Your data</h2>
+{% if is_recent %}
+<p><a href="/api/me/export">Download everything stored about you</a> as a JSON file.</p>
+<h2>Delete the account</h2>
+<form method="post" action="/account">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<input type="hidden" name="action" value="delete">
+<p><input type="checkbox" id="sure" name="sure" value="yes" required> <label class="inline" for="sure">Delete my account and everything stored about me. This cannot be undone.</label></p>
+<button type="submit" class="danger">Delete the account</button>
+</form>
+{% else %}
+<p>To download your data or to delete the account, <a href="/login">log in again</a>. Both need a login of the last 15 minutes.</p>
+{% endif %}
+<h2>Log out</h2>
+<form method="post" action="/logout">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<button type="submit">Log out</button>
+</form>
+<form method="post" action="/logout-all">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<button type="submit">Log out on every device</button>
+</form>
+{% endblock %}
