@@ -18,7 +18,6 @@ from app.models import DigestStyle
 from app.models import Interests
 from app.models import Model
 from app.models import Source
-from app.models import TechnicalDepth
 from app.models import Topic
 from app.repositories.users import Preferences
 from app.repositories.version_3 import Version3Preferences
@@ -37,8 +36,7 @@ from app.web.preferences import SourceChange
 logger = logging.get_logger(__name__)
 
 _ACTOR = "aid import-legacy"
-_SOURCE_LISTS = ("preferred_sources", "blocked_sources")
-_WORD_LISTS = ("topics", "keywords_include", "keywords_exclude", "followed_authors")
+_WORD_LISTS = ("topics", "keywords_include", "keywords_exclude")
 
 
 class ImportLegacyError(ServiceError):
@@ -124,14 +122,8 @@ def preferences_from(found: Version3Preferences) -> Preferences:
 
     interests = Interests(
         **{name: _entries(found.interests.get(name)) for name in _WORD_LISTS},
-        **{
-            name: _entries(found.interests.get(name), without=private)
-            for name in _SOURCE_LISTS
-        },
-        technical_depth=_one_of(
-            TechnicalDepth,
-            found.interests.get("technical_depth"),
-            TechnicalDepth.PRACTICAL,
+        blocked_sources=_entries(
+            found.interests.get("blocked_sources"), without=private
         ),
         topic_weights=_topic_weights(found.interests.get("topic_weights")),
     )

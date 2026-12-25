@@ -1,4 +1,4 @@
-"""The email of version 4: hostile text and addresses, the links of one reader, and the
+"""The digest email: hostile text and addresses, the links of one reader, and the
 promise that equal inputs give equal bytes, which a retried batch depends on."""
 
 import hashlib
@@ -41,7 +41,6 @@ ENTRY = EntryContent(
     language=Language.EN,
     url="https://lab.example.org/post",
     day_count=3,
-    key_claims=("Twice as fast",),
     takes=(
         EntryTake(
             quote="It is fast.",
@@ -116,7 +115,6 @@ class TestFragment:
                 "A lab released a model (lab.example.org)",
                 "https://lab.example.org/post",
                 "It is faster than the last one.",
-                "- Twice as fast",
                 "Different takes",
                 "\u201cIt is fast.\u201d",
                 "A. Reader: in favour",
@@ -186,12 +184,12 @@ class TestFragment:
         hostile = '<script>alert("x")</script>" onclick="x'
 
         fragment = render.render_entry_fragment(
-            changed(headline=hostile, summary=hostile, key_claims=(hostile,))
+            changed(headline=hostile, summary=hostile)
         )
 
         assert "<script" not in fragment.html
         assert '" onclick' not in fragment.html
-        assert unescape(fragment.html).count(hostile) == 3
+        assert unescape(fragment.html).count(hostile) == 2
 
     def test_copied_text_cannot_spell_a_placeholder(self) -> None:
         spelled = "aid-link:more_like_this"
@@ -199,7 +197,6 @@ class TestFragment:
         content = changed(
             headline=f'x\n{spelled}\nhref="{spelled}"',
             summary=spelled,
-            key_claims=(spelled,),
             feedback=(),
         )
 
@@ -295,7 +292,7 @@ class TestDeterminism:
         assert render.RENDER_VERSION == 1
 
         assert digest == (
-            "e99f70b2fffcac2287844229de179ec82d2c1518187d45065f6fb7867f8c842e"
+            "4d9226627436be785155055967d6e83424f246547b659ba2af389c64ce1338e0"
         )
 
 

@@ -40,9 +40,8 @@ from app.repositories.event_summaries import ImplementsEventSummaryRepository
 from app.repositories.llm_usage import LlmUsageRepository
 from app.repositories.pool_keywords import ImplementsPoolKeywordRepository
 from app.repositories.pool_keywords import PoolKeywordRepository
-
-# Says what the service is; a site that wants it to stop can tell it by this name.
-_USER_AGENT = "ai-infra-daily/4.0 (news digest; contact via repository)"
+from app.repositories.pool_reviews import ImplementsPoolReviewRepository
+from app.repositories.pool_reviews import PoolReviewRepository
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,6 +68,7 @@ class ContentContext:
     editions: ImplementsEditionRepository
     runs: ImplementsContentRunRepository
     keywords: ImplementsPoolKeywordRepository
+    reviews: ImplementsPoolReviewRepository
     leases: ImplementsLeaseRepository
 
     @classmethod
@@ -114,6 +114,7 @@ class ContentContext:
             editions=EditionRepository(database),
             runs=ContentRunRepository(database),
             keywords=PoolKeywordRepository(database),
+            reviews=PoolReviewRepository(database),
             leases=LeaseRepository(database),
         )
 
@@ -129,7 +130,7 @@ class ContentContext:
 def default(connect: Callable[[], ImplementsDatabase]) -> ContentContext:
     # NOTE: Nothing a feed names may reach a provider of the service, so this client is
     # given no exempt address. The model has a client of its own.
-    http_client = http.create(user_agent=_USER_AGENT, post_origins=())
+    http_client = http.create(user_agent=settings.USER_AGENT, post_origins=())
     tokens = TokenCounter()
 
     return ContentContext.create(

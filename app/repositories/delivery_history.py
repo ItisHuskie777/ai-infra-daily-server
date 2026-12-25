@@ -3,7 +3,6 @@ from datetime import datetime
 from app.adapters.database import ImplementsDatabase
 from app.models import Model
 from app.repositories._common import from_iso
-from app.repositories._common import state_in
 
 
 class PastDelivery(Model):
@@ -41,15 +40,6 @@ class DeliveryHistoryRepository:
             )
             for row in rows
         ]
-
-    async def cancel_open(self, user_id: str) -> int:
-        """A digest that is already with the provider cannot be called back."""
-
-        return await self._db.execute(
-            "UPDATE deliveries SET state = 'cancelled', finished_at = app_now() "  # nosec B608
-            f"WHERE user_id = ? AND {state_in('queued', 'claimed', 'built')}",
-            (user_id,),
-        )
 
     async def belongs_to(self, delivery_id: str, *, user_id: str) -> bool:
         row = await self._db.fetch_one(

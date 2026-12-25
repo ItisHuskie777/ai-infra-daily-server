@@ -1,7 +1,7 @@
 # Service level objectives
 
 Both are objectives of the design. Neither has been measured in production, because
-version 4 has not run there. The load test and its result belong to the capacity document.
+the service has not run there. The load test and its result belong to the capacity document.
 
 ## Digests on time
 

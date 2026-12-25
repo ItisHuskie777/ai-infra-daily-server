@@ -5,7 +5,6 @@ import pytest
 
 from app import keys
 from app import settings
-from app.models import FeedbackSignal
 from app.repositories.system_flags import SystemFlag
 from app.web import access
 from app.web import context
@@ -229,7 +228,7 @@ class TestFeedback:
         [
             ("feedback", "/feedback", ("less_like_this", "event-1", "alpha")),
             ("feedback", "/feedback", ("mute_source", "event-1", "alpha")),
-            ("quiz", "/quiz", ("depth", "more")),
+            ("quiz", "/quiz", ("length", "more")),
         ],
     )
     async def test_a_link_is_applied_once(
@@ -302,7 +301,7 @@ class TestFeedback:
             site.action_token("feedback", *scope, user_id=user_id, delivery_id="no"),
             site.action_token("feedback", *scope, user_id="no", delivery_id="no"),
             site.action_token(
-                "quiz", "depth", "more", user_id=user_id, delivery_id=delivery_id
+                "quiz", "length", "more", user_id=user_id, delivery_id=delivery_id
             ),
             site.unsubscribe_token(user_id),
         ]
@@ -326,7 +325,7 @@ class TestFeedback:
             (("mute_source", "event-1", "alpha"), -1, "Link expired"),
             (("mute_source", "event-1", "missing"), 1, "Story not found"),
             (("more_like_this", "missing", "missing"), 1, "Story not found"),
-            ((FeedbackSignal.PIN_THREAD.value, "event-1", ""), 1, "Invalid link"),
+            (("pin_thread", "event-1", ""), 1, "Invalid link"),
         ],
     )
     async def test_a_link_that_cannot_be_applied_changes_nothing(
@@ -367,7 +366,7 @@ class TestReach:
                 delivery_id=delivery_id,
             ),
             "/quiz": site.action_token(
-                "quiz", "depth", "more", user_id=user_id, delivery_id=delivery_id
+                "quiz", "length", "more", user_id=user_id, delivery_id=delivery_id
             ),
             "/unsubscribe": site.unsubscribe_token(user_id),
         }

@@ -13,6 +13,7 @@ from app.content import editorial
 from app.content import gate
 from app.content import link_policy
 from app.content import pool
+from app.content import review
 from app.content import source_policy
 from app.content import summaries
 from app.content.context import ContentContext
@@ -25,7 +26,6 @@ from app.models import DigestEventPlacement
 from app.models import Model
 from app.models import Source
 from app.pipeline import cluster
-from app.pipeline import edit
 from app.pipeline import embed
 from app.pipeline import ingest
 from app.pipeline import originals
@@ -191,12 +191,6 @@ async def _collect(ctx: ContentContext, run: _Run) -> None:
     await ctx.embeddings.close()
 
 
-async def _never_sent(_: str) -> bool:
-    """What a reader has received is taken out at delivery, for each reader."""
-
-    return False
-
-
 async def _traced(
     ctx: ContentContext, placements: list[DigestEventPlacement]
 ) -> list[DigestEventPlacement]:
@@ -209,9 +203,7 @@ async def _traced(
 
         return ctx.llm.refusal is None and summaries.usable(placement, texts) is None
 
-    traced = await originals.attach(
-        ctx, placements, was_sent=_never_sent, is_wanted=is_wanted
-    )
+    traced = await originals.attach(ctx, placements, is_wanted=is_wanted)
 
     return [
         select.reordered(allowed)
@@ -296,15 +288,7 @@ async def _make_edition(ctx: ContentContext, run: _Run) -> _Assembled | ContentO
 
     run.keywords_not_admitted = chosen.keywords_not_admitted
     await run.enter(ContentStage.REVIEW)
-
-    merged = await edit.merge_same_story(
-        ctx,
-        chosen.entries,
-        vectors=await rank.centroid_vectors(
-            ctx, [entry.event for entry in chosen.entries]
-        ),
-    )
-
+    merged = await review.merge_same_story(ctx, chosen.entries)
     await run.enter(ContentStage.ORIGINALS)
     placements = await _traced(ctx, [select.reordered(entry) for entry in merged])
 

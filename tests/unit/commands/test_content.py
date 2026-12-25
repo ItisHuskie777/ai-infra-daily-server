@@ -7,14 +7,12 @@ from datetime import timedelta
 
 import pytest
 
-from app import settings
 from app.commands import content
 from app.content.context import ContentContext
 from app.content.run import ContentRunResult
 from app.content_figures import ContentFigures
 from app.content_figures import ContentOutcome
 from tests.instrumentation import logs
-from tests.unit.commands.test_commands import DATABASE
 from tests.unit.commands.test_commands import exit_code
 
 
@@ -52,8 +50,6 @@ type Install = Callable[[_Runs], None]
 
 @pytest.fixture
 def install(monkeypatch: pytest.MonkeyPatch) -> Install:
-    monkeypatch.setattr(settings, "DATABASE_URL", DATABASE)
-
     def replace(runs: _Runs) -> None:
         monkeypatch.setattr(content.content_run, "run_content", runs.run_content)
 

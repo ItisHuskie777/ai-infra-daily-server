@@ -2,15 +2,31 @@ from datetime import UTC
 from datetime import date as date_type
 from datetime import datetime
 from datetime import timedelta
+from datetime import tzinfo
 from typing import NamedTuple
+from zoneinfo import ZoneInfo
+from zoneinfo import ZoneInfoNotFoundError
 
-from app.pipeline import schedule
+from app import logging
+
+logger = logging.get_logger(__name__)
 
 
 class DueDay(NamedTuple):
     # The day the digest is for, in the reader's timezone.
     local_date: str
     due_at: datetime
+
+
+def _zone_for(timezone: str) -> tzinfo:
+    try:
+        return ZoneInfo(timezone)
+    except ZoneInfoNotFoundError, ValueError:
+        # NOTE: zoneinfo has no non-raising lookup. A zone that a newer release of the
+        # timezone data dropped must not stop the deliveries of everybody else.
+        logger.warning("Unknown timezone; using UTC.", extra={"timezone": timezone})
+
+        return UTC
 
 
 def due_at(local_date: date_type, *, timezone: str, hour: int) -> datetime:
@@ -23,7 +39,7 @@ def due_at(local_date: date_type, *, timezone: str, hour: int) -> datetime:
         local_date.month,
         local_date.day,
         hour,
-        tzinfo=schedule.zone_for(timezone),
+        tzinfo=_zone_for(timezone),
     )
 
     return local.astimezone(UTC)
@@ -36,7 +52,7 @@ def due_days(
     `cutoff` after it. The window can begin on the day before the one it is for and end
     on the day after. This is the only place that turns a time into a local date."""
 
-    today = now.astimezone(schedule.zone_for(timezone)).date()
+    today = now.astimezone(_zone_for(timezone)).date()
     days = (today + timedelta(days=offset) for offset in (-1, 0, 1))
 
     return [

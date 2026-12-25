@@ -1,7 +1,7 @@
 """Tracing a Chinese article to its original combines an HTTP read, a model verdict
 and a store. Each of the three is faked, and the tests form a decision table over what
 they return: a page with or without links, a verdict that names a page, names none or
-fails, and an original that is new, shared or already sent."""
+fails, and an original that is new or shared."""
 
 from datetime import timedelta
 
@@ -9,7 +9,6 @@ import pytest
 
 from app import settings
 from app.adapters.llm import LlmError
-from app.models import DeliveryStatus
 from app.models import DigestEventPlacement
 from app.models import ItemKind
 from app.models import Language
@@ -22,7 +21,6 @@ from tests.fakes.llm import always
 from tests.fakes.world import World
 from tests.integration.conftest import make_event
 from tests.integration.conftest import placement_for
-from tests.integration.conftest import save_digest
 
 _ORIGINAL_URL = "https://lab.example.com/blog/new-model"
 _ORIGINAL_PAGE = (
@@ -61,6 +59,12 @@ async def _zh_placement(
     return await placement_for(world, event_id)
 
 
+async def _attach(
+    world: World, placements: list[DigestEventPlacement]
+) -> list[DigestEventPlacement]:
+    return await originals.attach(world.ctx, placements, is_wanted=lambda _: True)
+
+
 def _article_url(placement: DigestEventPlacement) -> str:
     return placement.event.items[0].url
 
@@ -74,7 +78,7 @@ class TestOriginalFound:
         world.http.serve(_ORIGINAL_URL, _ORIGINAL_PAGE)
         world.llm.on(VERDICT, always({"original": 0}))
 
-        traced = await originals.attach_originals(world.ctx, [placement])
+        traced = await _attach(world, [placement])
 
         original_id = normalise.item_id_for(_ORIGINAL_URL)
         assert len(traced) == 1
@@ -110,7 +114,7 @@ class TestOriginalFound:
         world.http.serve(_ORIGINAL_URL, dated)
         world.llm.on(VERDICT, always({"original": 0}))
 
-        traced = await originals.attach_originals(world.ctx, [placement])
+        traced = await _attach(world, [placement])
 
         assert traced[0].event.items[0].published_at == article_date - timedelta(days=2)
 
@@ -128,7 +132,7 @@ class TestOriginalFound:
         world.http.serve(_ORIGINAL_URL, _ORIGINAL_PAGE)
         world.llm.on(VERDICT, always({"original": 1}))
 
-        traced = await originals.attach_originals(world.ctx, [placement])
+        traced = await _attach(world, [placement])
 
         (call,) = world.llm.calls_for(VERDICT)
         assert f"[0] {other_url}\n" in call.user
@@ -154,7 +158,7 @@ class TestOriginalFound:
         verdicts = iter([{"translated_from": 0}, {"original": 0}])
         world.llm.on(VERDICT, lambda _user: next(verdicts))
 
-        traced = await originals.attach_originals(world.ctx, [placement])
+        traced = await _attach(world, [placement])
 
         assert traced[0].item_ids[0] == normalise.item_id_for(_ORIGINAL_URL)
         assert len(world.llm.calls_for(VERDICT)) == 2
@@ -169,7 +173,7 @@ class TestOriginalFound:
         world.http.serve(report_url, report)
         world.llm.on(VERDICT, always({"translated_from": 0}))
 
-        traced = await originals.attach_originals(world.ctx, [placement])
+        traced = await _attach(world, [placement])
 
         assert traced[0].item_ids[0] == normalise.item_id_for(report_url)
         # The report links nothing, so no second question is asked.
@@ -180,7 +184,7 @@ class TestEntryLeftAlone:
     async def _traced_unchanged(
         self, world: World, placement: DigestEventPlacement
     ) -> bool:
-        traced = await originals.attach_originals(world.ctx, [placement])
+        traced = await _attach(world, [placement])
         rows = await world.database.fetch_all("SELECT id FROM items")
 
         return traced == [placement] and len(rows) == 1
@@ -249,7 +253,6 @@ class TestEntryLeftAlone:
         assert await self._traced_unchanged(world, placement)
 
 
-@pytest.mark.requirement("FR2.2")
 class TestEntryDropped:
     async def _two_translations(self, world: World) -> None:
         first = await _zh_placement(world, 1, "alpha")
@@ -264,7 +267,7 @@ class TestEntryDropped:
         world.http.serve(_ORIGINAL_URL, _ORIGINAL_PAGE)
         world.llm.on(VERDICT, always({"original": 0}))
 
-        traced = await originals.attach_originals(world.ctx, [first, english, second])
+        traced = await _attach(world, [first, english, second])
 
         assert [placement.event.id for placement in traced] == [
             first.event.id,
@@ -294,28 +297,11 @@ class TestEntryDropped:
 
         await self._two_translations(world)
 
-    async def test_a_translation_of_a_story_already_sent_is_dropped(
-        self, world: World
-    ) -> None:
-        sent = normalise.build_item(
-            source_id="gamma",
-            kind=ItemKind.PRIMARY,
-            url=_ORIGINAL_URL,
-            title="We release a new model",
-            text="text",
-            published_at=world.clock.now(),
-        )
 
-        assert isinstance(sent, SourceItem)
-        await make_event(world, "evt-0d", [sent])
-        await save_digest(world, "d1", ["evt-0d"], status=DeliveryStatus.SENT)
-        placement = await _zh_placement(world, 1)
-        world.http.serve(_article_url(placement), _zh_page(_ORIGINAL_URL))
-        world.http.serve(_ORIGINAL_URL, _ORIGINAL_PAGE)
-        world.llm.on(VERDICT, always({"original": 0}))
+async def test_an_entry_that_is_not_wanted_is_not_looked_up(world: World) -> None:
+    placement = await _zh_placement(world, 1)
 
-        traced = await originals.attach_originals(world.ctx, [placement])
+    traced = await originals.attach(world.ctx, [placement], is_wanted=lambda _: False)
 
-        assert traced == []
-        stored = await world.ctx.items.find_by_ids([sent.id])
-        assert stored[0].event_id == "evt-0d"
+    assert traced == [placement]
+    assert world.http.gets == []

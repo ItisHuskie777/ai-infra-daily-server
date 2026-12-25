@@ -116,7 +116,6 @@ def build(events: Sequence[RankedEvent], keywords: Sequence[str]) -> Pool:
                 DigestEventPlacement(
                     event=event,
                     section=select.section_for(event.topics),
-                    position=0,
                     item_ids=(),
                 )
             )

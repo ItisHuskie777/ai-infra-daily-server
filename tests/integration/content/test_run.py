@@ -381,13 +381,18 @@ class TestEnd:
         self, content: ContentWorld, open_store: OpenDatabase
     ) -> None:
         other = ContentWorld(open_store, name="second")
-        other.adapter = content.adapter
+        content.llm.is_pausing = True
 
-        results = await asyncio.gather(content.run(), other.run())
+        async with asyncio.TaskGroup() as group:
+            first = group.create_task(content.run())
+            await content.llm.reached.wait()
+            second = await other.run()
+            content.llm.resume.set()
+
         await other.close()
 
-        outcomes = sorted(result.figures.outcome for result in results)
-        assert outcomes == [ContentOutcome.LEASE_HELD, ContentOutcome.PUBLISHED]
+        assert second.figures.outcome is ContentOutcome.LEASE_HELD
+        assert first.result().figures.outcome is ContentOutcome.PUBLISHED
         assert len(await content.editions()) == 1
         rows = await content.rows("SELECT outcome FROM runs ORDER BY outcome")
         assert [row["outcome"] for row in rows] == ["published", "skipped"]

@@ -24,6 +24,7 @@ from app.repositories import EditionControl
 from app.repositories.deliveries import ClaimedDelivery
 from app.repositories.deliveries import DeliveryError
 from app.repositories.deliveries import DeliveryPins
+from app.result import OnSuccess
 from tests.fakes import delivery
 from tests.fakes import stores
 from tests.fakes.delivery import DeliveryWorld
@@ -311,9 +312,13 @@ async def test_a_hold_and_a_batch_never_pass_each_other(world: DeliveryWorld) ->
     await world.add_edition()
     await world.enqueue()
     ctx = world.rival("worker")
-    control = EditionControl(world.rival("operator").database)
+    operator = world.rival("operator").database
 
-    _, held = await asyncio.gather(world.deliver(ctx), control.hold("edition"))
+    async def hold() -> OnSuccess[None]:
+        async with operator.atomic():
+            return await EditionControl(operator).hold("edition")
+
+    _, held = await asyncio.gather(world.deliver(ctx), hold())
     asked = len(world.email.batches.attempts)
 
     from_held = {
@@ -398,7 +403,10 @@ async def test_the_rights_of_the_service_role_are_enough(
     await delivery.drain(DigestLoop(ctx, asyncio.Event()))
     await OutboxLoop(ctx, asyncio.Event()).step()
     await FiguresLoop(ctx, asyncio.Event()).refresh()
-    result = await EditionControl(database).hold("edition")
+
+    async with database.atomic():
+        result = await EditionControl(database).hold("edition")
+
     await database.close()
 
     assert world.recipients == ["reader", "user-0000", "user-0001"]

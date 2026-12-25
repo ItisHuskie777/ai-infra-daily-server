@@ -4,7 +4,7 @@
 # provider that answers a refused request with the headers it was sent, a client library
 # whose exception quotes the header it could not send, a browser that names the cookie
 # it could not set. That text reaches the log with the exception and the database with
-# the run record, and from there the owner API and the command line.
+# the run record, which every operator can read.
 #
 # `redact` is therefore applied at the two places where text leaves: the log formatter,
 # for every line whoever wrote it, and the two places that store the text of an
@@ -19,10 +19,7 @@ from urllib.parse import unquote
 from app import settings
 
 _WHOLE = (
-    "DEEPSEEK_API_KEY",
     "RESEND_API_KEY",
-    "OWNER_TOKEN",
-    "FEEDBACK_SECRET",
     "LLM_API_KEY",
     "REDDIT_CLIENT_SECRET",
 )

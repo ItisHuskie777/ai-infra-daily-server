@@ -17,7 +17,6 @@ from app.adapters.postgres import PostgresDatabase
 from app.repositories.deliveries import ClaimedDelivery
 from app.repositories.deliveries import DeliveryPins
 from app.repositories.deliveries import DeliveryRepository
-from app.repositories.delivery_history import DeliveryHistoryRepository
 from app.repositories.outbox_sending import OutboxMail
 from app.repositories.outbox_sending import OutboxSendingRepository
 from app.repositories.send_batches import SendBatch
@@ -180,7 +179,7 @@ async def _change_deliveries(database: _Recording) -> None:
     await repository.release(many[:7], delay_seconds=0)
     await repository.requeue(many[:1])
     await repository.put_in_batch(many, "batch")
-    await DeliveryHistoryRepository(database).cancel_open("user-1")
+    await DeliveryRepository(database).cancel_open("user-1")
 
 
 async def _change_batches(database: _Recording) -> None:

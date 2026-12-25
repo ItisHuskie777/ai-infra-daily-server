@@ -1,18 +1,15 @@
 import argparse
 import asyncio
 import json
-from collections.abc import Callable
 from datetime import UTC
 from datetime import date
 from datetime import datetime
 from pathlib import Path
-from typing import Protocol
 
 from app import keys
 from app import logging
 from app import metrics
 from app.adapters import http
-from app.adapters.database import ImplementsDatabase
 from app.commands import _common
 from app.models import BlueskyConfig
 from app.models import Language
@@ -21,7 +18,6 @@ from app.models import Source
 from app.models import SourceCategory
 from app.models import XConfig
 from app.models import XiaohongshuConfig
-from app.repositories.edition_control import EditionControl
 from app.repositories.system_flags import SystemFlag
 from app.repositories.users import User
 from app.repositories.users import UserStatus
@@ -35,23 +31,6 @@ from app.web.context import WebContext
 type _Actions = argparse._SubParsersAction[argparse.ArgumentParser]
 
 logger = logging.get_logger(__name__)
-
-
-class ControlsEditions(Protocol):
-    """What `app/repositories/edition_control.py` of the delivery package offers."""
-
-    async def hold(self, edition_id: str) -> OnSuccess[None]: ...
-
-    async def release(self, edition_id: str) -> OnSuccess[None]: ...
-
-    async def revoke(self, edition_id: str) -> OnSuccess[None]: ...
-
-    async def unpublish_event(
-        self, edition_id: str, event_id: str
-    ) -> OnSuccess[None]: ...
-
-
-EDITION_CONTROL: Callable[[ImplementsDatabase], ControlsEditions] = EditionControl
 
 
 def _actor(text: str) -> str:
@@ -101,6 +80,8 @@ def _configure_editions(areas: _Actions) -> None:
 def _configure_users(areas: _Actions) -> None:
     user = _group(areas, "user", "act on one user")
     _add(user, "suspend", "stop every digest to the user").add_argument("email")
+    _add(user, "unsuspend", "let the user sign in again").add_argument("email")
+    _add(user, "unsuppress", "send mail to the address again").add_argument("email")
     canary = _add(user, "canary", "give the user each edition first")
     canary.add_argument("email")
     canary.add_argument("--off", action="store_true", help="take the user out again")
@@ -187,31 +168,37 @@ async def _change_flag(ctx: WebContext, args: argparse.Namespace) -> int:
     return _done(f"{flag} is {'set' if is_set else 'clear'}")
 
 
-async def _change_edition(ctx: WebContext, args: argparse.Namespace) -> int:
-    control = EDITION_CONTROL(ctx.database)
+async def _apply_to_edition(
+    ctx: WebContext, args: argparse.Namespace
+) -> OnSuccess[None]:
+    control = ctx.edition_control
 
     match args.action:
         case "hold":
-            changed = await control.hold(args.edition)
+            return await control.hold(args.edition)
         case "release":
-            changed = await control.release(args.edition)
+            return await control.release(args.edition)
         case "revoke":
-            changed = await control.revoke(args.edition)
+            return await control.revoke(args.edition)
         case _:
-            changed = await control.unpublish_event(args.edition, args.event)
+            return await control.unpublish_event(args.edition, args.event)
+
+
+async def _change_edition(ctx: WebContext, args: argparse.Namespace) -> int:
+    async with ctx.database.atomic():
+        changed = await _apply_to_edition(ctx, args)
+
+        if not is_error(changed):
+            await ctx.audit_log.add(
+                ctx.ids.new(),
+                actor=args.actor,
+                action=f"{args.area}.{args.action}",
+                target=args.edition,
+                detail={"event_id": args.event} if args.area == "event" else {},
+            )
 
     if is_error(changed):
         return _failed(f"edition {args.edition}: {changed}")
-
-    # NOTE: The control has a transaction of its own, and blocks do not nest, so the
-    # entry follows the change.
-    await ctx.audit_log.add(
-        ctx.ids.new(),
-        actor=args.actor,
-        action=f"{args.area}.{args.action}",
-        target=args.edition,
-        detail={"event_id": args.event} if args.area == "event" else {},
-    )
 
     return _done(f"edition {args.edition}: {args.action} done")
 
@@ -250,6 +237,57 @@ async def _suspend(ctx: WebContext, user: User, actor: str) -> int:
     return _done(f"user {user.id} is suspended")
 
 
+async def _unsuspend(ctx: WebContext, user: User, actor: str) -> int:
+    async with ctx.database.atomic():
+        # NOTE: Not active. An unsubscription or a bounce during the suspension changed
+        # nothing, and a sign-in starts no mail: the user signs up again and agrees to
+        # it on the page that the link opens.
+        changed = await ctx.users.change_status(
+            user.id, UserStatus.UNSUBSCRIBED, only_from=(UserStatus.SUSPENDED,)
+        )
+
+        if changed:
+            await ctx.audit_log.add(
+                ctx.ids.new(), actor=actor, action="user.unsuspend", target=user.id
+            )
+
+    if not changed:
+        return _failed(f"user {user.id} is not suspended")
+
+    return _done(
+        f"user {user.id} may sign in; the digests start when they sign up again"
+    )
+
+
+async def _unsuppress(ctx: WebContext, args: argparse.Namespace) -> int:
+    """By address and not by user: the suppression outlives the account."""
+
+    address = keys.normalise_email(args.email)
+
+    if is_error(address):
+        return _failed("not an address")
+
+    if len(ctx.keys.email) == 0:
+        return _failed("EMAIL_HMAC_KEYS is needed to find the suppression")
+
+    async with ctx.database.atomic():
+        user = await ctx.users.find_by_email(address)
+        removed = await ctx.suppressions.remove(keys.macs(ctx.keys.email, address))
+
+        if removed:
+            await ctx.audit_log.add(
+                ctx.ids.new(),
+                actor=args.actor,
+                action="user.unsuppress",
+                target=None if user is None else user.id,
+            )
+
+    if not removed:
+        return _failed("the address is not suppressed")
+
+    return _done("the address may get mail again")
+
+
 async def _set_canary(ctx: WebContext, user: User, actor: str, *, canary: bool) -> int:
     async with ctx.database.atomic():
         await ctx.users.set_canary(user.id, canary=canary)
@@ -276,14 +314,23 @@ async def _export(ctx: WebContext, user: User, actor: str) -> int:
 
 
 async def _change_user(ctx: WebContext, args: argparse.Namespace) -> int:
+    if args.action == "unsuppress":
+        return await _unsuppress(ctx, args)
+
     user = await _find(ctx, args.email)
 
     if user is None:
         return _failed("no such user")
 
+    return await _change_found(ctx, user, args)
+
+
+async def _change_found(ctx: WebContext, user: User, args: argparse.Namespace) -> int:
     match args.action:
         case "suspend":
             return await _suspend(ctx, user, args.actor)
+        case "unsuspend":
+            return await _unsuspend(ctx, user, args.actor)
         case "canary":
             return await _set_canary(ctx, user, args.actor, canary=not args.off)
         case "export":
@@ -358,6 +405,7 @@ def _source(args: argparse.Namespace) -> Source | None:
                 "enabled": False,
                 "weight": 1.0,
                 "config": json.loads(args.config),
+                "terms_reference": args.terms_reference,
             }
         )
     except ValueError:
@@ -389,9 +437,7 @@ async def _add_source(ctx: WebContext, args: argparse.Namespace) -> int:
         return _failed(problem)
 
     async with ctx.database.atomic():
-        added = await ctx.operator_sources.add(
-            source, terms_reference=args.terms_reference
-        )
+        added = await ctx.sources.add(source)
 
         if added:
             await ctx.audit_log.add(

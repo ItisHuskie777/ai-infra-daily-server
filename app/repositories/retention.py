@@ -257,7 +257,7 @@ class RetentionRepository:
         return await self._delete(
             "threads",
             "id",
-            "last_seen_at < ? AND pinned = 0 "
+            "last_seen_at < ? "
             "AND NOT EXISTS (SELECT 1 FROM events e WHERE e.thread_id = threads.id)",
             (to_iso(before),),
             limit=limit,

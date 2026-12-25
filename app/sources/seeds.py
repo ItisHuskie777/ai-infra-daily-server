@@ -1,4 +1,3 @@
-from app.context import StageContext
 from app.models import BlueskyConfig
 from app.models import HackerNewsConfig
 from app.models import Language
@@ -7,8 +6,6 @@ from app.models import RssConfig
 from app.models import Source
 from app.models import SourceCategory
 from app.models import SourceConfig
-from app.models import XConfig
-from app.models import XiaohongshuConfig
 from app.models import YoutubeConfig
 
 # Individual voices rank above community, vendors above media, papers lowest (FR5.2).
@@ -327,38 +324,10 @@ _AUTHOR_SOURCES: tuple[Source, ...] = (
     _youtube("yt-ai-explained", "AI Explained (YouTube)", "UCNJ1Ymd5yFuUPtn21xtRbbw"),
 )
 
-# Session-bound platforms stay off until the owner supplies a cookie and enables them.
-_SESSION_SOURCES: tuple[Source, ...] = (
-    _seed(
-        "xiaohongshu-following",
-        "Xiaohongshu following",
-        SourceCategory.AUTHOR,
-        XiaohongshuConfig(mode="following", comment_limit=10),
-        language=Language.ZH,
-        enabled=False,
-    ),
-    _seed(
-        "x-home",
-        "X home timeline",
-        SourceCategory.AUTHOR,
-        XConfig(mode="home"),
-        enabled=False,
-    ),
-)
-
 DEFAULT_SOURCES: tuple[Source, ...] = (
     *_VENDOR_SOURCES,
     *_MEDIA_SOURCES,
     *_PAPER_SOURCES,
     *_COMMUNITY_SOURCES,
     *_AUTHOR_SOURCES,
-    *_SESSION_SOURCES,
 )
-
-
-async def seed_default_sources(ctx: StageContext) -> int:
-    """Inserts the seeds the database lacks and brings the others up to date with this
-    file, so a corrected feed address reaches a database seeded earlier. The owner's
-    `enabled` and `weight` are never overwritten."""
-
-    return await ctx.sources.seed(DEFAULT_SOURCES, now=ctx.clock.now())

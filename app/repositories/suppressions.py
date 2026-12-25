@@ -41,3 +41,14 @@ class SuppressionRepository:
             "WHERE excluded.reason = 'complaint'",
             (email_hmac, reason),
         )
+
+    async def remove(self, email_hmacs: Sequence[str]) -> bool:
+        """False when the address was under none of them."""
+
+        removed = await self._db.execute(
+            "DELETE FROM suppressions "  # nosec B608
+            f"WHERE email_hmac IN ({placeholders(len(email_hmacs))})",
+            tuple(email_hmacs),
+        )
+
+        return removed > 0

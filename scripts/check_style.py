@@ -10,7 +10,7 @@
    f-string or `%` cannot be selected by a test or grouped by a log tool.
 3. An `Implements*` class is abstract.
 4. Imports point inward: the pipeline, the sources and the repositories do not import
-   the API or the command line, and the repositories do not import the pipeline.
+   the web package or the command line, and the repositories do not import the pipeline.
 5. A module of the service has no docstring, and a `match` has a `case _:`.
 6. In a function, a compound statement and one of several lines have a blank line on
    both sides; a jump and what follows a docstring have one before them. Other
@@ -48,21 +48,20 @@ _JUMPS = (ast.Return, ast.Raise, ast.Break, ast.Continue)
 _IMPORTS = (ast.Import, ast.ImportFrom)
 _LOG_METHODS = {"debug", "info", "warning", "error", "exception", "critical"}
 _RAISES_ALLOWED = {
-    ("api/auth.py", "require_owner"): "FastAPI rejects a request by HTTPException",
     ("commands/admin.py", "_actor"): "argparse rejects a value by ArgumentTypeError",
 }
 _FORBIDDEN_IMPORTS = {
-    "pipeline": ("app.api", "app.cli", "app.commands"),
-    "sources": ("app.api", "app.cli", "app.commands"),
+    "pipeline": ("app.web", "app.cli", "app.commands"),
+    "sources": ("app.web", "app.cli", "app.commands"),
     "repositories": (
-        "app.api",
+        "app.web",
         "app.cli",
         "app.commands",
         "app.pipeline",
         "app.sources",
     ),
     "adapters": (
-        "app.api",
+        "app.web",
         "app.cli",
         "app.commands",
         "app.pipeline",

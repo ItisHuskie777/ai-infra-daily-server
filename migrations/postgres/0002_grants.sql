@@ -38,7 +38,7 @@ GRANT SELECT, INSERT ON audit_log TO aid_app;
 -- The content run reads pages of strangers, so it reaches nothing about a user.
 GRANT SELECT, INSERT, UPDATE, DELETE ON
   sources, source_runs, items, events, threads, event_summaries, editions,
-  edition_entries, edition_pairs, runs, leases, llm_usage
+  edition_entries, edition_pairs, pool_reviews, runs, leases, llm_usage
 TO aid_content;
 GRANT SELECT ON system_flags, pool_keywords TO aid_content;
 

@@ -1,7 +1,8 @@
-"""The version 4 command line: which command runs, the exit code of the process, and
+"""The command line: which command runs, the exit code of the process, and
 the rule that every operator command names who runs it."""
 
 import argparse
+import asyncio
 from collections.abc import Iterator
 from collections.abc import Sequence
 
@@ -10,8 +11,8 @@ import pytest
 from app import cli
 from app import settings
 from app.commands import admin
+from app.version import VERSION
 
-DATABASE = "postgresql://aid@db.example/aid"
 ADMIN_COMMANDS = [
     "pause delivery_paused",
     "resume signup_paused",
@@ -20,6 +21,8 @@ ADMIN_COMMANDS = [
     "edition revoke e1",
     "event unpublish e1 v1",
     "user suspend a@example.org",
+    "user unsuspend a@example.org",
+    "user unsuppress a@example.org",
     "user canary a@example.org",
     "user canary a@example.org --off",
     "user delete a@example.org",
@@ -42,13 +45,6 @@ def exit_code(monkeypatch: pytest.MonkeyPatch, words: Sequence[str]) -> object:
         return stopped.code
 
     return 0
-
-
-@pytest.fixture
-def configured(monkeypatch: pytest.MonkeyPatch) -> None:
-    """`tests/test.env` holds the rest of what every version 4 command needs."""
-
-    monkeypatch.setattr(settings, "DATABASE_URL", DATABASE)
 
 
 def leaves(
@@ -84,34 +80,32 @@ class TestDispatch:
         monkeypatch: pytest.MonkeyPatch,
         capsys: pytest.CaptureFixture[str],
     ) -> None:
+        monkeypatch.setattr(settings, "DATABASE_URL", "")
+
         assert exit_code(monkeypatch, line.split()) == 3
 
         printed = capsys.readouterr()
         assert printed.err == "configuration: DATABASE_URL is not set\n"
         assert printed.out == ""
 
-    def test_a_version_3_command_without_its_settings_exits_with_3(
+    def test_a_cancelled_command_exits_with_143(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        async def cancelled(_args: argparse.Namespace) -> int:
+            raise asyncio.CancelledError
+
+        monkeypatch.setitem(cli._COMMANDS, "deliver", cancelled)
+
+        assert exit_code(monkeypatch, ["deliver"]) == 143
+
+    def test_the_version_is_that_of_the_product(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        monkeypatch.setattr(settings, "_ABSENT", {"OWNER_EMAIL"})
-
-        assert exit_code(monkeypatch, ["seed"]) == 3
-        assert capsys.readouterr().err == "configuration: OWNER_EMAIL is not set\n"
-
-    @pytest.mark.parametrize("name", ["migrate", "serve", "maintain", "run"])
-    def test_without_a_database_server_a_shared_command_is_the_version_3_one(
-        self, name: str
-    ) -> None:
-        assert cli._version_4_name(name) is None
-
-    @pytest.mark.usefixtures("configured")
-    def test_with_one_only_the_shared_commands_change(self) -> None:
-        assert cli._version_4_name("serve") == "serve"
-        assert cli._version_4_name("run") is None
+        assert exit_code(monkeypatch, ["--version"]) == 0
+        assert capsys.readouterr().out == f"aid {VERSION}\n"
 
 
 class TestConfigCheck:
-    @pytest.mark.usefixtures("configured")
     def test_a_complete_configuration_exits_with_0(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
@@ -124,6 +118,7 @@ class TestConfigCheck:
     def test_what_is_missing_is_printed_per_command_and_exits_with_3(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
+        monkeypatch.setattr(settings, "DATABASE_URL", "")
         monkeypatch.setattr(settings, "COMPANY_ADDRESS", "")
 
         words = ["config", "check", "--command", "deliver", "--command", "migrate"]
@@ -138,7 +133,6 @@ class TestConfigCheck:
             "  DATABASE_URL is not set",
         ]
 
-    @pytest.mark.usefixtures("configured")
     def test_one_command_is_checked_without_the_secrets_of_the_others(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -175,7 +169,7 @@ class TestAdmin:
             for path in found
         )
 
-        assert len(found) == 15
+        assert len(found) == 17
         assert all("--actor" in leaf.format_usage() for leaf in found.values())
 
     @pytest.mark.parametrize("actor", ["", "  ", "ops\nforged line"])

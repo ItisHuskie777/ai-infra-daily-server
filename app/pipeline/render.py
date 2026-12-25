@@ -1,4 +1,4 @@
-# NOTE: The email of version 4, in two steps that never meet a model or a database.
+# NOTE: The email of a digest, in two steps that never meet a model or a database.
 #
 # `render_entry_fragment` runs once per entry when an edition is assembled. A link that
 # belongs to one reader is left as the placeholder `aid-link:<signal>`, a scheme that
@@ -47,7 +47,6 @@ FEEDBACK_LABELS: dict[FeedbackSignal, str] = {
     FeedbackSignal.MORE_LIKE_THIS: "more like this",
     FeedbackSignal.LESS_LIKE_THIS: "less like this",
     FeedbackSignal.MUTE_SOURCE: "mute source",
-    FeedbackSignal.PIN_THREAD: "pin thread",
 }
 ENVIRONMENT = Environment(
     loader=FileSystemLoader(Path(__file__).resolve().parents[2] / "templates"),
@@ -62,6 +61,8 @@ _TEXT_PLACEHOLDER = re.compile(rf"^{PLACEHOLDER_SCHEME}:({_SIGNALS})$", re.MULTI
 # The joiners inside emoji and some scripts. They are format characters, like the
 # bidirectional marks that are removed, but cannot reorder text.
 _KEPT_FORMAT_CHARACTERS = frozenset("\u200c\u200d")
+
+_QUIZZES_HEADING = "Shape tomorrow's email"
 
 
 class WebLink(Model):
@@ -91,7 +92,6 @@ class EntryContent(Model):
     language: Language
     url: str | None
     day_count: int = Field(default=1, ge=1)
-    key_claims: tuple[str, ...] = ()
     takes: tuple[EntryTake, ...] = ()
     feedback: tuple[FeedbackSignal, ...] = ()
 
@@ -148,7 +148,6 @@ class _EntryView(Model):
     language: str
     day_badge: str | None
     summary: str
-    key_claims: tuple[str, ...]
     takes: tuple[_TakeView, ...]
     feedback: tuple[_LinkView, ...]
 
@@ -263,7 +262,6 @@ def _entry_view(entry: EntryContent) -> _EntryView:
             f"Day {entry.day_count} of this story" if entry.day_count > 1 else None
         ),
         summary=clean_line(entry.summary),
-        key_claims=tuple(clean_line(claim) for claim in entry.key_claims),
         takes=_take_views(entry.takes),
         feedback=tuple(
             _LinkView(
@@ -287,7 +285,6 @@ def _entry_text(view: _EntryView) -> str:
         lines.extend([f"{view.title} ({view.domain})", view.url])
 
     lines.append(view.summary)
-    lines.extend(f"- {claim}" for claim in view.key_claims)
 
     if view.takes:
         lines.append("Different takes")
@@ -387,6 +384,10 @@ def _story_count(count: int) -> str:
     return f"{count} {'story' if count == 1 else 'stories'}"
 
 
+def _text_heading(title: str) -> str:
+    return f"{title}\n{'-' * len(title)}"
+
+
 def _email_text(
     content: EmailContent,
     sections: Sequence[tuple[str, Sequence[EntryFragment]]],
@@ -404,8 +405,11 @@ def _email_text(
         blocks.append("Nothing new since the last email.")
 
     for title, fragments in sections:
-        blocks.append(title.upper())
+        blocks.append(_text_heading(title))
         blocks.extend(fragment.text for fragment in fragments)
+
+    if quizzes:
+        blocks.append(_text_heading(_QUIZZES_HEADING))
 
     for quiz in quizzes:
         lines = [quiz.prompt]
@@ -470,6 +474,7 @@ def render_email(
             )
             for title, fragments in sections
         ],
+        quizzes_heading=_QUIZZES_HEADING,
         quizzes=quizzes,
         preferences_url=signer.preferences(),
         unsubscribe_url=signer.unsubscribe(),

@@ -4,8 +4,8 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from app import settings
-from app.api.middleware import BodyLimit
-from app.api.middleware import SecurityHeaders
+from app.http_guard import BodyLimit
+from app.http_guard import SecurityHeaders
 from app.web import account_routes
 from app.web import internal_routes
 from app.web import link_routes

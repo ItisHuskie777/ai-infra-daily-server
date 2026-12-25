@@ -18,26 +18,18 @@ from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
 from app import settings
-from app.adapters import llm
 from app.adapters.browser import BrowserError
 from app.adapters.browser import PlaywrightBrowser
 from app.adapters.database import DatabaseError
 from app.adapters.database import SqliteDatabase
-from app.adapters.email import EmailError
 from app.adapters.http import HttpError
 from app.adapters.llm import LlmError
-from app.adapters.llm import UnconfiguredLlm
 from app.result import is_error
-from tests.fakes.http import TableHttp
-from tests.fakes.http import response
 from tests.instrumentation import logs
 from tests.unit.adapters.http_doubles import PUBLIC
 from tests.unit.adapters.http_doubles import client_over
 from tests.unit.adapters.http_doubles import resolve_to
 from tests.unit.adapters.test_database import write
-from tests.unit.adapters.test_email import ENDPOINT
-from tests.unit.adapters.test_email import adapter
-from tests.unit.adapters.test_email import send
 from tests.unit.adapters.test_llm import Server
 from tests.unit.adapters.test_llm import ask
 from tests.unit.adapters.test_llm import completion
@@ -151,22 +143,6 @@ class TestDatabase:
         assert logs.interface_record(caplog, "Database migration failed.") == {
             "migration": "0002_bad.sql"
         }
-
-
-class TestEmail:
-    async def test_a_refusal_is_an_error_with_the_status_and_500_characters_of_body(
-        self, caplog: pytest.LogCaptureFixture
-    ) -> None:
-        http = TableHttp()
-        http.serve(ENDPOINT, response(ENDPOINT, "a" * 500 + "b" * 100, status=422))
-
-        sent = await send(adapter(http))
-
-        assert sent is EmailError.REJECTED
-
-        assert logs.interface_record(
-            caplog, "Email provider rejected the message."
-        ) == {"status": 422, "body": "a" * 500}
 
 
 class TestHttpGet:
@@ -388,17 +364,3 @@ class TestLlm:
         )
 
         assert len(caplog.records) == 1
-
-    def test_building_the_model_without_a_key_is_a_warning(
-        self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
-    ) -> None:
-        monkeypatch.setattr(settings, "DEEPSEEK_API_KEY", "")
-
-        assert isinstance(llm.default(), UnconfiguredLlm)
-
-        assert (
-            logs.interface_record(
-                caplog, "No LLM API key configured; model calls will fail."
-            )
-            == {}
-        )

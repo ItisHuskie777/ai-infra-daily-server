@@ -1,12 +1,12 @@
 # One host with Docker Compose
 
-`compose.v4.yaml` runs PostgreSQL, the migration, the API, one delivery worker, the hourly
+`compose.yaml` runs PostgreSQL, the migration, the API, one delivery worker, the hourly
 content run and the daily purge. It suits development and a small installation. It has
 one of everything: when the host is down, no digest is sent.
 
 ## Settings
 
-Create `.env.v4` in the root of the repository, readable by you alone (`chmod 600`). Git
+Create `.env` in the root of the repository, readable by you alone (`chmod 600`). Git
 ignores it. Compose stops and names the variable when one of these is missing:
 
 | Variable | Value |
@@ -28,12 +28,12 @@ Optional: `OPERATOR_TOKENS`, `TRUSTED_PROXIES`, `DEFAULT_TIMEZONE`, `EMAIL_SENDS
 ## Running
 
 ```bash
-docker compose -f compose.v4.yaml --env-file .env.v4 up -d --build
-docker compose -f compose.v4.yaml --env-file .env.v4 ps
-docker compose -f compose.v4.yaml --env-file .env.v4 logs -f content deliver
+docker compose up -d --build
+docker compose ps
+docker compose logs -f content deliver
 ```
 
-The passwords of the roles are set when the volume is empty. Changing one in `.env.v4`
+The passwords of the roles are set when the volume is empty. Changing one in `.env`
 later does not change it in the database.
 
 Both ports are published on the loopback address and speak plain HTTP. Put a TLS proxy in
@@ -46,8 +46,8 @@ The profile `fake` starts the provider of the tests beside the delivery worker:
 
 ```bash
 EMAIL_PROVIDER_BASE_URL=http://127.0.0.1:8025 \
-  docker compose -f compose.v4.yaml --env-file .env.v4 --profile fake up -d --build
-docker compose -f compose.v4.yaml --env-file .env.v4 exec fake-provider cat /tmp/sent.jsonl
+  docker compose --profile fake up -d --build
+docker compose exec fake-provider cat /tmp/sent.jsonl
 ```
 
 Each line is one accepted recipient. The file disappears with the container.

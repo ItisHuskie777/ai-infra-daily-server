@@ -5,17 +5,16 @@ Two of them say that a stored row points at something that is gone: an item at a
 event, an event at a thread. The schema forbids that with foreign keys, so the tests
 switch the keys off to plant such a row, as a restored or hand-edited database could
 hold one. A third names an event id the threads stage was handed and did not find.
-The others are the stop of the embed loop, the two records the tests of FR2.3 read
-as instrumentation, and the record of a pin the
-owner changed."""
+The others are the stop of the embed loop and the two records the tests of FR2.3 read
+as instrumentation."""
 
 from collections.abc import Sequence
+from datetime import UTC
 from datetime import timedelta
 
 import pytest
 
 from app.models import SourceItem
-from app.models import Thread
 from app.pipeline import cluster
 from app.pipeline import embed
 from app.pipeline import threads
@@ -183,8 +182,8 @@ class TestThreads:
     ) -> None:
         await make_event(world, "evt-known", [_item(world, "alpha", "known")])
 
-        linked = await threads.link_events_to_threads(
-            world.ctx, ["evt-missing", "evt-known", "evt-missing"]
+        linked = await threads.link_events(
+            world.ctx, ["evt-missing", "evt-known", "evt-missing"], zone=UTC
         )
 
         assert linked == 1
@@ -205,7 +204,7 @@ class TestThreads:
             "evt-orphan",
         )
 
-        linked = await threads.link_events_to_threads(world.ctx, ["evt-orphan"])
+        linked = await threads.link_events(world.ctx, ["evt-orphan"], zone=UTC)
 
         assert logs.interface_record(
             caplog, "Event refers to a missing thread; relinking it."
@@ -215,36 +214,3 @@ class TestThreads:
         found = await world.ctx.events.find_by_id("evt-orphan")
         assert not is_error(found)
         assert found.thread_id not in {None, _GONE_THREAD}
-
-    async def test_a_pin_and_its_removal_are_each_recorded(
-        self, world: World, caplog: pytest.LogCaptureFixture
-    ) -> None:
-        caplog.set_level("INFO", logger="app.pipeline.threads")
-
-        await world.ctx.threads.create(
-            Thread(
-                id="thr-followed",
-                title="Vllm release adds batching",
-                first_seen_at=world.clock.now(),
-                last_seen_at=world.clock.now(),
-                day_count=1,
-                pinned=False,
-                pinned_query=None,
-            )
-        )
-
-        await threads.set_pinned(world.ctx, "thr-followed", pinned=True)
-        await threads.set_pinned(world.ctx, "thr-followed", pinned=False)
-
-        assert logs.interface_records(caplog, "Thread pin changed.") == [
-            {"thread_id": "thr-followed", "pinned": True},
-            {"thread_id": "thr-followed", "pinned": False},
-        ]
-
-    async def test_a_pin_of_an_unknown_thread_is_not_recorded(
-        self, world: World, caplog: pytest.LogCaptureFixture
-    ) -> None:
-        caplog.set_level("INFO", logger="app.pipeline.threads")
-
-        assert is_error(await threads.set_pinned(world.ctx, "thr-nope", pinned=True))
-        assert logs.interface_records(caplog, "Thread pin changed.") == []

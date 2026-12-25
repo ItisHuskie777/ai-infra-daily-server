@@ -352,7 +352,7 @@ async def _account_page(ctx: Ctx, allowed: Access, *, error: str = "") -> HTMLRe
         email=session.user.email,
         is_subscribed=session.user.status is UserStatus.ACTIVE,
         is_recent=session.is_recent,
-        deliveries=await ctx.deliveries.list_recent(
+        deliveries=await ctx.delivery_history.list_recent(
             session.user.id, limit=_DELIVERIES_SHOWN
         ),
         csrf=allowed.csrf_token or "",

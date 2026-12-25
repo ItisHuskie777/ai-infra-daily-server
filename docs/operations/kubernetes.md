@@ -32,8 +32,8 @@ Every host, address and digest in the overlays is a placeholder.
 2. Build and push both images, and write their digests into `overlays/production/images`:
 
    ```bash
-   docker build -f deploy/v4.Dockerfile --target runtime -t registry.example.org/aid-runtime .
-   docker build -f deploy/v4.Dockerfile --target content -t registry.example.org/aid-content .
+   docker build -f deploy/Dockerfile --target runtime -t registry.example.org/aid-runtime .
+   docker build -f deploy/Dockerfile --target content -t registry.example.org/aid-content .
    ```
 
 3. In `overlays/production/app`, replace the host, `TRUSTED_PROXIES` and the address of the
@@ -73,7 +73,19 @@ are due wait.
 
 Put the previous digests back into `overlays/production/images` and apply `app`. Do not run
 the migration of the older version. Migrations only go forward and are written so that the
-previous release works on the new schema; `/readyz` stays unready if that is not so.
+previous release works on the new schema.
+
+The numbers of the migrations say whether that is so. `/readyz` accepts a schema from
+version 2 to 99, and a migration that only adds something has a number in that range. One
+that removes something has a number from 100, and a release that does not know it stays
+unready. Before a rollback, compare the newest migration with the release you go back to:
+
+```sql
+SELECT max(name) FROM schema_migrations;
+```
+
+If it is 100 or above and the release accepts only 99, do not roll back; mend forward. The
+rules for authors are in [`migrations/README.md`](../../migrations/README.md).
 
 A new secret does not restart pods. After changing one:
 
