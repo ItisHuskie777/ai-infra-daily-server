@@ -18,7 +18,6 @@ from itertools import pairwise
 from pathlib import Path
 
 from app import settings
-from scripts import stats
 
 # The objective of docs/operations/slo.md.
 ON_TIME = timedelta(minutes=45)
@@ -128,17 +127,23 @@ def on_time_share(late: Sequence[float], *, owed: int) -> float:
     return sum(seconds <= limit for seconds in late) / owed if owed else 1.0
 
 
+def percentile(ordered: Sequence[float], share: float) -> float:
+    """The smallest value with at least `share` of the sorted sample at or below it."""
+
+    return ordered[max(0, math.ceil(share * len(ordered)) - 1)]
+
+
 def distribution(values: Sequence[float]) -> dict[str, float]:
     if len(values) == 0:
         return {}
 
-    ordered = list(values)
+    ordered = sorted(values)
 
     return {
-        "p50": round(stats.percentile(ordered, 0.5), 4),
-        "p95": round(stats.percentile(ordered, 0.95), 4),
-        "p99": round(stats.percentile(ordered, 0.99), 4),
-        "max": round(max(ordered), 4),
+        "p50": round(percentile(ordered, 0.5), 4),
+        "p95": round(percentile(ordered, 0.95), 4),
+        "p99": round(percentile(ordered, 0.99), 4),
+        "max": round(ordered[-1], 4),
     }
 
 
