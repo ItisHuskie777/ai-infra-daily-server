@@ -22,12 +22,25 @@ _APP = Path(__file__).resolve().parent.parent / "app"
 _LOG_METHODS = {"debug", "info", "warning", "error", "exception", "critical"}
 _RAISES_ALLOWED = {
     ("api/auth.py", "require_owner"): "FastAPI rejects a request by HTTPException",
+    ("commands/admin.py", "_actor"): "argparse rejects a value by ArgumentTypeError",
 }
 _FORBIDDEN_IMPORTS = {
-    "pipeline": ("app.api", "app.cli"),
-    "sources": ("app.api", "app.cli"),
-    "repositories": ("app.api", "app.cli", "app.pipeline", "app.sources"),
-    "adapters": ("app.api", "app.cli", "app.pipeline", "app.repositories"),
+    "pipeline": ("app.api", "app.cli", "app.commands"),
+    "sources": ("app.api", "app.cli", "app.commands"),
+    "repositories": (
+        "app.api",
+        "app.cli",
+        "app.commands",
+        "app.pipeline",
+        "app.sources",
+    ),
+    "adapters": (
+        "app.api",
+        "app.cli",
+        "app.commands",
+        "app.pipeline",
+        "app.repositories",
+    ),
 }
 
 

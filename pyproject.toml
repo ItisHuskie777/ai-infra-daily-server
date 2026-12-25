@@ -64,6 +64,7 @@ known-first-party = ["app"]
 "app/__init__.py" = ["F401"]
 "app/**/__init__.py" = ["F401"]
 "app/cli.py" = ["T201"]
+"app/commands/*.py" = ["T201"]
 # The Chinese writing rules are written with Chinese punctuation on purpose.
 "app/pipeline/_style.py" = ["RUF001"]
 # The model tables read as `T(source, event, target)`.

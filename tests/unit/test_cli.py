@@ -38,7 +38,7 @@ async def aid(world: World, *words: str) -> int:
 
 
 class TestParser:
-    def test_every_command_but_serve_has_a_function(self) -> None:
+    def test_every_command_has_a_function(self) -> None:
         parser = cli._build_parser()
         (commands,) = [
             action
@@ -46,7 +46,11 @@ class TestParser:
             if isinstance(action, argparse._SubParsersAction)
         ]
 
-        assert set(commands.choices) == {*cli._COMMANDS, "serve"}
+        assert set(commands.choices) == {
+            *cli._COMMANDS,
+            *cli._VERSION_4_COMMANDS,
+            "config",
+        }
 
     @pytest.mark.parametrize(
         "words",
