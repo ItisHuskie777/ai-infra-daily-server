@@ -168,7 +168,8 @@ async def _is_paid_by_browser(
     # proof still holds tells whether the account still exists.
     for bucket, limit, is_daily in (
         (("browser", name), settings.SIGNUP_MAILS_PER_ADDRESS_PER_HOUR, False),
-        (("browser", name), a_day, True),
+        # NOTE: A name of its own, since the first hour of a day begins with the day.
+        (("browser of the day", name), a_day, True),
         (("browsers of", email), a_day, False),
     ):
         count = await _count(ctx, *bucket, amount=int(is_paid), is_daily=is_daily)

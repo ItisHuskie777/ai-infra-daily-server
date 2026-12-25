@@ -111,10 +111,12 @@ CREATE TABLE event_summaries (
 -- What an operator took out of every digest. The mark lives as long as the event, so it
 -- outlives the editions, and the event cannot come back without it.
 CREATE TABLE withdrawn_events (
-  event_id TEXT COLLATE "C" NOT NULL PRIMARY KEY REFERENCES events (id) ON DELETE CASCADE,
-  -- The event the operator named; its own id for that one.
+  event_id TEXT COLLATE "C" NOT NULL REFERENCES events (id) ON DELETE CASCADE,
+  -- The event the operator named; its own id for that one. An event that shared entries
+  -- with two named events has a row for each, and is out until both are undone.
   withdrawn_with TEXT COLLATE "C" NOT NULL,
-  withdrawn_at TEXT COLLATE "C" NOT NULL
+  withdrawn_at TEXT COLLATE "C" NOT NULL,
+  PRIMARY KEY (event_id, withdrawn_with)
 );
 
 -- One row: which entries of the pool the last review found to be one story.

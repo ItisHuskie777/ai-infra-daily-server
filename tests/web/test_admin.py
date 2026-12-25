@@ -12,6 +12,7 @@ from app.keys import Keyrings
 from app.repositories.audit_log import AuditLogRepository
 from app.repositories.suppressions import SuppressionReason
 from app.web import context
+from tests.fakes import rows
 from tests.fakes.database import FaultyDatabase
 from tests.fakes.database import InjectedFault
 from tests.instrumentation import logs
@@ -379,6 +380,30 @@ class TestEditions:
             ("ops", "event.republish", "v1"),
             ("ops", "edition.revoke", "e1"),
         ]
+
+    async def test_republishing_names_what_still_keeps_the_story_out(
+        self, site: Site, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        await rows.add(site.store, "sources", id="alpha")
+
+        for name in ("v1", "v2"):
+            await site.add_story(name)
+            await rows.add(site.store, "items", id=f"item-{name}", event_id=name)
+
+        await site.add_edition("e1", event_id="v1")
+
+        await site.store.execute(
+            "UPDATE edition_entries SET item_ids_json = ?", ('["item-v1", "item-v2"]',)
+        )
+
+        await _run(site, "event unpublish v1")
+        await _run(site, "event unpublish v2")
+        capsys.readouterr()
+
+        assert await _run(site, "event republish v1") == 0
+        assert capsys.readouterr().out.strip().endswith("republished too: v2")
+        assert await _run(site, "event republish v2") == 0
+        assert "stays out" not in capsys.readouterr().out
 
     @pytest.mark.parametrize("line", ["edition revoke e1", "event unpublish v1"])
     async def test_a_change_whose_entry_cannot_be_written_does_not_happen(

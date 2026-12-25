@@ -225,7 +225,20 @@ async def _change_event(ctx: WebContext, args: argparse.Namespace) -> int:
     if is_error(changed):
         return _failed(f"event {args.event}: {changed}")
 
-    return _done(f"{args.action} done for: {', '.join(changed)}")
+    done = f"{args.action} done for: {', '.join(changed)}"
+
+    if args.action == "unpublish":
+        return _done(done)
+
+    kept_out = await control.still_withdrawn(args.event)
+
+    if len(kept_out) == 0:
+        return _done(done)
+
+    return _done(
+        f"{done}; the story stays out until these are republished too: "
+        f"{', '.join(kept_out)}"
+    )
 
 
 async def _find(ctx: WebContext, name: str) -> User | None:
