@@ -53,7 +53,11 @@ ENVIRONMENTS: dict[settings.Command, dict[str, str]] = {
     "maintain": COMMON,
     "migrate": COMMON,
     "admin": COMMON,
-    "import-legacy": {**COMMON, "EMAIL_HMAC_KEYS": KEYS["EMAIL_HMAC_KEYS"]},
+    "import-legacy": {
+        **COMMON,
+        "EMAIL_HMAC_KEYS": KEYS["EMAIL_HMAC_KEYS"],
+        "PUBLIC_BASE_URL": SERVE["PUBLIC_BASE_URL"],
+    },
 }
 
 

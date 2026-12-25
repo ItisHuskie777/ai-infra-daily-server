@@ -94,6 +94,14 @@ async def _add_login_mail(
     )
 
 
+async def add_confirmation(ctx: WebContext, user_id: str, *, email: str) -> None:
+    """For an account that an operator made. Nobody asked for the link in a browser, so
+    there is no nonce, and the link works in any browser that has not just asked for one
+    of its own. MUST be called in an `atomic` block that has locked the user."""
+
+    await _add_login_mail(ctx, user_id, email=email, kind=OutboxKind.CONFIRM, nonce="")
+
+
 async def _add_unsubscribe_mail(ctx: WebContext, user_id: str) -> None:
     token = links.sign_unsubscribe(ctx.keys.link[0], user_id)
 
