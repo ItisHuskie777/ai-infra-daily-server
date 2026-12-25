@@ -688,7 +688,7 @@ def _content_problems() -> list[str]:
             "COOKIE_SOURCES_APPROVED must name the approval when a cookie is set"
         )
 
-    if (REDDIT_CLIENT_ID == "") != (REDDIT_CLIENT_SECRET == ""):
+    if bool(REDDIT_CLIENT_ID) != bool(REDDIT_CLIENT_SECRET):
         problems.append("REDDIT_CLIENT_ID and REDDIT_CLIENT_SECRET go together")
 
     if CONTENT_RUN_DEADLINE_MINUTES < LLM_STAGE_DEADLINE_MINUTES:
