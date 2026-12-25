@@ -52,6 +52,18 @@ docker compose exec fake-provider cat /tmp/sent.jsonl
 
 Each line is one accepted recipient. The file disappears with the container.
 
+## Taking over the preferences of version 3
+
+Make the small file `v3-import.sqlite3` as in
+[kubernetes.md](kubernetes.md#taking-over-the-preferences-of-version-3), after the first content
+run, and pass it into the container of the API:
+
+```bash
+docker compose exec -T api sh -c 'cat > /tmp/v3.sqlite3' < v3-import.sqlite3
+docker compose exec api aid import-legacy /tmp/v3.sqlite3 --email reader@example.org
+docker compose exec api rm /tmp/v3.sqlite3
+```
+
 ## Backups
 
 Nothing here makes a backup. Schedule `pg_dump` of the database `aid` to another machine,

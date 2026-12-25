@@ -105,6 +105,35 @@ kubectl -n ai-infra-daily exec deploy/aid-api -- \
 `--actor` is written to the audit log. If no pod of the API runs, use `deploy/aid-deliver`.
 Whoever may `exec` into this namespace can do everything the service can, so restrict it.
 
+## Taking over the preferences of version 3
+
+`aid import-legacy` reads a file, and a pod has none of yours. It needs three tables of the old
+database, so copy only those; digests and the rest stay where they are, and the file is far
+below the 64 MiB that `/tmp` of a pod may hold. In the folder of the old database,
+here `version-3.db`:
+
+```bash
+sqlite3 v3-import.sqlite3 "ATTACH 'version-3.db' AS old;
+  CREATE TABLE schema_migrations AS SELECT name FROM old.schema_migrations;
+  CREATE TABLE preferences AS SELECT key, value_json FROM old.preferences;
+  CREATE TABLE sources AS SELECT id, enabled, weight, config_json FROM old.sources;"
+```
+
+Name one pod, since `deploy/aid-api` can mean another one each time:
+
+```bash
+pod=$(kubectl -n ai-infra-daily get pods -l app.kubernetes.io/name=aid-api \
+  -o jsonpath='{.items[0].metadata.name}')
+kubectl -n ai-infra-daily exec -i "$pod" -- sh -c 'cat > /tmp/v3.sqlite3' < v3-import.sqlite3
+kubectl -n ai-infra-daily exec "$pod" -- \
+  aid import-legacy /tmp/v3.sqlite3 --email reader@example.org
+kubectl -n ai-infra-daily exec "$pod" -- rm /tmp/v3.sqlite3
+```
+
+Do this after the first content run, which adds the sources; choices for a source that is not
+there are passed over. The link in the mail works for 15 minutes. Delete `v3-import.sqlite3` too:
+it has the old owner's address, and the addresses of feeds can contain a key.
+
 ## Scaling
 
 `replicas` of `aid-deliver` and `DELIVERY_WORKERS` have to be equal, since each worker
@@ -122,10 +151,10 @@ Database connections with the values in `base`:
 | API, one more during a release | 4 | 10 | 40 |
 | Delivery workers | 2 | 10 | 20 |
 | Content run, with one for its lease | 1 | 5 | 6 |
-| Purge | 1 | 2 | 2 |
+| Purge, with one for its lease | 1 | 2 | 3 |
 | Migration | 1 | 1 | 1 |
 | One operator command | 1 | 10 | 10 |
-| Sum | | | 79 |
+| Sum | | | 80 |
 
 PostgreSQL allows 100 connections unless `max_connections` is raised. A few belong to
 superusers, and backups and monitoring need some too.
