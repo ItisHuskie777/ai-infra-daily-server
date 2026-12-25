@@ -5,8 +5,8 @@ from urllib.parse import quote
 import pydantic
 
 from app import logging
-from app.context import AbstractContext
 from app.context import ImplementsSourceAdapter
+from app.context import StageContext
 from app.models import Comment
 from app.models import Engagement
 from app.models import HackerNewsConfig
@@ -95,7 +95,7 @@ def _to_comment(comment: _AlgoliaComment) -> Comment | None:
 
 
 async def _fetch_top_comments(
-    ctx: AbstractContext, story_id: str, limit: int
+    ctx: StageContext, story_id: str, limit: int
 ) -> list[Comment]:
     if limit == 0:
         return []
@@ -125,7 +125,7 @@ async def _fetch_top_comments(
 
 
 async def _build_story(
-    ctx: AbstractContext,
+    ctx: StageContext,
     source: Source,
     config: HackerNewsConfig,
     hit: _Hit,
@@ -159,7 +159,7 @@ class HackerNewsAdapter(ImplementsSourceAdapter):
 
     @override
     async def fetch(
-        self, ctx: AbstractContext, source: Source
+        self, ctx: StageContext, source: Source
     ) -> OnSuccess[list[SourceItem]]:
         if not isinstance(source.config, HackerNewsConfig):
             return FetchError.UNSUPPORTED

@@ -235,16 +235,46 @@ def select_for_digest(
         )
     ]
 
-    return _numbered(
-        [
-            DigestEventPlacement(
-                event=candidate.event,
-                section=candidate.section,
-                position=0,
-                item_ids=tuple(item.id for item in candidate.items),
+    return _numbered([_to_placement(candidate) for candidate in chosen])
+
+
+def best_of_sections(
+    events: Sequence[RankedEvent], *, limit: int
+) -> dict[DigestSection, list[DigestEventPlacement]]:
+    """The best `limit` events of each category, best first, with the share of
+    individual voices. Unlike a digest this is a stock that digests are cut from, so
+    the rules on variety, which are about one reader's page, are not applied."""
+    candidates = [
+        candidate
+        for rank, event in enumerate(events)
+        if (candidate := _to_candidate(event, rank, already_sent_item_ids=set()))
+        is not None
+    ]
+
+    return {
+        section: [
+            _to_placement(candidate)
+            for candidate in _pick_with_voice_share(
+                queue, limit=limit, pinned_thread_ids=set()
             )
-            for candidate in chosen
         ]
+        for section, queue in _by_section(candidates).items()
+    }
+
+
+def reordered(placement: DigestEventPlacement) -> DigestEventPlacement:
+    """The items in the order an entry shows them: the one it links to first."""
+    items = sorted(_items.chosen_items(placement), key=_item_order)
+
+    return placement.model_copy(update={"item_ids": tuple(item.id for item in items)})
+
+
+def _to_placement(candidate: _Candidate) -> DigestEventPlacement:
+    return DigestEventPlacement(
+        event=candidate.event,
+        section=candidate.section,
+        position=0,
+        item_ids=tuple(item.id for item in candidate.items),
     )
 
 

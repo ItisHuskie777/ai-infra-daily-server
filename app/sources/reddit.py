@@ -9,8 +9,8 @@ from typing import override
 from app import logging
 from app import settings
 from app.adapters.http import HttpResponse
-from app.context import AbstractContext
 from app.context import ImplementsSourceAdapter
+from app.context import StageContext
 from app.models import ItemKind
 from app.models import RedditConfig
 from app.models import Source
@@ -83,7 +83,7 @@ class RedditAdapter(ImplementsSourceAdapter):
 
     @override
     async def fetch(
-        self, ctx: AbstractContext, source: Source
+        self, ctx: StageContext, source: Source
     ) -> OnSuccess[list[SourceItem]]:
         if not isinstance(source.config, RedditConfig):
             return FetchError.UNSUPPORTED
@@ -139,7 +139,7 @@ class RedditAdapter(ImplementsSourceAdapter):
         return items
 
     async def _get(
-        self, ctx: AbstractContext, url: str, *, give_up_at: datetime
+        self, ctx: StageContext, url: str, *, give_up_at: datetime
     ) -> OnSuccess[HttpResponse]:
         async with self._lock:
             if not await self._wait_for_window(ctx, give_up_at):
@@ -167,9 +167,7 @@ class RedditAdapter(ImplementsSourceAdapter):
 
             return retried
 
-    async def _wait_for_window(
-        self, ctx: AbstractContext, give_up_at: datetime
-    ) -> bool:
+    async def _wait_for_window(self, ctx: StageContext, give_up_at: datetime) -> bool:
         """False when Reddit's window opens too late for this fetch to use it."""
         if self._ready_at is None:
             return True
@@ -184,7 +182,7 @@ class RedditAdapter(ImplementsSourceAdapter):
 
         return True
 
-    def _note_window(self, ctx: AbstractContext, response: HttpResponse) -> None:
+    def _note_window(self, ctx: StageContext, response: HttpResponse) -> None:
         remaining = _header_number(response, "x-ratelimit-remaining")
         reset = _header_number(response, "x-ratelimit-reset")
 

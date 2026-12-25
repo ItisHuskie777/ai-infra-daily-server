@@ -4,6 +4,7 @@ from typing import override
 from app import settings
 from app.adapters.http import HttpError
 from app.adapters.http import HttpResponse
+from app.adapters.http import ImplementsFormPost
 from app.adapters.http import ImplementsHttp
 from app.result import OnSuccess
 
@@ -23,7 +24,7 @@ def response(
     )
 
 
-class TableHttp(ImplementsHttp):
+class TableHttp(ImplementsHttp, ImplementsFormPost):
     """Answers from a table of URLs; a URL not in the table is a network error. Every
     request is recorded."""
 
@@ -63,6 +64,19 @@ class TableHttp(ImplementsHttp):
         timeout_seconds: float = settings.SOURCE_FETCH_TIMEOUT_SECONDS,
     ) -> OnSuccess[HttpResponse]:
         self.posts.append((url, payload, dict(headers or {})))
+
+        return self._pages.get(url, HttpError.NETWORK)
+
+    @override
+    async def post_form(
+        self,
+        url: str,
+        fields: Mapping[str, str],
+        *,
+        headers: Mapping[str, str] | None = None,
+        timeout_seconds: float = settings.SOURCE_FETCH_TIMEOUT_SECONDS,
+    ) -> OnSuccess[HttpResponse]:
+        self.posts.append((url, dict(fields), dict(headers or {})))
 
         return self._pages.get(url, HttpError.NETWORK)
 

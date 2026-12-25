@@ -8,7 +8,7 @@ from pydantic import Field
 
 from app import logging
 from app import settings
-from app.context import AbstractContext
+from app.context import StageContext
 from app.models import Comment
 from app.models import DigestEventPlacement
 from app.models import DigestStyle
@@ -101,6 +101,13 @@ class SummarisedEvent(Model):
     summary: EventSummary
 
 
+class Extras(Model):
+    """The most key claims and quoted takes a summary may carry."""
+
+    key_claims: int
+    takes: int
+
+
 class _QuoteSource(Model):
     text: str
     author: str | None
@@ -191,14 +198,19 @@ def _length_instruction(style: DigestStyle, language: Language) -> str:
     return f"The summary is one paragraph of at most {target} words."
 
 
-def _extras_instruction(style: DigestStyle, depth: TechnicalDepth) -> str:
-    claims = _max_key_claims(style)
-    takes = _max_takes(depth)
-
-    if claims == 0 and takes == 0:
+def _describe_extras(extras: Extras) -> str:
+    if extras.key_claims == 0 and extras.takes == 0:
         return "Return empty lists for key_claims and takes."
 
-    return f"At most {claims} key claims and {takes} takes."
+    return f"At most {extras.key_claims} key claims and {extras.takes} takes."
+
+
+def _extras_instruction(style: DigestStyle, depth: TechnicalDepth) -> str:
+    return _describe_extras(_extras_for(style, depth))
+
+
+def _extras_for(style: DigestStyle, depth: TechnicalDepth) -> Extras:
+    return Extras(key_claims=_max_key_claims(style), takes=_max_takes(depth))
 
 
 def _build_prompt(
@@ -208,6 +220,7 @@ def _build_prompt(
     *,
     style: DigestStyle,
     depth: TechnicalDepth,
+    extras_instruction: str,
 ) -> str:
     coverage = [item for item in items if item.kind in _items.REPORT_KINDS]
     voices = [item for item in items if item.kind not in _items.REPORT_KINDS]
@@ -241,7 +254,7 @@ def _build_prompt(
             "or two English words (for example supportive, sceptical, neutral).",
             f"- {_DEPTH_GUIDANCE[depth]}",
             f"- {_length_instruction(style, language)}",
-            f"- {_extras_instruction(style, depth)}",
+            f"- {extras_instruction}",
             "",
             _style.RULES_ZH if language is Language.ZH else _style.RULES_EN,
             "",
@@ -336,19 +349,35 @@ def summary_language_for(items: Sequence[StoredItem]) -> Language:
 
 
 async def summarise_event(
-    ctx: AbstractContext,
+    ctx: StageContext,
     placement: DigestEventPlacement,
     *,
     style: DigestStyle,
     depth: TechnicalDepth,
+    extras: Extras | None = None,
 ) -> OnSuccess[EventSummary]:
+    """Without `extras` the style and the depth decide how many there are."""
     items = _select_items(placement)
 
     if not items:
         return SummariseError.EMPTY_EVENT
 
     language = summary_language_for(items)
-    prompt = _build_prompt(placement, items, language, style=style, depth=depth)
+    instruction = _extras_instruction(style, depth)
+
+    if extras is None:
+        extras = _extras_for(style, depth)
+    else:
+        instruction = _describe_extras(extras)
+
+    prompt = _build_prompt(
+        placement,
+        items,
+        language,
+        style=style,
+        depth=depth,
+        extras_instruction=instruction,
+    )
     generated = await ctx.llm.complete_json(
         system=_SYSTEM_PROMPT, user=prompt, schema=_ModelSummary, temperature=0.3
     )
@@ -375,14 +404,14 @@ async def summarise_event(
     return EventSummary(
         title=_style.tidy_headline(generated.title, language)[:_MAX_TITLE_LENGTH],
         summary=_cap_summary(_style.tidy(generated.summary, language), style),
-        key_claims=tuple(claims[: _max_key_claims(style)]),
-        takes=tuple(takes[: _max_takes(depth)]),
+        key_claims=tuple(claims[: extras.key_claims]),
+        takes=tuple(takes[: extras.takes]),
         language=language,
     )
 
 
 async def summarise_events(
-    ctx: AbstractContext,
+    ctx: StageContext,
     placements: Sequence[DigestEventPlacement],
     *,
     style: DigestStyle,

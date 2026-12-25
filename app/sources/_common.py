@@ -15,6 +15,7 @@ class FetchError(ServiceError):
     PARSE_FAILED = "parse_failed"
     NOT_CONFIGURED = "not_configured"
     UNSUPPORTED = "unsupported"
+    NOT_ALLOWED = "not_allowed"
     BLOCKED = "blocked"
     RATE_LIMITED = "rate_limited"
 

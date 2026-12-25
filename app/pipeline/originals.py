@@ -1,4 +1,6 @@
 import asyncio
+from collections.abc import Awaitable
+from collections.abc import Callable
 from collections.abc import Sequence
 
 from pydantic import BaseModel
@@ -6,6 +8,7 @@ from pydantic import BaseModel
 from app import logging
 from app import settings
 from app.context import AbstractContext
+from app.context import StageContext
 from app.models import DigestEventPlacement
 from app.models import ItemKind
 from app.models import Language
@@ -19,6 +22,9 @@ from app.sources import normalise
 from app.sources import page
 from app.sources.page import Page
 from app.sources.page import PageLink
+
+type WasSent = Callable[[str], Awaitable[bool]]
+type IsWanted = Callable[[DigestEventPlacement], bool]
 
 logger = logging.get_logger(__name__)
 
@@ -134,7 +140,7 @@ def _pick(candidates: Sequence[_Candidate], index: int | None) -> _Candidate | N
     return candidates[index]
 
 
-async def _read(ctx: AbstractContext, url: str) -> Page | None:
+async def _read(ctx: StageContext, url: str) -> Page | None:
     response = await ctx.http.get(
         url, timeout_seconds=settings.ORIGINAL_FETCH_TIMEOUT_SECONDS
     )
@@ -148,9 +154,7 @@ async def _read(ctx: AbstractContext, url: str) -> Page | None:
     return page.read_page(response.text, base_url=response.url)
 
 
-async def _candidates(
-    ctx: AbstractContext, links: Sequence[PageLink]
-) -> list[_Candidate]:
+async def _candidates(ctx: StageContext, links: Sequence[PageLink]) -> list[_Candidate]:
     chosen = shortlist(links)
     pages = await asyncio.gather(*(_read(ctx, link.url) for link in chosen))
     candidates: list[_Candidate] = []
@@ -170,7 +174,7 @@ async def _candidates(
 
 
 async def _trace(
-    ctx: AbstractContext, article: _Article, links: Sequence[PageLink], *, steps: int
+    ctx: StageContext, article: _Article, links: Sequence[PageLink], *, steps: int
 ) -> _Candidate | None:
     """Follows the article's links to the page it was written from. A translation of
     another outlet's report is followed one step further, to the publication that
@@ -212,7 +216,7 @@ async def _trace(
     return further or upstream
 
 
-async def _find_original(ctx: AbstractContext, item: StoredItem) -> SourceItem | None:
+async def _find_original(ctx: StageContext, item: StoredItem) -> SourceItem | None:
     read = await _read(ctx, item.url)
 
     if read is None or len(read.links) == 0:
@@ -252,7 +256,7 @@ async def _find_original(ctx: AbstractContext, item: StoredItem) -> SourceItem |
 
 
 async def _store(
-    ctx: AbstractContext, original: SourceItem, event_id: str
+    ctx: StageContext, original: SourceItem, event_id: str
 ) -> StoredItem | None:
     """The original as a stored item of the event. A page another source already
     brought in keeps the event it has."""
@@ -271,7 +275,7 @@ async def _store(
 
 
 async def _original_of(
-    ctx: AbstractContext, placement: DigestEventPlacement
+    ctx: StageContext, placement: DigestEventPlacement
 ) -> SourceItem | None:
     """The original of the first article of the entry that has one. Only reads and
     asks the model, so the lookups of several entries can run side by side."""
@@ -285,7 +289,10 @@ async def _original_of(
 
 
 async def _led_by(
-    ctx: AbstractContext, placement: DigestEventPlacement, found: SourceItem | None
+    ctx: StageContext,
+    placement: DigestEventPlacement,
+    found: SourceItem | None,
+    was_sent: WasSent,
 ) -> DigestEventPlacement | None:
     """The placement led by the original found for it, the placement unchanged when
     none was found, or None when the original was already sent."""
@@ -297,7 +304,7 @@ async def _led_by(
     if original is None:
         return placement
 
-    if await ctx.items.filter_already_sent([original.id]):
+    if await was_sent(original.id):
         logger.info(
             "Dropped a translation of a story already sent.",
             extra={"event_id": placement.event.id, "original": original.url},
@@ -353,10 +360,26 @@ def without_shared_originals(
 async def attach_originals(
     ctx: AbstractContext, placements: Sequence[DigestEventPlacement]
 ) -> list[DigestEventPlacement]:
+    """Leaves out an entry whose original the owner has already received."""
+
+    async def was_sent(item_id: str) -> bool:
+        return len(await ctx.items.filter_already_sent([item_id])) > 0
+
+    return await attach(ctx, placements, was_sent=was_sent, is_wanted=lambda _: True)
+
+
+async def attach(
+    ctx: StageContext,
+    placements: Sequence[DigestEventPlacement],
+    *,
+    was_sent: WasSent,
+    is_wanted: IsWanted,
+) -> list[DigestEventPlacement]:
     """Entries whose only coverage is Chinese media are traced through the links of
     the article to the page it was translated from. That page is stored as the entry's
     primary source, so the digest links to it and summarises it in its own language.
-    An entry stays as it is when the article links no original."""
+    An entry stays as it is when the article links no original. `is_wanted` is asked
+    just before an entry is looked up, so it can also end the lookups."""
     semaphore = asyncio.Semaphore(settings.ORIGINAL_LOOKUP_CONCURRENCY)
 
     async def traced(placement: DigestEventPlacement) -> SourceItem | None:
@@ -364,6 +387,9 @@ async def attach_originals(
             return None
 
         async with semaphore:
+            if not is_wanted(placement):
+                return None
+
             return await _original_of(ctx, placement)
 
     found = await asyncio.gather(*(traced(placement) for placement in placements))
@@ -371,7 +397,7 @@ async def attach_originals(
     # can trace to the same page; the page then belongs to the first of them, which
     # is the one the digest keeps, whichever lookup answered first.
     results = [
-        await _led_by(ctx, placement, original)
+        await _led_by(ctx, placement, original, was_sent)
         for placement, original in zip(placements, found, strict=True)
     ]
     kept = without_shared_originals(placements, results)

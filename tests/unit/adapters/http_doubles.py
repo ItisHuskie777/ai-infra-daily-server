@@ -20,8 +20,14 @@ type Handler = Callable[[httpx.Request], httpx.Response]
 PUBLIC = "93.184.216.34"
 
 
-def client_over(handler: Handler) -> HttpxClient:
-    return HttpxClient(httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+def client_over(
+    handler: Handler, *, post_origins: Sequence[str] = ("https://api.example",)
+) -> HttpxClient:
+    """`https://api.example` stands for a configured provider."""
+    return HttpxClient(
+        httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+        post_origins=post_origins,
+    )
 
 
 def resolve_to(

@@ -73,8 +73,6 @@ class TestDispatch:
         ("line", "name"),
         [
             ("deliver", "deliver"),
-            ("content", "content"),
-            ("content --once --dry-run", "content"),
             ("maintain", "maintain"),
             ("import-legacy old.sqlite3 --email a@example.org", "import-legacy"),
         ],

@@ -1,0 +1,98 @@
+import re
+
+from app.pipeline import render
+
+# Where an address in running text ends, also in Chinese, which puts no space after it:
+# quotation marks, brackets and full-width marks.
+_END = (
+    r"\s<>()\"'\u2018\u2019\u201c\u201d\u3001\u3002\u300a\u300b\u3010\u3011"
+    r"\uff01\uff08\uff09\uff0c\uff1a\uff1b\uff1f"
+)
+# NOTE: Not `\b`: a Chinese character counts as part of a word, so there is no such
+# boundary between it and the address that follows.
+_START = "(?<![a-z0-9])"
+_DOT = r"[.\uff0e\uff61]"
+_MARKDOWN_LINK = re.compile(r"!?\[([^\]]*)\]\([^)]*\)")
+_ADDRESS = re.compile(
+    rf"{_START}[a-z][a-z0-9+.-]*://[^{_END}]*"
+    rf"|{_START}(?:mailto|tel|javascript|data):[^{_END}]+"
+    rf"|{_START}[a-z0-9._%+-]+@[^{_END}@]+{_DOT}[^{_END}@]+"
+    rf"|{_START}www{_DOT}[^{_END}]+",
+    re.IGNORECASE,
+)
+_LABEL = "[a-z0-9](?:[a-z0-9_-]*[a-z0-9])?"
+_DOMAIN = re.compile(
+    rf"{_START}(?P<name>{_LABEL}(?:{_DOT}{_LABEL})*){_DOT}"
+    rf"(?P<suffix>xn--[a-z0-9-]+|[a-z]{{2,}})(?P<rest>(?::\d+)?/[^{_END}]*)?"
+    r"(?![a-z0-9])",
+    re.IGNORECASE,
+)
+# A dot before a letter outside ASCII: a domain in another script, or no address at all.
+_DOT_BEFORE_OTHER_SCRIPT = re.compile(rf"(?<=\w){_DOT}(?=[^\W\d_a-zA-Z])")
+# Endings that name a file or a project and that no registry sells, so no mail client
+# turns `llama.cpp` into a link.
+_NOT_REGISTERED = frozenset(
+    {
+        "cpp",
+        "csv",
+        "exe",
+        "gguf",
+        "hpp",
+        "html",
+        "ipynb",
+        "js",
+        "json",
+        "jsonl",
+        "jsx",
+        "onnx",
+        "parquet",
+        "safetensors",
+        "toml",
+        "ts",
+        "tsx",
+        "txt",
+        "yaml",
+        "yml",
+    }
+)
+_EMPTY_BRACKETS = re.compile(r"\(\s*\)|\uff08\s*\uff09|\[\s*\]|<\s*>")
+_SPACE_BEFORE_MARK = re.compile(r"\s+([,.;:!?)])")
+
+
+def _without_domain(match: re.Match[str]) -> str:
+    if match["suffix"].lower() in _NOT_REGISTERED and match["rest"] is None:
+        return match[0]
+
+    labels = re.split(_DOT, match["name"])
+
+    # NOTE: Many products are named like an address (Character.AI). Two words in place
+    # of the dot keep the sentence whole and are a link for no mail client.
+    if match["rest"] is None and len(labels) == 1:
+        return f"{labels[0]} {match['suffix']}"
+
+    return ""
+
+
+def _without_addresses(line: str) -> str:
+    line = _MARKDOWN_LINK.sub(r"\1", line)
+    line = _ADDRESS.sub("", line)
+    line = _DOMAIN.sub(_without_domain, line)
+    line = _DOT_BEFORE_OTHER_SCRIPT.sub(" ", line)
+    line = _EMPTY_BRACKETS.sub("", line)
+
+    return _SPACE_BEFORE_MARK.sub(r"\1", " ".join(line.split())).strip()
+
+
+def clean_text(text: str) -> str:
+    """What the model wrote, on one line, without anything a mail client could turn into
+    a link and without control or bidirectional characters. The model reads pages of
+    strangers, and an address one of them put into its text would reach every reader
+    under the name of the digest."""
+    line = render.clean_line(text)
+
+    # NOTE: Until nothing changes, since what is left on both sides of a removed part
+    # can be an address of its own. Every pass makes the line shorter or takes out dots.
+    while (cleaned := _without_addresses(line)) != line:
+        line = cleaned
+
+    return line

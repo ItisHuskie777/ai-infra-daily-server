@@ -389,6 +389,74 @@ RECORDS: tuple[Record, ...] = (
         "The cluster stage finished.",
         "instrument",
     ),
+    # The content run of version 4.
+    Record(
+        "app.commands.content",
+        "error",
+        "A content run did not start; the next hour tries.",
+        {},
+        "Under `aid content` without `--once`, a run raised before or after its work, "
+        "mostly because the database did not answer.",
+        "anomaly",
+        traceback=True,
+    ),
+    Record(
+        "app.content.metered_llm",
+        "warning",
+        "The rest of a stage goes without the model.",
+        {
+            "stage": "name of the stage",
+            "reason": "budget_spent, out_of_time or network",
+        },
+        "The tokens of the day are spent, the stage is over its time, or ten calls in "
+        "a row failed. Once for each stage.",
+        "anomaly",
+    ),
+    Record(
+        "app.content.run",
+        "error",
+        "The content run crashed.",
+        {},
+        "A stage raised; the run is recorded and the lease given back.",
+        "anomaly",
+        traceback=True,
+    ),
+    Record(
+        "app.content.run",
+        "warning",
+        "The content run was cancelled.",
+        {},
+        "The process was asked to stop during a run; what is stored is kept.",
+        "anomaly",
+    ),
+    Record(
+        "app.content.run",
+        "error",
+        "The content run published nothing.",
+        {
+            "outcome": "gated, deadline, lease_lost or crashed",
+            "reasons": "what the gate refused, or the error of a crash",
+        },
+        "A run ended without an edition and nobody had asked for that.",
+        "anomaly",
+    ),
+    Record(
+        "app.content.summaries",
+        "warning",
+        "A summary held nothing but addresses.",
+        {"event_id": "the event"},
+        "Nothing was left of a headline or a text once its links were removed; the "
+        "summary counts as failed.",
+        "anomaly",
+    ),
+    Record(
+        "app.pipeline.edit",
+        "warning",
+        "Stories were not merged; the pool stays as it is.",
+        {"error": "the model error", "entries": "number of entries of the pool"},
+        "The model call of the review of a content run failed.",
+        "anomaly",
+    ),
     Record(
         "app.pipeline.edit",
         "warning",

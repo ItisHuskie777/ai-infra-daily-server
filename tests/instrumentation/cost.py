@@ -5,7 +5,7 @@ The bound is read off the code, stage by stage. `E` is the number of fresh event
 run ranks, `B` the events per category of the digest style (10, 15 or 20), `T` the
 number of selected entries whose only coverage is Chinese media.
 
-- Ranking (`rank._score_all`): one call per batch of 15 events that have no stored
+- Ranking (`rank.judge`): one call per batch of 15 events that have no stored
   score for their current items and the current profile, so at most `ceil(E / 15)`.
   Nothing caps `E`: it grows with the number of sources.
 - Review (`edit.review`): one call when at least two entries were selected.

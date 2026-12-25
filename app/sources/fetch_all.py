@@ -6,8 +6,8 @@ from datetime import datetime
 from app import logging
 from app import redaction
 from app import settings
-from app.context import AbstractContext
 from app.context import ImplementsSourceAdapter
+from app.context import StageContext
 from app.models import Model
 from app.models import Source
 from app.models import SourceHealth
@@ -39,7 +39,7 @@ def _newest_first(items: Sequence[SourceItem]) -> list[SourceItem]:
 
 
 async def _fetch_one(
-    ctx: AbstractContext,
+    ctx: StageContext,
     source: Source,
     adapters: Mapping[str, ImplementsSourceAdapter],
     semaphore: asyncio.Semaphore,
@@ -85,7 +85,7 @@ async def _fetch_one(
 
 
 async def _record_run(
-    ctx: AbstractContext, source: Source, settled: _Settled, started_at: datetime
+    ctx: StageContext, source: Source, settled: _Settled, started_at: datetime
 ) -> SourceHealth:
     await ctx.sources.record_run(
         SourceRun(
@@ -109,7 +109,7 @@ async def _record_run(
 
 
 async def fetch_all(
-    ctx: AbstractContext,
+    ctx: StageContext,
     sources: Sequence[Source],
     *,
     adapters: Mapping[str, ImplementsSourceAdapter],
