@@ -1,0 +1,579 @@
+"""The loop that turns queued deliveries into sent digests."""
+
+import asyncio
+import time
+from collections.abc import Coroutine
+from collections.abc import Mapping
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import datetime
+from datetime import timedelta
+
+from app import keys
+from app import logging
+from app import metrics
+from app import settings
+from app.adapters.email import MAX_BATCH_MESSAGES
+from app.delivery import batches
+from app.delivery import build
+from app.delivery import pace
+from app.delivery import sending
+from app.delivery._common import DeliveryContext
+from app.delivery._common import pause
+from app.delivery.batches import BuiltDigest
+from app.delivery.build import SummarisedEntry
+from app.delivery.editions import Editions
+from app.delivery.editions import Offers
+from app.delivery.editions import PreparedEdition
+from app.delivery.sending import Sender
+from app.repositories import deliveries
+from app.repositories.deliveries import ClaimedDelivery
+from app.repositories.deliveries import DeliveryPins
+from app.repositories.recipients import Recipient
+from app.repositories.send_batches import SendBatch
+from app.repositories.system_flags import SystemFlag
+from app.result import is_error
+
+logger = logging.get_logger(__name__)
+
+# Batches of one worker that wait for the provider at the same time.
+_MAX_IN_FLIGHT = 4
+_SWEEP_LIMIT = 1_000
+_RETRY_SECONDS = 60.0
+_NOTHING_NEW = "nothing_new"
+# Far above what the lookback of a week holds.
+_SUMMARIES_KEPT = 20_000
+
+
+@dataclass(frozen=True, slots=True)
+class _Order:
+    """All that the thread needs to make one digest."""
+
+    delivery: ClaimedDelivery
+    recipient: Recipient
+    # Of the pins when there are any, or else of the reader's offer.
+    edition: PreparedEdition
+    unpublished: frozenset[str]
+    received: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class _Made:
+    delivery: ClaimedDelivery
+    pins: DeliveryPins
+    digest: build.RenderedDigest
+    # The number of sections with fewer entries than their budget.
+    under_budget: int
+
+
+class DigestLoop:
+    __slots__ = (
+        "_breaker",
+        "_budget",
+        "_ctx",
+        "_editions",
+        "_in_flight",
+        "_sender",
+        "_stop",
+        "_summarised",
+        "_swept_at",
+    )
+
+    def __init__(self, ctx: DeliveryContext, stop: asyncio.Event) -> None:
+        self._ctx = ctx
+        self._stop = stop
+        self._breaker = pace.Breaker()
+        self._budget = pace.SendBudget(
+            per_second=digests_per_second(),
+            capacity=MAX_BATCH_MESSAGES,
+            now=time.monotonic(),
+        )
+        self._editions = Editions(ctx)
+        self._sender = Sender(ctx, self._breaker)
+        self._in_flight: set[asyncio.Task[None]] = set()
+        # What the summaries of the last days were written from. It never changes.
+        self._summarised: dict[tuple[str, str], SummarisedEntry] = {}
+        self._swept_at: float | None = None
+
+    async def run(self) -> None:
+        """Until the stop. Then nothing more is claimed, and the batches the provider
+        already has are waited for."""
+        while not self._stop.is_set():
+            try:
+                was_busy = await self.step()
+            except Exception:
+                # What was claimed is claimed again when the claims run out.
+                logger.exception("The delivery loop failed; trying again.")
+                await pause(self._stop, self._ctx.timings.after_failure)
+
+                continue
+
+            metrics.LAST_TICK_TIMESTAMP.set(time.time())
+
+            if not was_busy:
+                await pause(self._stop, self._ctx.timings.idle)
+
+        await self.finish()
+
+    async def finish(self) -> None:
+        if self._in_flight:
+            await asyncio.wait(self._in_flight, timeout=self._ctx.timings.stop)
+
+    async def step(self) -> bool:
+        """One round. False when there was nothing to do."""
+        now = await self._ctx.database.now()
+        await self._end_overdue(now)
+        is_open = self._breaker.is_open(now=time.monotonic())
+        metrics.BREAKER_OPEN.set(int(is_open))
+
+        if is_open or await self._ctx.flags.is_set(SystemFlag.DELIVERY_PAUSED):
+            return False
+
+        if self._free_slots() == 0:
+            await asyncio.wait(
+                self._in_flight,
+                timeout=self._ctx.timings.idle,
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+
+            return True
+
+        has_repeated = await self._repeat_batches(now)
+
+        if self._free_slots() == 0:
+            return True
+
+        return await self._deliver(now) or has_repeated
+
+    def _free_slots(self) -> int:
+        largest = 1 if self._breaker.is_probing else _MAX_IN_FLIGHT
+
+        return max(0, largest - len(self._in_flight))
+
+    def _launch(self, work: Coroutine[None, None, None]) -> None:
+        task = asyncio.create_task(_guarded(work))
+        self._in_flight.add(task)
+        task.add_done_callback(self._in_flight.discard)
+
+    async def _end_overdue(self, now: datetime) -> None:
+        """Runs while delivery is paused too: a digest whose time is over is over."""
+        started = time.monotonic()
+
+        if (
+            self._swept_at is not None
+            and started - self._swept_at < self._ctx.timings.sweep
+        ):
+            return
+
+        self._swept_at = started
+        ended = await self._ctx.deliveries.end_overdue(
+            max_attempts=settings.MAX_DELIVERY_ATTEMPTS, limit=_SWEEP_LIMIT
+        )
+
+        for state, count in ended.items():
+            metrics.DELIVERIES.increment(count, state=state)
+
+        unresolved = await self._ctx.batches.claim_unresolved(
+            self._ctx.worker,
+            limit=_MAX_IN_FLIGHT,
+            seconds=self._ctx.timings.batch,
+            created_by=now - sending.KEY_LIFETIME,
+        )
+
+        for batch in unresolved:
+            await self._sender.give_up(
+                batch, was_asked=batch.state == "sending", error="too_late"
+            )
+
+    async def _repeat_batches(self, now: datetime) -> bool:
+        """Batches of a worker that died, whose outcome is open, or that are half of a
+        refused one."""
+        claimed = await self._ctx.batches.claim(
+            self._ctx.worker,
+            limit=self._free_slots(),
+            seconds=self._ctx.timings.batch,
+        )
+
+        for batch in claimed:
+            await self._repeat(batch, now)
+
+        return len(claimed) > 0
+
+    async def _repeat(self, batch: SendBatch, now: datetime) -> None:
+        opened = await batches.reopen(self._ctx, batch, self._editions, now=now)
+
+        if opened is None:
+            return
+
+        # A batch has no more messages than the rate allows in half the life of a claim,
+        # so the wait needs no renewal.
+        if await self._wait_for_budget(len(opened.addressed)):
+            self._launch(self._sender.send(opened))
+        else:
+            await self._ctx.batches.release(opened.batch, delay_seconds=0)
+
+    async def _wait_for_budget(self, messages: int) -> bool:
+        """False when the worker was stopped, or the breaker opened, before the rate
+        allowed so many messages."""
+        while True:
+            now = time.monotonic()
+
+            if self._stop.is_set() or self._breaker.is_open(now=now):
+                return False
+
+            wait = self._budget.seconds_until(messages, now=now)
+
+            if wait <= 0:
+                self._budget.take(messages, now=now)
+
+                return True
+
+            await pause(self._stop, min(wait, self._ctx.timings.idle))
+
+    async def _deliver(self, now: datetime) -> bool:
+        offers = await self._editions.offers(now)
+        await self._note_deferred(offers)
+
+        if await batches.is_cap_reached(self._ctx, now=now):
+            return False
+
+        claimed = await self._claim(offers)
+
+        if len(claimed) == 0:
+            return False
+
+        made = await self._make(claimed, offers, now)
+        built = await self._store_builds(made)
+        ready = _in_batches(built)
+
+        for index, group in enumerate(ready):
+            if not await self._wait_for_budget(len(group)):
+                await self._give_back([one for rest in ready[index:] for one in rest])
+
+                return True
+
+            opened = await batches.open_batch(self._ctx, group, now=now)
+
+            if opened is not None:
+                metrics.DELIVERIES.increment(len(opened.addressed), state="sending")
+                self._launch(self._sender.send(opened))
+
+        return True
+
+    async def _give_back(self, built: Sequence[BuiltDigest]) -> None:
+        released = await self._ctx.deliveries.release(
+            [digest.delivery for digest in built], delay_seconds=0
+        )
+
+        if not self._stop.is_set():
+            metrics.DELIVERY_DEFERRED.increment(len(released), reason="breaker_open")
+
+    async def _claim(self, offers: Offers) -> list[ClaimedDelivery]:
+        if offers.regular is None and offers.canary is None:
+            return []
+
+        claimed = await self._ctx.deliveries.claim(
+            self._ctx.worker,
+            limit=pace.claim_size(
+                per_second=digests_per_second(),
+                claim_seconds=self._ctx.timings.claim,
+                largest=MAX_BATCH_MESSAGES,
+            ),
+            seconds=self._ctx.timings.claim,
+            max_attempts=settings.MAX_DELIVERY_ATTEMPTS,
+            regular_due_by=None if offers.regular is None else offers.regular.due_by,
+            canary_due_by=None if offers.canary is None else offers.canary.due_by,
+            canary_bound=deliveries.canary_bound(settings.CANARY_PERCENT),
+        )
+        metrics.DELIVERIES.increment(len(claimed), state="claimed")
+
+        return claimed
+
+    async def _note_deferred(self, offers: Offers) -> None:
+        """Digests that wait for a fresh edition are not claimed, so waiting costs them
+        no attempt."""
+        is_waiting = any(
+            offer is None or offer.is_stale for offer in (offers.regular, offers.canary)
+        )
+
+        if not is_waiting:
+            return
+
+        noted = await self._ctx.deliveries.mark_deferred(
+            limit=_SWEEP_LIMIT,
+            regular_due_by=None if offers.regular is None else offers.regular.due_by,
+            canary_due_by=None if offers.canary is None else offers.canary.due_by,
+            canary_bound=deliveries.canary_bound(settings.CANARY_PERCENT),
+        )
+        metrics.DELIVERY_DEFERRED.increment(noted, reason="stale_edition")
+
+    async def _make(
+        self, claimed: Sequence[ClaimedDelivery], offers: Offers, now: datetime
+    ) -> list[_Made]:
+        ctx = self._ctx
+        user_ids = [delivery.user_id for delivery in claimed]
+        recipients = await ctx.recipients.read(
+            user_ids, canary_bound=deliveries.canary_bound(settings.CANARY_PERCENT)
+        )
+        received = await self._received(user_ids, now)
+        orders: list[_Order] = []
+        rebuild: list[ClaimedDelivery] = []
+        unpublished: dict[str, frozenset[str]] = {}
+
+        for delivery in claimed:
+            recipient = recipients.get(delivery.user_id)
+
+            # The account went away after the claim, and its deliveries go with it.
+            if recipient is None or recipient.email is None:
+                continue
+
+            edition = await self._edition_for(delivery, recipient, offers, now)
+
+            if edition is None:
+                rebuild.append(delivery)
+
+                continue
+
+            # Asked again for every claim: an operator can take an event out any time.
+            if edition.head.id not in unpublished:
+                unpublished[edition.head.id] = await ctx.editions.unpublished_events(
+                    edition.head.id
+                )
+
+            orders.append(
+                _Order(
+                    delivery=delivery,
+                    recipient=recipient,
+                    edition=edition,
+                    unpublished=unpublished[edition.head.id],
+                    received=tuple(received.get(delivery.user_id, ())),
+                )
+            )
+
+        await ctx.deliveries.requeue(rebuild)
+        made = await asyncio.to_thread(self._make_all, orders)
+
+        return await self._sort_out(made)
+
+    async def _edition_for(
+        self,
+        delivery: ClaimedDelivery,
+        recipient: Recipient,
+        offers: Offers,
+        now: datetime,
+    ) -> PreparedEdition | None:
+        """None when the digest that was built cannot be used any more, or the reader's
+        group has changed since the claim."""
+        if delivery.pins is None:
+            offer = offers.canary if recipient.is_canary else offers.regular
+
+            return None if offer is None else offer.edition
+
+        edition = await self._editions.get(delivery.pins.edition_id)
+
+        if (
+            edition is None
+            or keys.find(self._ctx.keyrings.link, delivery.pins.link_kid) is None
+            or not build.can_render(delivery.pins, edition)
+            or now - edition.head.published_at
+            > timedelta(hours=settings.EDITION_FALLBACK_MAX_AGE_HOURS)
+        ):
+            return None
+
+        return edition
+
+    async def _received(
+        self, user_ids: Sequence[str], now: datetime
+    ) -> dict[str, list[str]]:
+        # A day more than the lookback, since the reader's date can be ahead or behind.
+        first = now - timedelta(days=settings.REPEAT_LOOKBACK_DAYS + 1)
+        found: dict[str, list[str]] = {}
+
+        for user_id, placements in await self._ctx.deliveries.received(
+            user_ids, first_date=first.date().isoformat()
+        ):
+            found.setdefault(user_id, []).append(placements)
+
+        await self._learn_summaries(
+            {
+                key
+                for rows in found.values()
+                for placements in rows
+                for key in build.placed_events(placements)
+            }
+        )
+
+        return found
+
+    async def _learn_summaries(self, wanted: set[tuple[str, str]]) -> None:
+        missing = sorted({key[0] for key in wanted if key not in self._summarised})
+
+        for row in await self._ctx.editions.summarised_items(missing):
+            self._summarised[(row.event_id, row.signature)] = SummarisedEntry(
+                item_ids=build.item_ids(row.item_ids_json), title_key=row.title_key
+            )
+
+        if len(self._summarised) > _SUMMARIES_KEPT:
+            self._summarised = {
+                key: entry for key, entry in self._summarised.items() if key in wanted
+            }
+
+    def _make_all(
+        self, orders: Sequence[_Order]
+    ) -> list[tuple[ClaimedDelivery, _Made | str]]:
+        """Runs in a thread, away from the event loop. A digest that cannot be made
+        costs only its own reader."""
+        results: list[tuple[ClaimedDelivery, _Made | str]] = []
+        key = self._ctx.keyrings.link[0]
+
+        for order in orders:
+            started = time.perf_counter()
+
+            try:
+                made = _make_one(order, self._summarised, key, self._ctx.keyrings.link)
+            except Exception as error:
+                logger.exception(
+                    "A digest could not be built.",
+                    extra={"delivery_id": order.delivery.id},
+                )
+                results.append((order.delivery, type(error).__name__))
+
+                continue
+
+            metrics.DELIVERY_BUILD_SECONDS.observe(time.perf_counter() - started)
+            results.append((order.delivery, _NOTHING_NEW if made is None else made))
+
+        return results
+
+    async def _sort_out(
+        self, results: Sequence[tuple[ClaimedDelivery, _Made | str]]
+    ) -> list[_Made]:
+        made = [result for _, result in results if isinstance(result, _Made)]
+
+        skipped = await self._ctx.deliveries.end(
+            [delivery for delivery, result in results if result == _NOTHING_NEW],
+            state="skipped",
+            error=_NOTHING_NEW,
+        )
+        metrics.DELIVERIES.increment(len(skipped), state="skipped")
+        metrics.SECTIONS_UNDER_BUDGET.increment(sum(one.under_budget for one in made))
+
+        await self._ctx.deliveries.release(
+            [
+                delivery
+                for delivery, result in results
+                if isinstance(result, str) and result != _NOTHING_NEW
+            ],
+            delay_seconds=_RETRY_SECONDS,
+            error="build_failed",
+            is_own_fault=True,
+        )
+
+        return made
+
+    async def _store_builds(self, made: Sequence[_Made]) -> list[BuiltDigest]:
+        built: list[BuiltDigest] = []
+
+        for one in made:
+            stored = await self._ctx.deliveries.store_build(
+                one.delivery, one.pins, seconds=self._ctx.timings.claim
+            )
+
+            if is_error(stored):
+                continue
+
+            built.append(
+                BuiltDigest(
+                    delivery=one.delivery,
+                    edition_id=one.pins.edition_id,
+                    event_ids=frozenset(
+                        event_id
+                        for event_id, _ in build.placed_events(one.pins.placements_json)
+                    ),
+                    digest=one.digest,
+                )
+            )
+
+        metrics.DELIVERIES.increment(len(built), state="built")
+
+        return built
+
+
+def digests_per_second() -> float:
+    """What this worker may send, after the share kept for confirmation and login."""
+    return (
+        settings.EMAIL_SENDS_PER_SECOND
+        * (1 - settings.TRANSACTIONAL_SHARE)
+        / settings.DELIVERY_WORKERS
+    )
+
+
+def _make_one(
+    order: _Order,
+    summarised: Mapping[tuple[str, str], SummarisedEntry],
+    key: keys.DerivedKey,
+    ring: keys.Keyring,
+) -> _Made | None:
+    delivery = order.delivery
+    pins = delivery.pins
+    under_budget = 0
+
+    if pins is None:
+        chosen = build.build(
+            order.recipient,
+            order.edition,
+            unpublished=order.unpublished,
+            history=build.history_of(order.received, summarised),
+            local_date=delivery.local_date,
+            due_at=delivery.due_at,
+            key=key,
+        )
+
+        if chosen is None:
+            return None
+
+        pins, choice = chosen
+        under_budget = build.sections_under_budget(choice, order.recipient)
+
+    digest = build.render_digest(
+        pins,
+        order.edition,
+        delivery_id=delivery.id,
+        user_id=delivery.user_id,
+        local_date=delivery.local_date,
+        email=order.recipient.email or "",
+        key=keys.find(ring, pins.link_kid) or key,
+    )
+
+    return _Made(delivery=delivery, pins=pins, digest=digest, under_budget=under_budget)
+
+
+def _in_batches(built: Sequence[BuiltDigest]) -> list[list[BuiltDigest]]:
+    """Digests of one edition together, within the provider's limits."""
+    groups: list[list[BuiltDigest]] = []
+    size = 0
+
+    for digest in sorted(built, key=lambda one: (one.edition_id, one.delivery.id)):
+        is_full = (
+            len(groups) == 0
+            or groups[-1][0].edition_id != digest.edition_id
+            or len(groups[-1]) == MAX_BATCH_MESSAGES
+            or size + digest.digest.size > settings.EMAIL_BATCH_MAX_BYTES
+        )
+
+        if is_full:
+            groups.append([])
+            size = 0
+
+        groups[-1].append(digest)
+        size += digest.digest.size
+
+    return groups
+
+
+async def _guarded(work: Coroutine[None, None, None]) -> None:
+    try:
+        await work
+    except Exception:
+        # The batch stays as it is stored and is claimed again when its time is up.
+        logger.exception("Sending a batch failed; it will be repeated.")

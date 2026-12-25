@@ -271,11 +271,11 @@ class _Editions:
 
 
 class TestEditions:
-    async def test_until_the_control_is_connected_the_command_says_so(
+    async def test_an_edition_that_is_not_there_is_reported(
         self, site: Site, capsys: pytest.CaptureFixture[str]
     ) -> None:
         assert await _run(site, "edition hold e1") == 1
-        assert "not part of this build" in capsys.readouterr().out
+        assert "edition e1: not_found" in capsys.readouterr().out
 
     async def test_a_change_is_audited_and_a_refusal_is_not(
         self, site: Site, monkeypatch: pytest.MonkeyPatch

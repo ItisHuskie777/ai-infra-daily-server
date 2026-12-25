@@ -1,0 +1,140 @@
+from collections.abc import Sequence
+from datetime import datetime
+
+from app.adapters.database import ImplementsDatabase
+from app.models import Model
+from app.repositories import _common
+from app.timestamps import from_iso
+
+
+class EditionHead(Model):
+    id: str
+    published_at: datetime
+    released_at: datetime
+
+
+class StoredEntry(Model):
+    """A row of an edition as it is, with its JSON unread."""
+
+    event_id: str
+    summary_signature: str
+    section: str
+    topics_json: str
+    item_ids_json: str
+    signals_json: str
+    html_fragment: str
+    text_fragment: str
+    title_key: str
+    # None when the summary is no longer stored.
+    headline: str | None
+
+
+class StoredEdition(Model):
+    head: EditionHead
+    entries: tuple[StoredEntry, ...]
+    pairs: tuple[tuple[str, str], ...]
+
+
+class SummarisedItems(Model):
+    event_id: str
+    signature: str
+    item_ids_json: str
+    title_key: str
+
+
+class EditionReader:
+    """Editions as delivery reads them. The rows of a published edition never change,
+    but for the state and the `unpublished` marks, which are read on their own."""
+
+    __slots__ = ("_db",)
+
+    def __init__(self, db: ImplementsDatabase) -> None:
+        self._db = db
+
+    async def published(self, *, limit: int) -> list[EditionHead]:
+        """The newest first."""
+        rows = await self._db.fetch_all(
+            "SELECT id, published_at, released_at FROM editions "
+            "WHERE state = 'published' AND published_at IS NOT NULL "
+            "AND released_at IS NOT NULL ORDER BY published_at DESC, id DESC LIMIT ?",
+            (limit,),
+        )
+
+        return [
+            EditionHead(
+                id=str(row["id"]),
+                published_at=from_iso(row["published_at"]),
+                released_at=from_iso(row["released_at"]),
+            )
+            for row in rows
+        ]
+
+    async def load(self, edition_id: str) -> StoredEdition | None:
+        """In any state: a batch that may have been accepted is repeated as it was."""
+        head = await self._db.fetch_one(
+            "SELECT published_at, released_at FROM editions "
+            "WHERE id = ? AND published_at IS NOT NULL AND released_at IS NOT NULL",
+            (edition_id,),
+        )
+
+        if head is None:
+            return None
+
+        rows = await self._db.fetch_all(
+            "SELECT e.event_id, e.summary_signature, e.section, e.topics_json, "
+            "e.item_ids_json, e.signals_json, e.html_fragment, e.text_fragment, "
+            "e.title_key, s.headline FROM edition_entries e "
+            "LEFT JOIN event_summaries s "
+            "ON s.event_id = e.event_id AND s.signature = e.summary_signature "
+            "WHERE e.edition_id = ? ORDER BY e.rank, e.event_id",
+            (edition_id,),
+        )
+        pairs = await self._db.fetch_all(
+            "SELECT event_a, event_b FROM edition_pairs WHERE edition_id = ?",
+            (edition_id,),
+        )
+
+        return StoredEdition(
+            head=EditionHead(
+                id=edition_id,
+                published_at=from_iso(head["published_at"]),
+                released_at=from_iso(head["released_at"]),
+            ),
+            entries=tuple(StoredEntry.model_validate(dict(row)) for row in rows),
+            pairs=tuple((str(row["event_a"]), str(row["event_b"])) for row in pairs),
+        )
+
+    async def unpublished_events(self, edition_id: str) -> frozenset[str]:
+        rows = await self._db.fetch_all(
+            "SELECT event_id FROM edition_entries "
+            "WHERE edition_id = ? AND unpublished = 1",
+            (edition_id,),
+        )
+
+        return frozenset(str(row["event_id"]) for row in rows)
+
+    async def lock_published(self, edition_id: str) -> bool:
+        """MUST be called in an `atomic` block. Until its end nobody can hold, revoke
+        or change the edition. False when the edition is not published."""
+        # An update that changes no value takes the row lock on both engines.
+        matched = await self._db.execute(
+            "UPDATE editions SET state = state WHERE id = ? AND state = 'published'",
+            (edition_id,),
+        )
+
+        return matched == 1
+
+    async def summarised_items(self, event_ids: Sequence[str]) -> list[SummarisedItems]:
+        """What every stored summary of the events was written from."""
+        found: list[SummarisedItems] = []
+
+        for ids in _common.id_lists(event_ids):
+            rows = await self._db.fetch_all(
+                "SELECT event_id, signature, item_ids_json, title_key "  # nosec B608
+                "FROM event_summaries "
+                f"WHERE event_id IN ({_common.placeholders(len(ids))})",
+                ids,
+            )
+            found.extend(SummarisedItems.model_validate(dict(row)) for row in rows)
+
+        return found

@@ -21,6 +21,7 @@ from app.models import Source
 from app.models import SourceCategory
 from app.models import XConfig
 from app.models import XiaohongshuConfig
+from app.repositories.edition_control import EditionControl
 from app.repositories.system_flags import SystemFlag
 from app.repositories.users import User
 from app.repositories.users import UserStatus
@@ -50,8 +51,7 @@ class ControlsEditions(Protocol):
     ) -> OnSuccess[None]: ...
 
 
-# TODO: Set to `EditionControl` when the delivery package is merged.
-EDITION_CONTROL: Callable[[ImplementsDatabase], ControlsEditions] | None = None
+EDITION_CONTROL: Callable[[ImplementsDatabase], ControlsEditions] = EditionControl
 
 
 def _actor(text: str) -> str:
@@ -177,9 +177,6 @@ async def _change_flag(ctx: WebContext, args: argparse.Namespace) -> int:
 
 
 async def _change_edition(ctx: WebContext, args: argparse.Namespace) -> int:
-    if EDITION_CONTROL is None:
-        return _failed("edition control is not part of this build yet")
-
     control = EDITION_CONTROL(ctx.database)
 
     match args.action:

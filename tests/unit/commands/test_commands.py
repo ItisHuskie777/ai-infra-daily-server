@@ -72,7 +72,6 @@ class TestDispatch:
     @pytest.mark.parametrize(
         ("line", "name"),
         [
-            ("deliver", "deliver"),
             ("maintain", "maintain"),
             ("import-legacy old.sqlite3 --email a@example.org", "import-legacy"),
         ],

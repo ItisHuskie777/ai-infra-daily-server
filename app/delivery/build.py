@@ -1,0 +1,250 @@
+import hashlib
+import json
+from collections import Counter
+from collections.abc import Collection
+from collections.abc import Mapping
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import datetime
+from datetime import timedelta
+
+from app import settings
+from app.adapters.email import EmailMessage
+from app.delivery.editions import PreparedEdition
+from app.delivery.select import Choice
+from app.delivery.select import History
+from app.delivery.select import Taste
+from app.delivery.select import choose
+from app.keys import DerivedKey
+from app.models import DigestSection
+from app.models import DigestStyle
+from app.models import Topic
+from app.pipeline import quiz
+from app.pipeline import render
+from app.repositories.deliveries import DeliveryPins
+from app.repositories.recipients import Recipient
+
+# What the envelope of a message adds to it on the wire: names, quotes and commas.
+_ENVELOPE_BYTES = 200
+_TOPICS = {topic.value: topic for topic in Topic}
+
+
+@dataclass(frozen=True, slots=True)
+class RenderedDigest:
+    message: EmailMessage
+    # Of the message as it is, so that a batch can be compared with an earlier one.
+    fingerprint: bytes
+    size: int
+
+
+@dataclass(frozen=True, slots=True)
+class SummarisedEntry:
+    item_ids: frozenset[str]
+    title_key: str
+
+
+def item_ids(item_ids_json: str) -> frozenset[str]:
+    return frozenset(str(id) for id in json.loads(item_ids_json))
+
+
+def sections_under_budget(choice: Choice, recipient: Recipient) -> int:
+    budget = settings.DIGEST_EVENTS_PER_CATEGORY[recipient.digest_style]
+    counts = Counter(placement.entry.section for placement in choice.placements)
+
+    return sum(counts[section] < budget for section in DigestSection)
+
+
+type Summarised = Mapping[tuple[str, str], SummarisedEntry]
+
+
+def placed_events(placements_json: str) -> list[tuple[str, str]]:
+    """The event id and summary signature of each entry, in the order of the email."""
+    return [(str(row[0]), str(row[1])) for row in json.loads(placements_json)]
+
+
+def _placements_json(choice: Choice) -> str:
+    return json.dumps(
+        [
+            [
+                placement.entry.event_id,
+                placement.entry.summary_signature,
+                placement.entry.section.value,
+                placement.position,
+            ]
+            for placement in choice.placements
+        ],
+        separators=(",", ":"),
+    )
+
+
+def _words(interests: Mapping[str, object], *names: str) -> tuple[str, ...]:
+    found: list[str] = []
+
+    for name in names:
+        values = interests.get(name)
+
+        if isinstance(values, list):
+            found.extend(str(value).strip().lower() for value in values)
+
+    # An empty word would be in every text.
+    return tuple(dict.fromkeys(word for word in found if word != ""))
+
+
+def taste_of(recipient: Recipient) -> Taste:
+    """Reads the fields it knows and passes over the others, so a new preference in
+    the accounts does not stop the digests."""
+    parsed = json.loads(recipient.interests_json)
+    interests = parsed if isinstance(parsed, dict) else {}
+    weights = interests.get("topic_weights")
+
+    return Taste(
+        style=DigestStyle(recipient.digest_style),
+        topic_weights={
+            _TOPICS[name]: float(weight)
+            for name, weight in (weights if isinstance(weights, dict) else {}).items()
+            if name in _TOPICS
+        },
+        liked_words=_words(interests, "topics", "keywords_include"),
+        avoided_words=_words(interests, "keywords_exclude"),
+        muted_sources=frozenset(
+            choice.source_id for choice in recipient.sources if choice.muted
+        ).union(_words(interests, "blocked_sources")),
+        source_weights={
+            choice.source_id: choice.weight for choice in recipient.sources
+        },
+    )
+
+
+def history_of(received: Collection[str], summarised: Summarised) -> History:
+    """From the placements of the digests received."""
+    summaries: set[tuple[str, str]] = set()
+
+    for placements_json in received:
+        summaries.update(placed_events(placements_json))
+
+    known = [summarised[key] for key in summaries if key in summarised]
+
+    return History(
+        summaries=frozenset(summaries),
+        item_ids=frozenset(id for entry in known for id in entry.item_ids),
+        title_keys=frozenset(entry.title_key for entry in known if entry.title_key),
+        event_ids=frozenset(key[0] for key in summaries if key not in summarised),
+    )
+
+
+def pins_for(
+    choice: Choice,
+    edition: PreparedEdition,
+    *,
+    local_date: str,
+    due_at: datetime,
+    key: DerivedKey,
+) -> DeliveryPins:
+    headline = (
+        None if choice.lead is None else edition.headlines.get(choice.lead.event_id)
+    )
+
+    return DeliveryPins(
+        edition_id=edition.head.id,
+        placements_json=_placements_json(choice),
+        subject=render.subject_for(local_date, headline),
+        link_kid=key.id,
+        link_expires_at=due_at + timedelta(days=settings.FEEDBACK_TOKEN_DAYS),
+        render_version=render.RENDER_VERSION,
+    )
+
+
+def build(
+    recipient: Recipient,
+    edition: PreparedEdition,
+    *,
+    unpublished: frozenset[str],
+    history: History,
+    local_date: str,
+    due_at: datetime,
+    key: DerivedKey,
+) -> tuple[DeliveryPins, Choice] | None:
+    """None when the edition has nothing new for the reader. It uses no clock."""
+    choice = choose(
+        edition.entries,
+        similar=edition.similar,
+        unpublished=unpublished,
+        taste=taste_of(recipient),
+        history=history,
+    )
+
+    if len(choice.placements) == 0:
+        return None
+
+    pins = pins_for(choice, edition, local_date=local_date, due_at=due_at, key=key)
+
+    return pins, choice
+
+
+def can_render(pins: DeliveryPins, edition: PreparedEdition) -> bool:
+    return pins.render_version == render.RENDER_VERSION and all(
+        event_id in edition.emails
+        for event_id, _ in placed_events(pins.placements_json)
+    )
+
+
+def render_digest(
+    pins: DeliveryPins,
+    edition: PreparedEdition,
+    *,
+    delivery_id: str,
+    user_id: str,
+    local_date: str,
+    email: str,
+    key: DerivedKey,
+) -> RenderedDigest:
+    """The arguments and the settings of the process decide every byte."""
+    event_ids = [event_id for event_id, _ in placed_events(pins.placements_json)]
+
+    rendered = render.render_email(
+        render.EmailContent(
+            user_id=user_id,
+            delivery_id=delivery_id,
+            local_date=local_date,
+            subject=pins.subject,
+            entries=tuple(
+                edition.emails[id] for id in event_ids if id in edition.emails
+            ),
+            quizzes=quiz.quizzes_for_stories(
+                [edition.topics[id] for id in event_ids if id in edition.topics],
+                date=local_date,
+            ),
+        ),
+        key=key,
+        links_expire_at=pins.link_expires_at,
+        public_base_url=settings.PUBLIC_BASE_URL,
+        company_address=settings.COMPANY_ADDRESS,
+    )
+
+    return as_digest(
+        EmailMessage(
+            sender=settings.EMAIL_FROM_DIGEST,
+            to=email,
+            subject=rendered.subject,
+            html=rendered.html,
+            text=rendered.text,
+            headers=rendered.headers,
+        )
+    )
+
+
+def as_digest(message: EmailMessage) -> RenderedDigest:
+    raw = message.model_dump_json().encode()
+
+    return RenderedDigest(
+        message=message,
+        fingerprint=hashlib.sha256(raw).digest(),
+        size=len(raw) + _ENVELOPE_BYTES,
+    )
+
+
+def batch_sha256(digests: Sequence[RenderedDigest]) -> str:
+    """Over the messages in their order."""
+    return hashlib.sha256(
+        b"".join(digest.fingerprint for digest in digests)
+    ).hexdigest()

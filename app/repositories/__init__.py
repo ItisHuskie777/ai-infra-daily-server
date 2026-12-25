@@ -3,6 +3,9 @@ from .digests import DigestPlacementRecord
 from .digests import DigestRepository
 from .digests import ImplementsDigestRepository
 from .digests import RepeatedItem
+from .edition_control import EditionControl
+from .edition_control import EditionControlError
+from .edition_control import ImplementsEditionControl
 from .events import EventRepository
 from .events import ImplementsEventRepository
 from .items import EmbeddedItem

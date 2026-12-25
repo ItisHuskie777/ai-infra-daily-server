@@ -1,0 +1,255 @@
+import asyncio
+import json
+
+import pytest
+
+from app import settings
+from app.delivery.digests import DigestLoop
+from app.models import ItemKind
+from tests.fakes import delivery
+from tests.fakes.delivery import DeliveryWorld
+from tests.instrumentation import logs
+
+
+async def _placed(world: DeliveryWorld, user: str, date: str) -> set[str]:
+    row = await world.delivery(user, date)
+
+    return {entry[0] for entry in json.loads(str(row["placements_json"]))}
+
+
+class TestMorning:
+    async def test_every_active_reader_gets_one_digest(
+        self, world: DeliveryWorld
+    ) -> None:
+        await world.add_users(3)
+        await world.add_user("gone", status="unsubscribed")
+        await world.add_edition()
+
+        await world.morning()
+        await world.morning()
+
+        assert world.recipients == ["user-0000", "user-0001", "user-0002"]
+        sent = await world.delivery("user-0001")
+        assert sent["state"] == "sent"
+        assert sent["edition_id"] == "edition"
+        assert str(sent["provider_message_id"]).startswith("msg-")
+        assert sent["subject"] == "AI Infra Daily, 7 December 2026: Story 0"
+        assert [batch["state"] for batch in await world.batches()] == ["sent"]
+
+    async def test_the_placements_name_event_summary_section_and_position(
+        self, world: DeliveryWorld
+    ) -> None:
+        await world.add_user("ann")
+        await world.add_edition(entries=8)
+
+        await world.morning()
+
+        stored = json.loads(str((await world.delivery("ann"))["placements_json"]))
+        assert stored[:3] == [
+            ["event-0", "item-0", "models", 0],
+            ["event-7", "item-7", "models", 1],
+            ["event-1", "item-1", "research", 0],
+        ]
+
+    async def test_no_batch_is_above_the_limits_of_the_provider(
+        self, world: DeliveryWorld, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        await world.add_users(105)
+        await world.add_edition(entries=2)
+        await world.morning()
+        by_count = [len(attempt.messages) for attempt in world.email.batches.attempts]
+        size = len(world.email.batches.delivered[0].model_dump_json())
+        monkeypatch.setattr(settings, "EMAIL_BATCH_MAX_BYTES", size * 5 // 2)
+        await world.advance(days=1)
+        await world.add_edition("next", first=100, entries=2)
+
+        await world.morning()
+
+        by_size = [
+            len(attempt.messages) for attempt in world.email.batches.attempts[2:]
+        ]
+        assert sorted(by_count) == [5, 100]
+        assert max(by_size) == 2
+        assert sum(by_size) == 105
+
+
+class TestWhatWasReceived:
+    async def test_an_edition_without_news_for_a_reader_is_skipped(
+        self, world: DeliveryWorld
+    ) -> None:
+        await world.add_user("ann")
+        await world.add_edition()
+        await world.morning()
+        await world.advance(days=1)
+        await world.add_edition("same")
+        await world.add_user("new")
+
+        await world.morning()
+
+        skipped = await world.delivery("ann", "2026-12-08")
+        assert (skipped["state"], skipped["error"]) == ("skipped", "nothing_new")
+        assert world.recipients == ["ann", "new"]
+
+    async def test_a_story_comes_back_only_with_enough_that_is_new(
+        self, world: DeliveryWorld
+    ) -> None:
+        await world.add_user("ann")
+        await world.add_edition(entries=3)
+        await world.morning()
+        await world.advance(days=1)
+        now = await world.database.now()
+        await world.add_edition(
+            "next",
+            custom=[
+                delivery.signals(0, published_at=now, kinds=kinds)
+                for kinds in (
+                    {"item-0": ItemKind.MEDIA, "post": ItemKind.DISCUSSION},
+                    {"item-1": ItemKind.MEDIA, "report": ItemKind.PRIMARY},
+                    {
+                        "item-2": ItemKind.MEDIA,
+                        "one": ItemKind.DISCUSSION,
+                        "two": ItemKind.COMMENTARY,
+                    },
+                )
+            ],
+        )
+
+        # The headline of a story that was written again is another one.
+        await world.database.execute(
+            "UPDATE edition_entries SET title_key = title_key || 'again' "
+            "WHERE edition_id = 'next'"
+        )
+        await world.morning()
+
+        assert await _placed(world, "ann", "2026-12-08") == {"event-1", "event-2"}
+
+    @pytest.mark.parametrize("state", ["sending", "sent", "unknown"])
+    async def test_a_digest_that_may_have_arrived_counts_as_received(
+        self, world: DeliveryWorld, state: str
+    ) -> None:
+        await world.add_user("ann")
+        await world.add_edition(entries=3)
+        await world.morning()
+        await world.advance(days=1)
+        await world.add_edition("next", first=1, entries=4)
+        await world.enqueue()
+        await world.database.execute(
+            "UPDATE deliveries SET state = ? WHERE local_date = '2026-12-07'", (state,)
+        )
+        ctx = world.context()
+
+        received = await ctx.deliveries.received(["ann"], first_date="2026-12-01")
+
+        assert [user for user, _ in received] == ["ann"]
+
+    async def test_a_digest_that_failed_does_not_count_as_received(
+        self, world: DeliveryWorld
+    ) -> None:
+        await world.add_user("ann")
+        await world.add_edition(entries=3)
+        await world.morning()
+        await world.database.execute("UPDATE deliveries SET state = 'failed'")
+        await world.advance(days=1)
+        await world.add_edition("next", entries=3)
+
+        await world.morning()
+
+        assert await _placed(world, "ann", "2026-12-08") == {
+            "event-0",
+            "event-1",
+            "event-2",
+        }
+
+    async def test_a_story_whose_summary_is_no_longer_stored_stays_received(
+        self, world: DeliveryWorld
+    ) -> None:
+        await world.add_user("ann")
+        await world.add_edition(entries=2)
+        await world.morning()
+        await world.database.execute("DELETE FROM event_summaries")
+        await world.advance(days=1)
+        await world.add_edition("next", entries=3)
+
+        await world.morning()
+
+        assert await _placed(world, "ann", "2026-12-08") == {"event-2"}
+
+
+class TestDailyCap:
+    async def test_no_more_than_the_cap_goes_out_in_a_day(
+        self, world: DeliveryWorld, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(settings, "DELIVERY_DAILY_CAP", 3)
+        await world.add_users(5)
+        await world.add_edition()
+
+        await world.morning()
+        await world.advance(minutes=1)
+        await world.deliver()
+
+        assert len(world.recipients) == 3
+        waiting = [
+            state for state in (await world.states()).values() if state != "sent"
+        ]
+        assert waiting == ["built", "built"]
+
+
+class TestFailuresOfTheWorker:
+    async def test_a_digest_that_cannot_be_built_costs_only_its_reader(
+        self,
+        world: DeliveryWorld,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        monkeypatch.setattr(settings, "MAX_DELIVERY_ATTEMPTS", 2)
+        await world.add_user("ann")
+        await world.add_user("bad", interests={"topic_weights": {"models": "heavy"}})
+        await world.add_edition()
+
+        await world.morning()
+        first = await world.delivery("bad")
+
+        for _ in range(3):
+            await world.advance(minutes=3)
+            await world.deliver()
+
+        last = await world.delivery("bad")
+        assert world.recipients == ["ann"]
+        assert (first["state"], first["attempts"]) == ("queued", 1)
+        assert (last["state"], last["error"]) == ("failed", "too_many_attempts")
+        logged = logs.interface_records(caplog, "A digest could not be built.")
+        assert {entry["delivery_id"] for entry in logged} == {"bad:2026-12-07"}
+
+    async def test_the_loop_goes_on_after_the_database_failed(
+        self,
+        world: DeliveryWorld,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        await world.add_user("ann")
+        await world.add_edition()
+        await world.enqueue()
+        ctx = world.context()
+        stop = asyncio.Event()
+        loop = DigestLoop(ctx, stop)
+        real = loop.step
+        steps = 0
+
+        async def failing_once() -> bool:
+            nonlocal steps
+            steps += 1
+
+            if steps == 1:
+                return bool(1 / 0)
+
+            if world.recipients == ["ann"]:
+                stop.set()
+
+            return await real()
+
+        monkeypatch.setattr(DigestLoop, "step", lambda _: failing_once())
+        async with asyncio.timeout(20):
+            await loop.run()
+
+        assert world.recipients == ["ann"]
+        logs.interface_record(caplog, "The delivery loop failed; trying again.")

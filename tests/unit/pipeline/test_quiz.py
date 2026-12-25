@@ -442,3 +442,25 @@ class TestApplyAnswer:
                 now=world.clock.now(),
             )
             assert isinstance(outcome, quiz.QuizOutcome)
+
+
+class TestQuizzesForStories:
+    def test_the_second_question_alternates_and_is_never_the_depth(self) -> None:
+        stories = [(Topic.AGENTS, Topic.POLICY), (Topic.AGENTS,)]
+
+        asked = [
+            [entry.question for entry in quiz.quizzes_for_stories(stories, date=day)]
+            for day in (DAY_FEWER, DAY_LENGTH, DAY_DEPTH)
+        ]
+
+        assert asked[0] == asked[2] != asked[1]
+        assert all(questions[0] is QuizQuestion.TOPICS for questions in asked)
+        assert {questions[1] for questions in asked} == {
+            QuizQuestion.FEWER_TOPICS,
+            QuizQuestion.LENGTH,
+        }
+
+    def test_without_two_topics_only_the_length_is_asked(self) -> None:
+        asked = quiz.quizzes_for_stories([(Topic.AGENTS,)], date=DAY_FEWER)
+
+        assert [entry.question for entry in asked] == [QuizQuestion.LENGTH]
