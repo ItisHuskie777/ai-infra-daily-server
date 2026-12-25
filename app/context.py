@@ -3,6 +3,7 @@ from abc import abstractmethod
 from collections.abc import Mapping
 from typing import override
 
+from app import keys
 from app import settings
 from app.adapters import browser
 from app.adapters import clock
@@ -20,6 +21,7 @@ from app.adapters.embeddings import ImplementsEmbeddings
 from app.adapters.http import ImplementsHttp
 from app.adapters.ids import ImplementsIds
 from app.adapters.llm import ImplementsLlm
+from app.keys import Keyrings
 from app.models import Source
 from app.models import SourceItem
 from app.models import SourceKind
@@ -38,6 +40,8 @@ from app.repositories import RunRepository
 from app.repositories import SourceRepository
 from app.repositories import ThreadRepository
 from app.result import OnSuccess
+
+_NO_KEYS = Keyrings()
 
 
 class AbstractContext(ABC):
@@ -79,6 +83,12 @@ class AbstractContext(ABC):
     @property
     @abstractmethod
     def clock(self) -> ImplementsClock: ...
+
+    @property
+    @abstractmethod
+    def keys(self) -> Keyrings:
+        """The derived keys of this process. A ring is empty where the command it runs
+        was not given the secret."""
 
     @property
     @abstractmethod
@@ -164,6 +174,8 @@ class Context(AbstractContext):
         database: ImplementsDatabase,
         ids: ImplementsIds,
         adapters: Mapping[str, ImplementsSourceAdapter],
+        # No keys is what the version 3 commands have: they sign with FEEDBACK_SECRET.
+        keys: Keyrings = _NO_KEYS,
     ) -> None:
         self._http = http
         self._llm = llm
@@ -174,6 +186,7 @@ class Context(AbstractContext):
         self._database = database
         self._ids = ids
         self._adapters = adapters
+        self._keys = keys
         self._repositories = Repositories(database)
 
     @property
@@ -215,6 +228,11 @@ class Context(AbstractContext):
     @override
     def clock(self) -> ImplementsClock:
         return self._clock
+
+    @property
+    @override
+    def keys(self) -> Keyrings:
+        return self._keys
 
     @property
     @override
@@ -282,4 +300,8 @@ def default(adapters: Mapping[str, ImplementsSourceAdapter]) -> Context:
         database=database.default(),
         ids=ids.default(),
         adapters=adapters,
+        keys=keys.create_keyrings(
+            secret_keys=settings.SECRET_KEYS,
+            email_hmac_keys=settings.EMAIL_HMAC_KEYS,
+        ),
     )
