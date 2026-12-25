@@ -41,6 +41,19 @@ def chunks[T](values: Sequence[T]) -> Iterator[Sequence[T]]:
         yield values[start : start + QUERY_CHUNK]
 
 
+def state_in(*states: str) -> str:
+    """The condition on `state` for a statement that finds its rows by a key.
+
+    NOTE: The operator hides the column from the planner on purpose. Written plainly,
+    the condition matches the index of open rows, which is empty whenever statistics
+    are taken at a quiet hour. PostgreSQL then reads that whole index for every row
+    looked up, at the time of day when it is longest."""
+
+    listed = ", ".join(f"'{state}'" for state in states)
+
+    return f"state || '' IN ({listed})"
+
+
 _LIST_SIZES = (1, 10, 50, QUERY_CHUNK)
 
 

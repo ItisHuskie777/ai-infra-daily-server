@@ -10,6 +10,8 @@ from datetime import datetime
 from datetime import timedelta
 from typing import override
 
+import pytest
+
 from app import keys
 from app import metrics
 from app import settings
@@ -27,6 +29,7 @@ from app.delivery._common import Timings
 from app.delivery._common import create_context
 from app.delivery.digests import DigestLoop
 from app.delivery.enqueue import Enqueuer
+from app.delivery.sending import Sender
 from app.edition_signals import EntrySignals
 from app.models import DigestSection
 from app.models import FeedbackSignal
@@ -409,6 +412,15 @@ def counted(metric: str, **labels: str) -> float:
         for line in metrics.render().decode().splitlines()
         if line.startswith(prefix)
     )
+
+
+def lose_outcomes(patched: pytest.MonkeyPatch) -> None:
+    """Every request goes out, and the worker dies before it stores the answer."""
+
+    async def dying(*_: object) -> bool:
+        return bool(1 / 0)
+
+    patched.setattr(Sender, "_store", dying)
 
 
 async def drain(loop: DigestLoop) -> None:

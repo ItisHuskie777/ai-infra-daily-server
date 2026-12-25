@@ -5,6 +5,11 @@ from app.adapters.database import ImplementsDatabase
 from app.repositories._common import to_iso
 from app.repositories._common import to_json
 
+_INSERT = (
+    "INSERT INTO audit_log (id, actor, action, target, detail_json, created_at) "
+    "VALUES (?, ?, ?, ?, ?, app_now())"
+)
+
 
 class AuditLogRepository:
     """The role of the service may add rows and read them, and nothing else."""
@@ -26,10 +31,21 @@ class AuditLogRepository:
         """`target` and `detail` MUST NOT hold an email address."""
 
         await self._db.execute(
-            "INSERT INTO audit_log (id, actor, action, target, detail_json, "
-            "created_at) VALUES (?, ?, ?, ?, ?, app_now())",
-            (entry_id, actor, action, target, to_json(dict(detail or {}))),
+            _INSERT, (entry_id, actor, action, target, to_json(dict(detail or {})))
         )
+
+    async def add_once(
+        self, entry_id: str, *, actor: str, action: str, detail: Mapping[str, object]
+    ) -> bool:
+        """False when there is an entry with the id. `detail` MUST NOT hold an email
+        address."""
+
+        added = await self._db.execute(
+            f"{_INSERT} ON CONFLICT (id) DO NOTHING",
+            (entry_id, actor, action, None, to_json(dict(detail))),
+        )
+
+        return added == 1
 
     async def targets_since(self, action: str, since: datetime) -> list[str]:
         rows = await self._db.fetch_all(

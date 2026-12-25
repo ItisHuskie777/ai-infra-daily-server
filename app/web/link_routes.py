@@ -1,6 +1,3 @@
-# NOTE: What the links in an email lead to, and the webhook of the mail provider. None
-# of these has a session, and none gives one.
-
 from typing import Annotated
 
 from fastapi import APIRouter
@@ -29,6 +26,7 @@ from app.web.reactions import ReactionError
 from app.web.state import Ctx
 from app.web.state import Limiter
 
+# None of these routes has a session, and none gives one: an email can be passed on.
 router = APIRouter()
 
 _SIGNALS = {

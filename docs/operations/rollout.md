@@ -44,7 +44,8 @@ The durations are proposals; the numbers of readers come from the design. Ask th
 whether it wants a slower rise between stage 2 and 3, for example by doubling the cap daily.
 
 The cap limits the digests of a day over all workers. It is a safety net and not a way to
-choose who takes part: readers above it get no digest that day. Limit the audience by
+choose who takes part: readers above it get no digest that day, and `AidDailyCapReached` says so.
+Limit the audience by
 `SIGNUP_ALLOWED_DOMAINS` and by whom you tell.
 
 A company often reaches the service from one IP address. In an hour, one client can ask for

@@ -259,6 +259,8 @@ CREATE TABLE deliveries (
     CHECK (state IN ('queued', 'claimed', 'built', 'sending', 'sent', 'skipped',
       'failed', 'unknown', 'expired', 'cancelled')),
   attempts INTEGER NOT NULL DEFAULT 0,
+  -- Claims that ran out in the hands of a worker. They are no attempts.
+  lost_claims INTEGER NOT NULL DEFAULT 0,
   claim_epoch INTEGER NOT NULL DEFAULT 0,
   claimed_by TEXT,
   available_at TEXT NOT NULL,
@@ -350,12 +352,16 @@ CREATE TABLE email_events (
   provider_event_id TEXT NOT NULL UNIQUE,
   user_id TEXT REFERENCES users (id) ON DELETE CASCADE,
   delivery_id TEXT,
+  -- An event can come before the answer to the request, when no delivery has the id yet.
+  provider_message_id TEXT,
   type TEXT NOT NULL
     CHECK (type IN ('sent', 'delivered', 'delayed', 'hard_bounce', 'soft_bounce',
       'complaint', 'failed')),
   created_at TEXT NOT NULL
 );
 CREATE INDEX email_events_user ON email_events (user_id);
+-- For the daily purge: three months hold some millions of events.
+CREATE INDEX email_events_created ON email_events (created_at);
 
 CREATE TABLE audit_log (
   id TEXT NOT NULL PRIMARY KEY,

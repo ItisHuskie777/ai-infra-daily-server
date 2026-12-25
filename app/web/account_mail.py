@@ -5,6 +5,7 @@ from typing import override
 from app import keys
 from app import links
 from app import logging
+from app import reader_groups
 from app import settings
 from app.outbox_payload import OutboxPayload
 from app.repositories.login_tokens import LoginPurpose
@@ -158,6 +159,14 @@ async def _add_login_mail(
     )
 
 
+async def add_confirmation(ctx: WebContext, user_id: str, *, email: str) -> None:
+    """For an account that an operator made. Nobody asked for the link in a browser, so
+    there is no nonce, and the link works in any browser that has not just asked for one
+    of its own. MUST be called in an `atomic` block that has locked the user."""
+
+    await _add_login_mail(ctx, user_id, email=email, kind=OutboxKind.CONFIRM, nonce="")
+
+
 async def _add_unsubscribe_mail(ctx: WebContext, user_id: str) -> None:
     token = links.sign_unsubscribe(ctx.keys.link[0], user_id)
 
@@ -206,11 +215,14 @@ async def request(
         )
 
         if reason is MailReason.SIGN_UP:
+            user_id = ctx.ids.new()
+
             await ctx.users.add_pending(
-                ctx.ids.new(),
+                user_id,
                 email=email,
                 timezone=settings.DEFAULT_TIMEZONE,
                 delivery_hour=settings.DEFAULT_DELIVERY_HOUR,
+                jitter_slot=reader_groups.jitter_slot(user_id),
             )
 
         found = await ctx.users.find_by_email(email)

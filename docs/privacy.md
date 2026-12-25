@@ -8,7 +8,7 @@ notice for readers. Every decision marked **open** belongs to the company and ha
 
 | Data | Table | Why | Kept |
 | --- | --- | --- | --- |
-| Email address, status, timezone, delivery hour, length of the digest | `users` | To send the digest | Until deletion or unsubscription; then the address goes at once on deletion, and the row after 30 days |
+| Email address, status, timezone, delivery hour, length of the digest | `users` | To send the digest | Until deletion or unsubscription; then the address goes at once on deletion, and the row after 30 days. A sign-up that nobody confirmed: 7 days |
 | Topics and keywords of interest | `users.interests_json` | To choose the stories | As above |
 | Version of the consent text, time of the request for the mail, time of the consent, IP address the consent came from | `consents` | To show that the reader agreed | With the account |
 | Muted sources and weights | `user_sources` | To choose the stories | With the account |

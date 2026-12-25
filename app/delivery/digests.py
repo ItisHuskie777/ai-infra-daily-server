@@ -1,6 +1,5 @@
 import asyncio
 import time
-from collections.abc import Coroutine
 from collections.abc import Mapping
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -10,6 +9,7 @@ from datetime import timedelta
 from app import keys
 from app import logging
 from app import metrics
+from app import reader_groups
 from app import settings
 from app.adapters.email import MAX_BATCH_MESSAGES
 from app.delivery import batches
@@ -19,16 +19,15 @@ from app.delivery import sending
 from app.delivery._common import DeliveryContext
 from app.delivery._common import pause
 from app.delivery.batches import BuiltDigest
+from app.delivery.batches import OpenBatch
 from app.delivery.build import SummarisedEntry
 from app.delivery.editions import Editions
 from app.delivery.editions import Offers
 from app.delivery.editions import PreparedEdition
 from app.delivery.sending import Sender
-from app.repositories import deliveries
 from app.repositories.deliveries import ClaimedDelivery
 from app.repositories.deliveries import DeliveryPins
 from app.repositories.recipients import Recipient
-from app.repositories.send_batches import SendBatch
 from app.repositories.system_flags import SystemFlag
 from app.result import is_error
 
@@ -37,6 +36,7 @@ logger = logging.get_logger(__name__)
 # Batches of one worker that wait for the provider at the same time.
 _MAX_IN_FLIGHT = 4
 _SWEEP_LIMIT = 1_000
+_BATCHES_GIVEN_UP_AT_ONCE = 100
 _RETRY_SECONDS = 60.0
 _NOTHING_NEW = "nothing_new"
 # Far above what the lookback of a week holds.
@@ -103,7 +103,7 @@ class DigestLoop:
             try:
                 was_busy = await self.step()
             except Exception:
-                # What was claimed is claimed again when the claims run out.
+                # Claims that could not be given back run out, and count no attempt.
                 logger.exception("The delivery loop failed; trying again.")
                 await pause(self._stop, self._ctx.timings.after_failure)
 
@@ -152,8 +152,8 @@ class DigestLoop:
 
         return max(0, largest - len(self._in_flight))
 
-    def _launch(self, work: Coroutine[None, None, None]) -> None:
-        task = asyncio.create_task(_guarded(work))
+    def _launch(self, opened: OpenBatch) -> None:
+        task = asyncio.create_task(_send_guarded(self._sender, opened))
         self._in_flight.add(task)
         task.add_done_callback(self._in_flight.discard)
 
@@ -168,8 +168,6 @@ class DigestLoop:
         ):
             return
 
-        self._swept_at = started
-
         ended = await self._ctx.deliveries.end_overdue(
             max_attempts=settings.MAX_DELIVERY_ATTEMPTS, limit=_SWEEP_LIMIT
         )
@@ -177,45 +175,58 @@ class DigestLoop:
         for state, count in ended.items():
             metrics.DELIVERIES.increment(count, state=state)
 
-        unresolved = await self._ctx.batches.claim_unresolved(
+        while unresolved := await self._ctx.batches.claim_unresolved(
             self._ctx.worker,
-            limit=_MAX_IN_FLIGHT,
+            limit=_BATCHES_GIVEN_UP_AT_ONCE,
             seconds=self._ctx.timings.batch,
             created_by=now - sending.KEY_LIFETIME,
-        )
+        ):
+            for batch in unresolved:
+                await self._sender.give_up(
+                    batch, was_asked=batch.state == "sending", error="too_late"
+                )
 
-        for batch in unresolved:
-            await self._sender.give_up(
-                batch, was_asked=batch.state == "sending", error="too_late"
-            )
+        # Not before: a sweep that failed is made again by the next round.
+        self._swept_at = started
 
     async def _repeat_batches(self, now: datetime) -> bool:
         """Batches of a worker that died, whose outcome is open, or that are half of a
-        refused one."""
+        refused one. Each is claimed when the rate allows it, so nothing waits between
+        the claim and the request: a batch that is stored as asked for has been."""
 
-        claimed = await self._ctx.batches.claim(
-            self._ctx.worker,
-            limit=self._free_slots(),
-            seconds=self._ctx.timings.batch,
-        )
+        created_after = now - sending.KEY_LIFETIME
+        has_repeated = False
 
-        for batch in claimed:
-            await self._repeat(batch, now)
+        for _ in range(self._free_slots()):
+            size = await self._ctx.batches.next_size(created_after=created_after)
 
-        return len(claimed) > 0
+            if size == 0 or not await self._wait_for_budget(size):
+                break
 
-    async def _repeat(self, batch: SendBatch, now: datetime) -> None:
-        opened = await batches.reopen(self._ctx, batch, self._editions, now=now)
+            claimed = await self._ctx.batches.claim(
+                self._ctx.worker,
+                limit=1,
+                seconds=self._ctx.timings.batch,
+                created_after=created_after,
+            )
 
-        if opened is None:
-            return
+            # Another worker has it. What is left is looked at in the next round.
+            if len(claimed) == 0:
+                break
 
-        # A batch has no more messages than the rate allows in half the life of a claim,
-        # so the wait needs no renewal.
-        if await self._wait_for_budget(len(opened.addressed)):
-            self._launch(self._sender.send(opened))
-        else:
-            await self._ctx.batches.release(opened.batch, delay_seconds=0)
+            has_repeated = True
+
+            for batch in claimed:
+                opened = await batches.reopen(self._ctx, batch, self._editions, now=now)
+
+                if opened is not None:
+                    self._send(opened)
+
+        return has_repeated
+
+    def _send(self, opened: OpenBatch) -> None:
+        self._budget.take(len(opened.addressed), now=time.monotonic())
+        self._launch(opened)
 
     async def _wait_for_budget(self, messages: int) -> bool:
         """False when the worker was stopped, or the breaker opened, before the rate
@@ -230,8 +241,6 @@ class DigestLoop:
             wait = self._budget.seconds_until(messages, now=now)
 
             if wait <= 0:
-                self._budget.take(messages, now=now)
-
                 return True
 
             await pause(self._stop, min(wait, self._ctx.timings.idle))
@@ -248,6 +257,21 @@ class DigestLoop:
         if len(claimed) == 0:
             return False
 
+        try:
+            await self._build_and_send(claimed, offers, now)
+        except Exception:
+            # What is in a batch by now is no longer held by these claims.
+            await self._ctx.deliveries.release(
+                claimed, delay_seconds=self._ctx.timings.after_failure
+            )
+
+            raise
+
+        return True
+
+    async def _build_and_send(
+        self, claimed: Sequence[ClaimedDelivery], offers: Offers, now: datetime
+    ) -> None:
         made = await self._make(claimed, offers, now)
         built = await self._store_builds(made)
         ready = _in_batches(built)
@@ -256,15 +280,13 @@ class DigestLoop:
             if not await self._wait_for_budget(len(group)):
                 await self._give_back([one for rest in ready[index:] for one in rest])
 
-                return True
+                return
 
             opened = await batches.open_batch(self._ctx, group, now=now)
 
             if opened is not None:
                 metrics.DELIVERIES.increment(len(opened.addressed), state="sending")
-                self._launch(self._sender.send(opened))
-
-        return True
+                self._send(opened)
 
     async def _give_back(self, built: Sequence[BuiltDigest]) -> None:
         released = await self._ctx.deliveries.release(
@@ -289,7 +311,7 @@ class DigestLoop:
             max_attempts=settings.MAX_DELIVERY_ATTEMPTS,
             regular_due_by=None if offers.regular is None else offers.regular.due_by,
             canary_due_by=None if offers.canary is None else offers.canary.due_by,
-            canary_bound=deliveries.canary_bound(settings.CANARY_PERCENT),
+            canary_bound=reader_groups.canary_bound(settings.CANARY_PERCENT),
         )
 
         metrics.DELIVERIES.increment(len(claimed), state="claimed")
@@ -311,7 +333,7 @@ class DigestLoop:
             limit=_SWEEP_LIMIT,
             regular_due_by=None if offers.regular is None else offers.regular.due_by,
             canary_due_by=None if offers.canary is None else offers.canary.due_by,
-            canary_bound=deliveries.canary_bound(settings.CANARY_PERCENT),
+            canary_bound=reader_groups.canary_bound(settings.CANARY_PERCENT),
         )
 
         metrics.DELIVERY_DEFERRED.increment(noted, reason="stale_edition")
@@ -323,7 +345,7 @@ class DigestLoop:
         user_ids = [delivery.user_id for delivery in claimed]
 
         recipients = await ctx.recipients.read(
-            user_ids, canary_bound=deliveries.canary_bound(settings.CANARY_PERCENT)
+            user_ids, canary_bound=reader_groups.canary_bound(settings.CANARY_PERCENT)
         )
 
         received = await self._received(user_ids, now)
@@ -588,9 +610,10 @@ def _in_batches(built: Sequence[BuiltDigest]) -> list[list[BuiltDigest]]:
     return groups
 
 
-async def _guarded(work: Coroutine[None, None, None]) -> None:
-    try:
-        await work
-    except Exception:
-        # The batch stays as it is stored and is claimed again when its time is up.
-        logger.exception("Sending a batch failed; it will be repeated.")
+async def _send_guarded(sender: Sender, opened: OpenBatch) -> None:
+    with logging.scoped(batch_id=opened.batch.id):
+        try:
+            await sender.send(opened)
+        except Exception:
+            # The batch stays as it is stored and is claimed again when its time is up.
+            logger.exception("Sending a batch failed; it will be repeated.")

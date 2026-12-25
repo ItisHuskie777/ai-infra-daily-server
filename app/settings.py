@@ -435,7 +435,7 @@ REQUIRED: dict[Command, tuple[str, ...]] = {
     ),
     "maintain": ("DATABASE_URL",),
     "admin": ("DATABASE_URL",),
-    "import-legacy": ("DATABASE_URL", "EMAIL_HMAC_KEYS"),
+    "import-legacy": ("DATABASE_URL", "EMAIL_HMAC_KEYS", "PUBLIC_BASE_URL"),
 }
 _DATABASE_POOL = ("DATABASE_POOL_MIN", "DATABASE_POOL_MAX")
 # What a command reads when it is set and has a default for when it is not.
@@ -736,6 +736,9 @@ def _combination_problems(command: Command) -> list[str]:
                 *_database_problems(),
                 *_pool_problems(),
                 *_secret_problems("EMAIL_HMAC_KEYS", EMAIL_HMAC_KEYS),
+                *_url_problems(
+                    "PUBLIC_BASE_URL", PUBLIC_BASE_URL, loopback_allowed=True
+                ),
                 *_default_problems(),
             ]
         case "migrate":

@@ -20,6 +20,7 @@ from app import settings
 from app.adapters import database
 from app.adapters.database import DatabaseError
 from app.adapters.database import SqliteDatabase
+from tests.instrumentation import logs
 
 COMMENTS = st.sampled_from(["-- a note", "--", "-- text; with a semicolon", ""])
 TAILS = st.sampled_from(
@@ -626,3 +627,24 @@ class TestConnectingAtTheSameMoment:
             blocker.close()
 
         assert [_works(connection) for connection in opened] == [False]
+
+
+class TestAttempt:
+    async def test_a_refused_statement_is_reported_as_a_value(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        database = SqliteDatabase(str(tmp_path / "attempt.sqlite"))
+
+        outcome = await database.attempt(lambda: database.execute("DROP TABLE none"))
+
+        assert outcome is DatabaseError.FAILED
+
+        assert await database.attempt(lambda: database.fetch_one("SELECT 1 AS a")) == {
+            "a": 1
+        }
+
+        assert (
+            logs.interface_record(caplog, "SQLite failed during a unit of work.") == {}
+        )
+
+        await database.close()

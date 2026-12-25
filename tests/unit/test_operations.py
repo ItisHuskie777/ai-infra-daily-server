@@ -275,12 +275,15 @@ class TestMonitoring:
 
         for expression in _expressions():
             for name, body in re.findall(r"\b(aid_\w+)\{([^}]*)\}", expression):
-                for label, operator, value in re.findall(r'(\w+)(=~|=)"([^"]*)"', body):
-                    if label == "le":
+                for label, operator, value in re.findall(
+                    r'(\w+)(=~|!~|=)"([^"]*)"', body
+                ):
+                    # The one is a bucket, the other comes from the scraper.
+                    if label in {"le", "job"}:
                         continue
 
                     allowed = by_name[name].labels[label]
-                    pattern = value if operator == "=~" else re.escape(value)
+                    pattern = re.escape(value) if operator == "=" else value
 
                     for wanted in pattern.split("|"):
                         checked += 1

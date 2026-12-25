@@ -1,8 +1,6 @@
-# NOTE: Confirmation, login and unsubscribe mails: one message each, from a sender
-# address and a share of the rate of their own. They go out while digests are paused.
-
 import asyncio
 import time
+from collections.abc import Sequence
 from datetime import UTC
 
 from app import logging
@@ -101,6 +99,9 @@ def message_for(mail: OutboxMail) -> EmailMessage:
 
 
 class OutboxLoop:
+    """Goes on while digests are paused: the flag is about digests, and nobody could
+    log in or leave otherwise."""
+
     __slots__ = ("_breaker", "_budget", "_ctx", "_purged_at", "_stop")
 
     def __init__(self, ctx: DeliveryContext, stop: asyncio.Event) -> None:
@@ -151,16 +152,38 @@ class OutboxLoop:
             self._ctx.worker, limit=_CLAIM_LIMIT, seconds=self._ctx.timings.batch
         )
 
-        for index, mail in enumerate(claimed):
-            if not await self._may_send():
-                for left in claimed[index:]:
-                    await self._ctx.outbox.release(left, delay_seconds=0)
+        done = 0
 
-                break
+        try:
+            for mail in claimed:
+                if not await self._may_send():
+                    break
 
-            await self._send(mail)
+                with logging.scoped(mail_id=mail.id):
+                    await self._send(mail)
+
+                done += 1
+        except Exception:
+            # The links in the others soon expire. The one that failed may have been
+            # sent. It is asked for again under its key, and after them.
+            await self._release(claimed[done + 1 :], delay_seconds=0)
+
+            await self._release(
+                claimed[done : done + 1],
+                delay_seconds=self._ctx.timings.after_failure,
+            )
+
+            raise
+
+        await self._release(claimed[done:], delay_seconds=0)
 
         return len(claimed) > 0
+
+    async def _release(
+        self, mails: Sequence[OutboxMail], *, delay_seconds: float
+    ) -> None:
+        for mail in mails:
+            await self._ctx.outbox.release(mail, delay_seconds=delay_seconds)
 
     async def _may_send(self) -> bool:
         while not self._stop.is_set():
@@ -208,10 +231,7 @@ class OutboxLoop:
         await self._store_end(mail)
 
     async def _store_end(self, mail: OutboxMail) -> None:
-        await sending.stored(
-            lambda: self._ctx.outbox.remove(mail),
-            wait_seconds=self._ctx.timings.idle,
-        )
+        await sending.stored(self._ctx, lambda: self._ctx.outbox.remove(mail))
 
     async def _failed(self, mail: OutboxMail, failure: BatchFailure) -> None:
         now = time.monotonic()

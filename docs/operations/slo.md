@@ -9,6 +9,9 @@ version 4 has not run there. The load test and its result belong to the capacity
 
 - The due time is the reader's delivery hour plus a fixed delay of up to
   `DELIVERY_JITTER_MINUTES` that spreads the load.
+- A reader has one digest per local date. One who moves west across the date line meets the
+  same date again and gets nothing on it: from Auckland to Honolulu the next digest comes
+  47 hours after the last. This is no fault and appears in no figure.
 - On time: `aid_delivery_lateness_seconds_bucket{le="2700.0"}`.
 - All: deliveries that ended `sent`, `failed`, `expired` or `unknown`. `skipped` (nothing
   new for this reader) and `cancelled` (the reader left) are not counted, on either side.
@@ -26,18 +29,24 @@ whether it reaches the inbox, is not covered.
 A digest that has not ended yet is in neither figure. `AidDigestsWaiting` watches those: it
 is raised when one has waited 20 minutes, which leaves time to act.
 
+Digests that `DELIVERY_DAILY_CAP` holds back until they expire miss the objective and are in
+the figure above. They page nobody: `AidDailyCapReached` opens a ticket, and the two alerts on
+late digests are silent while the cap holds and, for the objective, two hours longer.
+
 ## API availability
 
 99.9 % of the requests over 30 days are answered without a 5xx status.
 
-- `aid_http_requests_total`, by status. This is counted in the pods, so a request that never
+- `aid_http_requests_total`, by status, without the routes `/healthz`, `/readyz` and `/metrics`.
+  Those are probes and scrapes, which succeed while every reader gets an error. This is counted in the pods, so a request that never
   reached one is missing. `AidApiDown` covers the case that no pod answers. A probe from
   outside the cluster is not part of this repository and is on the
   [go-live list](go-live.md).
 - 0.1 % is about 43 minutes of complete failure in 30 days.
 - `AidApiErrorsFast` pages when the budget would be gone in about two days (14.4 times the
   allowed rate, over one hour and over five minutes). `AidApiErrorsSlow` opens a ticket
-  when it would be gone in five (6 times, over six hours and 30 minutes).
+  when it would be gone in five (6 times, over six hours and 30 minutes). Both need more than
+  five errors, in one hour and in six: at night two can be half of all requests.
 
 The unsubscribe link is part of this objective. Mail providers require it to work.
 

@@ -17,6 +17,7 @@ from app import links
 from app import settings
 from app.adapters import clock
 from app.adapters.database import ImplementsDatabase
+from app.adapters.ids import TimeOrderedIds
 from app.keys import Keyrings
 from app.links import ActionClaims
 from app.links import ActionPurpose
@@ -242,7 +243,7 @@ async def open_site(store: ImplementsDatabase) -> AsyncGenerator[Site]:
         ctx=context.create_context(
             store,
             clock=clock.default(),
-            ids=context.TimeOrderedIds(),
+            ids=TimeOrderedIds(),
             keyrings=keyrings(),
         ),
         store=store,

@@ -68,7 +68,7 @@ async def _with_every_state(site: Site) -> None:
         email = f"{state}@example.org"
 
         await site.ctx.users.add_pending(
-            state, email=email, timezone="UTC", delivery_hour=8
+            state, email=email, timezone="UTC", delivery_hour=8, jitter_slot=0
         )
 
         await site.store.execute(

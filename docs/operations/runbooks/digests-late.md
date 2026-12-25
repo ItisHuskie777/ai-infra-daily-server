@@ -49,8 +49,23 @@ Alert `AidDigestsWaiting`. Something that may be sent has waited for 20 minutes.
   how long a batch takes at the provider.
 - If `aid_delivery_build_seconds` or the database is slow, go to
   [service-unavailable.md](service-unavailable.md#the-database-is-slow-or-away).
-- If `DELIVERY_DAILY_CAP` is reached, the rest of the day is held back by design. Raise it
-  only as [rollout.md](../rollout.md#stages) says.
+- What `DELIVERY_DAILY_CAP` holds back does not raise this alert; see
+  [below](#the-daily-cap-is-reached).
+
+## The daily cap is reached
+
+Alert `AidDailyCapReached`. As many digests as `DELIVERY_DAILY_CAP` allows went out since 00:00
+UTC, and more readers are due. They get theirs after midnight UTC, or none when
+`DELIVERY_CUTOFF_HOURS` end before that: then they end `expired`, and `AidDeliveriesFailing`
+follows.
+
+- The cap is one of a [stage](../rollout.md#stages), and more people signed up than the stage is
+  for: go to the next stage only as described there, or pause `signup_paused`.
+- The number of digests is higher than the number of readers: something is wrong. Pause
+  `delivery_paused` and find out what was sent before you raise the cap.
+
+While the cap holds digests back, and for two hours after, `AidDigestObjectiveMissed` is
+silent. Look at the lateness on the dashboard if you suspect another fault on that day.
 
 ## A worker is stalled or gone
 
@@ -59,7 +74,7 @@ Alerts `AidDeliveryWorkerStalled` and `AidDeliveryWorkersDown`.
 ```bash
 kubectl -n ai-infra-daily get pods -l app.kubernetes.io/name=aid-deliver
 kubectl -n ai-infra-daily describe pod -l app.kubernetes.io/name=aid-deliver
-kubectl -n ai-infra-daily logs -l app.kubernetes.io/name=aid-deliver --since=15m
+kubectl -n ai-infra-daily logs -l app.kubernetes.io/name=aid-deliver --since=15m --tail=-1
 ```
 
 - Exit code 3 is the configuration: the log names each setting that is missing or wrong.
@@ -81,8 +96,11 @@ WHERE local_date >= to_char(now() - interval '1 day', 'YYYY-MM-DD')
 GROUP BY state, error ORDER BY count(*) DESC;
 ```
 
-- `failed`: the provider refused the message itself, or the delivery was claimed
+- `failed`: the provider refused the message itself, or the delivery failed
   `MAX_DELIVERY_ATTEMPTS` times. Many with one error point to a fault in the rendering.
+- `failed` with `lost_claims`: four workers died, or lost the database, while they held this
+  digest. From the second time on it was alone in their hands, so it is probably what killed
+  them. Look at how the workers ended (`OOMKilled`, a signal) before you look at the digest.
 - `expired`: nobody sent it in time. The cause is in the sections above.
 - `unknown`: the provider may have it. It counts as sent and is never repeated, because two
   digests are worse than none. Look the batch up at the provider by its idempotency key,
@@ -90,6 +108,27 @@ GROUP BY state, error ORDER BY count(*) DESC;
 
 A digest that ended is not sent again. There is no command for it: tomorrow's digest has the
 stories the reader missed, as long as they are still in the edition.
+
+## One reader got nothing
+
+Ask for the address and look up the last deliveries:
+
+```sql
+SELECT d.local_date, d.state, d.error, d.due_at, d.finished_at, d.attempts, d.batch_id,
+       b.state AS batch_state, b.error AS batch_error, b.attempts AS batch_attempts
+FROM users u JOIN deliveries d ON d.user_id = u.id LEFT JOIN send_batches b ON b.id = d.batch_id
+WHERE u.email = 'reader@example.org' ORDER BY d.local_date DESC LIMIT 7;
+```
+
+- No row for the day: the account is not `active`, or the hour in its timezone is not here yet.
+- `sent`: the provider took it. Look for the `batch_id`, which is the idempotency key there, and
+  for a bounce in `email_events`.
+- Any other end: the column `error`, and the lines of the workers about the batch:
+
+  ```bash
+  kubectl -n ai-infra-daily logs -l app.kubernetes.io/name=aid-deliver --since=24h --tail=-1 \
+    | grep <batch_id>
+  ```
 
 ## Afterwards
 

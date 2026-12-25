@@ -8,6 +8,7 @@ from collections.abc import Callable
 from collections.abc import Iterable
 from collections.abc import Sequence
 from contextlib import asynccontextmanager
+from contextlib import suppress
 from datetime import datetime
 from pathlib import Path
 from typing import override
@@ -15,6 +16,7 @@ from typing import override
 # The checker is right that the package has no types; this module alone uses it.
 import asyncpg  # type: ignore[import-untyped]
 from asyncpg.pool import PoolConnectionProxy  # type: ignore[import-untyped]
+from asyncpg.transaction import Transaction  # type: ignore[import-untyped]
 
 from app import logging
 from app.adapters.database import DatabaseError
@@ -35,6 +37,9 @@ POSTGRES = Dialect(name="postgres", skip_locked="FOR UPDATE SKIP LOCKED")
 
 _CONNECT_TIMEOUT_SECONDS = 10.0
 _CLOSE_PATIENCE_SECONDS = 10.0
+# After a cancelled statement the server is asked to stop it, and after a failed block
+# to roll back. A server that is alive does either in milliseconds.
+_CLEAN_UP_PATIENCE_SECONDS = 1.0
 _FIRST_DELAY_SECONDS = 0.1
 _LONGEST_DELAY_SECONDS = 5.0
 _ATTEMPTS = 3
@@ -42,6 +47,16 @@ _ATTEMPTS = 3
 _MIGRATION_TIMEOUT_SECONDS = 3600.0
 # Any number will do, as long as nothing else in the database locks the same one.
 _MIGRATION_LOCK = 4_044_510_001
+# What the server does for every connection of the service. A client whose machine is
+# gone says no goodbye, and would keep its row locks for the two hours TCP waits.
+_SESSION = {
+    "idle_in_transaction_session_timeout": "30s",
+    # Below the time a statement may take, so that the server says that it did nothing.
+    "lock_timeout": "10s",
+    "tcp_keepalives_idle": "30",
+    "tcp_keepalives_interval": "10",
+    "tcp_keepalives_count": "3",
+}
 
 # No connection was made, so whatever was asked has not begun.
 _UNREACHABLE = (
@@ -51,7 +66,11 @@ _UNREACHABLE = (
     asyncpg.TooManyConnectionsError,
 )
 # The server undid the whole transaction, so the statement can be sent again.
-_ABORTED = (asyncpg.DeadlockDetectedError, asyncpg.SerializationError)
+_ABORTED = (
+    asyncpg.DeadlockDetectedError,
+    asyncpg.SerializationError,
+    asyncpg.LockNotAvailableError,
+)
 # The connection broke under the statement. Whether a write took effect is then
 # unknown, so only reads are sent again. A statement that ran out of time is not here.
 _BROKEN = (
@@ -60,6 +79,12 @@ _BROKEN = (
     asyncpg.AdminShutdownError,
     asyncpg.CrashShutdownError,
     # The server has said goodbye on an idle connection that is not closed yet.
+    asyncpg.InternalClientError,
+)
+_FAILED = (
+    OSError,
+    asyncpg.PostgresError,
+    asyncpg.InterfaceError,
     asyncpg.InternalClientError,
 )
 
@@ -133,7 +158,7 @@ class PostgresDatabase(ImplementsDatabase):
     @override
     async def connect(self) -> None:
         pool, connection = await self._acquire()
-        await pool.release(connection)
+        await _release(pool, connection)
 
     @override
     async def close(self) -> None:
@@ -218,7 +243,7 @@ class PostgresDatabase(ImplementsDatabase):
         if block is not None:
             # Blocks do not nest, and SQLite refuses it. Here a second connection
             # would let the writes that follow leave the outer block.
-            async with block.transaction():
+            async with _unit(block):
                 yield
 
             return
@@ -226,7 +251,7 @@ class PostgresDatabase(ImplementsDatabase):
         pool, connection = await self._acquire()
 
         try:
-            async with connection.transaction():
+            async with _unit(connection):
                 self._blocks[task] = connection
 
                 try:
@@ -234,7 +259,16 @@ class PostgresDatabase(ImplementsDatabase):
                 finally:
                     del self._blocks[task]
         finally:
-            await pool.release(connection)
+            await _release(pool, connection)
+
+    @override
+    async def attempt[T](self, work: Callable[[], Awaitable[T]]) -> OnSuccess[T]:
+        try:
+            return await work()
+        except _FAILED:
+            logger.exception("PostgreSQL failed during a unit of work.")
+
+            return DatabaseError.FAILED
 
     @override
     async def migrate(self, directory: Path) -> OnSuccess[list[str]]:
@@ -255,7 +289,7 @@ class PostgresDatabase(ImplementsDatabase):
                 if outcome:
                     applied.append(path.name)
         finally:
-            await pool.release(connection)
+            await _release(pool, connection)
 
         if applied:
             logger.info("Applied database migrations.", extra={"names": applied})
@@ -296,7 +330,7 @@ class PostgresDatabase(ImplementsDatabase):
                 if attempt == _ATTEMPTS:
                     raise
             finally:
-                await pool.release(connection)
+                await _release(pool, connection)
 
             await asyncio.sleep(_FIRST_DELAY_SECONDS * attempt)
             attempt += 1
@@ -332,9 +366,54 @@ class PostgresDatabase(ImplementsDatabase):
                     timeout=_CONNECT_TIMEOUT_SECONDS,
                     command_timeout=self._command_timeout,
                     init=_read_numeric_as_number,
+                    server_settings=_SESSION,
                 )
 
             return self._pool
+
+
+async def _release(pool: _Pool, connection: _Connection) -> None:
+    """asyncpg closes a connection that is not clean when the time is up, and the pool
+    opens another in its place. The error stays here: the caller has a result, or an
+    error of its own."""
+
+    try:
+        await pool.release(connection, timeout=_CLEAN_UP_PATIENCE_SECONDS)
+    except _FAILED as error:
+        logger.warning(
+            "A database connection was closed: it could not be cleaned up.",
+            extra={"error": type(error).__name__},
+        )
+
+
+@asynccontextmanager
+async def _unit(connection: _Connection) -> AsyncGenerator[None]:
+    """The transaction of asyncpg, which waits for a rollback as long as for any other
+    statement."""
+
+    transaction = connection.transaction()
+    await transaction.start()
+    is_done = False
+
+    try:
+        yield
+        is_done = True
+    finally:
+        if not is_done:
+            await _roll_back(connection, transaction)
+
+    await transaction.commit()
+
+
+async def _roll_back(connection: _Connection, transaction: Transaction) -> None:
+    try:
+        async with asyncio.timeout(_CLEAN_UP_PATIENCE_SECONDS):
+            await transaction.rollback()
+    except _FAILED:
+        # The server rolls back when it sees that the connection is gone. The pool may
+        # have taken this one back already.
+        with suppress(asyncpg.InterfaceError):
+            connection.terminate()
 
 
 def _bindable(params: Params) -> tuple[object, ...]:
@@ -372,7 +451,10 @@ async def _read_numeric_as_number(connection: _Connection) -> None:
 
 
 async def _lock_migrations(connection: _Connection) -> None:
-    """Held until the transaction ends, so a process that dies lets it go."""
+    """Held until the transaction ends, so a process that dies lets it go. A migration
+    waits for another one, and for the locks of its own statements, however long."""
+
+    await connection.execute("SET LOCAL lock_timeout = 0")
 
     await connection.execute(
         "SELECT pg_advisory_xact_lock($1)",
