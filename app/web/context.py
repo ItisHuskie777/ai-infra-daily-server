@@ -11,10 +11,11 @@ from app.keys import Keyrings
 from app.repositories.account_data import AccountDataRepository
 from app.repositories.audit_log import AuditLogRepository
 from app.repositories.consents import ConsentRepository
+from app.repositories.deliveries import DeliveryRepository
 from app.repositories.delivery_history import DeliveryHistoryRepository
+from app.repositories.edition_control import EditionControl
 from app.repositories.email_events import EmailEventRepository
 from app.repositories.login_tokens import LoginTokenRepository
-from app.repositories.operator_sources import OperatorSourceRepository
 from app.repositories.outbox_queue import OutboxQueueRepository
 from app.repositories.rate_limits import RateLimitRepository
 from app.repositories.reactions import ReactionRepository
@@ -39,10 +40,11 @@ class WebContext:
     account_data: AccountDataRepository
     audit_log: AuditLogRepository
     consents: ConsentRepository
-    deliveries: DeliveryHistoryRepository
+    deliveries: DeliveryRepository
+    delivery_history: DeliveryHistoryRepository
+    edition_control: EditionControl
     email_events: EmailEventRepository
     login_tokens: LoginTokenRepository
-    operator_sources: OperatorSourceRepository
     outbox: OutboxQueueRepository
     rate_limits: RateLimitRepository
     reactions: ReactionRepository
@@ -70,10 +72,11 @@ def create_context(
         account_data=AccountDataRepository(database),
         audit_log=AuditLogRepository(database),
         consents=ConsentRepository(database),
-        deliveries=DeliveryHistoryRepository(database),
+        deliveries=DeliveryRepository(database),
+        delivery_history=DeliveryHistoryRepository(database),
+        edition_control=EditionControl(database),
         email_events=EmailEventRepository(database),
         login_tokens=LoginTokenRepository(database),
-        operator_sources=OperatorSourceRepository(database),
         outbox=OutboxQueueRepository(database),
         rate_limits=RateLimitRepository(database),
         reactions=ReactionRepository(database),

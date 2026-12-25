@@ -1,7 +1,6 @@
 from ._common import StoreError
 from .edition_control import EditionControl
 from .edition_control import EditionControlError
-from .edition_control import ImplementsEditionControl
 from .events import EventRepository
 from .events import ImplementsEventRepository
 from .items import EmbeddedItem

@@ -103,8 +103,8 @@ def _networks(name: str) -> tuple[Network, ...]:
 API_HOST = _text("API_HOST", "127.0.0.1")
 API_PORT = _integer("API_PORT", 8000, low=1, high=65_535)
 # An empty cookie means nobody has connected that platform: its sources are off.
-XIAOHONGSHU_COOKIE = os.environ.get("XIAOHONGSHU_COOKIE", "")
-X_COOKIE = os.environ.get("X_COOKIE", "")
+XIAOHONGSHU_COOKIE = _text("XIAOHONGSHU_COOKIE")
+X_COOKIE = _text("X_COOKIE")
 LOG_LEVEL = _text("LOG_LEVEL", "INFO")
 
 if LOG_LEVEL not in _LOG_LEVELS:
@@ -422,7 +422,8 @@ OPTIONAL: dict[Command, tuple[str, ...]] = {
         "POOL_KEYWORDS_MAX",
         "POOL_KEYWORD_MIN_USERS",
     ),
-    "admin": ("LOG_LEVEL", *_DATABASE_POOL),
+    # The keys: to find the suppression of an address.
+    "admin": ("LOG_LEVEL", *_DATABASE_POOL, "EMAIL_HMAC_KEYS"),
     "import-legacy": (
         "LOG_LEVEL",
         *_DATABASE_POOL,

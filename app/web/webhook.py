@@ -224,7 +224,7 @@ async def _record(
             user_id=None if user is None else user.id,
             delivery_id=None
             if user is None
-            else await ctx.deliveries.find_by_message(
+            else await ctx.delivery_history.find_by_message(
                 event.data.email_id, user_id=user.id
             ),
             type_=type_,

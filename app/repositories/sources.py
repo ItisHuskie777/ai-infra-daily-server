@@ -39,6 +39,10 @@ class ImplementsSourceRepository(ABC):
     async def find_by_id(self, source_id: str) -> OnSuccess[Source]: ...
 
     @abstractmethod
+    async def add(self, source: Source) -> bool:
+        """False when the id is taken; the stored source is left as it is."""
+
+    @abstractmethod
     async def seed(self, sources: Sequence[Source], *, now: datetime) -> int:
         """Inserts the sources that do not exist yet and returns how many. Existing rows
         take the seed's name, category, language and config, while `enabled` and
@@ -88,6 +92,28 @@ class SourceRepository(ImplementsSourceRepository):
             return StoreError.NOT_FOUND
 
         return _to_source(row)
+
+    @override
+    async def add(self, source: Source) -> bool:
+        added = await self._db.execute(
+            "INSERT INTO sources (id, name, kind, category, language, enabled, weight, "
+            "config_json, terms_reference, created_at, updated_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, app_now(), app_now()) "
+            "ON CONFLICT (id) DO NOTHING",
+            (
+                source.id,
+                source.name,
+                source.kind,
+                source.category,
+                source.language,
+                int(source.enabled),
+                source.weight,
+                source.config.model_dump_json(),
+                source.terms_reference,
+            ),
+        )
+
+        return added == 1
 
     @override
     async def seed(self, sources: Sequence[Source], *, now: datetime) -> int:
@@ -173,4 +199,7 @@ def _to_source(row: Row) -> Source:
         enabled=bool(row["enabled"]),
         weight=float(str(row["weight"])),
         config=_CONFIG.validate_json(str(row["config_json"])),
+        terms_reference=None
+        if row["terms_reference"] is None
+        else str(row["terms_reference"]),
     )

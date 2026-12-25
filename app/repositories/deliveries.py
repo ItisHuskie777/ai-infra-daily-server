@@ -310,6 +310,25 @@ class DeliveryRepository:
 
         return len(rows)
 
+    async def mark_capped(self, *, limit: int) -> int:
+        """Notes on each delivery that is due and waits for the next day of the cap why
+        it does. The count is that of `mark_deferred`."""
+
+        rows = await self._db.execute_returning(
+            self._db.dialect.claim(
+                table="deliveries",
+                where="state IN ('queued', 'built') AND claimed_by IS NULL "
+                "AND available_at <= app_now() AND expires_at > app_now() "
+                "AND error IS NULL",
+                order_by="available_at",
+                assignments="error = 'daily_cap'",
+                returning="deliveries.id",
+            ),
+            (limit,),
+        )
+
+        return len(rows)
+
     async def store_build(
         self, delivery: ClaimedDelivery, pins: DeliveryPins, *, seconds: float
     ) -> OnSuccess[None]:
@@ -376,6 +395,28 @@ class DeliveryRepository:
             f"state = 'queued', {_CLEARED_PINS}, attempts = attempts - 1, "
             "claimed_by = NULL, available_at = app_now()",
             (),
+        )
+
+    async def take_back_built(self, edition_id: str) -> None:
+        """Digests of an edition that was withdrawn are built again. A claim gives back
+        the attempt it counted: the withdrawal is not the fault of the delivery."""
+
+        await self._db.execute(
+            f"UPDATE deliveries SET state = 'queued', {_CLEARED_PINS}, "  # nosec B608
+            "attempts = CASE WHEN claimed_by IS NULL THEN attempts "
+            "ELSE attempts - 1 END, "
+            "claimed_by = NULL, available_at = app_now() "
+            "WHERE state = 'built' AND edition_id = ?",
+            (edition_id,),
+        )
+
+    async def cancel_open(self, user_id: str) -> int:
+        """A digest that is already with the provider cannot be called back."""
+
+        return await self._db.execute(
+            "UPDATE deliveries SET state = 'cancelled', finished_at = app_now() "  # nosec B608
+            f"WHERE user_id = ? AND {_OPEN}",
+            (user_id,),
         )
 
     async def put_in_batch(

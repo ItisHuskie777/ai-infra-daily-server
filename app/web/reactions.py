@@ -227,7 +227,7 @@ async def _apply(ctx: WebContext, reaction: Reaction) -> OnSuccess[str]:
         if (
             user is None
             or user.status is not UserStatus.ACTIVE
-            or not await ctx.deliveries.belongs_to(
+            or not await ctx.delivery_history.belongs_to(
                 reaction.delivery_id, user_id=user.id
             )
         ):

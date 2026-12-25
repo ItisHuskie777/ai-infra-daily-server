@@ -157,6 +157,8 @@ class Source(Model):
     enabled: bool
     weight: float = Field(ge=SOURCE_WEIGHT_MIN, le=SOURCE_WEIGHT_MAX)
     config: SourceConfig
+    # Where an operator noted that the terms of use allow this.
+    terms_reference: str | None = None
 
     @property
     def kind(self) -> SourceKind:
