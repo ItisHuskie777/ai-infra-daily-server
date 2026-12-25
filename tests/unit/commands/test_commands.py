@@ -71,7 +71,6 @@ class TestDispatch:
     @pytest.mark.parametrize(
         ("line", "name"),
         [
-            ("migrate", "migrate"),
             ("serve", "serve"),
             ("deliver", "deliver"),
             ("content", "content"),

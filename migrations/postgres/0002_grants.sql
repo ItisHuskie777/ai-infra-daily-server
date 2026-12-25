@@ -24,7 +24,7 @@ END
 $$;
 
 GRANT USAGE ON SCHEMA public TO aid_app, aid_content, aid_maintain;
-GRANT SELECT ON schema_migrations TO aid_app, aid_maintain;
+GRANT SELECT ON schema_migrations TO aid_app, aid_content, aid_maintain;
 
 -- The API, the delivery workers and the operator commands.
 GRANT SELECT, INSERT, UPDATE, DELETE ON

@@ -55,6 +55,8 @@ _TABLES = {
     "users",
 }
 _USER_OWNED = {
+    "login_tokens",
+    "outbox",
     "consents",
     "deliveries",
     "email_events",

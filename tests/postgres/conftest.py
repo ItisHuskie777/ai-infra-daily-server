@@ -3,6 +3,7 @@ from collections.abc import AsyncGenerator
 import pytest
 
 from app.adapters.postgres import PostgresDatabase
+from tests.fakes import stores
 
 
 @pytest.fixture
@@ -27,3 +28,13 @@ async def rivals(postgres_url: str) -> AsyncGenerator[list[PostgresDatabase]]:
 
     for rival in opened:
         await rival.close()
+
+
+@pytest.fixture
+async def empty_url(postgres_server: str) -> AsyncGenerator[str]:
+    name = stores.new_name()
+    await stores.create(postgres_server, name, options="TEMPLATE template0")
+
+    yield stores.address_of(postgres_server, name)
+
+    await stores.drop(postgres_server, name)

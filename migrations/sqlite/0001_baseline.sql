@@ -206,6 +206,7 @@ CREATE INDEX consents_user ON consents (user_id);
 
 CREATE TABLE login_tokens (
   token_hash TEXT NOT NULL PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
   email_hmac TEXT NOT NULL,
   purpose TEXT NOT NULL CHECK (purpose IN ('confirm', 'login')),
   nonce_hash TEXT NOT NULL,
@@ -214,6 +215,7 @@ CREATE TABLE login_tokens (
   used_at TEXT
 );
 CREATE INDEX login_tokens_address ON login_tokens (email_hmac, purpose);
+CREATE INDEX login_tokens_user ON login_tokens (user_id);
 CREATE INDEX login_tokens_expiry ON login_tokens (expires_at);
 
 CREATE TABLE sessions (
@@ -296,20 +298,28 @@ CREATE TABLE send_batches (
 CREATE INDEX send_batches_open ON send_batches (available_at)
   WHERE state IN ('pending', 'sending');
 
+-- One mail to one address. It is claimed and fenced like a delivery, and is worthless
+-- once the token in it has expired. No user stands behind a mail to an unknown address.
 CREATE TABLE outbox (
   id TEXT NOT NULL PRIMARY KEY,
   kind TEXT NOT NULL CHECK (kind IN ('confirm', 'login', 'unsubscribe')),
+  user_id TEXT REFERENCES users (id) ON DELETE CASCADE,
   email TEXT NOT NULL,
   payload_json TEXT NOT NULL,
   state TEXT NOT NULL
     CHECK (state IN ('queued', 'sending', 'sent', 'failed')),
   attempts INTEGER NOT NULL DEFAULT 0,
+  claim_epoch INTEGER NOT NULL DEFAULT 0,
+  claimed_by TEXT,
   available_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
   provider_message_id TEXT,
   created_at TEXT NOT NULL,
   sent_at TEXT
 );
-CREATE INDEX outbox_queued ON outbox (available_at) WHERE state = 'queued';
+CREATE INDEX outbox_open ON outbox (available_at)
+  WHERE state IN ('queued', 'sending');
+CREATE INDEX outbox_user ON outbox (user_id);
 
 CREATE TABLE reactions (
   id TEXT NOT NULL PRIMARY KEY,

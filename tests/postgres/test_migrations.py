@@ -1,5 +1,4 @@
 import asyncio
-from collections.abc import AsyncGenerator
 from pathlib import Path
 
 import pytest
@@ -12,16 +11,6 @@ from tests.instrumentation import logs
 pytestmark = pytest.mark.postgres
 
 _FILES = stores.MIGRATIONS / "postgres"
-
-
-@pytest.fixture
-async def empty_url(postgres_server: str) -> AsyncGenerator[str]:
-    name = stores.new_name()
-    await stores.create(postgres_server, name, options="TEMPLATE template0")
-
-    yield stores.address_of(postgres_server, name)
-
-    await stores.drop(postgres_server, name)
 
 
 async def _applied(database: PostgresDatabase) -> list[object]:

@@ -71,7 +71,11 @@ class TestContentRole:
     ) -> None:
         readable = await _tables(database, "aid_content", "SELECT")
 
-        assert readable == _CONTENT_WRITES | {"system_flags", "pool_keywords"}
+        assert readable == _CONTENT_WRITES | {
+            "system_flags",
+            "pool_keywords",
+            "schema_migrations",
+        }
 
         for right in ("INSERT", "UPDATE", "DELETE"):
             assert await _tables(database, "aid_content", right) == _CONTENT_WRITES
