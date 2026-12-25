@@ -2,8 +2,8 @@ from typing import override
 from urllib.parse import quote
 
 from app import logging
-from app.context import AbstractContext
 from app.context import ImplementsSourceAdapter
+from app.context import StageContext
 from app.models import ItemKind
 from app.models import Source
 from app.models import SourceItem
@@ -32,7 +32,7 @@ class YoutubeAdapter(ImplementsSourceAdapter):
 
     @override
     async def fetch(
-        self, ctx: AbstractContext, source: Source
+        self, ctx: StageContext, source: Source
     ) -> OnSuccess[list[SourceItem]]:
         if not isinstance(source.config, YoutubeConfig):
             return FetchError.UNSUPPORTED

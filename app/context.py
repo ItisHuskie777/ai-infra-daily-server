@@ -1,6 +1,7 @@
 from abc import ABC
 from abc import abstractmethod
 from collections.abc import Mapping
+from typing import Protocol
 from typing import override
 
 from app import keys
@@ -42,6 +43,38 @@ from app.repositories import ThreadRepository
 from app.result import OnSuccess
 
 _NO_KEYS = Keyrings()
+
+
+class StageContext(Protocol):
+    """What the stages that both versions run may depend on. It has no reader, key,
+    email or digest in it, so a stage written against it cannot reach one."""
+
+    @property
+    def http(self) -> ImplementsHttp: ...
+
+    @property
+    def llm(self) -> ImplementsLlm: ...
+
+    @property
+    def embeddings(self) -> ImplementsEmbeddings: ...
+
+    @property
+    def browser(self) -> ImplementsBrowser | None: ...
+
+    @property
+    def clock(self) -> ImplementsClock: ...
+
+    @property
+    def sources(self) -> ImplementsSourceRepository: ...
+
+    @property
+    def items(self) -> ImplementsItemRepository: ...
+
+    @property
+    def events(self) -> ImplementsEventRepository: ...
+
+    @property
+    def threads(self) -> ImplementsThreadRepository: ...
 
 
 class AbstractContext(ABC):
@@ -136,7 +169,7 @@ class ImplementsSourceAdapter(ABC):
 
     @abstractmethod
     async def fetch(
-        self, ctx: AbstractContext, source: Source
+        self, ctx: StageContext, source: Source
     ) -> OnSuccess[list[SourceItem]]: ...
 
 

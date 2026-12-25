@@ -9,10 +9,11 @@ from pydantic import Field
 
 from app import logging
 from app import settings
-from app.context import AbstractContext
+from app.context import StageContext
 from app.models import EventScore
 from app.models import EventWithItems
 from app.models import Interests
+from app.models import Model
 from app.models import RankedEvent
 from app.models import Source
 from app.models import SourceCategory
@@ -87,11 +88,25 @@ class _ScoreSheet(BaseModel):
     scores: list[_EventScore]
 
 
-class _Score(BaseModel):
+class Judgement(BaseModel):
     relevance: float
     rationale: str
     topics: tuple[Topic, ...] = ()
+    # False for the keyword score that stands in when the model gives none.
     from_model: bool = True
+
+
+class Rubric(Model):
+    """What the model judges events against. A stored score is used again only while
+    `identity`, which covers all of the rest, is the same."""
+
+    system_prompt: str
+    # Opens the prompt, before the topics and the events.
+    preface: tuple[str, ...]
+    topics: tuple[tuple[Topic, str], ...]
+    identity: str
+    # For the keyword score alone; the model sees `preface`.
+    interests: Interests = Interests()
 
 
 # Keyword cues for the heuristic fallback, so events keep a category without the model.
@@ -128,22 +143,37 @@ def _describe_event(event: EventWithItems, sources: Mapping[str, Source]) -> str
     return "\n".join(lines)
 
 
+def _reader_rubric(interests: Interests) -> Rubric:
+    profile = interests.model_dump_json(include=set(_PROFILE_FIELDS_SEEN_BY_MODEL))
+
+    return Rubric(
+        system_prompt=_RANK_SYSTEM_PROMPT,
+        preface=(
+            "Reader profile:",
+            _describe_list("Topics", interests.topics),
+            _describe_list("Keywords to favour", interests.keywords_include),
+            _describe_list("Keywords to avoid", interests.keywords_exclude),
+            _describe_list("Followed authors", interests.followed_authors),
+            _describe_list("Blocked sources", interests.blocked_sources),
+            f"Technical depth: {interests.technical_depth}",
+        ),
+        topics=_TOPIC_LINES,
+        # NOTE: Topic weights are applied after the model and are left out.
+        identity=f"{profile}\n{_PROMPT_FINGERPRINT}",
+        interests=interests,
+    )
+
+
 def _build_rank_prompt(
-    interests: Interests,
+    rubric: Rubric,
     events: Sequence[EventWithItems],
     sources: Mapping[str, Source],
 ) -> str:
     lines = [
-        "Reader profile:",
-        _describe_list("Topics", interests.topics),
-        _describe_list("Keywords to favour", interests.keywords_include),
-        _describe_list("Keywords to avoid", interests.keywords_exclude),
-        _describe_list("Followed authors", interests.followed_authors),
-        _describe_list("Blocked sources", interests.blocked_sources),
-        f"Technical depth: {interests.technical_depth}",
+        *rubric.preface,
         "",
         "Topics (key: meaning):",
-        *(f"  {topic.value}: {label}" for topic, label in _TOPIC_LINES),
+        *(f"  {topic.value}: {label}" for topic, label in rubric.topics),
         "",
         "Events:",
         *(_describe_event(event, sources) for event in events),
@@ -178,7 +208,7 @@ def _count_matches(text: str, keywords: Sequence[str]) -> int:
     return sum(1 for keyword in keywords if keyword.lower() in text)
 
 
-def _heuristic_score(event: EventWithItems, interests: Interests) -> _Score:
+def _heuristic_score(event: EventWithItems, interests: Interests) -> Judgement:
     """Keyword and engagement based stand-in for when the model is unavailable."""
     text = "\n".join([event.title, *(item.title for item in event.items)]).lower()
 
@@ -201,7 +231,7 @@ def _heuristic_score(event: EventWithItems, interests: Interests) -> _Score:
         + _HEURISTIC_PER_ENGAGEMENT_DECADE * math.log10(1 + engagement)
     )
 
-    return _Score(
+    return Judgement(
         relevance=_clamped(relevance),
         rationale=(
             f"Heuristic score (model unavailable): {matches} keyword matches, "
@@ -227,14 +257,14 @@ def _heuristic_topics(text: str) -> tuple[Topic, ...]:
 
 
 async def _score_batch(
-    ctx: AbstractContext,
-    interests: Interests,
+    ctx: StageContext,
+    rubric: Rubric,
     events: Sequence[EventWithItems],
     sources: Mapping[str, Source],
-) -> dict[str, _Score]:
+) -> dict[str, Judgement]:
     generated = await ctx.llm.complete_json(
-        system=_RANK_SYSTEM_PROMPT,
-        user=_build_rank_prompt(interests, events, sources),
+        system=rubric.system_prompt,
+        user=_build_rank_prompt(rubric, events, sources),
         schema=_ScoreSheet,
         temperature=0.0,
     )
@@ -245,10 +275,10 @@ async def _score_batch(
             extra={"error": str(generated), "events": len(events)},
         )
 
-        return {event.id: _heuristic_score(event, interests) for event in events}
+        return {event.id: _heuristic_score(event, rubric.interests) for event in events}
 
     scores = {
-        score.event_id: _Score(
+        score.event_id: Judgement(
             relevance=_clamped(score.relevance),
             rationale=score.rationale,
             topics=_known_topics(score.topics),
@@ -262,35 +292,30 @@ async def _score_batch(
                 "Model returned no score for event; using the heuristic score.",
                 extra={"event_id": event.id},
             )
-            scores[event.id] = _heuristic_score(event, interests)
+            scores[event.id] = _heuristic_score(event, rubric.interests)
 
     return scores
 
 
-def _signature(event: EventWithItems, interests: Interests) -> str:
-    """Changes when the event gains or loses items, the profile the model reads
-    changes or the instructions change; topic weights are applied after the model and
-    are left out."""
-    profile = interests.model_dump_json(include=set(_PROFILE_FIELDS_SEEN_BY_MODEL))
-    material = "\n".join(
-        [*sorted(item.id for item in event.items), profile, _PROMPT_FINGERPRINT]
-    )
+def _signature(event: EventWithItems, rubric: Rubric) -> str:
+    """Changes when the event gains or loses items or the rubric changes."""
+    material = "\n".join([*sorted(item.id for item in event.items), rubric.identity])
 
     return hashlib.sha256(material.encode()).hexdigest()[:_SIGNATURE_LENGTH]
 
 
-async def _score_all(
-    ctx: AbstractContext,
-    interests: Interests,
+async def judge(
+    ctx: StageContext,
+    rubric: Rubric,
     events: Sequence[EventWithItems],
     sources: Mapping[str, Source],
-) -> dict[str, _Score]:
+) -> dict[str, Judgement]:
     """Reuses stored scores for unchanged events and scores the rest in concurrent
     batches; only scores that came from the model are stored."""
-    signatures = {event.id: _signature(event, interests) for event in events}
+    signatures = {event.id: _signature(event, rubric) for event in events}
     cached = await ctx.events.scores(list(signatures))
     scores = {
-        event_id: _Score(
+        event_id: Judgement(
             relevance=stored.relevance,
             rationale=stored.rationale,
             topics=stored.topics,
@@ -301,9 +326,9 @@ async def _score_all(
     pending = [event for event in events if event.id not in scores]
     semaphore = asyncio.Semaphore(settings.RANK_CONCURRENCY)
 
-    async def scored(batch: Sequence[EventWithItems]) -> dict[str, _Score]:
+    async def scored(batch: Sequence[EventWithItems]) -> dict[str, Judgement]:
         async with semaphore:
-            return await _score_batch(ctx, interests, batch, sources)
+            return await _score_batch(ctx, rubric, batch, sources)
 
     batches = [
         pending[start : start + _RANK_BATCH_SIZE]
@@ -333,7 +358,7 @@ async def _score_all(
     return scores
 
 
-def _paper_topics(
+def topics_in_field(
     event: EventWithItems, topics: tuple[Topic, ...], paper_sources: set[str]
 ) -> tuple[Topic, ...] | None:
     """An event reported only by paper feeds is filed under research when it is in the
@@ -367,8 +392,8 @@ def _without_blocked(
     return kept
 
 
-async def _load_threads(
-    ctx: AbstractContext, events: Sequence[EventWithItems]
+async def load_threads(
+    ctx: StageContext, events: Sequence[EventWithItems]
 ) -> dict[str, Thread]:
     threads: dict[str, Thread] = {}
 
@@ -389,8 +414,8 @@ async def _load_threads(
     return threads
 
 
-async def _centroid_vectors(
-    ctx: AbstractContext, events: Sequence[RankedEvent]
+async def centroid_vectors(
+    ctx: StageContext, events: Sequence[RankedEvent]
 ) -> dict[str, Vector]:
     vectors: dict[str, Vector] = {}
 
@@ -407,7 +432,7 @@ async def _centroid_vectors(
 
 
 async def rank_events(
-    ctx: AbstractContext,
+    ctx: StageContext,
     interests: Interests,
     sources: Sequence[Source],
     events: Sequence[EventWithItems],
@@ -423,19 +448,19 @@ async def rank_events(
     if len(eligible) == 0:
         return []
 
-    scores = await _score_all(ctx, interests, eligible, sources_by_id)
+    scores = await judge(ctx, _reader_rubric(interests), eligible, sources_by_id)
     paper_sources = {
         source.id for source in sources if source.category is SourceCategory.PAPER
     }
     topics = {
         event.id: found
         for event in eligible
-        if (found := _paper_topics(event, scores[event.id].topics, paper_sources))
+        if (found := topics_in_field(event, scores[event.id].topics, paper_sources))
         is not None
     }
     eligible = [event for event in eligible if event.id in topics]
 
-    threads = await _load_threads(ctx, eligible)
+    threads = await load_threads(ctx, eligible)
     now = ctx.clock.now()
 
     ranked = [
@@ -467,7 +492,7 @@ async def rank_events(
     )
 
     pool = ranked[: settings.DIVERSIFY_POOL_SIZE]
-    ranked = recommend.diversify(ranked, await _centroid_vectors(ctx, pool))
+    ranked = recommend.diversify(ranked, await centroid_vectors(ctx, pool))
     logger.info("Ranked events.", extra={"events": len(events), "ranked": len(ranked)})
 
     return ranked

@@ -1,5 +1,5 @@
 from app import logging
-from app.context import AbstractContext
+from app.context import StageContext
 from app.models import SourceItem
 
 logger = logging.get_logger(__name__)
@@ -11,7 +11,7 @@ def build_embedding_text(item: SourceItem) -> str:
     return f"{item.title}\n{item.text[:_EMBEDDING_TEXT_LIMIT]}"
 
 
-async def embed_pending_items(ctx: AbstractContext, *, batch_size: int = 50) -> int:
+async def embed_pending_items(ctx: StageContext, *, batch_size: int = 50) -> int:
     """Embeds every stored item without a vector, batch by batch, until none remain."""
     limit = max(1, batch_size)
     seen: set[str] = set()

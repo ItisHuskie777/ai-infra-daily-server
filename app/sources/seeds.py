@@ -1,4 +1,4 @@
-from app.context import AbstractContext
+from app.context import StageContext
 from app.models import BlueskyConfig
 from app.models import HackerNewsConfig
 from app.models import Language
@@ -356,7 +356,7 @@ DEFAULT_SOURCES: tuple[Source, ...] = (
 )
 
 
-async def seed_default_sources(ctx: AbstractContext) -> int:
+async def seed_default_sources(ctx: StageContext) -> int:
     """Inserts the seeds the database lacks and brings the others up to date with this
     file, so a corrected feed address reaches a database seeded earlier. The owner's
     `enabled` and `weight` are never overwritten."""

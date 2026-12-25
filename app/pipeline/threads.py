@@ -7,6 +7,7 @@ from datetime import tzinfo
 from app import logging
 from app import settings
 from app.context import AbstractContext
+from app.context import StageContext
 from app.models import Event
 from app.models import Thread
 from app.pipeline import _keywords
@@ -82,7 +83,7 @@ def _local_date(moment: datetime, zone: tzinfo) -> str:
     return moment.astimezone(zone).date().isoformat()
 
 
-async def _load_events(ctx: AbstractContext, event_ids: Sequence[str]) -> list[Event]:
+async def _load_events(ctx: StageContext, event_ids: Sequence[str]) -> list[Event]:
     events: list[Event] = []
 
     for event_id in dict.fromkeys(event_ids):
@@ -99,7 +100,7 @@ async def _load_events(ctx: AbstractContext, event_ids: Sequence[str]) -> list[E
 
 
 async def _load_thread(
-    ctx: AbstractContext, state: _LinkState, thread_id: str
+    ctx: StageContext, state: _LinkState, thread_id: str
 ) -> Thread | None:
     cached = state.threads.get(thread_id)
 
@@ -117,7 +118,7 @@ async def _load_thread(
 
 
 async def _attach(
-    ctx: AbstractContext,
+    ctx: StageContext,
     state: _LinkState,
     event: Event,
     thread: Thread,
@@ -138,7 +139,7 @@ async def _attach(
 
 
 async def _match_pinned(
-    ctx: AbstractContext, state: _LinkState, events: Sequence[Event]
+    ctx: StageContext, state: _LinkState, events: Sequence[Event]
 ) -> list[Event]:
     """Assigns events to pinned threads whose query keywords all appear in the event
     text (FR4.2); returns the events left over."""
@@ -175,7 +176,7 @@ async def _match_pinned(
     return remaining
 
 
-async def _embed_event(ctx: AbstractContext, event: Event) -> Vector:
+async def _embed_event(ctx: StageContext, event: Event) -> Vector:
     """The centroid item's stored vector when there is one, which spares a model call
     per event; otherwise the event text is embedded."""
     if event.centroid_item_id is not None:
@@ -197,7 +198,7 @@ async def _embed_event(ctx: AbstractContext, event: Event) -> Vector:
     return vectors[0]
 
 
-async def _stored_thread_vector(ctx: AbstractContext, thread: Thread) -> Vector | None:
+async def _stored_thread_vector(ctx: StageContext, thread: Thread) -> Vector | None:
     """The vector of the latest event's centroid item, already in the database."""
     events = await ctx.events.list_by_thread(thread.id)
     latest = max(events, key=lambda event: event.updated_at, default=None)
@@ -208,7 +209,7 @@ async def _stored_thread_vector(ctx: AbstractContext, thread: Thread) -> Vector 
     return await ctx.items.find_embedding(latest.centroid_item_id)
 
 
-async def _load_active_candidates(ctx: AbstractContext, state: _LinkState) -> None:
+async def _load_active_candidates(ctx: StageContext, state: _LinkState) -> None:
     """Uses stored vectors; only a thread without one has its title embedded."""
     active = await ctx.threads.list_active(since=inactive_since(ctx.clock.now()))
     missing: list[Thread] = []
@@ -248,7 +249,7 @@ def _best_candidate(state: _LinkState, vector: Vector) -> str | None:
 
 
 async def _create_thread_for(
-    ctx: AbstractContext, state: _LinkState, event: Event, vector: Vector
+    ctx: StageContext, state: _LinkState, event: Event, vector: Vector
 ) -> None:
     thread_id = thread_id_for(event.id)
     existing = await _load_thread(ctx, state, thread_id)
@@ -277,7 +278,7 @@ async def _create_thread_for(
 
 
 async def _link_by_similarity(
-    ctx: AbstractContext, state: _LinkState, event: Event
+    ctx: StageContext, state: _LinkState, event: Event
 ) -> None:
     vector = await _embed_event(ctx, event)
     match = _best_candidate(state, vector)
@@ -291,12 +292,20 @@ async def _link_by_similarity(
 
 
 async def link_events_to_threads(ctx: AbstractContext, event_ids: Sequence[str]) -> int:
+    """Counts the days of a story in the owner's timezone."""
+    profile = await ctx.preferences.profile()
+
+    return await link_events(ctx, event_ids, zone=schedule.zone_for(profile.timezone))
+
+
+async def link_events(
+    ctx: StageContext, event_ids: Sequence[str], *, zone: tzinfo
+) -> int:
     """Pinned queries take precedence; an event already in a thread only refreshes that
     thread's day count; the rest join the most similar active thread or start a new
     one (FR4.1). Returns the number of events linked."""
     events = await _load_events(ctx, event_ids)
-    profile = await ctx.preferences.profile()
-    state = _LinkState(schedule.zone_for(profile.timezone))
+    state = _LinkState(zone)
     unpinned = await _match_pinned(ctx, state, events)
     unlinked: list[Event] = []
 
@@ -338,7 +347,7 @@ async def link_events_to_threads(ctx: AbstractContext, event_ids: Sequence[str])
 
 
 async def set_pinned(
-    ctx: AbstractContext, thread_id: str, *, pinned: bool
+    ctx: StageContext, thread_id: str, *, pinned: bool
 ) -> OnSuccess[Thread]:
     """The one place a thread is pinned or unpinned, for the email link, the API and
     the command line alike; a pin stores the keywords later events are matched on."""

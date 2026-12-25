@@ -4,7 +4,7 @@ from pydantic import BaseModel
 from pydantic import Field
 
 from app import logging
-from app.context import AbstractContext
+from app.context import StageContext
 from app.models import DigestEventPlacement
 from app.pipeline import _untrusted
 from app.result import is_error
@@ -16,11 +16,20 @@ _SYSTEM_PROMPT = (
     "You are the editor of a daily AI-news email. You catch duplicate stories before "
     "the email goes out. " + _untrusted.RULE
 )
+_SAME_STORY_RULE = (
+    '- "same_story": groups of candidate numbers that cover one story, for '
+    "example the same announcement in English and in Chinese, or several "
+    "reactions to one event. Group only when you are confident."
+)
 
 
 class _Plan(BaseModel):
     same_story: list[list[int]] = Field(default_factory=list)
     repeats: list[int] = Field(default_factory=list)
+
+
+class _Groups(BaseModel):
+    same_story: list[list[int]] = Field(default_factory=list)
 
 
 def _describe(index: int, placement: DigestEventPlacement) -> str:
@@ -30,6 +39,14 @@ def _describe(index: int, placement: DigestEventPlacement) -> str:
     headlines = " | ".join(_untrusted.fence(item.title) for item in items[:3])
 
     return f"[{index}] ({placement.section}) {headlines}"
+
+
+def _candidate_lines(placements: Sequence[DigestEventPlacement]) -> list[str]:
+    return [
+        "Today's candidate stories, numbered, with up to three headlines each:",
+        *(_describe(index, placement) for index, placement in enumerate(placements)),
+        "",
+    ]
 
 
 def _build_prompt(
@@ -45,19 +62,12 @@ def _build_prompt(
 
     return "\n".join(
         [
-            "Today's candidate stories, numbered, with up to three headlines each:",
-            *(
-                _describe(index, placement)
-                for index, placement in enumerate(placements)
-            ),
-            "",
+            *_candidate_lines(placements),
             "Headlines already sent in the last few days:",
             recent,
             "",
             "Return JSON with two lists:",
-            '- "same_story": groups of candidate numbers that cover one story, for '
-            "example the same announcement in English and in Chinese, or several "
-            "reactions to one event. Group only when you are confident.",
+            _SAME_STORY_RULE,
             '- "repeats": candidate numbers that only repeat a story already sent, '
             "with no new development since.",
         ]
@@ -119,7 +129,7 @@ def apply_plan(
 
 
 async def review(
-    ctx: AbstractContext,
+    ctx: StageContext,
     placements: Sequence[DigestEventPlacement],
     *,
     recent_titles: Sequence[str],
@@ -156,3 +166,35 @@ async def review(
     )
 
     return reviewed
+
+
+async def merge_same_story(
+    ctx: StageContext, placements: Sequence[DigestEventPlacement]
+) -> list[DigestEventPlacement]:
+    """The part of `review` that is the same for every reader. What a reader has
+    received before is not known here, and no entry is dropped for it."""
+    if len(placements) < 2:
+        return list(placements)
+
+    found = await ctx.llm.complete_json(
+        system=_SYSTEM_PROMPT,
+        user="\n".join(
+            [
+                *_candidate_lines(placements),
+                "Return JSON with one list:",
+                _SAME_STORY_RULE,
+            ]
+        ),
+        schema=_Groups,
+        temperature=0.0,
+    )
+
+    if is_error(found):
+        logger.warning(
+            "Stories were not merged; the pool stays as it is.",
+            extra={"error": str(found), "entries": len(placements)},
+        )
+
+        return list(placements)
+
+    return apply_plan(placements, found.same_story, repeats=())

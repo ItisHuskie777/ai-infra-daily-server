@@ -10,8 +10,8 @@ import pydantic
 
 from app import logging
 from app.adapters.browser import ImplementsBrowser
-from app.context import AbstractContext
 from app.context import ImplementsSourceAdapter
+from app.context import StageContext
 from app.models import Comment
 from app.models import Engagement
 from app.models import ItemKind
@@ -415,7 +415,7 @@ class XiaohongshuAdapter(ImplementsSourceAdapter):
 
     @override
     async def fetch(
-        self, ctx: AbstractContext, source: Source
+        self, ctx: StageContext, source: Source
     ) -> OnSuccess[list[SourceItem]]:
         config = source.config
 
