@@ -11,9 +11,11 @@ import sys
 from collections.abc import Iterator
 
 import pytest
+from pydantic import ValidationError
 
 from app import logging
 from app import settings
+from app.outbox_payload import OutboxPayload
 
 
 def record(
@@ -76,6 +78,15 @@ class TestJsonFormatter:
         assert isinstance(line["exception"], str)
         assert line["exception"].startswith("Traceback")
         assert line["exception"].endswith("ValueError: broken input")
+
+    def test_a_stored_link_that_is_not_understood_is_not_quoted(self) -> None:
+        stored = '{"url": "https://news.example.org/confirm?token=t0k3n"}'
+
+        with pytest.raises(ValidationError) as refused:
+            OutboxPayload.model_validate_json(stored)
+
+        assert "expires_at" in str(refused.value)
+        assert "t0k3n" not in str(refused.value)
 
 
 class TestScoped:

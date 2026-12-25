@@ -110,7 +110,8 @@ SOURCE_WEIGHT_MAX = 2.0
 
 
 class Model(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
+    # NOTE: An error would otherwise quote the value, and with it an address or a link.
+    model_config = ConfigDict(frozen=True, extra="forbid", hide_input_in_errors=True)
 
 
 class RssConfig(Model):
