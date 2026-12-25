@@ -79,12 +79,9 @@ _DEPTH_QUIZ = Quiz(
 )
 
 
-def _topic_quiz(
-    placements: Sequence[DigestEventPlacement], *, fewer: bool
-) -> Quiz | None:
-    counts = Counter(
-        topic for placement in placements for topic in placement.event.topics
-    )
+def _topic_quiz(stories: Sequence[Sequence[Topic]], *, fewer: bool) -> Quiz | None:
+    """`stories` holds the topics of each story of the digest."""
+    counts = Counter(topic for topics in stories for topic in topics)
 
     if len(counts) < _MIN_TOPIC_OPTIONS:
         return None
@@ -108,20 +105,34 @@ def build_quizzes(
     see more of, and in turn by day, which to see less of, the length or the depth, so
     topic weights can move both ways."""
     quizzes: list[Quiz] = []
-    more = _topic_quiz(placements, fewer=False)
+    stories = [placement.event.topics for placement in placements]
+    more = _topic_quiz(stories, fewer=False)
 
     if more is not None:
         quizzes.append(more)
 
     match date_type.fromisoformat(date).toordinal() % 3:
         case 0:
-            quizzes.append(_topic_quiz(placements, fewer=True) or _LENGTH_QUIZ)
+            quizzes.append(_topic_quiz(stories, fewer=True) or _LENGTH_QUIZ)
         case 1:
             quizzes.append(_LENGTH_QUIZ)
         case _:
             quizzes.append(_DEPTH_QUIZ)
 
     return quizzes
+
+
+def quizzes_for_stories(
+    stories: Sequence[Sequence[Topic]], *, date: str
+) -> tuple[Quiz, ...]:
+    """The questions of a version 4 digest, from the topics of each story. The depth of
+    the text is not asked: every reader gets the same summaries. Equal arguments give
+    equal questions, which a repeated email depends on."""
+    more = _topic_quiz(stories, fewer=False)
+    is_even_day = date_type.fromisoformat(date).toordinal() % 2 == 0
+    second = _topic_quiz(stories, fewer=True) if is_even_day else None
+
+    return (*(() if more is None else (more,)), second or _LENGTH_QUIZ)
 
 
 def _stepped[T](ladder: Sequence[T], current: T, step: int) -> T:
