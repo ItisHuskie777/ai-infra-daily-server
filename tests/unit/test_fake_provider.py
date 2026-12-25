@@ -325,7 +325,7 @@ async def test_the_process_serves_the_mail_adapter_and_its_record_survives_a_kil
     process: tuple[subprocess.Popen[bytes], str], tmp_path: Path
 ) -> None:
     running, url = process
-    client = http.default()
+    client = http.create(user_agent="test", post_origins=(url,))
     adapter = ResendEmail(client, api_key="test", sender="", base_url=url)
     messages = [
         EmailMessage(
