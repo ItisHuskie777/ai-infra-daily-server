@@ -164,7 +164,7 @@ class TestConfigure:
 @pytest.mark.requirement("QA6a")
 class TestSecretsInALine:
     def test_a_secret_in_the_message_a_field_or_the_traceback_is_replaced(self) -> None:
-        key = settings.DEEPSEEK_API_KEY
+        key = settings.LLM_API_KEY
 
         try:
             raise RuntimeError(f"Illegal header value b'Bearer {key}'")
@@ -178,16 +178,14 @@ class TestSecretsInALine:
         line = logging._JsonFormatter().format(built)
 
         assert key not in line
-        assert json.loads(line)["message"] == "Refused [DEEPSEEK_API_KEY]."
+        assert json.loads(line)["message"] == "Refused [LLM_API_KEY]."
 
-        assert json.loads(line)["headers"] == {
-            "authorization": "Bearer [DEEPSEEK_API_KEY]"
-        }
+        assert json.loads(line)["headers"] == {"authorization": "Bearer [LLM_API_KEY]"}
 
-        assert "Bearer [DEEPSEEK_API_KEY]'" in json.loads(line)["exception"]
+        assert "Bearer [LLM_API_KEY]'" in json.loads(line)["exception"]
 
     def test_a_field_of_the_scope_is_searched_too(self) -> None:
-        with logging.scoped(note=settings.OWNER_TOKEN):
+        with logging.scoped(note=settings.OPERATOR_TOKENS[0]):
             line = formatted(record())
 
-        assert line["note"] == "[OWNER_TOKEN]"
+        assert line["note"] == "[OPERATOR_TOKENS]"

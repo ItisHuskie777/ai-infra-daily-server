@@ -1,4 +1,4 @@
-"""Runs the real commands of version 4 against PostgreSQL and the fake mail provider.
+"""Runs the real commands against PostgreSQL and the fake mail provider.
 
     uv run python -m scripts.smoke_test --migrator-url URL --app-url URL
 

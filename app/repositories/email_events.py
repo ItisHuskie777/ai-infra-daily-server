@@ -26,15 +26,17 @@ class EmailEventRepository:
         provider_event_id: str,
         user_id: str | None,
         delivery_id: str | None,
+        message_id: str | None,
         type_: EmailEventType,
     ) -> bool:
         """False when the provider reported this event before."""
 
         added = await self._db.execute(
             "INSERT INTO email_events (id, provider_event_id, user_id, delivery_id, "
-            "type, created_at) VALUES (?, ?, ?, ?, ?, app_now()) "
+            "provider_message_id, type, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, app_now()) "
             "ON CONFLICT (provider_event_id) DO NOTHING",
-            (event_id, provider_event_id, user_id, delivery_id, type_),
+            (event_id, provider_event_id, user_id, delivery_id, message_id, type_),
         )
 
         return added == 1

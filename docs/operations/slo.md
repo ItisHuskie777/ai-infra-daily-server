@@ -1,7 +1,7 @@
 # Service level objectives
 
 Both are objectives of the design. Neither has been measured in production, because
-version 4 has not run there. The load test and its result belong to the capacity document.
+the service has not run there. The load test and its result belong to the capacity document.
 
 ## Digests on time
 
@@ -9,6 +9,9 @@ version 4 has not run there. The load test and its result belong to the capacity
 
 - The due time is the reader's delivery hour plus a fixed delay of up to
   `DELIVERY_JITTER_MINUTES` that spreads the load.
+- A reader has one digest per local date. One who moves west across the date line meets the
+  same date again and gets nothing on it: from Auckland to Honolulu the next digest comes
+  47 hours after the last. This is no fault and appears in no figure.
 - On time: `aid_delivery_lateness_seconds_bucket{le="2700.0"}`.
 - All: deliveries that ended `sent`, `failed`, `expired` or `unknown`. `skipped` (nothing
   new for this reader) and `cancelled` (the reader left) are not counted, on either side.

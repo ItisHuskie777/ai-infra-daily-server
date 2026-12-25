@@ -36,9 +36,7 @@ CREATE TABLE threads (
   title TEXT NOT NULL,
   first_seen_at TEXT NOT NULL,
   last_seen_at TEXT NOT NULL,
-  day_count INTEGER NOT NULL DEFAULT 1,
-  pinned INTEGER NOT NULL DEFAULT 0 CHECK (pinned IN (0, 1)),
-  pinned_query TEXT
+  day_count INTEGER NOT NULL DEFAULT 1
 );
 CREATE INDEX threads_last_seen ON threads (last_seen_at);
 
@@ -46,7 +44,6 @@ CREATE TABLE events (
   id TEXT NOT NULL PRIMARY KEY,
   thread_id TEXT REFERENCES threads (id),
   title TEXT NOT NULL,
-  summary TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
   centroid_item_id TEXT,
@@ -91,6 +88,14 @@ CREATE TABLE event_summaries (
   title_key TEXT NOT NULL,
   created_at TEXT NOT NULL,
   PRIMARY KEY (event_id, signature)
+);
+
+-- One row: which entries of the pool the last review found to be one story.
+CREATE TABLE pool_reviews (
+  id TEXT NOT NULL PRIMARY KEY CHECK (id = 'latest'),
+  fingerprint TEXT NOT NULL,
+  same_story_json TEXT NOT NULL,
+  reviewed_at TEXT NOT NULL
 );
 
 CREATE TABLE editions (
@@ -259,6 +264,8 @@ CREATE TABLE deliveries (
     CHECK (state IN ('queued', 'claimed', 'built', 'sending', 'sent', 'skipped',
       'failed', 'unknown', 'expired', 'cancelled')),
   attempts INTEGER NOT NULL DEFAULT 0,
+  -- Claims that ran out in the hands of a worker. They are no attempts.
+  lost_claims INTEGER NOT NULL DEFAULT 0,
   claim_epoch INTEGER NOT NULL DEFAULT 0,
   claimed_by TEXT,
   available_at TEXT NOT NULL,
@@ -329,10 +336,10 @@ CREATE TABLE reactions (
   event_id TEXT,
   source_id TEXT,
   question TEXT
-    CHECK (question IN ('topics', 'fewer_topics', 'length', 'depth')),
+    CHECK (question IN ('topics', 'fewer_topics', 'length')),
   answer TEXT,
   signal TEXT
-    CHECK (signal IN ('more_like_this', 'less_like_this', 'mute_source', 'pin_thread')),
+    CHECK (signal IN ('more_like_this', 'less_like_this', 'mute_source')),
   created_at TEXT NOT NULL
 );
 CREATE UNIQUE INDEX reactions_once ON reactions (
@@ -350,12 +357,16 @@ CREATE TABLE email_events (
   provider_event_id TEXT NOT NULL UNIQUE,
   user_id TEXT REFERENCES users (id) ON DELETE CASCADE,
   delivery_id TEXT,
+  -- An event can come before the answer to the request, when no delivery has the id yet.
+  provider_message_id TEXT,
   type TEXT NOT NULL
     CHECK (type IN ('sent', 'delivered', 'delayed', 'hard_bounce', 'soft_bounce',
       'complaint', 'failed')),
   created_at TEXT NOT NULL
 );
 CREATE INDEX email_events_user ON email_events (user_id);
+-- For the daily purge: three months hold some millions of events.
+CREATE INDEX email_events_created ON email_events (created_at);
 
 CREATE TABLE audit_log (
   id TEXT NOT NULL PRIMARY KEY,

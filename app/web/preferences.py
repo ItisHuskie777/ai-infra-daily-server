@@ -25,8 +25,6 @@ _LISTS = (
     "topics",
     "keywords_include",
     "keywords_exclude",
-    "followed_authors",
-    "preferred_sources",
     "blocked_sources",
 )
 

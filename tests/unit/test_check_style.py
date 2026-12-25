@@ -28,12 +28,6 @@ class TestRaises:
 
         assert check_style._raises(tree, "pipeline/x.py") == []
 
-    def test_the_allow_list_names_one_function_of_one_file(self) -> None:
-        tree = _tree("def require_owner():\n    raise HTTPException(401)\n")
-
-        assert check_style._raises(tree, "api/auth.py") == []
-        assert check_style._raises(tree, "api/routes.py") != []
-
 
 class TestLogMessages:
     def test_a_constant_message_is_accepted(self) -> None:
@@ -75,10 +69,10 @@ class TestInterfaces:
 
 class TestImports:
     def test_the_pipeline_may_not_import_the_api(self) -> None:
-        tree = _tree("from app.api import routes\n")
+        tree = _tree("from app.web import pages\n")
 
         assert check_style._imports(tree, "pipeline/run.py") == [
-            "pipeline/run.py:1: pipeline imports app.api"
+            "pipeline/run.py:1: pipeline imports app.web"
         ]
 
     def test_a_repository_may_not_import_the_pipeline(self) -> None:
@@ -89,7 +83,7 @@ class TestImports:
     def test_the_api_may_import_the_pipeline(self) -> None:
         tree = _tree("from app.pipeline import run\n")
 
-        assert check_style._imports(tree, "api/routes.py") == []
+        assert check_style._imports(tree, "web/pages.py") == []
 
 
 class TestShape:

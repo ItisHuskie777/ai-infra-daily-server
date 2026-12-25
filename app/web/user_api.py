@@ -172,7 +172,7 @@ async def show_deliveries(request: Request, ctx: Ctx) -> Response:
     return _json(
         Deliveries(
             deliveries=tuple(
-                await ctx.deliveries.list_recent(
+                await ctx.delivery_history.list_recent(
                     allowed.session.user.id, limit=_DELIVERIES_SHOWN
                 )
             )

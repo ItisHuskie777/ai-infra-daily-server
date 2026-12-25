@@ -27,13 +27,13 @@ from tests.fakes.embeddings import HashEmbeddings
 from tests.fakes.http import TableHttp
 from tests.fakes.ids import SequentialIds
 from tests.fakes.llm import _EVENT_ID
+from tests.fakes.llm import GROUPS
 from tests.fakes.llm import SCORE_SHEET
 from tests.fakes.llm import SUMMARY
 from tests.fakes.llm import Reply
 from tests.fakes.llm import ScriptedLlm
 from tests.fakes.stores import OpenDatabase
 
-GROUPS = "_Groups"
 # One of every four sections, so an edition of a few events passes the gate.
 _TOPICS = ("models", "policy", "agents", "business")
 # More than `EDITION_MIN_ENTRIES`.

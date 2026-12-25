@@ -76,7 +76,7 @@ async def _fill(site: Site) -> str:
 
     await site.store.execute(
         "INSERT INTO reactions (id, user_id, delivery_id, kind, question, answer, "
-        "created_at) VALUES ('r', ?, ?, 'quiz', 'depth', 'deeper', app_now())",
+        "created_at) VALUES ('r', ?, ?, 'quiz', 'length', 'more', app_now())",
         (user_id, delivery_id),
     )
 

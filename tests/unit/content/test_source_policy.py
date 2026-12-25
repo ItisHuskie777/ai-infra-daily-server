@@ -82,7 +82,11 @@ class TestCookies:
         assert not any(map(source_policy._reads_a_private_timeline, sources))
         assert [s.enabled for s in sources if isinstance(s.config, RedditConfig)]
         assert not any(s.enabled for s in sources if isinstance(s.config, RedditConfig))
-        assert set(source_policy.create_adapters(TableHttp())) == set(registry.ADAPTERS)
+
+        assert set(source_policy.create_adapters(TableHttp())) == {
+            *registry.ADAPTERS,
+            "reddit",
+        }
 
 
 class TestReddit:

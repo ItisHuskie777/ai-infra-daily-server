@@ -8,7 +8,7 @@ class ConsentRepository:
         self._db = db
 
     async def request(
-        self, consent_id: str, *, user_id: str, text_version: str, ip: str
+        self, consent_id: str, *, user_id: str, text_version: str, ip: str | None
     ) -> None:
         """Takes the place of a request that was never confirmed. For an id that no user
         has, both statements run and change nothing."""

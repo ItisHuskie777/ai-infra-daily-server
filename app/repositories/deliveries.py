@@ -15,6 +15,10 @@ from app.timestamps import from_iso
 from app.timestamps import to_iso
 
 _OPEN = "state IN ('queued', 'claimed', 'built')"
+# So many workers can one digest cost that kills whoever works on it. An outage of the
+# database or a rollout takes one or two claims, and leaves the digest alive.
+MAX_LOST_CLAIMS = 4
+_LOST_ONE = "CASE WHEN claimed_by IS NULL THEN 0 ELSE 1 END"
 # A mail that has gone out, or may have.
 _HANDED_OVER = "state IN ('sending', 'sent', 'unknown')"
 _CLEARED_PINS = (
@@ -249,22 +253,45 @@ class DeliveryRepository:
         canary_bound: str,
     ) -> list[ClaimedDelivery]:
         """Takes what is due by the moment given for each group; None takes nothing of
-        that group. What an earlier claim built stays built."""
+        that group. What an earlier claim built stays built.
+
+        A claim counts as an attempt until it is given back. One that ran out counts no
+        second time, but as a lost claim: its worker died or lost the database, and the
+        delivery may be the reason. It is claimed alone from then on, before the
+        others, so that it takes nobody with it."""
 
         group, params = _due(regular_due_by, canary_due_by, canary_bound)
 
+        alone = await self._claim(
+            "(claimed_by IS NOT NULL AND lost_claims < ? "
+            "OR claimed_by IS NULL AND lost_claims > 0 AND attempts < ?) "
+            f"AND {group}",
+            (MAX_LOST_CLAIMS - 1, max_attempts, *params, 1, worker, seconds),
+        )
+
+        if len(alone) > 0:
+            return alone
+
+        return await self._claim(
+            f"claimed_by IS NULL AND lost_claims = 0 AND attempts < ? AND {group}",
+            (max_attempts, *params, limit, worker, seconds),
+        )
+
+    async def _claim(self, condition: str, params: Params) -> list[ClaimedDelivery]:
         rows = await self._db.execute_returning(
             self._db.dialect.claim(
                 table="deliveries",
                 where=f"{_OPEN} AND available_at <= app_now() "
-                f"AND expires_at > app_now() AND attempts < ? AND {group}",
+                f"AND expires_at > app_now() AND {condition}",
                 order_by="available_at",
                 assignments="state = CASE WHEN edition_id IS NULL THEN 'claimed' "
                 "ELSE 'built' END, claimed_by = ?, claim_epoch = claim_epoch + 1, "
-                "attempts = attempts + 1, available_at = app_now_plus(?), error = NULL",
+                "attempts = attempts + CASE WHEN claimed_by IS NULL THEN 1 ELSE 0 END, "
+                f"lost_claims = lost_claims + {_LOST_ONE}, "
+                "available_at = app_now_plus(?), error = NULL",
                 returning=_CLAIM_COLUMNS,
             ),
-            (max_attempts, *params, limit, worker, seconds),
+            params,
         )
 
         return sorted((_claimed(row) for row in rows), key=lambda found: found.id)
@@ -297,17 +324,36 @@ class DeliveryRepository:
 
         return len(rows)
 
+    async def mark_capped(self, *, limit: int) -> int:
+        """Notes on each delivery that is due and waits for the next day of the cap why
+        it does. The count is that of `mark_deferred`."""
+
+        rows = await self._db.execute_returning(
+            self._db.dialect.claim(
+                table="deliveries",
+                where="state IN ('queued', 'built') AND claimed_by IS NULL "
+                "AND available_at <= app_now() AND expires_at > app_now() "
+                "AND error IS NULL",
+                order_by="available_at",
+                assignments="error = 'daily_cap'",
+                returning="deliveries.id",
+            ),
+            (limit,),
+        )
+
+        return len(rows)
+
     async def store_build(
         self, delivery: ClaimedDelivery, pins: DeliveryPins, *, seconds: float
     ) -> OnSuccess[None]:
         """Also renews the claim."""
 
         changed = await self._db.execute(
-            "UPDATE deliveries SET state = 'built', edition_id = ?, "
+            "UPDATE deliveries SET state = 'built', edition_id = ?, "  # nosec B608
             "placements_json = ?, subject = ?, link_kid = ?, link_expires_at = ?, "
             "render_version = ?, available_at = app_now_plus(?) "
             "WHERE id = ? AND claimed_by = ? AND claim_epoch = ? "
-            "AND state IN ('claimed', 'built')",
+            f"AND {_common.state_in('claimed', 'built')}",
             (
                 pins.edition_id,
                 pins.placements_json,
@@ -365,6 +411,31 @@ class DeliveryRepository:
             (),
         )
 
+    async def take_back_built(self, edition_id: str) -> None:
+        """Digests of an edition that was withdrawn are built again. A claim gives back
+        the attempt it counted: the withdrawal is not the fault of the delivery.
+
+        NOTE: Unlike a change by a key, this one needs the index of open rows, since
+        no index has the edition. So its condition on `state` is written plainly."""
+
+        await self._db.execute(
+            f"UPDATE deliveries SET state = 'queued', {_CLEARED_PINS}, "  # nosec B608
+            "attempts = CASE WHEN claimed_by IS NULL THEN attempts "
+            "ELSE attempts - 1 END, "
+            "claimed_by = NULL, available_at = app_now() "
+            "WHERE state = 'built' AND edition_id = ?",
+            (edition_id,),
+        )
+
+    async def cancel_open(self, user_id: str) -> int:
+        """A digest that is already with the provider cannot be called back."""
+
+        return await self._db.execute(
+            "UPDATE deliveries SET state = 'cancelled', finished_at = app_now() "  # nosec B608
+            f"WHERE user_id = ? AND {_common.state_in('queued', 'claimed', 'built')}",
+            (user_id,),
+        )
+
     async def put_in_batch(
         self, deliveries: Sequence[ClaimedDelivery], batch_id: str
     ) -> list[str]:
@@ -374,7 +445,7 @@ class DeliveryRepository:
             deliveries,
             "state = 'sending', batch_id = ?, claimed_by = NULL",
             (batch_id,),
-            before="'built'",
+            before=("built",),
         )
 
     async def users_with_recent_digest(
@@ -427,22 +498,29 @@ class DeliveryRepository:
         return found
 
     async def end_overdue(self, *, max_attempts: int, limit: int) -> dict[str, int]:
-        """Ends open deliveries whose time is over, whoever holds them, and those that
-        were claimed too often. Returns how many went into each state."""
+        """Ends open deliveries whose time is over, whoever holds them, those that
+        failed too often themselves, and those whose last claim ran out. Returns how
+        many went into each state."""
 
         rows = await self._db.execute_returning(
             self._db.dialect.claim(
                 table="deliveries",
                 where=f"{_OPEN} AND (expires_at <= app_now() "
-                "OR (attempts >= ? AND available_at <= app_now()))",
+                "OR (attempts >= ? AND claimed_by IS NULL) "
+                "OR (lost_claims >= ? AND claimed_by IS NOT NULL "
+                "AND available_at <= app_now()))",
                 order_by="available_at",
                 assignments="error = CASE WHEN expires_at <= app_now() "
-                "THEN COALESCE(error, 'too_late') ELSE 'too_many_attempts' END, "
+                "THEN COALESCE(error, 'too_late') "
+                "WHEN claimed_by IS NULL THEN 'too_many_attempts' "
+                "ELSE 'lost_claims' END, "
+                f"lost_claims = lost_claims + CASE WHEN available_at <= app_now() "
+                f"THEN {_LOST_ONE} ELSE 0 END, "
                 "state = CASE WHEN expires_at <= app_now() THEN 'expired' "
                 "ELSE 'failed' END, claimed_by = NULL, finished_at = app_now()",
                 returning="deliveries.state",
             ),
-            (max_attempts, limit),
+            (max_attempts, MAX_LOST_CLAIMS - 1, limit),
         )
 
         counts: dict[str, int] = {}
@@ -538,14 +616,14 @@ class DeliveryRepository:
         assignments: str,
         params: Params,
         *,
-        before: str = "'claimed', 'built'",
+        before: Sequence[str] = ("claimed", "built"),
     ) -> list[str]:
         changed: list[str] = []
 
         for fence, fence_params in _fences(deliveries):
             rows = await self._db.execute_returning(
                 f"UPDATE deliveries SET {assignments} "  # nosec B608
-                f"WHERE state IN ({before}) AND {fence} RETURNING id",
+                f"WHERE {_common.state_in(*before)} AND {fence} RETURNING id",
                 (*params, *fence_params),
             )
 

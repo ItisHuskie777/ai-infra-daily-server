@@ -21,6 +21,7 @@ _CONTENT_WRITES = {
     "items",
     "leases",
     "llm_usage",
+    "pool_reviews",
     "runs",
     "source_runs",
     "sources",
@@ -122,7 +123,7 @@ class TestAppRole:
         every = await _tables(database, "postgres", "SELECT")
         written = await _tables(database, "aid_app", "DELETE")
 
-        assert every - written == {"audit_log", "schema_migrations"}
+        assert every - written == {"audit_log", "pool_reviews", "schema_migrations"}
 
         with pytest.raises(asyncpg.InsufficientPrivilegeError):
             await as_role("aid_app").execute("CREATE TABLE mine (v TEXT)")
@@ -135,8 +136,24 @@ class TestMaintainRole:
         deletes = await _tables(database, "aid_maintain", "DELETE")
 
         assert "audit_log" in deletes
-        assert not {"suppressions", "sources", "items", "events"} & deletes
+        assert not {"suppressions", "sources", "system_flags", "leases"} & deletes
         assert "audit_log" not in await _tables(database, "aid_maintain", "UPDATE")
+
+    @pytest.mark.parametrize(
+        "sql",
+        [
+            "SELECT email FROM users",
+            "UPDATE users SET status = 'active'",
+            "SELECT payload_json FROM outbox",
+            "UPDATE deliveries SET state = 'queued'",
+            "SELECT email_hmac FROM suppressions",
+        ],
+    )
+    async def test_it_sees_no_address_and_changes_no_state(
+        self, sql: str, as_role: As
+    ) -> None:
+        with pytest.raises(asyncpg.InsufficientPrivilegeError):
+            await as_role("aid_maintain").execute(sql)
 
 
 class TestMigrator:

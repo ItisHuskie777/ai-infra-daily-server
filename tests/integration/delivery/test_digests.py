@@ -8,6 +8,7 @@ from app.delivery.digests import DigestLoop
 from app.models import ItemKind
 from tests.fakes import delivery
 from tests.fakes.delivery import DeliveryWorld
+from tests.fakes.delivery import counted
 from tests.instrumentation import logs
 
 
@@ -186,20 +187,27 @@ class TestDailyCap:
         self, world: DeliveryWorld, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.setattr(settings, "DELIVERY_DAILY_CAP", 3)
+        before = counted("aid_delivery_deferred_total", reason="daily_cap")
         await world.add_users(5)
         await world.add_edition()
 
         await world.morning()
         await world.advance(minutes=1)
         await world.deliver()
+        await world.deliver()
 
         assert len(world.recipients) == 3
+        assert counted("aid_delivery_deferred_total", reason="daily_cap") - before == 2
 
         waiting = [
             state for state in (await world.states()).values() if state != "sent"
         ]
 
         assert waiting == ["built", "built"]
+
+        assert await world.database.fetch_all(
+            "SELECT DISTINCT error FROM deliveries WHERE state = 'built'"
+        ) == [{"error": "daily_cap"}]
 
 
 class TestFailuresOfTheWorker:

@@ -29,8 +29,11 @@ import pytest
 from app import settings
 from app.adapters.http import HttpError
 from app.adapters.llm import LlmError
+from app.adapters.llm import TokenCounter
+from app.content import editorial
+from app.content import summaries
+from app.content.context import ContentContext
 from app.models import DigestEventPlacement
-from app.models import DigestStyle
 from app.models import Event
 from app.models import HackerNewsConfig
 from app.models import ItemKind
@@ -38,10 +41,7 @@ from app.models import Language
 from app.models import Source
 from app.models import SourceCategory
 from app.models import SourceItem
-from app.models import TechnicalDepth
 from app.pipeline import originals
-from app.pipeline import rank
-from app.pipeline import summarise
 from app.result import is_error
 from app.sources import fetch_all
 from app.sources import normalise
@@ -78,7 +78,11 @@ async def _world(gate: Gate, sources: Sequence[str] = ("alpha", "beta")) -> Worl
     and which would be paid for once per schedule."""
 
     world = World(start=START, database_path=":memory:", gate=gate)
-    migrated = await world.ctx.database.migrate(settings.MIGRATIONS_DIRECTORY)
+
+    migrated = await world.ctx.database.migrate(
+        settings.MIGRATIONS_DIRECTORY / "sqlite"
+    )
+
     assert not is_error(migrated)
 
     for source in sources:
@@ -363,11 +367,10 @@ def _ranking(failing_batch: int | None = None) -> Scenario[Observation]:
         events = await world.ctx.events.list_updated_since(START)
         assert len(events) == _EVENTS
         world.llm.on(SCORE_SHEET, _sheet_for(failing_batch))
-        interests = await world.ctx.preferences.interests()
-        sources = await world.ctx.sources.list_all()
+        sources = {source.id: source for source in await world.ctx.sources.list_all()}
 
         with gate.holding():
-            ranked = await rank.rank_events(world.ctx, interests, sources, events)
+            ranked = await editorial.score_window(world.ctx, sources)
 
         assert len(world.llm.calls_for(SCORE_SHEET)) == 5
 
@@ -422,33 +425,43 @@ def _summary_for(failing: str | None) -> Callable[[str], Reply]:
 
 def _summarising(failing: str | None = None) -> Scenario[Observation]:
     async def scenario(gate: Gate) -> Observation:
-        # The stage calls the model and nothing else, so no database is opened.
-        world = World(start=START, database_path=":memory:", gate=gate)
+        world = await _world(gate)
+
+        for name in _PLACEMENTS:
+            await make_event(world, f"evt-{name}", [])
+
         world.llm.on(SUMMARY, _summary_for(failing))
 
+        ctx = ContentContext.create(
+            http=world.http,
+            llm=world.llm,
+            tokens=TokenCounter(),
+            embeddings=world.embeddings,
+            browser=None,
+            clock=world.clock,
+            ids=world.ids,
+            adapters=world.adapters,
+            connect=lambda: world.ctx.database,
+        )
+
         placements = [
-            builders.placement(builders.ranked_event(name), position=position)
-            for position, name in enumerate(_PLACEMENTS)
+            builders.placement(builders.ranked_event(name)) for name in _PLACEMENTS
         ]
 
         with gate.holding():
-            summarised = await summarise.summarise_events(
-                world.ctx,
-                placements,
-                style=DigestStyle.BALANCED,
-                depth=TechnicalDepth.PRACTICAL,
-            )
+            written = await summaries.write_missing(ctx, placements)
 
-        await world.close()
-
-        return {"returned": [entry.model_dump(mode="json") for entry in summarised]}
+        return await _observed(
+            world,
+            [[name, text.model_dump(mode="json")] for name, text in written.items()],
+        )
 
     return scenario
 
 
 class TestSummaries:
     """Five entries under a limit of five: 5! orders. Returned are the summaries in
-    the order of the entries, each beside its own entry."""
+    the order of the entries, each under its own event."""
 
     def test_five_summaries_stay_with_their_entries_in_all_120_orders(self) -> None:
         _explored(_summarising(), expected=120)
@@ -460,10 +473,9 @@ class TestSummaries:
         returned = run.result["returned"]
         assert isinstance(returned, list)
 
-        assert [
-            (entry["placement"]["event"]["id"], entry["summary"]["title"])
-            for entry in returned
-        ] == [(f"evt-{name}", f"About: Title of {name}-item") for name in _PLACEMENTS]
+        assert [(event_id, text["headline"]) for event_id, text in returned] == [
+            (f"evt-{name}", f"About: Title of {name}-item") for name in _PLACEMENTS
+        ]
 
     @pytest.mark.parametrize("failing", _PLACEMENTS)
     def test_one_failing_summary_leaves_out_its_own_entry_in_every_order(
@@ -509,7 +521,13 @@ async def _zh_placement(world: World, number: int, source: str) -> DigestEventPl
     event_id = f"evt-{number:032x}"
     await make_event(world, event_id, [item])
 
-    return await placement_for(world, event_id, position=number)
+    return await placement_for(world, event_id)
+
+
+async def _attach(
+    world: World, placements: Sequence[DigestEventPlacement]
+) -> list[DigestEventPlacement]:
+    return await originals.attach(world.ctx, placements, is_wanted=lambda _: True)
 
 
 def _dumped(placements: Sequence[DigestEventPlacement]) -> list[object]:
@@ -534,7 +552,7 @@ def _reading_links(unreadable: int | None = None) -> Scenario[Observation]:
         world.llm.on(VERDICT, always({"original": 3}))
 
         with gate.holding():
-            traced = await originals.attach_originals(world.ctx, [placement])
+            traced = await _attach(world, [placement])
 
         assert len(world.llm.calls_for(VERDICT)) == 1
 
@@ -586,7 +604,7 @@ def _tracing_apart(count: int) -> Scenario[Observation]:
         world.llm.on(VERDICT, always({"original": 0}))
 
         with gate.holding():
-            traced = await originals.attach_originals(world.ctx, placements)
+            traced = await _attach(world, placements)
 
         return await _observed(world, _dumped(traced))
 
@@ -640,7 +658,7 @@ def _tracing_shared(count: int, *, database: bool = False) -> Scenario[Observati
         world.llm.on(VERDICT, always({"original": 0}))
 
         with gate.holding(database=database):
-            traced = await originals.attach_originals(world.ctx, placements)
+            traced = await _attach(world, placements)
 
         stored = await schedules.stored(world.ctx.database, in_order_of_storing=True)
         await world.close()

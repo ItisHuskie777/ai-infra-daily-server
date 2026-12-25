@@ -20,7 +20,6 @@ def _placement(*items: StoredItem) -> DigestEventPlacement:
     return DigestEventPlacement(
         event=ranked_event("a", items),
         section=DigestSection.MODELS,
-        position=0,
         item_ids=tuple(item.id for item in items),
     )
 

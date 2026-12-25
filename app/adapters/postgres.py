@@ -47,6 +47,16 @@ _ATTEMPTS = 3
 _MIGRATION_TIMEOUT_SECONDS = 3600.0
 # Any number will do, as long as nothing else in the database locks the same one.
 _MIGRATION_LOCK = 4_044_510_001
+# What the server does for every connection of the service. A client whose machine is
+# gone says no goodbye, and would keep its row locks for the two hours TCP waits.
+_SESSION = {
+    "idle_in_transaction_session_timeout": "30s",
+    # Below the time a statement may take, so that the server says that it did nothing.
+    "lock_timeout": "10s",
+    "tcp_keepalives_idle": "30",
+    "tcp_keepalives_interval": "10",
+    "tcp_keepalives_count": "3",
+}
 
 # No connection was made, so whatever was asked has not begun.
 _UNREACHABLE = (
@@ -56,7 +66,11 @@ _UNREACHABLE = (
     asyncpg.TooManyConnectionsError,
 )
 # The server undid the whole transaction, so the statement can be sent again.
-_ABORTED = (asyncpg.DeadlockDetectedError, asyncpg.SerializationError)
+_ABORTED = (
+    asyncpg.DeadlockDetectedError,
+    asyncpg.SerializationError,
+    asyncpg.LockNotAvailableError,
+)
 # The connection broke under the statement. Whether a write took effect is then
 # unknown, so only reads are sent again. A statement that ran out of time is not here.
 _BROKEN = (
@@ -140,6 +154,16 @@ class PostgresDatabase(ImplementsDatabase):
     @override
     def dialect(self) -> Dialect:
         return POSTGRES
+
+    @property
+    def open_connections(self) -> int:
+        return 0 if self._pool is None else self._pool.get_size()
+
+    @property
+    def connections_in_use(self) -> int:
+        pool = self._pool
+
+        return 0 if pool is None else pool.get_size() - pool.get_idle_size()
 
     @override
     async def connect(self) -> None:
@@ -282,12 +306,6 @@ class PostgresDatabase(ImplementsDatabase):
 
         return applied
 
-    @override
-    async def backup(self, path: Path) -> OnSuccess[None]:
-        """A copy of a PostgreSQL database is made by `pg_dump` or by the platform."""
-
-        return DatabaseError.NOT_SUPPORTED
-
     async def _run[T](
         self,
         work: Callable[[_Connection], Awaitable[T]],
@@ -352,6 +370,7 @@ class PostgresDatabase(ImplementsDatabase):
                     timeout=_CONNECT_TIMEOUT_SECONDS,
                     command_timeout=self._command_timeout,
                     init=_read_numeric_as_number,
+                    server_settings=_SESSION,
                 )
 
             return self._pool
@@ -436,7 +455,10 @@ async def _read_numeric_as_number(connection: _Connection) -> None:
 
 
 async def _lock_migrations(connection: _Connection) -> None:
-    """Held until the transaction ends, so a process that dies lets it go."""
+    """Held until the transaction ends, so a process that dies lets it go. A migration
+    waits for another one, and for the locks of its own statements, however long."""
+
+    await connection.execute("SET LOCAL lock_timeout = 0")
 
     await connection.execute(
         "SELECT pg_advisory_xact_lock($1)",

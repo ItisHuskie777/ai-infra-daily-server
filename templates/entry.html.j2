@@ -3,16 +3,9 @@
 <span style="display:inline-block;margin:0 0 6px 0;padding:2px 8px;border-radius:10px;background-color:#fef3c7;color:#92400e;font-size:12px;font-weight:bold;">{{ event.day_badge }}</span>
 {% endif %}
 <h3 lang="{{ event.language }}" style="margin:0 0 6px 0;font-size:17px;line-height:1.35;">
-{% if event.url %}<a href="{{ event.url }}" style="color:#1d4ed8;text-decoration:none;">{{ event.title }}</a>{% else %}{{ event.title }}{% endif %}{% if event.domain %} <span style="font-size:13px;font-weight:normal;color:#6b7280;">({{ event.domain }})</span>{% endif %}
+{% if event.url %}<a href="{{ event.url }}" style="color:#1d4ed8;text-decoration:none;">{{ event.title }}</a>{% else %}{{ event.title }}{% endif %}{% if event.domain %} <span lang="en" style="font-size:13px;font-weight:normal;color:#6b7280;">({{ event.domain }})</span>{% endif %}
 </h3>
 <p lang="{{ event.language }}" style="margin:0 0 8px 0;">{{ event.summary }}</p>
-{% if event.key_claims %}
-<ul lang="{{ event.language }}" style="margin:0 0 8px 20px;padding:0;">
-{% for claim in event.key_claims %}
-<li>{{ claim }}</li>
-{% endfor %}
-</ul>
-{% endif %}
 {% if event.takes %}
 <p style="margin:12px 0 4px 0;font-size:14px;font-weight:bold;color:#374151;">Different takes</p>
 {% for take in event.takes %}

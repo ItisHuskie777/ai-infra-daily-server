@@ -196,13 +196,6 @@ class TestWithoutSharedOriginals:
 
         assert originals.without_shared_originals(before, before) == before
 
-    def test_an_entry_marked_none_is_dropped(self) -> None:
-        before = [placement(ranked_event(name)) for name in "ab"]
-
-        assert originals.without_shared_originals(before, [None, before[1]]) == [
-            before[1]
-        ]
-
     def test_an_entry_whose_original_another_entry_carries_is_dropped(self) -> None:
         announcement = stored_item("announcement", kind=ItemKind.PRIMARY)
         english = placement(ranked_event("en", [announcement]))

@@ -1,5 +1,6 @@
 import asyncio
 import time
+from collections.abc import Sequence
 from datetime import UTC
 
 from app import logging
@@ -151,17 +152,38 @@ class OutboxLoop:
             self._ctx.worker, limit=_CLAIM_LIMIT, seconds=self._ctx.timings.batch
         )
 
-        for index, mail in enumerate(claimed):
-            if not await self._may_send():
-                for left in claimed[index:]:
-                    await self._ctx.outbox.release(left, delay_seconds=0)
+        done = 0
 
-                break
+        try:
+            for mail in claimed:
+                if not await self._may_send():
+                    break
 
-            with logging.scoped(mail_id=mail.id):
-                await self._send(mail)
+                with logging.scoped(mail_id=mail.id):
+                    await self._send(mail)
+
+                done += 1
+        except Exception:
+            # The links in the others soon expire. The one that failed may have been
+            # sent. It is asked for again under its key, and after them.
+            await self._release(claimed[done + 1 :], delay_seconds=0)
+
+            await self._release(
+                claimed[done : done + 1],
+                delay_seconds=self._ctx.timings.after_failure,
+            )
+
+            raise
+
+        await self._release(claimed[done:], delay_seconds=0)
 
         return len(claimed) > 0
+
+    async def _release(
+        self, mails: Sequence[OutboxMail], *, delay_seconds: float
+    ) -> None:
+        for mail in mails:
+            await self._ctx.outbox.release(mail, delay_seconds=delay_seconds)
 
     async def _may_send(self) -> bool:
         while not self._stop.is_set():

@@ -15,7 +15,6 @@ def _fragment(headline: str, url: str = "https://example.org/a") -> tuple[str, s
             summary=headline,
             language=Language.EN,
             url=url,
-            key_claims=(headline,),
             feedback=tuple(FeedbackSignal),
         )
     )

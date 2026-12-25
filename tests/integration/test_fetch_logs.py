@@ -13,8 +13,8 @@ import pytest
 
 from app import logging as service_logging
 from app import settings
-from app.context import AbstractContext
 from app.context import ImplementsSourceAdapter
+from app.context import StageContext
 from app.models import HackerNewsConfig
 from app.models import Language
 from app.models import Source
@@ -148,7 +148,7 @@ class _AdapterThatLogs(ImplementsSourceAdapter):
 
     @override
     async def fetch(
-        self, ctx: AbstractContext, source: Source
+        self, ctx: StageContext, source: Source
     ) -> OnSuccess[list[SourceItem]]:
         logger = service_logging.get_logger("app.adapters.http")
         logger.warning("First attempt.", extra={"asked_for": source.id})

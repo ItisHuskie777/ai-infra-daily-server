@@ -1,7 +1,5 @@
 """Boundary values and properties for the pure parts of thread linking.
 
-`matches_pinned_query` needs two keyword hits, or one when the query has a single
-keyword, so queries of 0, 1, 2 and 3 keywords are tested with 0, 1 and 2 hits.
 `touch_thread` decides "a new day of the story" from two local dates, so the cases
 sit either side of local midnight in zones where the local and the UTC date differ.
 """
@@ -18,10 +16,26 @@ from hypothesis import strategies as st
 from app.models import Event
 from app.models import Thread
 from app.pipeline import threads
-from tests.unit.pipeline.builders import thread
+from tests.unit.pipeline.builders import NOON
 
 LONDON = ZoneInfo("Europe/London")
 SHANGHAI = ZoneInfo("Asia/Shanghai")
+
+
+def thread(
+    name: str,
+    *,
+    day_count: int = 1,
+    last_seen_at: datetime = NOON,
+    title: str = "A thread",
+) -> Thread:
+    return Thread(
+        id=f"thr-{name}",
+        title=title,
+        first_seen_at=last_seen_at,
+        last_seen_at=last_seen_at,
+        day_count=day_count,
+    )
 
 
 def event_at(moment: datetime) -> Event:
@@ -33,63 +47,6 @@ def event_at(moment: datetime) -> Event:
         updated_at=moment,
         centroid_item_id=None,
     )
-
-
-@pytest.mark.requirement("FR4.2")
-class TestMatchesPinnedQuery:
-    @pytest.mark.parametrize(
-        ("query", "text", "matches"),
-        [
-            ("", "anything at all", False),
-            ("  , ,  ", "anything at all", False),
-            ("gpt-6", "OpenAI ships GPT-6 today", True),
-            ("gpt-6", "OpenAI ships GPT-5 today", False),
-            ("export controls", "New export controls on chips", True),
-            ("export controls", "New export rules on chips", False),
-            ("export controls", "Nothing related", False),
-            ("h200 export controls", "H200 export paused", True),
-            ("h200 export controls", "Controls tighten on the H200", True),
-            ("h200 export controls", "The H200 ships", False),
-            ("h200 export controls", "Nothing related", False),
-            ("h200,export  controls", "export CONTROLS", True),
-            ("Export Controls", "export controls", True),
-        ],
-    )
-    def test_two_hits_are_needed_or_the_only_keyword(
-        self, query: str, text: str, matches: bool
-    ) -> None:
-        assert threads.matches_pinned_query(query, text) is matches
-
-    def test_a_keyword_matches_inside_a_longer_word(self) -> None:
-        assert threads.matches_pinned_query("port", "exports rise") is True
-
-    @given(
-        keywords=st.lists(
-            st.text("abcdefgh", min_size=4, max_size=6), min_size=1, max_size=5
-        )
-    )
-    def test_a_text_holding_every_keyword_matches(self, keywords: list[str]) -> None:
-        assert threads.matches_pinned_query(" ".join(keywords), " ".join(keywords))
-
-    @given(query=st.text(max_size=30))
-    def test_the_empty_text_matches_nothing(self, query: str) -> None:
-        assert threads.matches_pinned_query(query, "") is False
-
-
-class TestPinnedQueryFor:
-    def test_takes_the_distinctive_words_of_the_title(self) -> None:
-        assert (
-            threads.pinned_query_for("OpenAI announces the GPT-6 launch with agents")
-            == "openai launch agents"
-        )
-
-    def test_a_title_without_distinctive_words_gives_an_empty_query(self) -> None:
-        assert threads.pinned_query_for("What is this?") == ""
-
-    def test_a_thread_matches_its_own_title_when_the_query_is_not_empty(self) -> None:
-        title = "Nvidia export controls tighten again"
-
-        assert threads.matches_pinned_query(threads.pinned_query_for(title), title)
 
 
 class TestIdsAndWindows:
@@ -158,7 +115,7 @@ class TestTouchThread:
 
     def test_only_the_last_seen_time_and_the_day_count_change(self) -> None:
         seen = datetime(2026, 11, 2, 9, 0, tzinfo=UTC)
-        story = thread("a", last_seen_at=seen, pinned=True, title="Kept title")
+        story = thread("a", last_seen_at=seen, title="Kept title")
 
         touched = threads.touch_thread(
             story, event_at(seen + timedelta(days=1)), zone=UTC

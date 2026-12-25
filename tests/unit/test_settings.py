@@ -53,7 +53,11 @@ ENVIRONMENTS: dict[settings.Command, dict[str, str]] = {
     "maintain": COMMON,
     "migrate": COMMON,
     "admin": COMMON,
-    "import-legacy": {**COMMON, "EMAIL_HMAC_KEYS": KEYS["EMAIL_HMAC_KEYS"]},
+    "import-legacy": {
+        **COMMON,
+        "EMAIL_HMAC_KEYS": KEYS["EMAIL_HMAC_KEYS"],
+        "PUBLIC_BASE_URL": SERVE["PUBLIC_BASE_URL"],
+    },
 }
 
 
@@ -113,15 +117,11 @@ class TestRequire:
 
         assert "LLM_API_KEY" not in used("deliver")
 
-    def test_the_settings_of_the_test_run_are_enough_for_version_3(self) -> None:
-        assert settings.require("legacy") == ()
-
-    def test_version_3_needs_each_name_but_accepts_an_empty_value(self) -> None:
-        names = dict.fromkeys(settings._LEGACY, "")
-
-        assert load(names).require("legacy") == ()
-        del names["OWNER_TOKEN"]
-        assert load(names).require("legacy") == ("OWNER_TOKEN is not set",)
+    @pytest.mark.parametrize("command", sorted(ENVIRONMENTS))
+    def test_the_settings_of_the_test_run_are_enough(
+        self, command: settings.Command
+    ) -> None:
+        assert settings.require(command) == ()
 
     @pytest.mark.parametrize("value", ["ten", "1.5", "0", "1001", "9" * 5000, "٣"])
     def test_a_malformed_number_is_reported_and_the_default_is_used(
@@ -264,7 +264,7 @@ class TestValues:
             ip_network("2001:db8::1/128"),
         ) == loaded.TRUSTED_PROXIES
 
-    def test_every_version_4_setting_is_in_the_example_file_and_used_by_a_command(
+    def test_every_setting_is_in_the_example_file_and_used_by_a_command(
         self,
     ) -> None:
         source = Path(settings.__file__).read_text(encoding="utf-8")
@@ -285,7 +285,7 @@ class TestValues:
         }
 
         assert len(read) > 60
-        assert read - used == {"DELIVERY_HOUR"}
+        assert read == used
 
         assert {
             name

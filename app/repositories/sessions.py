@@ -5,7 +5,7 @@ from app.models import Model
 from app.repositories.users import User
 from app.repositories.users import to_user
 
-_IDLE = timedelta(days=14)
+IDLE = timedelta(days=14)
 _LIFETIME = timedelta(days=30)
 # Export and deletion need a login no older than this.
 _RECENT = timedelta(minutes=15)
@@ -50,7 +50,7 @@ class SessionRepository:
                 -_RECENT.total_seconds(),
                 -_TOUCH_INTERVAL.total_seconds(),
                 token_hash,
-                -_IDLE.total_seconds(),
+                -IDLE.total_seconds(),
             ),
         )
 

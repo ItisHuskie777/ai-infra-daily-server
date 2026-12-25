@@ -18,7 +18,6 @@ from app.adapters.http import HttpResponse
 from app.context import ImplementsSourceAdapter
 from app.models import BlueskyConfig
 from app.models import HackerNewsConfig
-from app.models import RedditConfig
 from app.models import RssConfig
 from app.models import SourceConfig
 from app.models import XConfig
@@ -29,7 +28,6 @@ from app.sources import x
 from app.sources._common import FetchError
 from app.sources.bluesky import BlueskyAdapter
 from app.sources.hn import HackerNewsAdapter
-from app.sources.reddit import RedditAdapter
 from app.sources.rss import RssAdapter
 from app.sources.x import XAdapter
 from app.sources.xiaohongshu import XiaohongshuAdapter
@@ -42,7 +40,6 @@ from tests.unit.sources.test_adapters_parse import BSKY_AUTHOR
 from tests.unit.sources.test_adapters_parse import HN
 from tests.unit.sources.test_adapters_parse import HN_FRONT
 from tests.unit.sources.test_adapters_parse import NOTE_ID
-from tests.unit.sources.test_adapters_parse import REDDIT_FEED
 from tests.unit.sources.test_adapters_parse import YOUTUBE_FEED
 from tests.unit.sources.test_adapters_parse import ScriptedBrowser
 from tests.unit.sources.test_adapters_parse import fetch
@@ -262,14 +259,8 @@ class TestXiaohongshu:
             BSKY_AUTHOR,
             400,
         ),
-        (
-            RedditAdapter(),
-            RedditConfig(subreddit="LocalLLaMA", sort="top", limit=15),
-            REDDIT_FEED,
-            403,
-        ),
     ],
-    ids=["rss", "youtube", "hn", "bluesky", "reddit"],
+    ids=["rss", "youtube", "hn", "bluesky"],
 )
 def test_a_source_that_answers_with_an_error_status_is_logged_with_the_status(
     adapter: ImplementsSourceAdapter,

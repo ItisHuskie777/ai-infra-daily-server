@@ -2,9 +2,8 @@ import re
 
 from app.models import Language
 
-# House style for every headline and summary in the digest, drawn from the owner's
-# humanizer guide: state the fact plainly, name who did it, and leave out the habits
-# that make text read as generated.
+# House style for every headline and summary in the digest: state the fact plainly,
+# name who did it, and leave out the habits that make text read as generated.
 RULES_EN = """Writing style:
 - Headline: one plain sentence in sentence case (capitalise only the first word and
   proper names) that says what happened. Do not copy a post title that is a question,

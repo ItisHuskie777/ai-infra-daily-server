@@ -38,18 +38,27 @@ GRANT SELECT, INSERT ON audit_log TO aid_app;
 -- The content run reads pages of strangers, so it reaches nothing about a user.
 GRANT SELECT, INSERT, UPDATE, DELETE ON
   sources, source_runs, items, events, threads, event_summaries, editions,
-  edition_entries, edition_pairs, runs, leases, llm_usage
+  edition_entries, edition_pairs, pool_reviews, runs, leases, llm_usage
 TO aid_content;
 GRANT SELECT ON system_flags, pool_keywords TO aid_content;
 
--- The daily purge, which also counts the keywords of the users.
+-- The daily maintenance: the purge, and the count of the keywords of the readers. What
+-- goes with a user or an edition by a foreign key needs no right here, since the owner
+-- of the tables does that.
 GRANT SELECT, DELETE ON
-  source_runs, event_summaries, editions, edition_entries, edition_pairs, llm_usage,
-  users, consents, login_tokens, sessions, rate_limits, user_sources, deliveries,
-  send_batches, outbox, reactions, email_events, audit_log
+  source_runs, items, events, threads, event_summaries, editions, llm_usage,
+  login_tokens, sessions, rate_limits, deliveries, send_batches, email_events, audit_log
 TO aid_maintain;
-GRANT UPDATE ON users, deliveries TO aid_maintain;
-GRANT SELECT, UPDATE ON items TO aid_maintain;
-GRANT SELECT, INSERT, UPDATE, DELETE ON pool_keywords, runs, leases TO aid_maintain;
+GRANT SELECT ON edition_entries TO aid_maintain;
+-- Of these it sees no address, and no link in a mail.
+GRANT SELECT (id, status, interests_json, created_at, updated_at, deleted_at), DELETE
+  ON users TO aid_maintain;
+GRANT SELECT (expires_at, created_at), DELETE ON outbox TO aid_maintain;
+-- It changes no column of a user; PostgreSQL asks for this right to lock a row.
+GRANT UPDATE (updated_at) ON users TO aid_maintain;
+GRANT UPDATE (placements_json) ON deliveries TO aid_maintain;
+GRANT UPDATE (text, comments_json, embedding) ON items TO aid_maintain;
+GRANT SELECT, INSERT, DELETE ON pool_keywords TO aid_maintain;
+GRANT SELECT, INSERT, UPDATE ON leases TO aid_maintain;
+GRANT SELECT, INSERT, UPDATE, DELETE ON runs TO aid_maintain;
 GRANT INSERT ON audit_log TO aid_maintain;
-GRANT SELECT ON system_flags TO aid_maintain;

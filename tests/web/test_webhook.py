@@ -235,6 +235,7 @@ class TestEffect:
         assert row["user_id"] == user_id
         assert row["delivery_id"] == f"{user_id}:2026-12-24"
         assert row["provider_event_id"] == "msg_1"
+        assert row["provider_message_id"] == "message-1"
 
     async def test_a_bounce_of_an_address_without_a_reader_suppresses_it(
         self, site: Site

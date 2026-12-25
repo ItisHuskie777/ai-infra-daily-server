@@ -5,9 +5,11 @@ from collections import Counter
 from collections.abc import AsyncGenerator
 from datetime import timedelta
 
+import asyncpg
 import pytest
 
 from app import settings
+from app.adapters import postgres
 from app.adapters.email import EmailError
 from app.adapters.postgres import PostgresDatabase
 from app.delivery import batches
@@ -22,6 +24,7 @@ from app.repositories import EditionControl
 from app.repositories.deliveries import ClaimedDelivery
 from app.repositories.deliveries import DeliveryError
 from app.repositories.deliveries import DeliveryPins
+from app.result import OnSuccess
 from tests.fakes import delivery
 from tests.fakes import stores
 from tests.fakes.delivery import DeliveryWorld
@@ -114,6 +117,78 @@ async def test_workers_that_do_everything_together_send_one_digest_each(
     assert set(Counter(world.recipients).values()) == {1}
 
 
+async def test_a_day_without_workers_doubles_no_digest(
+    world: DeliveryWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two workers with full hands die before they store an answer. When they are back,
+    the provider has forgotten every key."""
+
+    await world.add_users(800)
+    await world.add_edition()
+    await world.enqueue()
+    contexts = [world.rival(f"worker-{n}") for n in range(2)]
+
+    with monkeypatch.context() as patched:
+        delivery.lose_outcomes(patched)
+        await asyncio.gather(*(world.deliver(ctx) for ctx in contexts))
+
+    accepted = len(world.recipients)
+    await world.advance(hours=25)
+    world.email.batches.forget_keys()
+
+    await asyncio.gather(*(world.deliver(ctx) for ctx in contexts))
+
+    assert accepted == len(world.recipients) == 800
+    assert len(await world.batches()) == 8
+    assert set((await world.states()).values()) == {"unknown"}
+
+
+async def test_a_machine_that_vanished_with_a_lock_stops_nobody_for_long(
+    world: DeliveryWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The server ends the silent transaction. Until then the others fail at the lock,
+    and no digest pays for that."""
+
+    limits = {"idle_in_transaction_session_timeout": "3s", "lock_timeout": "50ms"}
+    monkeypatch.setattr(postgres, "_SESSION", postgres._SESSION | limits)
+    monkeypatch.setattr(settings, "MAX_DELIVERY_ATTEMPTS", 2)
+    await world.add_users(30)
+    await world.add_edition()
+    await world.enqueue()
+    vanished, healthy = world.rival("vanished"), world.rival("healthy")
+    loop = DigestLoop(healthy, asyncio.Event())
+    is_locked, is_found = asyncio.Event(), asyncio.Event()
+
+    async def vanish() -> None:
+        async with vanished.database.atomic():
+            await vanished.editions.lock_published("edition")
+            is_locked.set()
+            await is_found.wait()
+
+    silent = asyncio.create_task(vanish())
+    await is_locked.wait()
+    failures = 0
+
+    async with asyncio.timeout(30):
+        while len(world.recipients) < 30:
+            try:
+                await loop.step()
+            except asyncpg.LockNotAvailableError:
+                failures += 1
+
+            await loop.finish()
+
+    is_found.set()
+
+    with pytest.raises((asyncpg.PostgresError, asyncpg.InterfaceError)):
+        await silent
+
+    assert failures > settings.MAX_DELIVERY_ATTEMPTS
+    assert set((await world.states()).values()) == {"sent"}
+    # The pool of the vanished one has a new connection for whoever asks next.
+    assert await vanished.editions.unpublished_events("edition") == frozenset()
+
+
 async def test_a_worker_that_lost_its_claim_changes_nothing(
     world: DeliveryWorld,
 ) -> None:
@@ -159,9 +234,17 @@ async def test_a_worker_that_lost_its_batch_changes_nothing(
     await world.deliver()
     await world.advance(minutes=6)
     slow, quick = world.rival("slow"), world.rival("quick")
-    (held,) = await slow.batches.claim("slow", limit=1, seconds=180)
+    start = delivery.MORNING
+
+    (held,) = await slow.batches.claim(
+        "slow", limit=1, seconds=180, created_after=start - sending.KEY_LIFETIME
+    )
+
     await world.advance(minutes=4)
-    (taken,) = await quick.batches.claim("quick", limit=1, seconds=180)
+
+    (taken,) = await quick.batches.claim(
+        "quick", limit=1, seconds=180, created_after=start - sending.KEY_LIFETIME
+    )
 
     opened = await batches.reopen(
         slow, held, Editions(slow), now=await world.database.now()
@@ -229,9 +312,13 @@ async def test_a_hold_and_a_batch_never_pass_each_other(world: DeliveryWorld) ->
     await world.add_edition()
     await world.enqueue()
     ctx = world.rival("worker")
-    control = EditionControl(world.rival("operator").database)
+    operator = world.rival("operator").database
 
-    _, held = await asyncio.gather(world.deliver(ctx), control.hold("edition"))
+    async def hold() -> OnSuccess[None]:
+        async with operator.atomic():
+            return await EditionControl(operator).hold("edition")
+
+    _, held = await asyncio.gather(world.deliver(ctx), hold())
     asked = len(world.email.batches.attempts)
 
     from_held = {
@@ -316,7 +403,10 @@ async def test_the_rights_of_the_service_role_are_enough(
     await delivery.drain(DigestLoop(ctx, asyncio.Event()))
     await OutboxLoop(ctx, asyncio.Event()).step()
     await FiguresLoop(ctx, asyncio.Event()).refresh()
-    result = await EditionControl(database).hold("edition")
+
+    async with database.atomic():
+        result = await EditionControl(database).hold("edition")
+
     await database.close()
 
     assert world.recipients == ["reader", "user-0000", "user-0001"]

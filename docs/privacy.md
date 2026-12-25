@@ -1,4 +1,4 @@
-# Personal data in version 4
+# Personal data
 
 For the people who decide about data protection, and for those who operate the service. It
 describes the design and the database schema. It is not legal advice, and it is not the privacy
@@ -8,7 +8,7 @@ notice for readers. Every decision marked **open** belongs to the company and ha
 
 | Data | Table | Why | Kept |
 | --- | --- | --- | --- |
-| Email address, status, timezone, delivery hour, length of the digest | `users` | To send the digest | Until deletion or unsubscription; then the address goes at once on deletion, and the row after 30 days |
+| Email address, status, timezone, delivery hour, length of the digest | `users` | To send the digest | Until deletion or unsubscription; then the address goes at once on deletion, and the row after 30 days. A sign-up that nobody confirmed: 7 days |
 | Topics and keywords of interest | `users.interests_json` | To choose the stories | As above |
 | Version of the consent text, times of request and confirmation, IP address | `consents` | To show that the reader asked for it | With the account |
 | Muted sources and weights | `user_sources` | To choose the stories | With the account |
@@ -79,8 +79,9 @@ A backup holds readers who have since deleted their account or unsubscribed, and
 which digests were sent after it was made. Without the steps below, a restore writes to people
 who have left.
 
-This needs a list of departures kept **outside** the database and its backups. No command writes
-that list yet. Until there is one, export these rows at least daily to a place with its own
+This needs a list of departures kept **outside** the database and its backups. `aid admin users
+deleted --since YYYY-MM-DD --actor NAME` prints the ids of deleted accounts, and no command
+writes the rest. Export these rows at least daily to a place with its own
 access rules, append only, for as long as the oldest backup lives:
 
 ```sql

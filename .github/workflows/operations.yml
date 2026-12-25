@@ -23,7 +23,7 @@ jobs:
       KUBERNETES_VERSION: 1.34.0
     steps:
       # Actions are pinned to a commit; a tag can be moved to different code.
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -73,9 +73,9 @@ jobs:
       # The variables have no default, so each gets a value that means nothing.
       - name: Compose file
         run: |
-          grep -oE '\$\{[A-Z_]+:\?' compose.v4.yaml | tr -d '${:?' | sort -u \
+          grep -oE '\$\{[A-Z_]+:\?' compose.yaml | tr -d '${:?' | sort -u \
             | sed 's/$/=placeholder/' > "$RUNNER_TEMP/compose.txt"
-          docker compose -f compose.v4.yaml --env-file "$RUNNER_TEMP/compose.txt" \
+          docker compose -f compose.yaml --env-file "$RUNNER_TEMP/compose.txt" \
             --profile fake config -q
 
       - name: Alert rules
@@ -86,7 +86,7 @@ jobs:
 
       - name: Dockerfile and shell scripts
         run: |
-          hadolint deploy/v4.Dockerfile
+          hadolint deploy/Dockerfile
           shellcheck deploy/every.sh deploy/postgres/roles.sh
 
   runtime-image:
@@ -94,12 +94,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Build
-        run: docker build -f deploy/v4.Dockerfile --target runtime -t aid-runtime .
+        run: docker build -f deploy/Dockerfile --target runtime -t aid-runtime .
 
       - name: It runs as an ordinary user
         run: test "$(docker image inspect --format '{{.Config.User}}' aid-runtime)" = 10001:10001
@@ -132,12 +132,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Build
-        run: docker build -f deploy/v4.Dockerfile --target content -t aid-content .
+        run: docker build -f deploy/Dockerfile --target content -t aid-content .
 
       - name: It runs as an ordinary user
         run: test "$(docker image inspect --format '{{.Config.User}}' aid-content)" = 10001:10001
@@ -185,11 +185,11 @@ jobs:
           --health-timeout 5s
           --health-retries 30
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
 

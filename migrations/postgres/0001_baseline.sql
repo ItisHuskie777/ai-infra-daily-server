@@ -53,9 +53,7 @@ CREATE TABLE threads (
   title TEXT COLLATE "C" NOT NULL,
   first_seen_at TEXT COLLATE "C" NOT NULL,
   last_seen_at TEXT COLLATE "C" NOT NULL,
-  day_count INTEGER NOT NULL DEFAULT 1,
-  pinned INTEGER NOT NULL DEFAULT 0 CHECK (pinned IN (0, 1)),
-  pinned_query TEXT COLLATE "C"
+  day_count INTEGER NOT NULL DEFAULT 1
 );
 CREATE INDEX threads_last_seen ON threads (last_seen_at);
 
@@ -63,7 +61,6 @@ CREATE TABLE events (
   id TEXT COLLATE "C" NOT NULL PRIMARY KEY,
   thread_id TEXT COLLATE "C" REFERENCES threads (id),
   title TEXT COLLATE "C" NOT NULL,
-  summary TEXT COLLATE "C" NOT NULL DEFAULT '',
   created_at TEXT COLLATE "C" NOT NULL,
   updated_at TEXT COLLATE "C" NOT NULL,
   centroid_item_id TEXT COLLATE "C",
@@ -109,6 +106,14 @@ CREATE TABLE event_summaries (
   title_key TEXT COLLATE "C" NOT NULL,
   created_at TEXT COLLATE "C" NOT NULL,
   PRIMARY KEY (event_id, signature)
+);
+
+-- One row: which entries of the pool the last review found to be one story.
+CREATE TABLE pool_reviews (
+  id TEXT COLLATE "C" NOT NULL PRIMARY KEY CHECK (id = 'latest'),
+  fingerprint TEXT COLLATE "C" NOT NULL,
+  same_story_json TEXT COLLATE "C" NOT NULL,
+  reviewed_at TEXT COLLATE "C" NOT NULL
 );
 
 -- An edition and a run name each other, and each is purged on its own, so neither
@@ -294,6 +299,8 @@ CREATE TABLE deliveries (
     CHECK (state IN ('queued', 'claimed', 'built', 'sending', 'sent', 'skipped',
       'failed', 'unknown', 'expired', 'cancelled')),
   attempts INTEGER NOT NULL DEFAULT 0,
+  -- Claims that ran out in the hands of a worker. They are no attempts.
+  lost_claims INTEGER NOT NULL DEFAULT 0,
   claim_epoch INTEGER NOT NULL DEFAULT 0,
   claimed_by TEXT COLLATE "C",
   available_at TEXT COLLATE "C" NOT NULL,
@@ -368,10 +375,10 @@ CREATE TABLE reactions (
   event_id TEXT COLLATE "C",
   source_id TEXT COLLATE "C",
   question TEXT COLLATE "C"
-    CHECK (question IN ('topics', 'fewer_topics', 'length', 'depth')),
+    CHECK (question IN ('topics', 'fewer_topics', 'length')),
   answer TEXT COLLATE "C",
   signal TEXT COLLATE "C"
-    CHECK (signal IN ('more_like_this', 'less_like_this', 'mute_source', 'pin_thread')),
+    CHECK (signal IN ('more_like_this', 'less_like_this', 'mute_source')),
   created_at TEXT COLLATE "C" NOT NULL
 );
 CREATE UNIQUE INDEX reactions_once ON reactions (
@@ -389,12 +396,16 @@ CREATE TABLE email_events (
   provider_event_id TEXT COLLATE "C" NOT NULL UNIQUE,
   user_id TEXT COLLATE "C" REFERENCES users (id) ON DELETE CASCADE,
   delivery_id TEXT COLLATE "C",
+  -- An event can come before the answer to the request, when no delivery has the id yet.
+  provider_message_id TEXT COLLATE "C",
   type TEXT COLLATE "C" NOT NULL
     CHECK (type IN ('sent', 'delivered', 'delayed', 'hard_bounce', 'soft_bounce',
       'complaint', 'failed')),
   created_at TEXT COLLATE "C" NOT NULL
 );
 CREATE INDEX email_events_user ON email_events (user_id);
+-- For the daily purge: three months hold some millions of events.
+CREATE INDEX email_events_created ON email_events (created_at);
 
 -- Append-only: no role of the service may change a row, and only the purge deletes.
 CREATE TABLE audit_log (

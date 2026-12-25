@@ -41,15 +41,6 @@ class DeliveryHistoryRepository:
             for row in rows
         ]
 
-    async def cancel_open(self, user_id: str) -> int:
-        """A digest that is already with the provider cannot be called back."""
-
-        return await self._db.execute(
-            "UPDATE deliveries SET state = 'cancelled', finished_at = app_now() "
-            "WHERE user_id = ? AND state IN ('queued', 'claimed', 'built')",
-            (user_id,),
-        )
-
     async def belongs_to(self, delivery_id: str, *, user_id: str) -> bool:
         row = await self._db.fetch_one(
             "SELECT 1 AS found FROM deliveries WHERE id = ? AND user_id = ?",
