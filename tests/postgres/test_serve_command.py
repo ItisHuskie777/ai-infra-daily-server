@@ -2,6 +2,7 @@
 without the packages of the content command."""
 
 import base64
+import contextlib
 import os
 import signal
 import socket
@@ -42,6 +43,26 @@ def _command(*words: str, **settings: str) -> subprocess.Popen[str]:
     )
 
 
+def _pause(process: subprocess.Popen[str]) -> None:
+    """A tenth of a second, or less when the process ends."""
+    with contextlib.suppress(subprocess.TimeoutExpired):
+        process.wait(timeout=0.1)
+
+
+def _wait_until_closed(port: int, process: subprocess.Popen[str]) -> None:
+    deadline = time.monotonic() + 10
+
+    while time.monotonic() < deadline:
+        try:
+            socket.create_connection(("127.0.0.1", port)).close()
+        except ConnectionRefusedError:
+            return
+
+        _pause(process)
+
+    pytest.fail("the port is still open")
+
+
 def _wait_for(url: str, process: subprocess.Popen[str]) -> httpx.Response:
     deadline = time.monotonic() + 30
 
@@ -49,7 +70,7 @@ def _wait_for(url: str, process: subprocess.Popen[str]) -> httpx.Response:
         try:
             return httpx.get(url)
         except httpx.TransportError:
-            time.sleep(0.1)
+            _pause(process)
 
     process.kill()
     pytest.fail(f"no answer: {process.communicate()[0]}")
@@ -110,16 +131,19 @@ class TestServe:
                 connection.sendall(
                     b"POST /quiz HTTP/1.1\r\nHost: localhost\r\n"
                     b"Content-Type: application/x-www-form-urlencoded\r\n"
+                    b"Expect: 100-continue\r\n"
                     b"Content-Length: %d\r\n\r\n" % len(body)
                 )
-                time.sleep(0.5)
+                # The service has the request and waits for its body.
+                started = connection.recv(65_536)
                 process.send_signal(signal.SIGTERM)
-                time.sleep(0.5)
+                _wait_until_closed(port, process)
                 connection.sendall(body)
                 answer = connection.recv(65_536)
 
             process.communicate(timeout=30)
 
+        assert started.startswith(b"HTTP/1.1 100")
         assert answer.startswith(b"HTTP/1.1 400")
         assert process.returncode == 0
 
