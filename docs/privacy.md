@@ -1,4 +1,4 @@
-# Personal data in version 4
+# Personal data
 
 For the people who decide about data protection, and for those who operate the service. It
 describes the design and the database schema. It is not legal advice, and it is not the privacy
@@ -79,8 +79,9 @@ A backup holds readers who have since deleted their account or unsubscribed, and
 which digests were sent after it was made. Without the steps below, a restore writes to people
 who have left.
 
-This needs a list of departures kept **outside** the database and its backups. No command writes
-that list yet. Until there is one, export these rows at least daily to a place with its own
+This needs a list of departures kept **outside** the database and its backups. `aid admin users
+deleted --since YYYY-MM-DD --actor NAME` prints the ids of deleted accounts, and no command
+writes the rest. Export these rows at least daily to a place with its own
 access rules, append only, for as long as the oldest backup lives:
 
 ```sql

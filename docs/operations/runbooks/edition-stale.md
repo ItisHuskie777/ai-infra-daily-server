@@ -33,7 +33,7 @@ To try again without waiting for the hour:
 kubectl -n ai-infra-daily create job --from=cronjob/aid-content "aid-content-manual-$(date +%s)"
 ```
 
-If a scheduled run is active, the second one finds the lease taken and ends.
+There is no other way to start a run; the internal port has none. If a scheduled run is active, the second one finds the lease taken and ends.
 
 ## Runs end without an edition
 
