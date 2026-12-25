@@ -1,0 +1,56 @@
+# Everything that runs all the time. The migration is separate (../migrate), because it
+# has to end before these change. An overlay supplies the addresses, the images and the
+# settings of an installation; the secrets are made by hand (../secrets.example.yaml).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: ai-infra-daily
+resources:
+  - namespace.yaml
+  - serviceaccounts.yaml
+  - api.yaml
+  - deliver.yaml
+  - content.yaml
+  - maintain.yaml
+  - ingress.yaml
+  - networkpolicies.yaml
+# One map per command, with the settings that `app/settings.py` lists for it. The name
+# of a generated map changes with its content, so a new value restarts the pods.
+configMapGenerator:
+  - name: aid-serve
+    literals:
+      - LOG_LEVEL=INFO
+      - API_HOST=0.0.0.0
+      - API_PORT=8000
+      - INTERNAL_PORT=9090
+      - DATABASE_POOL_MAX=10
+      - PUBLIC_BASE_URL=https://digest.example.org
+      - PRIVACY_URL=https://example.org/privacy
+      - SUPPORT_EMAIL=support@example.org
+      - SIGNUP_ALLOWED_DOMAINS=example.org
+      - DEFAULT_TIMEZONE=UTC
+      # The pods of the ingress controller. Empty: `X-Forwarded-For` is not believed and
+      # every request counts against the address of the controller.
+      - TRUSTED_PROXIES=
+  - name: aid-deliver
+    literals:
+      - LOG_LEVEL=INFO
+      - INTERNAL_PORT=9090
+      - DATABASE_POOL_MAX=10
+      - PUBLIC_BASE_URL=https://digest.example.org
+      - EMAIL_FROM_DIGEST=AI Infra Daily <digest@news.example.org>
+      - EMAIL_FROM_TRANSACTIONAL=AI Infra Daily <account@mail.example.org>
+      - COMPANY_ADDRESS=Example Company, 1 Example Street, Example Town
+      - EMAIL_SENDS_PER_SECOND=50
+      # Digests per day over all workers; 0 is no limit. See docs/operations/rollout.md.
+      - DELIVERY_DAILY_CAP=500
+  - name: aid-content
+    literals:
+      - LOG_LEVEL=INFO
+      - DATABASE_POOL_MAX=5
+      - LLM_BASE_URL=https://llm.example.org
+      - LLM_MODEL=example-model
+      - CONTENT_RUN_DEADLINE_MINUTES=45
+  - name: aid-maintain
+    literals:
+      - LOG_LEVEL=INFO
+      - DATABASE_POOL_MAX=2

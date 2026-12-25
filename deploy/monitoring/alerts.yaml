@@ -1,0 +1,324 @@
+# Alert rules for Prometheus. Each names the section of the runbook that answers it, as
+# a path in this repository. `severity: page` wakes somebody; `ticket` can wait for
+# working hours. The reasons for the objectives are in docs/operations/slo.md.
+#
+# The figures of the content runs are exported by every delivery worker from the
+# database, so those rules take the maximum over the workers and never the sum.
+groups:
+  - name: aid-delivery
+    rules:
+      # Digests that ended within the last two hours, by the definition of the objective:
+      # `skipped` and `cancelled` are not failures and not in the denominator.
+      - record: aid:deliveries_ended:increase2h
+        expr: sum(increase(aid_deliveries_total{state=~"sent|failed|expired|unknown"}[2h]))
+      - record: aid:deliveries_on_time:increase2h
+        expr: sum(increase(aid_delivery_lateness_seconds_bucket{le="2700.0"}[2h]))
+
+      - alert: AidDigestObjectiveMissed
+        expr: |
+          aid:deliveries_on_time:increase2h / aid:deliveries_ended:increase2h < 0.99
+          and aid:deliveries_ended:increase2h > 500
+          unless on () max(max_over_time(aid_delivery_held_by_cap[2h])) == 1
+        for: 5m
+        labels:
+          severity: page
+        annotations:
+          summary: Less than 99 % of the digests of the last two hours were on time.
+          description: "On time: {{ $value | humanizePercentage }}."
+          runbook: docs/operations/runbooks/digests-late.md#the-objective-is-missed
+
+      # Warns while the objective can still be met: half of its 45 minutes are gone. What
+      # the daily cap holds back is not late; it has an alert of its own. When the UTC day
+      # ends, the workers get 15 minutes to send what waited.
+      - alert: AidDigestsWaiting
+        expr: |
+          max(aid_delivery_oldest_queued_seconds) > 1200
+          unless on () max(max_over_time(aid_delivery_held_by_cap[15m])) == 1
+        for: 2m
+        labels:
+          severity: page
+        annotations:
+          summary: A digest that could be sent has waited for over 20 minutes.
+          description: "Waiting for {{ $value | humanizeDuration }}."
+          runbook: docs/operations/runbooks/digests-late.md#digests-are-waiting
+
+      - alert: AidDailyCapReached
+        expr: max(aid_delivery_held_by_cap) == 1
+        for: 5m
+        labels:
+          severity: ticket
+        annotations:
+          summary: The daily cap holds back digests; most of them will expire.
+          runbook: docs/operations/runbooks/digests-late.md#the-daily-cap-is-reached
+
+      # The API has the gauge too, at 0, since both commands share one set of metrics.
+      - alert: AidDeliveryWorkerStalled
+        expr: time() - aid_last_tick_timestamp_seconds{job="aid-deliver"} > 300
+        for: 2m
+        labels:
+          severity: page
+        annotations:
+          summary: A delivery worker answers but has finished no loop for five minutes.
+          runbook: docs/operations/runbooks/digests-late.md#a-worker-is-stalled-or-gone
+
+      - alert: AidDeliveryWorkersDown
+        expr: absent(up{job="aid-deliver"} == 1)
+        for: 5m
+        labels:
+          severity: page
+        annotations:
+          summary: Prometheus reaches no delivery worker.
+          runbook: docs/operations/runbooks/digests-late.md#a-worker-is-stalled-or-gone
+
+      - alert: AidDeliveriesFailing
+        expr: sum(increase(aid_deliveries_total{state=~"failed|expired|unknown"}[1h])) > 50
+        for: 5m
+        labels:
+          severity: ticket
+        annotations:
+          summary: Over 50 digests in an hour ended without being sent for certain.
+          description: "In the last hour: {{ $value | humanize }}."
+          runbook: docs/operations/runbooks/digests-late.md#deliveries-end-failed-expired-or-unknown
+
+      # Set by the workers when bounces or complaints pass their limit, or by an operator.
+      - alert: AidDeliveryPaused
+        expr: max(aid_flag{name="delivery_paused"}) == 1
+        for: 1m
+        labels:
+          severity: page
+        annotations:
+          summary: Digests are paused.
+          runbook: docs/operations/runbooks/mail-provider.md#delivery-is-paused
+
+  - name: aid-mail-provider
+    rules:
+      # The breaker closes for each new attempt, at the latest after five minutes, and an
+      # attempt that hangs takes one minute. So this asks for how much of the time it was
+      # open and not whether it stayed open.
+      - alert: AidBreakerOpen
+        expr: max(avg_over_time(aid_breaker_open[10m])) > 0.5
+        for: 5m
+        labels:
+          severity: page
+        annotations:
+          summary: A worker has kept away from the mail provider for most of the last ten minutes.
+          runbook: docs/operations/runbooks/mail-provider.md#the-provider-refuses-or-is-away
+
+      - alert: AidProviderRefusesAccess
+        expr: sum(increase(aid_email_batches_total{outcome=~"not_authorised|quota"}[10m])) > 0
+        labels:
+          severity: page
+        annotations:
+          summary: The mail provider refuses the key, the sending domain or more volume.
+          runbook: docs/operations/runbooks/mail-provider.md#the-key-the-domain-or-the-quota
+
+      - alert: AidEmailConflict
+        expr: sum(increase(aid_email_conflicts_total[1h])) > 0
+        labels:
+          severity: ticket
+        annotations:
+          summary: A batch was repeated with other bytes under the same key.
+          description: >-
+            Its digests are counted as sent and never repeated. A conflict means that a
+            rendering was not repeatable, which is a fault of the program.
+          runbook: docs/operations/runbooks/mail-provider.md#a-batch-ended-in-a-conflict
+
+      # Half of the ratios at which the workers pause themselves (0.05 and 0.003).
+      - alert: AidBouncesOrComplaintsRising
+        expr: |
+          (
+            sum(increase(aid_email_events_total{type="bounced_hard"}[6h]))
+              / sum(increase(aid_deliveries_total{state="sent"}[6h])) > 0.025
+            or
+            sum(increase(aid_email_events_total{type="complained"}[6h]))
+              / sum(increase(aid_deliveries_total{state="sent"}[6h])) > 0.0015
+          )
+          and on () sum(increase(aid_deliveries_total{state="sent"}[6h])) > 500
+        for: 5m
+        labels:
+          severity: ticket
+        annotations:
+          summary: Bounces or complaints are half way to the limit that pauses delivery.
+          runbook: docs/operations/runbooks/mail-provider.md#delivery-is-paused
+
+      # Without the events the automatic pause is blind.
+      - alert: AidProviderEventsMissing
+        expr: |
+          sum(increase(aid_deliveries_total{state="sent"}[2h])) > 500
+          unless on () sum(increase(aid_email_events_total[2h])) > 0
+        for: 30m
+        labels:
+          severity: ticket
+        annotations:
+          summary: Digests were sent, and the provider's webhook reported nothing.
+          runbook: docs/operations/runbooks/mail-provider.md#the-webhook-is-silent
+
+      # A login link is valid for 15 minutes.
+      - alert: AidLoginMailWaiting
+        expr: max(aid_outbox_oldest_seconds) > 300
+        for: 2m
+        labels:
+          severity: page
+        annotations:
+          summary: A confirmation or login mail has waited for over five minutes.
+          runbook: docs/operations/runbooks/mail-provider.md#login-mail-is-waiting
+
+  - name: aid-content
+    rules:
+      # Runs start every hour; from six hours (EDITION_MAX_AGE_HOURS) digests wait.
+      - alert: AidEditionAgeing
+        expr: max(aid_edition_age_seconds) > 10800
+        for: 10m
+        labels:
+          severity: ticket
+        annotations:
+          summary: The newest edition is over three hours old.
+          description: "Age: {{ $value | humanizeDuration }}."
+          runbook: docs/operations/runbooks/edition-stale.md#the-edition-is-old
+
+      - alert: AidEditionStale
+        expr: max(aid_edition_age_seconds) > 16200
+        for: 10m
+        labels:
+          severity: page
+        annotations:
+          summary: The newest edition is over four and a half hours old; at six digests wait.
+          description: "Age: {{ $value | humanizeDuration }}."
+          runbook: docs/operations/runbooks/edition-stale.md#the-edition-is-old
+
+      # A run that lost its lease was first counted as abandoned, and has an alert below.
+      - alert: AidContentRunsFailing
+        expr: |
+          sum(max by (outcome) (
+            increase(aid_content_runs_total{outcome=~"gated|deadline|failed|crashed|abandoned"}[3h])
+          )) >= 2
+        for: 5m
+        labels:
+          severity: ticket
+        annotations:
+          summary: At least two content runs of the last three hours published nothing.
+          runbook: docs/operations/runbooks/edition-stale.md#runs-end-without-an-edition
+
+      - alert: AidContentLeaseLost
+        expr: max(increase(aid_lease_lost_total{name="content"}[1h])) > 0
+        labels:
+          severity: ticket
+        annotations:
+          summary: A content run lost its lease while it was working.
+          runbook: docs/operations/runbooks/edition-stale.md#a-run-lost-its-lease
+
+      # The gate refuses an edition from 0.5 (EDITION_MAX_HEURISTIC_RATIO).
+      - alert: AidModelFallbackHigh
+        expr: max(aid_llm_fallback_ratio) > 0.25
+        for: 90m
+        labels:
+          severity: ticket
+        annotations:
+          summary: Over a quarter of the entries were scored without the model.
+          runbook: docs/operations/runbooks/edition-stale.md#the-model-fails-or-its-budget-is-spent
+
+      - alert: AidModelBudgetSpent
+        expr: max(increase(aid_llm_calls_total{outcome="budget_spent"}[1h])) > 0
+        labels:
+          severity: ticket
+        annotations:
+          summary: The daily token budget is spent; the model stages stand still until 00:00 UTC.
+          runbook: docs/operations/runbooks/edition-stale.md#the-model-fails-or-its-budget-is-spent
+
+      - alert: AidPublishPaused
+        expr: max(aid_flag{name="publish_paused"}) == 1
+        for: 1h
+        labels:
+          severity: ticket
+        annotations:
+          summary: Publishing has been paused for an hour, so the edition ages.
+          runbook: docs/operations/runbooks/bad-edition.md#publishing-is-paused
+
+      # The job runs once a day, so two runs in a row have not succeeded. Until the first
+      # success the age counts from the installation.
+      - alert: AidMaintenanceStale
+        expr: max(aid_maintenance_age_seconds) > 180000
+        for: 10m
+        labels:
+          severity: ticket
+        annotations:
+          summary: No daily maintenance has succeeded for over 50 hours.
+          description: "Since the last success or the installation: {{ $value | humanizeDuration }}."
+          runbook: docs/operations/runbooks/maintenance-failed.md#the-maintenance-has-not-succeeded
+
+  - name: aid-api
+    rules:
+      - record: aid:http_errors:ratio5m
+        expr: |
+          sum(rate(aid_http_requests_total{route!~"/healthz|/readyz|/metrics",status=~"5.."}[5m]))
+            / sum(rate(aid_http_requests_total{route!~"/healthz|/readyz|/metrics"}[5m]))
+      - record: aid:http_errors:ratio30m
+        expr: |
+          sum(rate(aid_http_requests_total{route!~"/healthz|/readyz|/metrics",status=~"5.."}[30m]))
+            / sum(rate(aid_http_requests_total{route!~"/healthz|/readyz|/metrics"}[30m]))
+      - record: aid:http_errors:ratio1h
+        expr: |
+          sum(rate(aid_http_requests_total{route!~"/healthz|/readyz|/metrics",status=~"5.."}[1h]))
+            / sum(rate(aid_http_requests_total{route!~"/healthz|/readyz|/metrics"}[1h]))
+      - record: aid:http_errors:ratio6h
+        expr: |
+          sum(rate(aid_http_requests_total{route!~"/healthz|/readyz|/metrics",status=~"5.."}[6h]))
+            / sum(rate(aid_http_requests_total{route!~"/healthz|/readyz|/metrics"}[6h]))
+
+      # Probes and scrapes are not counted: they succeed while every reader gets an error,
+      # and at night they are most of the requests. Without them two errors can be a large
+      # share, so an alert needs more than five.
+      #
+      # 14.4 and 6 times the rate at which 99.9 % over 30 days is just met: 2 % of the
+      # month's errors in one hour, and 5 % in six.
+      - alert: AidApiErrorsFast
+        expr: |
+          aid:http_errors:ratio1h > 0.0144 and aid:http_errors:ratio5m > 0.0144
+          and sum(increase(aid_http_requests_total{route!~"/healthz|/readyz|/metrics",status=~"5.."}[1h])) > 5
+        for: 2m
+        labels:
+          severity: page
+        annotations:
+          summary: The API fails so often that the month's error budget is gone in two days.
+          description: "Failing: {{ $value | humanizePercentage }}."
+          runbook: docs/operations/runbooks/service-unavailable.md#the-api-answers-with-errors
+
+      - alert: AidApiErrorsSlow
+        expr: |
+          aid:http_errors:ratio6h > 0.006 and aid:http_errors:ratio30m > 0.006
+          and sum(increase(aid_http_requests_total{route!~"/healthz|/readyz|/metrics",status=~"5.."}[6h])) > 5
+        for: 15m
+        labels:
+          severity: ticket
+        annotations:
+          summary: The API fails so often that the month's error budget is gone in five days.
+          description: "Failing: {{ $value | humanizePercentage }}."
+          runbook: docs/operations/runbooks/service-unavailable.md#the-api-answers-with-errors
+
+      - alert: AidApiDown
+        expr: absent(up{job="aid-api"} == 1)
+        for: 2m
+        labels:
+          severity: page
+        annotations:
+          summary: Prometheus reaches no API pod.
+          runbook: docs/operations/runbooks/service-unavailable.md#no-pod-of-the-api-answers
+
+      # DATABASE_POOL_MAX is 10 for both commands in deploy/k8s/base.
+      - alert: AidDatabasePoolFull
+        expr: max by (job, instance) (aid_db_pool_in_use) >= 9
+        for: 5m
+        labels:
+          severity: ticket
+        annotations:
+          summary: A process has used nearly all its database connections for five minutes.
+          runbook: docs/operations/runbooks/service-unavailable.md#the-database-is-slow-or-away
+
+      - alert: AidSignupPaused
+        expr: max(aid_flag{name="signup_paused"}) == 1
+        for: 1h
+        labels:
+          severity: ticket
+        annotations:
+          summary: Sign-up has been paused for an hour.
+          runbook: docs/operations/runbooks/service-unavailable.md#sign-up-is-paused

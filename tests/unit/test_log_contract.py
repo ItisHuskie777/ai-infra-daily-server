@@ -45,6 +45,7 @@ def test_every_call_at_warning_or_above_is_in_the_contract() -> None:
 
 def test_every_call_that_logs_an_interface_message_has_the_shape_of_its_entry() -> None:
     """Covers the info records too, and a message logged from two places."""
+
     different = [
         call.where
         for call in _CALLS
@@ -58,6 +59,7 @@ def test_every_call_that_logs_an_interface_message_has_the_shape_of_its_entry() 
 def test_an_entry_describes_a_call_of_the_service(record: Record) -> None:
     """An entry whose call was removed or reworded would promise the operator a
     record that never comes."""
+
     assert any(_matches(call, record) for call in _CALLS)
 
 
@@ -69,10 +71,11 @@ def test_a_rule_and_a_level_are_ones_the_contract_knows() -> None:
     assert {record.rule for record in RECORDS} <= {
         "anomaly",
         "outcome",
-        "owner",
         "instrument",
     }
+
     assert {record.level for record in RECORDS} <= {"info", "warning", "error"}
+
     assert all(
         record.rule == "anomaly"
         for record in RECORDS

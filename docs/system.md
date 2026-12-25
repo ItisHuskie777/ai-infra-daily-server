@@ -1,0 +1,139 @@
+# The system
+
+How the service is built, for people who change it. What it has to do is in
+[requirements.md](requirements.md), and how it is run in
+[operations/README.md](operations/README.md).
+
+## Two halves and a table between them
+
+One run an hour turns the news into an **edition**: up to 600 entries with their texts, the
+same for everybody. Delivery then chooses from it for each reader, by arithmetic alone. The
+model is called in the first half only, so its cost depends on the news and not on the number
+of readers.
+
+```text
+sources -> aid content -> edition -> aid deliver -> mail provider -> reader
+                                         ^                             |
+                                    preferences <------ aid serve <----+
+```
+
+| Command | Kind of process | Database role |
+| --- | --- | --- |
+| `aid migrate` | Runs to its end before each release | `aid_migrator`, which owns the schema |
+| `aid serve` | Always running, any number | `aid_app` |
+| `aid deliver` | Always running, exactly `DELIVERY_WORKERS` of them | `aid_app` |
+| `aid content` | Once an hour | `aid_content`, which cannot read accounts or addresses |
+| `aid maintain` | Once a day | `aid_maintain` |
+| `aid admin`, `aid import-legacy` | An operator's shell | `aid_app` |
+
+The commands share nothing but the database. PostgreSQL is the only engine of the service.
+SQLite implements the same interface for the tests.
+
+## The content run
+
+`app/content/run.py` goes through these stages. A lease in the table `leases` lets one run at a
+time write; it is renewed during the run, and every write that counts checks it in the same
+transaction.
+
+| Stage | What happens |
+| --- | --- |
+| seed | Adds missing default sources, and updates the feed addresses of the ones there |
+| fetch | Reads all sources that are switched on, 8 at a time. A source that fails is recorded and skipped |
+| ingest | Normalises addresses and stores items that are new |
+| embed | Makes a vector of each new item with a local model, on the CPU |
+| cluster | Joins items about one happening into an event |
+| threads | Links an event to an earlier one that it continues |
+| score | The model rates new events against `EDITORIAL_BRIEF` and names their topics. Without an answer, simple rules do |
+| pool | Takes the best of each section and topic, and events that match keywords of readers |
+| review | The model names entries that tell the same story, and they are merged |
+| originals | Traces Chinese articles to what they were translated from |
+| summarise | The model writes a headline and a summary per entry |
+| assemble | Renders each entry once, and stores the pairs that are alike |
+| gate | Refuses an edition that is too thin, or that was made without the model for too large a part |
+| publish | Makes it the current edition; most readers get it `CANARY_HOLD_MINUTES` later |
+
+Scores and texts are stored as they come, so a run that is stopped has not wasted them. An
+entry is summarised again only when its items have changed enough. The review holds the whole
+pool, which is about 45,000 tokens at 600 entries. Its last answer is kept in `pool_reviews`
+with a fingerprint of the entries, their items and the model, and is used again while the
+fingerprint is the same.
+
+An operator can take an event back with `aid admin event unpublish`. The mark is a row in
+`withdrawn_events` and lives as long as the event. The score step leaves the event out, and
+`publish` checks the draft again in its own transaction. The command and the writes of a run
+take the same lock, that of the run's lease, so one of the two always sees the other. Items of
+a source that is switched off are left out as well, with the texts written from them.
+
+Text from the internet is data for the model: it is marked as such in the prompt, answers are
+checked against a schema, and addresses are removed from what the model writes.
+
+## Delivery
+
+Each worker does the following at the same time, and no transaction is open during a
+request to the provider:
+
+1. **Enqueue.** A delivery is made for each active reader whose hour has come, once per reader
+   and local day. A unique key makes that safe with many workers.
+2. **Claim and build.** A worker claims deliveries, takes the newest edition that is
+   released, and leaves out what the reader has received before. It chooses
+   by the reader's topics, keywords and sources, and stores what it chose.
+3. **Send.** Up to 100 messages go to the provider under one idempotency key. The bytes are
+   stored first, so a batch whose answer was lost is repeated as it was and the provider
+   sends it once.
+4. **Login mail** goes through its own queue and has its own share of the rate.
+
+```text
+queued -> claimed -> built -> sending -> sent
+```
+
+A delivery can also end as `skipped` (nothing new), `expired` (past its cutoff),
+`cancelled` (the reader left), `failed` or `unknown` (the provider never said). It goes back to
+`queued` when it has to wait: for a newer edition, for the provider, or for tomorrow's share
+of `DELIVERY_DAILY_CAP`.
+
+Delivery pauses itself when bounces or complaints among the last 1,000 digests pass a limit.
+
+## Accounts and links
+
+- Signing up and signing in work by a link in an email, which lives for 15 minutes and works
+  once. There are no passwords. A page answers the same for a known and an unknown address.
+- A session is a cookie, or the same token as `Authorization: Bearer` for `/api/me`.
+- Links in a digest are signed and carry the reader, the delivery and the purpose. Opening one
+  shows a page; only the button on it changes something, because mail scanners open links.
+- Addresses that bounced or complained are kept as a keyed hash and get no more mail, also
+  after the account is deleted. `aid admin user unsuppress` lifts that.
+- The webhook of the provider reports bounces, complaints and deliveries.
+
+| Path | For |
+| --- | --- |
+| `/`, `/login`, `/confirm`, `/preferences`, `/account` | The reader's pages |
+| `/feedback`, `/quiz`, `/unsubscribe` | Links in a digest |
+| `/api/me`, `/api/me/sources`, `/api/me/deliveries`, `/api/me/export` | The same as JSON |
+| `/webhooks/resend` | The mail provider |
+| `/healthz`, `/readyz` | The process is alive; the database answers and its schema fits |
+| `/metrics`, `/internal/flags` | The internal port only |
+
+## Safety of requests
+
+Every page the service fetches goes through `app/http_guard.py` and `app/adapters/http.py`.
+Only public addresses are reached, at the first request and at each redirect. Proxy variables of
+the environment are not used, which would go around that check. Bodies are cut at 10 MB.
+
+## Packages
+
+| Path | Contents |
+| --- | --- |
+| `app/commands` | One module per command |
+| `app/content` | The content run |
+| `app/pipeline` | Steps on items and events: clustering, ranking, selection, summaries, the email |
+| `app/sources` | One adapter per kind of source, and the default sources |
+| `app/delivery` | The delivery worker |
+| `app/web` | Pages, API, sessions, webhook |
+| `app/repositories` | All SQL, one class per subject |
+| `app/adapters` | The outside world: database, HTTP, mail, model, browser, clock |
+| `migrations` | The schema; see [its README](../migrations/README.md) |
+
+Code that can fail for an expected reason returns an error value instead of raising. Logs are
+JSON on standard output with constant messages; `app/redaction.py` removes secrets, and
+`tests/contracts/log_records.py` lists the messages that others may rely on. All metrics are in
+`app/metrics.py`.

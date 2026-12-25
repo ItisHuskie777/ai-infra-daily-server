@@ -19,6 +19,7 @@ def normalise(vector: Vector) -> Vector:
 def cosine_similarity(left: Vector, right: Vector) -> float:
     """Both inputs are expected to be unit length, as the embedding adapter returns
     them."""
+
     return float(numpy.dot(left, right))
 
 
@@ -27,6 +28,7 @@ def one_thread() -> AbstractContextManager[object]:
     of small products the library's own threads cost several times the work. The limit
     belongs to the process and the block puts back what it found, so two blocks must
     not overlap in time."""
+
     limit: AbstractContextManager[object] = threadpoolctl.threadpool_limits(
         limits=1, user_api="blas"
     )

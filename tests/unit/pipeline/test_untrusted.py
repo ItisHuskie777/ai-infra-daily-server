@@ -102,6 +102,7 @@ class TestFence:
     ) -> None:
         """Kept for comparison: this passed while the fence could be left open,
         because random text does not produce a tag cut off at the end."""
+
         assert tags_in(_untrusted.fence(text)) == [OPENING, CLOSING]
 
     @given(text=st.text(alphabet=st.characters(exclude_characters="<"), max_size=60))

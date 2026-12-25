@@ -5,17 +5,15 @@ spelling is planted once here and must be found."""
 import base64
 import logging
 import sys
-from datetime import UTC
-from datetime import datetime
 from urllib.parse import quote
 from urllib.parse import urlencode
 
 import pytest
 
+from app import keys
 from app import redaction
 from app import settings
 from app.adapters.database import SqliteDatabase
-from app.pipeline import feedback_token
 from tests.instrumentation import secrets
 from tests.instrumentation.secrets import Watch
 
@@ -27,16 +25,25 @@ KEY = settings.RESEND_API_KEY
 class TestTheCanaries:
     def test_every_setting_that_sounds_like_a_secret_is_listed_as_one(self) -> None:
         """A secret setting added later is watched without anyone remembering to."""
+
         sounding = {
             name
             for name in vars(settings)
             if name.isupper()
             and any(word in name for word in secrets.SECRET_WORDS)
-            and isinstance(getattr(settings, name), str)
+            and isinstance(getattr(settings, name), str | tuple)
+            and name not in secrets.NOT_SECRET
+        }
+
+        redacted = {
+            "DATABASE_URL",
+            *redaction._WHOLE,
+            *redaction._COOKIES,
+            *redaction._LISTS,
         }
 
         assert sounding == set(secrets.SECRET_SETTINGS)
-        assert {*redaction._WHOLE, *redaction._COOKIES} == sounding
+        assert redacted == sounding
 
     @pytest.mark.parametrize("name", secrets.SECRET_SETTINGS)
     def test_every_secret_setting_of_the_test_run_is_a_canary(self, name: str) -> None:
@@ -47,17 +54,19 @@ class TestTheCanaries:
 
     def test_no_canary_is_part_of_another_or_of_any_other_setting(self) -> None:
         found = secrets.canaries()
+
         others = [
             str(value)
             for name, value in vars(settings).items()
             if name.isupper() and name not in secrets.SECRET_SETTINGS
         ]
 
-        assert len(found) == 8
+        assert len(found) == 16
         assert len(set(found.values())) == len(found)
 
         for label, value in found.items():
             assert not any(value in other for other in others), label
+
             assert not any(
                 value in second for other, second in found.items() if other != label
             ), label
@@ -69,6 +78,7 @@ class TestTheCanaries:
             "X_COOKIE[0]",
             "X_COOKIE[1]",
         }
+
         assert all(
             found[label] in settings.X_COOKIE for label in found if "X_C" in label
         )
@@ -110,17 +120,19 @@ class TestTheSearch:
 
         assert "; " in cookie
         assert secrets.find(quote(cookie, safe="")) == ["X_COOKIE[0]", "X_COOKIE[1]"]
+
         assert secrets.find(urlencode({"cookie": cookie})) == [
             "X_COOKIE[0]",
             "X_COOKIE[1]",
         ]
+
         assert secrets.find(cookie.split("; ")[1]) == ["X_COOKIE[1]"]
 
     def test_a_value_with_characters_that_get_escaped_is_found_in_each_escape(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         value = 'p@ss/word+"quoted"&<1>'
-        monkeypatch.setattr(settings, "OWNER_TOKEN", value)
+        monkeypatch.setattr(settings, "LLM_API_KEY", value)
 
         for spelled in (
             "p%40ss%2Fword%2B%22quoted%22%26%3C1%3E",
@@ -128,7 +140,7 @@ class TestTheSearch:
             'p@ss/word+\\"quoted\\"&<1>',
             "p%40ss/word+%22quoted%22&<1>",
         ):
-            assert secrets.find(f"x {spelled} y") == ["OWNER_TOKEN"], spelled
+            assert secrets.find(f"x {spelled} y") == ["LLM_API_KEY"], spelled
 
     @pytest.mark.parametrize(
         "text",
@@ -147,12 +159,8 @@ class TestTheSearch:
         assert secrets.find(text) == []
 
     def test_a_signed_link_token_is_not_the_signing_secret(self) -> None:
-        token = feedback_token.sign(
-            settings.FEEDBACK_SECRET,
-            digest_id="dig-1",
-            expires_at=datetime(2027, 1, 1, tzinfo=UTC),
-            scope="quiz:depth:more",
-        )
+        ring = keys.keyring(settings.SECRET_KEYS, keys.KeyPurpose.LINK)
+        token = keys.mac(ring[0], "user-1")
 
         assert secrets.find(token) == []
 
@@ -170,12 +178,13 @@ class TestTheWatch:
             built = logging.LogRecord(
                 "app.x", logging.INFO, "f.py", 1, message, (), None
             )
+
             vars(built).update(extra)
 
             return built
 
         try:
-            raise RuntimeError(f"header {settings.OWNER_TOKEN} refused")
+            raise RuntimeError(f"header {settings.LLM_API_KEY} refused")
         except RuntimeError:
             failed = record("Request failed.")
             failed.exc_info = sys.exc_info()
@@ -188,8 +197,9 @@ class TestTheWatch:
         assert watch.findings == [
             f"RESEND_API_KEY in log (app.x: Key is {KEY}.)",
             "RESEND_API_KEY in log (app.x: Fields.)",
-            "OWNER_TOKEN in log (app.x: Request failed.)",
+            "LLM_API_KEY in log (app.x: Request failed.)",
         ]
+
         assert watch.searched == {"log": 4}
 
     def test_a_canary_in_any_part_of_an_email_is_found(self) -> None:
@@ -213,6 +223,7 @@ class TestTheWatch:
 
         watch.response(request="GET /a", status=200, headers={}, body="ok", sent="")
         watch.response(request="GET /b", status=500, headers={}, body=KEY, sent="")
+
         watch.response(
             request="GET /c",
             status=302,
@@ -230,36 +241,42 @@ class TestTheWatch:
         self,
     ) -> None:
         watch = Watch()
-        page = f"<input value='{settings.OWNER_TOKEN}'>"
+        page = f"<input value='{settings.LLM_API_KEY}'>"
 
         watch.response(
             request="GET /feedback",
             status=200,
             headers={},
             body=page,
-            sent=f"/feedback?token={settings.OWNER_TOKEN}",
+            sent=f"/feedback?token={settings.LLM_API_KEY}",
         )
+
         watch.response(
             request="GET /feedback",
             status=200,
             headers={},
-            body=page + settings.FEEDBACK_SECRET,
-            sent=f"/feedback?token={settings.OWNER_TOKEN}",
+            body=page + settings.REDDIT_CLIENT_SECRET,
+            sent=f"/feedback?token={settings.LLM_API_KEY}",
         )
 
-        assert watch.findings == ["FEEDBACK_SECRET in response (GET /feedback -> 200)"]
+        assert watch.findings == [
+            "REDDIT_CLIENT_SECRET in response (GET /feedback -> 200)"
+        ]
 
     async def test_a_canary_in_any_column_of_any_table_is_found(self) -> None:
         database = SqliteDatabase(":memory:")
         await database.execute("CREATE TABLE clean (id INTEGER, body TEXT)")
         await database.execute("CREATE TABLE notes (id INTEGER, body TEXT, raw BLOB)")
         await database.execute("INSERT INTO clean VALUES (1, 'nothing')")
+
         await database.execute(
             "INSERT INTO notes VALUES (1, ?, ?)", (f"error: {KEY}", b"bytes")
         )
+
         await database.execute(
-            "INSERT INTO notes VALUES (2, 'text', ?)", (settings.OWNER_TOKEN.encode(),)
+            "INSERT INTO notes VALUES (2, 'text', ?)", (settings.LLM_API_KEY.encode(),)
         )
+
         watch = Watch()
 
         await watch.database(database)
@@ -267,13 +284,14 @@ class TestTheWatch:
 
         assert watch.findings == [
             "RESEND_API_KEY in database (table notes)",
-            "OWNER_TOKEN in database (table notes)",
+            "LLM_API_KEY in database (table notes)",
         ]
+
         assert watch.searched == {"database": 3}
 
     def test_printed_lines_are_searched(self) -> None:
         watch = Watch()
 
-        watch.printed("aid runs list", ["2026-11-02 crashed", f"detail {KEY}"])
+        watch.printed("aid admin user export", ["one line", f"detail {KEY}"])
 
-        assert watch.findings == ["RESEND_API_KEY in output (aid runs list)"]
+        assert watch.findings == ["RESEND_API_KEY in output (aid admin user export)"]

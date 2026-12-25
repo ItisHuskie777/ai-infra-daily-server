@@ -166,6 +166,7 @@ def site_of(url: str) -> str:
 def same_site(first: str, second: str) -> bool:
     """True for one host and for a host and its sub-domain; `infoq.cn` and `infoq.com`
     are different sites."""
+
     a, b = site_of(first), site_of(second)
 
     return a == b or a.endswith(f".{b}") or b.endswith(f".{a}")
@@ -218,6 +219,7 @@ def read_page(markup: str, *, base_url: str) -> Page:
     inside paragraphs, list items and quotes count, to other sites than `base_url`,
     and only those of the `<article>` or `<main>` part when the page has one; menus,
     footers and advertisements are left out."""
+
     parser = _PageParser()
     parser.feed(markup)
     parser.close()

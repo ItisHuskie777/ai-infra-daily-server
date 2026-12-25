@@ -1,0 +1,1 @@
+-- SQLite has no roles. The file keeps the numbers of the two engines in step.

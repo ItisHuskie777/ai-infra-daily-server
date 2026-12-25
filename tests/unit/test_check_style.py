@@ -28,12 +28,6 @@ class TestRaises:
 
         assert check_style._raises(tree, "pipeline/x.py") == []
 
-    def test_the_allow_list_names_one_function_of_one_file(self) -> None:
-        tree = _tree("def require_owner():\n    raise HTTPException(401)\n")
-
-        assert check_style._raises(tree, "api/auth.py") == []
-        assert check_style._raises(tree, "api/routes.py") != []
-
 
 class TestLogMessages:
     def test_a_constant_message_is_accepted(self) -> None:
@@ -75,10 +69,10 @@ class TestInterfaces:
 
 class TestImports:
     def test_the_pipeline_may_not_import_the_api(self) -> None:
-        tree = _tree("from app.api import routes\n")
+        tree = _tree("from app.web import pages\n")
 
         assert check_style._imports(tree, "pipeline/run.py") == [
-            "pipeline/run.py:1: pipeline imports app.api"
+            "pipeline/run.py:1: pipeline imports app.web"
         ]
 
     def test_a_repository_may_not_import_the_pipeline(self) -> None:
@@ -89,9 +83,48 @@ class TestImports:
     def test_the_api_may_import_the_pipeline(self) -> None:
         tree = _tree("from app.pipeline import run\n")
 
-        assert check_style._imports(tree, "api/routes.py") == []
+        assert check_style._imports(tree, "web/pages.py") == []
+
+
+class TestShape:
+    def test_a_match_without_a_default_is_reported(self) -> None:
+        tree = _tree("match a:\n    case 1:\n        pass\n")
+
+        assert check_style._shape(tree, "a.py") == ["a.py:1: match without a `case _:`"]
+
+    def test_a_module_docstring_is_reported(self) -> None:
+        tree = _tree('"""Text."""\n')
+
+        assert check_style._shape(tree, "a.py") == ["a.py:1: module docstring"]
+
+
+class TestBlankLines:
+    @pytest.mark.parametrize(
+        ("body", "missing", "surplus"),
+        [
+            ("a = 1\n    b = 2", [], []),
+            ("a = 1\n\n    b = 2", [], [3]),
+            ("a = 1\n    return a", [2], []),
+            ("a = 1\n\n    return a", [], []),
+            ("if a:\n        pass\n    b = 2", [3], []),
+            ("b = f(\n        1,\n    )\n    c = 2", [4], []),
+            ('"""Text."""\n    a = 1', [2], []),
+            ("a = 1\n    # Why.\n    return a", [2], []),
+        ],
+    )
+    def test_the_blank_lines_of_a_function(
+        self, body: str, missing: list[int], surplus: list[int]
+    ) -> None:
+        text = f"def f() -> None:\n    {body}\n"
+
+        assert check_style._blank_lines(text, is_test=False) == (missing, surplus)
+
+    def test_the_phases_of_a_test_may_stand_apart(self) -> None:
+        text = "def f() -> None:\n    a = 1\n\n    b = 2\n"
+
+        assert check_style._blank_lines(text, is_test=True) == ([], [])
 
 
 @pytest.mark.requirement("QR3")
-def test_the_service_follows_the_four_rules() -> None:
+def test_the_code_follows_the_rules() -> None:
     assert check_style.main() == 0

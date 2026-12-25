@@ -4,8 +4,8 @@ from urllib.parse import quote
 import pydantic
 
 from app import logging
-from app.context import AbstractContext
 from app.context import ImplementsSourceAdapter
+from app.context import StageContext
 from app.models import BlueskyConfig
 from app.models import Engagement
 from app.models import ItemKind
@@ -105,7 +105,7 @@ class BlueskyAdapter(ImplementsSourceAdapter):
 
     @override
     async def fetch(
-        self, ctx: AbstractContext, source: Source
+        self, ctx: StageContext, source: Source
     ) -> OnSuccess[list[SourceItem]]:
         if not isinstance(source.config, BlueskyConfig):
             return FetchError.UNSUPPORTED
@@ -141,6 +141,7 @@ class BlueskyAdapter(ImplementsSourceAdapter):
                 continue
 
             display_name = (post.author.displayName or "").strip()
+
             item = normalise.build_item(
                 source_id=source.id,
                 kind=ItemKind.COMMENTARY,

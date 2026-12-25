@@ -1,6 +1,6 @@
-"""Linking events into multi-day threads (FR4.1, FR4.2) is tested against the real
+"""Linking events into multi-day threads (FR4.1) is tested against the real
 repositories with planted vectors: boundary values on the similarity threshold, on the
-local midnight that starts a new day of a story and on the seven days after which a
+midnight that starts a new day of a story and on the seven days after which a
 thread goes quiet, plus a fault injected between the two writes that create a thread."""
 
 from datetime import UTC
@@ -9,9 +9,7 @@ from datetime import timedelta
 
 import pytest
 
-from app.models import DigestStyle
 from app.models import Event
-from app.models import Profile
 from app.models import Thread
 from app.pipeline import embed
 from app.pipeline import threads
@@ -34,6 +32,7 @@ async def _event(
     story: str | None = None,
 ) -> Event:
     """An event with one item, created at the clock's time."""
+
     item = make_item(
         "alpha",
         f"post-{number}",
@@ -41,6 +40,7 @@ async def _event(
         story=story,
         published_at=world.clock.now(),
     )
+
     event = await make_event(
         world, f"evt-{number:032x}", [item], title=title or f"Event {number}"
     )
@@ -62,8 +62,8 @@ async def _thread_of(world: World, event: Event) -> Thread:
 
 
 async def _link(world: World, *events: Event) -> int:
-    return await threads.link_events_to_threads(
-        world.ctx, [event.id for event in events]
+    return await threads.link_events(
+        world.ctx, [event.id for event in events], zone=UTC
     )
 
 
@@ -76,27 +76,26 @@ class TestNewThread:
 
         thread = await _thread_of(world, event)
         assert linked == 1
+
         assert thread == Thread(
             id=f"thr-{1:032x}",
             title="Event 1",
             first_seen_at=world.clock.now(),
             last_seen_at=world.clock.now(),
             day_count=1,
-            pinned=False,
-            pinned_query=None,
         )
 
     async def test_an_unknown_event_id_is_skipped(self, world: World) -> None:
         event = await _event(world, 1, unit(0))
 
-        linked = await threads.link_events_to_threads(
-            world.ctx, ["evt-missing", event.id, event.id]
+        linked = await threads.link_events(
+            world.ctx, ["evt-missing", event.id, event.id], zone=UTC
         )
 
         assert linked == 1
 
     async def test_nothing_to_link_links_nothing(self, world: World) -> None:
-        assert await threads.link_events_to_threads(world.ctx, []) == 0
+        assert await threads.link_events(world.ctx, [], zone=UTC) == 0
         assert world.embeddings.calls == []
 
     async def test_two_like_events_in_one_call_share_the_new_thread(
@@ -118,6 +117,7 @@ class TestNewThread:
     ) -> None:
         first = await _event(world, 1, None, story="same")
         centroid = await world.ctx.items.find_by_ids([first.centroid_item_id or ""])
+
         await world.ctx.items.store_embeddings(
             [
                 (
@@ -128,6 +128,7 @@ class TestNewThread:
                 )
             ]
         )
+
         await _link(world, first)
         second = await _event(world, 2, None, story="same")
         other = await _event(world, 3, None, story="other")
@@ -157,6 +158,7 @@ class TestThreshold:
         same = (await _thread_of(world, second)).id == (
             await _thread_of(world, first)
         ).id
+
         assert same is joins
 
     async def test_an_event_joins_the_most_similar_thread(self, world: World) -> None:
@@ -199,9 +201,7 @@ class TestDayCount:
 
         return await _thread_of(world, second)
 
-    async def test_a_report_on_the_next_local_day_is_day_two(
-        self, world: World
-    ) -> None:
+    async def test_a_report_on_the_next_day_is_day_two(self, world: World) -> None:
         thread = await self._two_reports(
             world,
             datetime(2026, 11, 2, 23, 59, tzinfo=UTC),
@@ -212,7 +212,7 @@ class TestDayCount:
         assert thread.first_seen_at == datetime(2026, 11, 2, 23, 59, tzinfo=UTC)
         assert thread.last_seen_at == datetime(2026, 11, 3, 0, 1, tzinfo=UTC)
 
-    async def test_a_second_report_on_the_same_local_day_stays_day_one(
+    async def test_a_second_report_on_the_same_day_stays_day_one(
         self, world: World
     ) -> None:
         thread = await self._two_reports(
@@ -224,26 +224,6 @@ class TestDayCount:
         assert thread.day_count == 1
         assert thread.last_seen_at == datetime(2026, 11, 2, 23, 59, tzinfo=UTC)
 
-    async def test_the_day_is_the_owners_local_day(self, world: World) -> None:
-        await world.ctx.preferences.save_profile(
-            Profile(
-                email="owner@example.org",
-                timezone="America/New_York",
-                delivery_hour=8,
-                digest_style=DigestStyle.BALANCED,
-            ),
-            now=world.clock.now(),
-        )
-
-        # Either side of midnight UTC is one evening in New York.
-        thread = await self._two_reports(
-            world,
-            datetime(2026, 11, 2, 23, 59, tzinfo=UTC),
-            datetime(2026, 11, 3, 0, 1, tzinfo=UTC),
-        )
-
-        assert thread.day_count == 1
-
     async def test_an_event_already_in_the_thread_counts_a_new_day_once(
         self, world: World
     ) -> None:
@@ -252,6 +232,7 @@ class TestDayCount:
         await _link(world, event)
         world.clock.set(datetime(2026, 11, 3, 10, 0, tzinfo=UTC))
         touched = event.model_copy(update={"updated_at": world.clock.now()})
+
         await world.ctx.events.update(
             touched.model_copy(update={"thread_id": f"thr-{1:032x}"})
         )
@@ -269,77 +250,7 @@ class TestDayCount:
         assert world.embeddings.calls == []
 
 
-@pytest.mark.requirement("FR4.2")
-class TestPinnedThreads:
-    async def _pinned(self, world: World) -> Thread:
-        first = await _event(world, 1, unit(0), title="Vllm release adds batching")
-        await _link(world, first)
-        pinned = await threads.set_pinned(world.ctx, f"thr-{1:032x}", pinned=True)
-        assert not is_error(pinned)
-
-        return pinned
-
-    async def test_pinning_stores_the_keywords_of_the_title(self, world: World) -> None:
-        pinned = await self._pinned(world)
-
-        stored = await world.ctx.threads.find_by_id(pinned.id)
-        assert pinned.pinned is True
-        assert pinned.pinned_query == "vllm release adds"
-        assert stored == pinned
-
-    async def test_unpinning_clears_the_query(self, world: World) -> None:
-        pinned = await self._pinned(world)
-
-        unpinned = await threads.set_pinned(world.ctx, pinned.id, pinned=False)
-
-        assert not is_error(unpinned)
-        assert (unpinned.pinned, unpinned.pinned_query) == (False, None)
-        assert await world.ctx.threads.find_by_id(pinned.id) == unpinned
-
-    async def test_pinning_an_unknown_thread_is_an_error(self, world: World) -> None:
-        assert is_error(await threads.set_pinned(world.ctx, "thr-nope", pinned=True))
-
-    async def test_a_keyword_match_wins_over_a_more_similar_thread(
-        self, world: World
-    ) -> None:
-        pinned = await self._pinned(world)
-        twin = await _event(world, 2, unit(5))
-        await _link(world, twin)
-        world.clock.advance(timedelta(days=1))
-        # The vector is that of the other thread; the title matches the pin.
-        event = await _event(world, 3, unit(5), title="Another VLLM release is out")
-
-        linked = await _link(world, event)
-
-        thread = await _thread_of(world, event)
-        assert linked == 1
-        assert thread.id == pinned.id
-        assert thread.day_count == 2
-        assert thread.pinned is True
-
-    async def test_one_keyword_of_three_is_not_a_match(self, world: World) -> None:
-        pinned = await self._pinned(world)
-        event = await _event(world, 3, unit(5), title="A release of something else")
-
-        await _link(world, event)
-
-        assert (await _thread_of(world, event)).id != pinned.id
-
-    @pytest.mark.parametrize(
-        ("quiet_for", "matches"),
-        [(timedelta(days=7), True), (timedelta(days=7, seconds=1), False)],
-    )
-    async def test_a_pin_lapses_after_seven_quiet_days(
-        self, world: World, quiet_for: timedelta, matches: bool
-    ) -> None:
-        pinned = await self._pinned(world)
-        world.clock.advance(quiet_for)
-        event = await _event(world, 3, unit(5), title="Another VLLM release is out")
-
-        await _link(world, event)
-
-        assert ((await _thread_of(world, event)).id == pinned.id) is matches
-
+class TestQuietThreads:
     @pytest.mark.parametrize(
         ("quiet_for", "joins"),
         [(timedelta(days=7), True), (timedelta(days=7, seconds=1), False)],

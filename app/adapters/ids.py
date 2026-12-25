@@ -5,19 +5,21 @@ from typing import override
 
 
 class ImplementsIds(ABC):
-    """Source of new identifiers, so a test can make run and digest ids predictable."""
+    """Source of new identifiers, so a test can make them predictable."""
 
     @abstractmethod
     def new(self) -> str: ...
 
 
-class RandomIds(ImplementsIds):
+class TimeOrderedIds(ImplementsIds):
+    """A new row goes to the end of its index, which stays small in memory then."""
+
     __slots__ = ()
 
     @override
     def new(self) -> str:
-        return str(uuid.uuid4())
+        return str(uuid.uuid7())
 
 
 def default() -> ImplementsIds:
-    return RandomIds()
+    return TimeOrderedIds()

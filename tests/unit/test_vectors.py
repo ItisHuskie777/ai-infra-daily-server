@@ -110,6 +110,7 @@ class TestEmbeddingFake:
         assert vectors.cosine_similarity(vector, unit(0)) == pytest.approx(
             cosine, abs=1e-6
         )
+
         assert float(numpy.linalg.norm(vector)) == pytest.approx(1.0, abs=1e-6)
 
     @pytest.mark.parametrize("threshold", [0.66, 0.72, 0.80, 0.95])
@@ -147,6 +148,7 @@ class TestEmbeddingFake:
         """A cosine is a 32-bit float and the threshold a 64-bit one that no 32-bit
         float equals, so with these values `>=` and `>` decide alike. If this fails
         after a threshold is changed, the case of equality has become reachable."""
+
         below, above = steps_around(threshold)
 
         assert float(below) < threshold < float(above)
@@ -169,11 +171,13 @@ class TestEmbeddingFake:
         fake = HashEmbeddings()
         same = [fake.vector_for(f"[story:a] report {n}") for n in range(20)]
         other = [fake.vector_for(f"[story:b] report {n}") for n in range(20)]
+
         within = min(
             vectors.cosine_similarity(left, right)
             for index, left in enumerate(same)
             for right in same[index + 1 :]
         )
+
         across = max(
             abs(vectors.cosine_similarity(left, right))
             for left in same

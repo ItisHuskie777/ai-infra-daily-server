@@ -14,7 +14,7 @@ type Handler = Callable[[str], Reply]
 _EVENT_ID = re.compile(r"^Event (evt-[0-9a-f]+):", re.MULTILINE)
 
 SCORE_SHEET = "_ScoreSheet"
-PLAN = "_Plan"
+GROUPS = "_Groups"
 SUMMARY = "_ModelSummary"
 VERDICT = "_Verdict"
 
@@ -61,9 +61,10 @@ class ScriptedLlm(ImplementsLlm):
 
     def __init__(self) -> None:
         self.calls: list[LlmCall] = []
+
         self._handlers: dict[str, Handler] = {
             SCORE_SHEET: score_every_event(),
-            PLAN: always({}),
+            GROUPS: always({}),
             SUMMARY: always(
                 {"title": "A scripted headline", "summary": "Someone did something."}
             ),
@@ -100,6 +101,7 @@ class ScriptedLlm(ImplementsLlm):
                 temperature=temperature,
             )
         )
+
         handler = self._handlers.get(schema.__name__)
 
         if handler is None:

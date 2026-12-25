@@ -18,26 +18,18 @@ from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
 from app import settings
-from app.adapters import llm
 from app.adapters.browser import BrowserError
 from app.adapters.browser import PlaywrightBrowser
 from app.adapters.database import DatabaseError
 from app.adapters.database import SqliteDatabase
-from app.adapters.email import EmailError
 from app.adapters.http import HttpError
 from app.adapters.llm import LlmError
-from app.adapters.llm import UnconfiguredLlm
 from app.result import is_error
-from tests.fakes.http import TableHttp
-from tests.fakes.http import response
 from tests.instrumentation import logs
 from tests.unit.adapters.http_doubles import PUBLIC
 from tests.unit.adapters.http_doubles import client_over
 from tests.unit.adapters.http_doubles import resolve_to
 from tests.unit.adapters.test_database import write
-from tests.unit.adapters.test_email import ENDPOINT
-from tests.unit.adapters.test_email import adapter
-from tests.unit.adapters.test_email import send
 from tests.unit.adapters.test_llm import Server
 from tests.unit.adapters.test_llm import ask
 from tests.unit.adapters.test_llm import completion
@@ -92,6 +84,7 @@ class TestBrowser:
         rendered = await browser.render(_PAGE, cookie_header="session=abc")
 
         assert rendered is BrowserError.TIMEOUT
+
         assert logs.interface_record(caplog, "Browser navigation timed out.") == {
             "url": _PAGE
         }
@@ -112,6 +105,7 @@ class TestBrowser:
         rendered = await browser.render(_PAGE, cookie_header="", script=script)
 
         assert rendered is expected
+
         assert logs.interface_record(caplog, "Browser rendering failed.") == {
             "url": _PAGE
         }
@@ -129,6 +123,7 @@ class TestDatabase:
         outcome = await database.migrate(directory)
 
         assert outcome is DatabaseError.MIGRATION_FAILED
+
         assert logs.interface_record(
             caplog, "Database migration has an unterminated statement."
         ) == {"migration": "0002_cut.sql"}
@@ -144,24 +139,10 @@ class TestDatabase:
         outcome = await database.migrate(directory)
 
         assert outcome is DatabaseError.MIGRATION_FAILED
+
         assert logs.interface_record(caplog, "Database migration failed.") == {
             "migration": "0002_bad.sql"
         }
-
-
-class TestEmail:
-    async def test_a_refusal_is_an_error_with_the_status_and_500_characters_of_body(
-        self, caplog: pytest.LogCaptureFixture
-    ) -> None:
-        http = TableHttp()
-        http.serve(ENDPOINT, response(ENDPOINT, "a" * 500 + "b" * 100, status=422))
-
-        sent = await send(adapter(http))
-
-        assert sent is EmailError.REJECTED
-        assert logs.interface_record(
-            caplog, "Email provider rejected the message."
-        ) == {"status": 422, "body": "a" * 500}
 
 
 class TestHttpGet:
@@ -170,6 +151,7 @@ class TestHttpGet:
     ) -> None:
         """The URL in the record is the hop that was refused, which the caller never
         named and so cannot know otherwise."""
+
         client = client_over(
             lambda _request: httpx.Response(
                 302, headers={"location": "http://169.254.169.254/latest"}
@@ -179,6 +161,7 @@ class TestHttpGet:
         answer = await client.get(f"http://{PUBLIC}/start")
 
         assert answer is HttpError.FORBIDDEN_ADDRESS
+
         assert logs.interface_record(
             caplog, "Refused a request to a URL with no public address."
         ) == {"url": "http://169.254.169.254/latest"}
@@ -188,6 +171,7 @@ class TestHttpGet:
     ) -> None:
         """A feed whose domain has lapsed is the common case of this record. The
         message has to be true for it."""
+
         resolve_to(monkeypatch, {})
 
         answer = await client_over(lambda _request: httpx.Response(200)).get(
@@ -196,6 +180,7 @@ class TestHttpGet:
 
         assert is_error(answer)
         assert "private" not in caplog.text
+
         assert logs.interface_record(
             caplog, "Refused a request to a URL with no public address."
         ) == {"url": "http://gone.example/feed"}
@@ -211,6 +196,7 @@ class TestHttpGet:
         answer = await client_over(handler).get(f"http://{PUBLIC}/0")
 
         assert answer is HttpError.TOO_MANY_REDIRECTS
+
         assert logs.interface_record(caplog, "HTTP redirects did not end.") == {
             "url": f"http://{PUBLIC}/0"
         }
@@ -226,6 +212,7 @@ class TestHttpGet:
         answer = await client_over(handler).get("http://down.example/feed")
 
         assert answer is HttpError.NETWORK
+
         assert logs.interface_record(caplog, "HTTP request failed.") == {
             "url": "http://down.example/feed"
         }
@@ -235,6 +222,7 @@ class TestHttpGet:
     ) -> None:
         """The host is a name, so the test also shows that the record carries the URL
         asked for and not the address the request was pinned to."""
+
         resolve_to(monkeypatch, {"slow.example": [PUBLIC]})
 
         def handler(request: httpx.Request) -> httpx.Response:
@@ -243,6 +231,7 @@ class TestHttpGet:
         answer = await client_over(handler).get("http://slow.example/feed")
 
         assert answer is HttpError.TIMEOUT
+
         assert logs.interface_record(caplog, "HTTP request timed out.") == {
             "url": "http://slow.example/feed"
         }
@@ -258,6 +247,7 @@ class TestHttpGet:
         answer = await client_over(handler).get("http://reset.example/feed")
 
         assert answer is HttpError.NETWORK
+
         assert logs.interface_record(caplog, "HTTP request failed.") == {
             "url": "http://reset.example/feed"
         }
@@ -272,6 +262,7 @@ class TestHttpGet:
         answer = await client.get("http://large.example/feed")
 
         assert answer is HttpError.TOO_LARGE
+
         assert logs.interface_record(caplog, "HTTP response too large.") == {
             "url": "http://large.example/feed"
         }
@@ -287,6 +278,7 @@ class TestHttpPost:
         answer = await client_over(handler).post_json("https://api.example/emails", {})
 
         assert answer is HttpError.TIMEOUT
+
         assert logs.interface_record(caplog, "HTTP request timed out.") == {
             "url": "https://api.example/emails"
         }
@@ -300,6 +292,7 @@ class TestHttpPost:
         answer = await client_over(handler).post_json("https://api.example/emails", {})
 
         assert answer is HttpError.NETWORK
+
         assert logs.interface_record(caplog, "HTTP request failed.") == {
             "url": "https://api.example/emails"
         }
@@ -311,6 +304,7 @@ class TestLlm:
     ) -> None:
         """Two different wrong replies, so the problems in each record are seen to
         be those of its own attempt."""
+
         server = Server(
             completion('{"name": "", "count": 5}'), completion('{"name": "a"}')
         )
@@ -318,6 +312,7 @@ class TestLlm:
         answer = await ask(server)
 
         assert answer is LlmError.INVALID_RESPONSE
+
         assert logs.interface_records(
             caplog, "LLM reply did not match the schema."
         ) == [
@@ -358,6 +353,7 @@ class TestLlm:
     ) -> None:
         """The reply is valid, so the cut-off record is the only one: a reply can
         reach the limit exactly at its closing brace."""
+
         server = Server(completion('{"name": "a", "count": 2}', finish_reason="length"))
 
         await ask(server)
@@ -366,17 +362,5 @@ class TestLlm:
             logs.interface_record(caplog, "LLM reply was cut off at the token limit.")
             == {}
         )
+
         assert len(caplog.records) == 1
-
-    def test_building_the_model_without_a_key_is_a_warning(
-        self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
-    ) -> None:
-        monkeypatch.setattr(settings, "DEEPSEEK_API_KEY", "")
-
-        assert isinstance(llm.default(), UnconfiguredLlm)
-        assert (
-            logs.interface_record(
-                caplog, "No LLM API key configured; model calls will fail."
-            )
-            == {}
-        )

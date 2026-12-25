@@ -6,15 +6,17 @@ the requirement is about: a feed that points or redirects to a private address i
 reported as a failed source, nothing is requested from that address, and the other
 sources still deliver (FR1.5)."""
 
+import dataclasses
+
 import httpx
 import pytest
 
 from app.adapters.http import HttpxClient
-from app.context import Context
 from app.models import RssConfig
 from app.models import Source
 from app.sources import fetch_all
 from app.sources.rss import RssAdapter
+from tests.fakes.world import StageFakes
 from tests.fakes.world import World
 
 pytestmark = [pytest.mark.requirement("S2"), pytest.mark.requirement("FR1.5")]
@@ -43,19 +45,12 @@ class Network:
         return self._replies.get(request.url.host, httpx.Response(404))
 
 
-def _context_with_real_http(world: World, network: Network) -> Context:
-    return Context(
+def _context_with_real_http(world: World, network: Network) -> StageFakes:
+    return dataclasses.replace(
+        world.ctx,
         http=HttpxClient(
             httpx.AsyncClient(transport=httpx.MockTransport(network.handler))
         ),
-        llm=world.llm,
-        embeddings=world.embeddings,
-        browser=None,
-        email=world.email,
-        clock=world.clock,
-        database=world.database,
-        ids=world.ids,
-        adapters=world.adapters,
     )
 
 
@@ -63,6 +58,7 @@ async def _feed_source(world: World, source_id: str, url: str) -> Source:
     source = (await world.add_source(source_id)).model_copy(
         update={"config": RssConfig(url=url)}
     )
+
     await world.ctx.sources.seed([source], now=world.clock.now())
 
     return source
@@ -77,7 +73,9 @@ async def test_a_feed_that_redirects_to_a_private_address_is_a_failed_source(
             _OTHER_PUBLIC: httpx.Response(200, text=_FEED),
         }
     )
+
     ctx = _context_with_real_http(world, network)
+
     sources = [
         await _feed_source(world, "redirecting", f"http://{_PUBLIC}/feed"),
         await _feed_source(world, "healthy", f"http://{_OTHER_PUBLIC}/feed"),
@@ -86,10 +84,12 @@ async def test_a_feed_that_redirects_to_a_private_address_is_a_failed_source(
     outcome = await fetch_all.fetch_all(ctx, sources, adapters={"rss": RssAdapter()})
 
     assert "10.0.0.1" not in network.contacted
+
     assert {health.source_id: health.ok for health in outcome.health} == {
         "redirecting": False,
         "healthy": True,
     }
+
     assert [item.title for item in outcome.items] == ["A report from the healthy feed"]
 
 

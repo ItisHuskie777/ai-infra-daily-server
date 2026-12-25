@@ -28,11 +28,6 @@ class SourceRun(Model):
     item_count: int
 
 
-class SourceWeight(Model):
-    source_id: str
-    weight: float
-
-
 class ImplementsSourceRepository(ABC):
     @abstractmethod
     async def list_all(self) -> list[Source]: ...
@@ -44,17 +39,14 @@ class ImplementsSourceRepository(ABC):
     async def find_by_id(self, source_id: str) -> OnSuccess[Source]: ...
 
     @abstractmethod
-    async def weights_outside(
-        self, *, minimum: float, maximum: float
-    ) -> list[SourceWeight]:
-        """The stored weights outside the range, by source id. Read without building
-        a `Source`, which refuses such a weight."""
+    async def add(self, source: Source) -> bool:
+        """False when the id is taken; the stored source is left as it is."""
 
     @abstractmethod
     async def seed(self, sources: Sequence[Source], *, now: datetime) -> int:
         """Inserts the sources that do not exist yet and returns how many. Existing rows
         take the seed's name, category, language and config, while `enabled` and
-        `weight`, the two fields the owner edits, are left as they are."""
+        `weight`, the two fields an operator edits, are left as they are."""
 
     @abstractmethod
     async def set_enabled(
@@ -102,35 +94,44 @@ class SourceRepository(ImplementsSourceRepository):
         return _to_source(row)
 
     @override
-    async def weights_outside(
-        self, *, minimum: float, maximum: float
-    ) -> list[SourceWeight]:
-        rows = await self._db.fetch_all(
-            "SELECT id, weight FROM sources WHERE weight < ? OR weight > ? ORDER BY id",
-            (minimum, maximum),
+    async def add(self, source: Source) -> bool:
+        added = await self._db.execute(
+            "INSERT INTO sources (id, name, kind, category, language, enabled, weight, "
+            "config_json, terms_reference, created_at, updated_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, app_now(), app_now()) "
+            "ON CONFLICT (id) DO NOTHING",
+            (
+                source.id,
+                source.name,
+                source.kind,
+                source.category,
+                source.language,
+                int(source.enabled),
+                source.weight,
+                source.config.model_dump_json(),
+                source.terms_reference,
+            ),
         )
 
-        return [
-            SourceWeight(source_id=str(row["id"]), weight=float(str(row["weight"])))
-            for row in rows
-        ]
+        return added == 1
 
     @override
     async def seed(self, sources: Sequence[Source], *, now: datetime) -> int:
         existing = {
             str(row["id"]) for row in await self._db.fetch_all("SELECT id FROM sources")
         }
+
         await self._db.execute_many(
             "INSERT INTO sources (id, name, kind, category, language, enabled, weight, "
             "config_json, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?) "
             "ON CONFLICT(id) DO UPDATE SET name = excluded.name, kind = excluded.kind, "
             "category = excluded.category, language = excluded.language, "
             "config_json = excluded.config_json, updated_at = excluded.updated_at "
-            "WHERE sources.name IS NOT excluded.name "
-            "OR sources.kind IS NOT excluded.kind "
-            "OR sources.category IS NOT excluded.category "
-            "OR sources.language IS NOT excluded.language "
-            "OR sources.config_json IS NOT excluded.config_json",
+            "WHERE sources.name IS DISTINCT FROM excluded.name "
+            "OR sources.kind IS DISTINCT FROM excluded.kind "
+            "OR sources.category IS DISTINCT FROM excluded.category "
+            "OR sources.language IS DISTINCT FROM excluded.language "
+            "OR sources.config_json IS DISTINCT FROM excluded.config_json",
             [
                 (
                     source.id,
@@ -154,33 +155,23 @@ class SourceRepository(ImplementsSourceRepository):
     async def set_enabled(
         self, source_id: str, *, enabled: bool, now: datetime
     ) -> OnSuccess[None]:
-        found = await self.find_by_id(source_id)
-
-        if isinstance(found, StoreError):
-            return found
-
-        await self._db.execute(
+        changed = await self._db.execute(
             "UPDATE sources SET enabled = ?, updated_at = ? WHERE id = ?",
             (int(enabled), to_iso(now), source_id),
         )
 
-        return None
+        return StoreError.NOT_FOUND if changed == 0 else None
 
     @override
     async def set_weight(
         self, source_id: str, *, weight: float, now: datetime
     ) -> OnSuccess[None]:
-        found = await self.find_by_id(source_id)
-
-        if isinstance(found, StoreError):
-            return found
-
-        await self._db.execute(
+        changed = await self._db.execute(
             "UPDATE sources SET weight = ?, updated_at = ? WHERE id = ?",
             (weight, to_iso(now), source_id),
         )
 
-        return None
+        return StoreError.NOT_FOUND if changed == 0 else None
 
     @override
     async def record_run(self, run: SourceRun) -> None:
@@ -208,4 +199,7 @@ def _to_source(row: Row) -> Source:
         enabled=bool(row["enabled"]),
         weight=float(str(row["weight"])),
         config=_CONFIG.validate_json(str(row["config_json"])),
+        terms_reference=None
+        if row["terms_reference"] is None
+        else str(row["terms_reference"]),
     )

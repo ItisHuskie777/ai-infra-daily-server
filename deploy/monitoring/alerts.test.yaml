@@ -1,0 +1,1031 @@
+# promtool test rules deploy/monitoring/alerts.test.yaml
+#
+# Every alert is raised in one case and stays silent in another. A series begins here as a
+# new process shows it: what is there at the start begins at 0 for both jobs, and what is
+# not, such as a count by HTTP status, begins with a gap (`_`). `tests/unit/test_alerts.py`
+# compares that with the output of a real process and fails when an alert has no case.
+rule_files:
+  - alerts.yaml
+evaluation_interval: 1m
+
+tests:
+  - name: a day on which all is well raises nothing
+    interval: 1m
+    input_series:
+      - series: aid_deliveries_total{job="aid-deliver",instance="a",state="sent"}
+        values: "0+100x600"
+      - series: aid_deliveries_total{job="aid-api",instance="b",state="sent"}
+        values: "0x600"
+      - series: aid_deliveries_total{job="aid-deliver",instance="a",state="skipped"}
+        values: "0+50x600"
+      - series: aid_deliveries_total{job="aid-api",instance="b",state="skipped"}
+        values: "0x600"
+      - series: aid_deliveries_total{job="aid-deliver",instance="a",state="expired"}
+        values: "0x600"
+      - series: aid_deliveries_total{job="aid-api",instance="b",state="expired"}
+        values: "0x600"
+      - series: aid_deliveries_total{job="aid-deliver",instance="a",state="failed"}
+        values: "0x600"
+      - series: aid_deliveries_total{job="aid-api",instance="b",state="failed"}
+        values: "0x600"
+      - series: aid_delivery_lateness_seconds_bucket{job="aid-deliver",instance="a",le="2700.0"}
+        values: "0+100x600"
+      - series: aid_delivery_lateness_seconds_bucket{job="aid-api",instance="b",le="2700.0"}
+        values: "0x600"
+      - series: aid_delivery_oldest_queued_seconds{job="aid-deliver",instance="a"}
+        values: "0 600x599"
+      - series: aid_delivery_oldest_queued_seconds{job="aid-api",instance="b"}
+        values: "0x600"
+      - series: aid_delivery_held_by_cap{job="aid-deliver",instance="a"}
+        values: "0x600"
+      - series: aid_delivery_held_by_cap{job="aid-api",instance="b"}
+        values: "0x600"
+      - series: aid_last_tick_timestamp_seconds{job="aid-deliver",instance="a"}
+        values: "0+60x600"
+      - series: aid_last_tick_timestamp_seconds{job="aid-api",instance="b"}
+        values: "0x600"
+      - series: aid_breaker_open{job="aid-deliver",instance="a"}
+        values: "0x60 1x4 0x535"
+      - series: aid_breaker_open{job="aid-api",instance="b"}
+        values: "0x600"
+      - series: aid_email_batches_total{job="aid-deliver",instance="a",outcome="not_authorised"}
+        values: "0x600"
+      - series: aid_email_batches_total{job="aid-api",instance="b",outcome="not_authorised"}
+        values: "0x600"
+      - series: aid_email_conflicts_total{job="aid-deliver",instance="a"}
+        values: "0x600"
+      - series: aid_email_conflicts_total{job="aid-api",instance="b"}
+        values: "0x600"
+      - series: aid_email_events_total{job="aid-deliver",instance="a",type="delivered"}
+        values: "0x600"
+      - series: aid_email_events_total{job="aid-api",instance="b",type="delivered"}
+        values: "0+100x600"
+      - series: aid_email_events_total{job="aid-deliver",instance="a",type="bounced_hard"}
+        values: "0x600"
+      - series: aid_email_events_total{job="aid-api",instance="b",type="bounced_hard"}
+        values: "0+1x600"
+      - series: aid_email_events_total{job="aid-deliver",instance="a",type="complained"}
+        values: "0x600"
+      - series: aid_email_events_total{job="aid-api",instance="b",type="complained"}
+        values: "0x600"
+      - series: aid_outbox_oldest_seconds{job="aid-deliver",instance="a"}
+        values: "0 60x599"
+      - series: aid_outbox_oldest_seconds{job="aid-api",instance="b"}
+        values: "0x600"
+      - series: aid_edition_age_seconds{job="aid-deliver",instance="a"}
+        values: "0 3600x599"
+      - series: aid_edition_age_seconds{job="aid-api",instance="b"}
+        values: "0x600"
+      - series: aid_maintenance_age_seconds{job="aid-deliver",instance="a"}
+        values: "0 86400x599"
+      - series: aid_maintenance_age_seconds{job="aid-api",instance="b"}
+        values: "0x600"
+      - series: aid_content_runs_total{job="aid-deliver",instance="a",outcome="published"}
+        values: "0x59 1+0x540"
+      - series: aid_content_runs_total{job="aid-api",instance="b",outcome="published"}
+        values: "0x600"
+      - series: aid_content_runs_total{job="aid-deliver",instance="a",outcome="failed"}
+        values: "0x59 1x540"
+      - series: aid_content_runs_total{job="aid-api",instance="b",outcome="failed"}
+        values: "0x600"
+      - series: aid_lease_lost_total{job="aid-deliver",instance="a",name="content"}
+        values: "0x600"
+      - series: aid_lease_lost_total{job="aid-api",instance="b",name="content"}
+        values: "0x600"
+      - series: aid_llm_fallback_ratio{job="aid-deliver",instance="a"}
+        values: "0 0.1x599"
+      - series: aid_llm_fallback_ratio{job="aid-api",instance="b"}
+        values: "0x600"
+      - series: aid_llm_calls_total{job="aid-deliver",instance="a",stage="score",outcome="budget_spent"}
+        values: "0x600"
+      - series: aid_llm_calls_total{job="aid-api",instance="b",stage="score",outcome="budget_spent"}
+        values: "0x600"
+      - series: aid_db_pool_in_use{job="aid-deliver",instance="a"}
+        values: "0 3x599"
+      - series: aid_db_pool_in_use{job="aid-api",instance="b"}
+        values: "0x600"
+      - series: aid_flag{job="aid-deliver",instance="a",name="delivery_paused"}
+        values: "_ 0x599"
+      - series: aid_flag{job="aid-deliver",instance="a",name="publish_paused"}
+        values: "_ 0x599"
+      - series: aid_flag{job="aid-deliver",instance="a",name="signup_paused"}
+        values: "_ 0x599"
+      - series: aid_http_requests_total{job="aid-api",instance="b",route="/login",method="POST",status="200"}
+        values: "_x5 1+20x594"
+      - series: aid_http_requests_total{job="aid-api",instance="b",route="/login",method="POST",status="500"}
+        values: "_x200 1 2x398"
+      - series: aid_http_requests_total{job="aid-api",instance="b",route="/readyz",method="GET",status="200"}
+        values: "_ 1+12x599"
+      - series: aid_http_requests_total{job="aid-api",instance="b",route="/readyz",method="GET",status="503"}
+        values: "_x300 1+12x5 73x293"
+      - series: up{job="aid-deliver",instance="a"}
+        values: "1x600"
+      - series: up{job="aid-api",instance="b"}
+        values: "1x600"
+    alert_rule_test:
+      - eval_time: 70m
+        alertname: AidDigestObjectiveMissed
+        exp_alerts: []
+      - eval_time: 310m
+        alertname: AidDigestObjectiveMissed
+        exp_alerts: []
+      - eval_time: 600m
+        alertname: AidDigestObjectiveMissed
+        exp_alerts: []
+      - eval_time: 70m
+        alertname: AidDigestsWaiting
+        exp_alerts: []
+      - eval_time: 310m
+        alertname: AidDigestsWaiting
+        exp_alerts: []
+      - eval_time: 600m
+        alertname: AidDigestsWaiting
+        exp_alerts: []
+      - eval_time: 70m
+        alertname: AidDailyCapReached
+        exp_alerts: []
+      - eval_time: 310m
+        alertname: AidDailyCapReached
+        exp_alerts: []
+      - eval_time: 600m
+        alertname: AidDailyCapReached
+        exp_alerts: []
+      - eval_time: 70m
+        alertname: AidDeliveryWorkerStalled
+        exp_alerts: []
+      - eval_time: 310m
+        alertname: AidDeliveryWorkerStalled
+        exp_alerts: []
+      - eval_time: 600m
+        alertname: AidDeliveryWorkerStalled
+        exp_alerts: []
+      - eval_time: 70m
+        alertname: AidDeliveryWorkersDown
+        exp_alerts: []
+      - eval_time: 310m
+        alertname: AidDeliveryWorkersDown
+        exp_alerts: []
+      - eval_time: 600m
+        alertname: AidDeliveryWorkersDown
+        exp_alerts: []
+      - eval_time: 70m
+        alertname: AidDeliveriesFailing
+        exp_alerts: []
+      - eval_time: 310m
+        alertname: AidDeliveriesFailing
+        exp_alerts: []
+      - eval_time: 600m
+        alertname: AidDeliveriesFailing
+        exp_alerts: []
+      - eval_time: 70m
+        alertname: AidDeliveryPaused
+        exp_alerts: []
+      - eval_time: 310m
+        alertname: AidDeliveryPaused
+        exp_alerts: []
+      - eval_time: 600m
+        alertname: AidDeliveryPaused
+        exp_alerts: []
+      - eval_time: 70m
+        alertname: AidBreakerOpen
+        exp_alerts: []
+      - eval_time: 310m
+        alertname: AidBreakerOpen
+        exp_alerts: []
+      - eval_time: 600m
+        alertname: AidBreakerOpen
+        exp_alerts: []
+      - eval_time: 70m
+        alertname: AidProviderRefusesAccess
+        exp_alerts: []
+      - eval_time: 310m
+        alertname: AidProviderRefusesAccess
+        exp_alerts: []
+      - eval_time: 600m
+        alertname: AidProviderRefusesAccess
+        exp_alerts: []
+      - eval_time: 70m
+        alertname: AidEmailConflict
+        exp_alerts: []
+      - eval_time: 310m
+        alertname: AidEmailConflict
+        exp_alerts: []
+      - eval_time: 600m
+        alertname: AidEmailConflict
+        exp_alerts: []
+      - eval_time: 70m
+        alertname: AidBouncesOrComplaintsRising
+        exp_alerts: []
+      - eval_time: 310m
+        alertname: AidBouncesOrComplaintsRising
+        exp_alerts: []
+      - eval_time: 600m
+        alertname: AidBouncesOrComplaintsRising
+        exp_alerts: []
+      - eval_time: 70m
+        alertname: AidProviderEventsMissing
+        exp_alerts: []
+      - eval_time: 310m
+        alertname: AidProviderEventsMissing
+        exp_alerts: []
+      - eval_time: 600m
+        alertname: AidProviderEventsMissing
+        exp_alerts: []
+      - eval_time: 70m
+        alertname: AidLoginMailWaiting
+        exp_alerts: []
+      - eval_time: 310m
+        alertname: AidLoginMailWaiting
+        exp_alerts: []
+      - eval_time: 600m
+        alertname: AidLoginMailWaiting
+        exp_alerts: []
+      - eval_time: 70m
+        alertname: AidEditionAgeing
+        exp_alerts: []
+      - eval_time: 310m
+        alertname: AidEditionAgeing
+        exp_alerts: []
+      - eval_time: 600m
+        alertname: AidEditionAgeing
+        exp_alerts: []
+      - eval_time: 70m
+        alertname: AidEditionStale
+        exp_alerts: []
+      - eval_time: 310m
+        alertname: AidEditionStale
+        exp_alerts: []
+      - eval_time: 600m
+        alertname: AidEditionStale
+        exp_alerts: []
+      - eval_time: 70m
+        alertname: AidMaintenanceStale
+        exp_alerts: []
+      - eval_time: 310m
+        alertname: AidMaintenanceStale
+        exp_alerts: []
+      - eval_time: 600m
+        alertname: AidMaintenanceStale
+        exp_alerts: []
+      - eval_time: 70m
+        alertname: AidContentRunsFailing
+        exp_alerts: []
+      - eval_time: 310m
+        alertname: AidContentRunsFailing
+        exp_alerts: []
+      - eval_time: 600m
+        alertname: AidContentRunsFailing
+        exp_alerts: []
+      - eval_time: 70m
+        alertname: AidContentLeaseLost
+        exp_alerts: []
+      - eval_time: 310m
+        alertname: AidContentLeaseLost
+        exp_alerts: []
+      - eval_time: 600m
+        alertname: AidContentLeaseLost
+        exp_alerts: []
+      - eval_time: 70m
+        alertname: AidModelFallbackHigh
+        exp_alerts: []
+      - eval_time: 310m
+        alertname: AidModelFallbackHigh
+        exp_alerts: []
+      - eval_time: 600m
+        alertname: AidModelFallbackHigh
+        exp_alerts: []
+      - eval_time: 70m
+        alertname: AidModelBudgetSpent
+        exp_alerts: []
+      - eval_time: 310m
+        alertname: AidModelBudgetSpent
+        exp_alerts: []
+      - eval_time: 600m
+        alertname: AidModelBudgetSpent
+        exp_alerts: []
+      - eval_time: 70m
+        alertname: AidPublishPaused
+        exp_alerts: []
+      - eval_time: 310m
+        alertname: AidPublishPaused
+        exp_alerts: []
+      - eval_time: 600m
+        alertname: AidPublishPaused
+        exp_alerts: []
+      - eval_time: 70m
+        alertname: AidApiErrorsFast
+        exp_alerts: []
+      - eval_time: 310m
+        alertname: AidApiErrorsFast
+        exp_alerts: []
+      - eval_time: 600m
+        alertname: AidApiErrorsFast
+        exp_alerts: []
+      - eval_time: 70m
+        alertname: AidApiErrorsSlow
+        exp_alerts: []
+      - eval_time: 310m
+        alertname: AidApiErrorsSlow
+        exp_alerts: []
+      - eval_time: 600m
+        alertname: AidApiErrorsSlow
+        exp_alerts: []
+      - eval_time: 70m
+        alertname: AidApiDown
+        exp_alerts: []
+      - eval_time: 310m
+        alertname: AidApiDown
+        exp_alerts: []
+      - eval_time: 600m
+        alertname: AidApiDown
+        exp_alerts: []
+      - eval_time: 70m
+        alertname: AidDatabasePoolFull
+        exp_alerts: []
+      - eval_time: 310m
+        alertname: AidDatabasePoolFull
+        exp_alerts: []
+      - eval_time: 600m
+        alertname: AidDatabasePoolFull
+        exp_alerts: []
+      - eval_time: 70m
+        alertname: AidSignupPaused
+        exp_alerts: []
+      - eval_time: 310m
+        alertname: AidSignupPaused
+        exp_alerts: []
+      - eval_time: 600m
+        alertname: AidSignupPaused
+        exp_alerts: []
+
+  - name: half the digests go out late and a sweep ends thousands of others
+    interval: 1m
+    input_series:
+      - series: aid_deliveries_total{job="aid-deliver",instance="a",state="sent"}
+        values: "0x9 0+95x60"
+      - series: aid_deliveries_total{job="aid-api",instance="b",state="sent"}
+        values: "0x70"
+      - series: aid_deliveries_total{job="aid-deliver",instance="a",state="expired"}
+        values: "0x9 0+5x60"
+      - series: aid_deliveries_total{job="aid-api",instance="b",state="expired"}
+        values: "0x70"
+      - series: aid_delivery_lateness_seconds_bucket{job="aid-deliver",instance="a",le="2700.0"}
+        values: "0x9 0+95x60"
+      - series: aid_delivery_lateness_seconds_bucket{job="aid-api",instance="b",le="2700.0"}
+        values: "0x70"
+      - series: aid_delivery_held_by_cap{job="aid-deliver",instance="a"}
+        values: "0x70"
+      - series: aid_delivery_held_by_cap{job="aid-api",instance="b"}
+        values: "0x70"
+    alert_rule_test:
+      - eval_time: 70m
+        alertname: AidDigestObjectiveMissed
+        exp_alerts:
+          - exp_labels:
+              severity: page
+            exp_annotations:
+              summary: Less than 99 % of the digests of the last two hours were on time.
+              description: "On time: 95%."
+              runbook: docs/operations/runbooks/digests-late.md#the-objective-is-missed
+      - eval_time: 70m
+        alertname: AidDailyCapReached
+        exp_alerts: []
+
+  - name: one sweep that ends thousands of digests is seen although nothing failed before
+    interval: 1m
+    input_series:
+      - series: aid_deliveries_total{job="aid-deliver",instance="a",state="expired"}
+        values: "0x29 5000x40"
+      - series: aid_deliveries_total{job="aid-api",instance="b",state="expired"}
+        values: "0x70"
+      - series: aid_deliveries_total{job="aid-deliver",instance="a",state="failed"}
+        values: "0x29 200x40"
+      - series: aid_deliveries_total{job="aid-api",instance="b",state="failed"}
+        values: "0x70"
+    alert_rule_test:
+      - eval_time: 29m
+        alertname: AidDeliveriesFailing
+        exp_alerts: []
+      - eval_time: 40m
+        alertname: AidDeliveriesFailing
+        exp_alerts:
+          - exp_labels:
+              severity: ticket
+            exp_annotations:
+              summary: Over 50 digests in an hour ended without being sent for certain.
+              description: "In the last hour: 5.2k."
+              runbook: docs/operations/runbooks/digests-late.md#deliveries-end-failed-expired-or-unknown
+
+  - name: digests wait and nothing holds them back
+    interval: 1m
+    input_series:
+      - series: aid_delivery_oldest_queued_seconds{job="aid-deliver",instance="a"}
+        values: "0+60x60"
+      - series: aid_delivery_oldest_queued_seconds{job="aid-api",instance="b"}
+        values: "0x60"
+      - series: aid_delivery_held_by_cap{job="aid-deliver",instance="a"}
+        values: "0x60"
+      - series: aid_delivery_held_by_cap{job="aid-api",instance="b"}
+        values: "0x60"
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: AidDigestsWaiting
+        exp_alerts: []
+      - eval_time: 25m
+        alertname: AidDigestsWaiting
+        exp_alerts:
+          - exp_labels:
+              severity: page
+            exp_annotations:
+              summary: A digest that could be sent has waited for over 20 minutes.
+              description: "Waiting for 25m 0s."
+              runbook: docs/operations/runbooks/digests-late.md#digests-are-waiting
+      - eval_time: 25m
+        alertname: AidDailyCapReached
+        exp_alerts: []
+
+  - name: the daily cap holds digests back until the day ends and they expire
+    interval: 1m
+    input_series:
+      - series: aid_deliveries_total{job="aid-deliver",instance="a",state="sent"}
+        values: "0+100x10 1000x490"
+      - series: aid_deliveries_total{job="aid-api",instance="b",state="sent"}
+        values: "0x500"
+      - series: aid_delivery_lateness_seconds_bucket{job="aid-deliver",instance="a",le="2700.0"}
+        values: "0+100x10 1000x490"
+      - series: aid_delivery_lateness_seconds_bucket{job="aid-api",instance="b",le="2700.0"}
+        values: "0x500"
+      - series: aid_deliveries_total{job="aid-deliver",instance="a",state="expired"}
+        values: "0x370 1000x129"
+      - series: aid_deliveries_total{job="aid-api",instance="b",state="expired"}
+        values: "0x500"
+      - series: aid_delivery_oldest_queued_seconds{job="aid-deliver",instance="a"}
+        values: "0x10 60+60x359 0x129"
+      - series: aid_delivery_oldest_queued_seconds{job="aid-api",instance="b"}
+        values: "0x500"
+      - series: aid_delivery_held_by_cap{job="aid-deliver",instance="a"}
+        values: "0x10 1x359 0x129"
+      - series: aid_delivery_held_by_cap{job="aid-api",instance="b"}
+        values: "0x500"
+    alert_rule_test:
+      - eval_time: 60m
+        alertname: AidDailyCapReached
+        exp_alerts:
+          - exp_labels:
+              severity: ticket
+            exp_annotations:
+              summary: The daily cap holds back digests; most of them will expire.
+              runbook: docs/operations/runbooks/digests-late.md#the-daily-cap-is-reached
+      - eval_time: 60m
+        alertname: AidDigestsWaiting
+        exp_alerts: []
+      - eval_time: 370m
+        alertname: AidDigestsWaiting
+        exp_alerts: []
+      - eval_time: 380m
+        alertname: AidDigestObjectiveMissed
+        exp_alerts: []
+      - eval_time: 380m
+        alertname: AidDeliveriesFailing
+        exp_alerts:
+          - exp_labels:
+              severity: ticket
+            exp_annotations:
+              summary: Over 50 digests in an hour ended without being sent for certain.
+              description: "In the last hour: 1k."
+              runbook: docs/operations/runbooks/digests-late.md#deliveries-end-failed-expired-or-unknown
+      - eval_time: 400m
+        alertname: AidDailyCapReached
+        exp_alerts: []
+
+  - name: a worker stops ticking, another never begins, and the API has no loop at all
+    interval: 1m
+    input_series:
+      - series: aid_last_tick_timestamp_seconds{job="aid-deliver",instance="a"}
+        values: "0+60x10 600x50"
+      - series: aid_last_tick_timestamp_seconds{job="aid-deliver",instance="c"}
+        values: "0x60"
+      - series: aid_last_tick_timestamp_seconds{job="aid-api",instance="b"}
+        values: "0x60"
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: AidDeliveryWorkerStalled
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: AidDeliveryWorkerStalled
+        exp_alerts:
+          - exp_labels:
+              severity: page
+              job: aid-deliver
+              instance: a
+            exp_annotations:
+              summary: A delivery worker answers but has finished no loop for five minutes.
+              runbook: docs/operations/runbooks/digests-late.md#a-worker-is-stalled-or-gone
+          - exp_labels:
+              severity: page
+              job: aid-deliver
+              instance: c
+            exp_annotations:
+              summary: A delivery worker answers but has finished no loop for five minutes.
+              runbook: docs/operations/runbooks/digests-late.md#a-worker-is-stalled-or-gone
+
+  - name: no process of either kind is reached
+    interval: 1m
+    input_series:
+      - series: up{job="aid-deliver",instance="a"}
+        values: "1x40 0x60"
+      - series: up{job="aid-api",instance="b"}
+        values: "1x40 0x60"
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: AidDeliveryWorkersDown
+        exp_alerts: []
+      - eval_time: 40m
+        alertname: AidApiDown
+        exp_alerts: []
+      - eval_time: 60m
+        alertname: AidDeliveryWorkersDown
+        exp_alerts:
+          - exp_labels:
+              severity: page
+            exp_annotations:
+              summary: Prometheus reaches no delivery worker.
+              runbook: docs/operations/runbooks/digests-late.md#a-worker-is-stalled-or-gone
+      - eval_time: 60m
+        alertname: AidApiDown
+        exp_alerts:
+          - exp_labels:
+              severity: page
+            exp_annotations:
+              summary: Prometheus reaches no API pod.
+              runbook: docs/operations/runbooks/service-unavailable.md#no-pod-of-the-api-answers
+
+  - name: the flags are set
+    interval: 1m
+    input_series:
+      - series: aid_flag{job="aid-deliver",instance="a",name="delivery_paused"}
+        values: "_ 0x8 1x110"
+      - series: aid_flag{job="aid-deliver",instance="a",name="publish_paused"}
+        values: "_ 0x8 1x110"
+      - series: aid_flag{job="aid-deliver",instance="a",name="signup_paused"}
+        values: "_ 0x8 1x110"
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: AidDeliveryPaused
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: AidDeliveryPaused
+        exp_alerts:
+          - exp_labels:
+              severity: page
+            exp_annotations:
+              summary: Digests are paused.
+              runbook: docs/operations/runbooks/mail-provider.md#delivery-is-paused
+      - eval_time: 15m
+        alertname: AidPublishPaused
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: AidSignupPaused
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: AidPublishPaused
+        exp_alerts:
+          - exp_labels:
+              severity: ticket
+            exp_annotations:
+              summary: Publishing has been paused for an hour, so the edition ages.
+              runbook: docs/operations/runbooks/bad-edition.md#publishing-is-paused
+      - eval_time: 90m
+        alertname: AidSignupPaused
+        exp_alerts:
+          - exp_labels:
+              severity: ticket
+            exp_annotations:
+              summary: Sign-up has been paused for an hour.
+              runbook: docs/operations/runbooks/service-unavailable.md#sign-up-is-paused
+
+  - name: the provider answers no request, and each attempt closes the breaker for a minute
+    interval: 15s
+    input_series:
+      - series: aid_breaker_open{job="aid-deliver",instance="a"}
+        values: "0x9 1 0x2 1x1 0x2 1x2 0x3 1x4 0x3 1x10 0x2 1x19 0x3 1x19 0x3 1x19 0x3 1x19 0x2 1x19 0x3 1x19 0x3 1x19 0x2 1x19"
+      - series: aid_breaker_open{job="aid-api",instance="b"}
+        values: "0x234"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: AidBreakerOpen
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: AidBreakerOpen
+        exp_alerts:
+          - exp_labels:
+              severity: page
+            exp_annotations:
+              summary: A worker has kept away from the mail provider for most of the last ten minutes.
+              runbook: docs/operations/runbooks/mail-provider.md#the-provider-refuses-or-is-away
+      - eval_time: 40m
+        alertname: AidBreakerOpen
+        exp_alerts:
+          - exp_labels:
+              severity: page
+            exp_annotations:
+              summary: A worker has kept away from the mail provider for most of the last ten minutes.
+              runbook: docs/operations/runbooks/mail-provider.md#the-provider-refuses-or-is-away
+
+  - name: the provider refuses every request at once, and later one wait is the only one
+    interval: 15s
+    input_series:
+      - series: aid_breaker_open{job="aid-deliver",instance="a"}
+        values: "0x7 1x19 0 1x19 0 1x19 0 1x19 0 1x19 0 1x19 0 0x159 1x19 0x80"
+      - series: aid_breaker_open{job="aid-api",instance="b"}
+        values: "0x420"
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: AidBreakerOpen
+        exp_alerts:
+          - exp_labels:
+              severity: page
+            exp_annotations:
+              summary: A worker has kept away from the mail provider for most of the last ten minutes.
+              runbook: docs/operations/runbooks/mail-provider.md#the-provider-refuses-or-is-away
+      - eval_time: 60m
+        alertname: AidBreakerOpen
+        exp_alerts: []
+      - eval_time: 85m
+        alertname: AidBreakerOpen
+        exp_alerts: []
+
+  - name: the provider refuses the key and calls a repeated batch a conflict
+    interval: 1m
+    input_series:
+      - series: aid_email_batches_total{job="aid-deliver",instance="a",outcome="not_authorised"}
+        values: "0x29 1x30"
+      - series: aid_email_batches_total{job="aid-api",instance="b",outcome="not_authorised"}
+        values: "0x60"
+      - series: aid_email_conflicts_total{job="aid-deliver",instance="a"}
+        values: "0x29 1x30"
+      - series: aid_email_conflicts_total{job="aid-api",instance="b"}
+        values: "0x60"
+    alert_rule_test:
+      - eval_time: 29m
+        alertname: AidProviderRefusesAccess
+        exp_alerts: []
+      - eval_time: 32m
+        alertname: AidProviderRefusesAccess
+        exp_alerts:
+          - exp_labels:
+              severity: page
+            exp_annotations:
+              summary: The mail provider refuses the key, the sending domain or more volume.
+              runbook: docs/operations/runbooks/mail-provider.md#the-key-the-domain-or-the-quota
+      - eval_time: 29m
+        alertname: AidEmailConflict
+        exp_alerts: []
+      - eval_time: 32m
+        alertname: AidEmailConflict
+        exp_alerts:
+          - exp_labels:
+              severity: ticket
+            exp_annotations:
+              summary: A batch was repeated with other bytes under the same key.
+              description: "Its digests are counted as sent and never repeated. A conflict means that a rendering was not repeatable, which is a fault of the program."
+              runbook: docs/operations/runbooks/mail-provider.md#a-batch-ended-in-a-conflict
+
+  - name: four in a hundred digests bounce
+    interval: 1m
+    input_series:
+      - series: aid_deliveries_total{job="aid-deliver",instance="a",state="sent"}
+        values: "0+95x60"
+      - series: aid_deliveries_total{job="aid-api",instance="b",state="sent"}
+        values: "0x60"
+      - series: aid_email_events_total{job="aid-deliver",instance="a",type="bounced_hard"}
+        values: "0x60"
+      - series: aid_email_events_total{job="aid-api",instance="b",type="bounced_hard"}
+        values: "0+4x60"
+    alert_rule_test:
+      - eval_time: 60m
+        alertname: AidBouncesOrComplaintsRising
+        exp_alerts:
+          - exp_labels:
+              severity: ticket
+            exp_annotations:
+              summary: Bounces or complaints are half way to the limit that pauses delivery.
+              runbook: docs/operations/runbooks/mail-provider.md#delivery-is-paused
+      - eval_time: 60m
+        alertname: AidProviderEventsMissing
+        exp_alerts: []
+
+  - name: the webhook is silent
+    interval: 1m
+    input_series:
+      - series: aid_deliveries_total{job="aid-deliver",instance="a",state="sent"}
+        values: "0+100x60"
+      - series: aid_deliveries_total{job="aid-api",instance="b",state="sent"}
+        values: "0x60"
+      - series: aid_email_events_total{job="aid-deliver",instance="a",type="delivered"}
+        values: "0x60"
+      - series: aid_email_events_total{job="aid-api",instance="b",type="delivered"}
+        values: "0x60"
+    alert_rule_test:
+      - eval_time: 60m
+        alertname: AidProviderEventsMissing
+        exp_alerts:
+          - exp_labels:
+              severity: ticket
+            exp_annotations:
+              summary: Digests were sent, and the provider's webhook reported nothing.
+              runbook: docs/operations/runbooks/mail-provider.md#the-webhook-is-silent
+      - eval_time: 60m
+        alertname: AidBouncesOrComplaintsRising
+        exp_alerts: []
+
+  - name: a login mail waits
+    interval: 1m
+    input_series:
+      - series: aid_outbox_oldest_seconds{job="aid-deliver",instance="a"}
+        values: "0+60x20"
+      - series: aid_outbox_oldest_seconds{job="aid-api",instance="b"}
+        values: "0x20"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: AidLoginMailWaiting
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: AidLoginMailWaiting
+        exp_alerts:
+          - exp_labels:
+              severity: page
+            exp_annotations:
+              summary: A confirmation or login mail has waited for over five minutes.
+              runbook: docs/operations/runbooks/mail-provider.md#login-mail-is-waiting
+
+  - name: no edition is published any more
+    interval: 1m
+    input_series:
+      - series: aid_edition_age_seconds{job="aid-deliver",instance="a"}
+        values: "0+60x400"
+      - series: aid_edition_age_seconds{job="aid-api",instance="b"}
+        values: "0x400"
+    alert_rule_test:
+      - eval_time: 180m
+        alertname: AidEditionAgeing
+        exp_alerts: []
+      - eval_time: 200m
+        alertname: AidEditionAgeing
+        exp_alerts:
+          - exp_labels:
+              severity: ticket
+            exp_annotations:
+              summary: The newest edition is over three hours old.
+              description: "Age: 3h 20m 0s."
+              runbook: docs/operations/runbooks/edition-stale.md#the-edition-is-old
+      - eval_time: 200m
+        alertname: AidEditionStale
+        exp_alerts: []
+      - eval_time: 300m
+        alertname: AidEditionStale
+        exp_alerts:
+          - exp_labels:
+              severity: page
+            exp_annotations:
+              summary: The newest edition is over four and a half hours old; at six digests wait.
+              description: "Age: 5h 0m 0s."
+              runbook: docs/operations/runbooks/edition-stale.md#the-edition-is-old
+
+  - name: the maintenance has not succeeded for two days, or never since the installation
+    interval: 1m
+    input_series:
+      - series: aid_maintenance_age_seconds{job="aid-deliver",instance="a"}
+        values: "0+60x3600"
+      - series: aid_maintenance_age_seconds{job="aid-api",instance="b"}
+        values: "0x3600"
+    alert_rule_test:
+      - eval_time: 24h
+        alertname: AidMaintenanceStale
+        exp_alerts: []
+      - eval_time: 50h
+        alertname: AidMaintenanceStale
+        exp_alerts: []
+      - eval_time: 51h
+        alertname: AidMaintenanceStale
+        exp_alerts:
+          - exp_labels:
+              severity: ticket
+            exp_annotations:
+              summary: No daily maintenance has succeeded for over 50 hours.
+              description: "Since the last success or the installation: 2d 3h 0m 0s."
+              runbook: docs/operations/runbooks/maintenance-failed.md#the-maintenance-has-not-succeeded
+
+  - name: one failed maintenance is made good by the run of the next day
+    interval: 1m
+    input_series:
+      - series: aid_maintenance_age_seconds{job="aid-deliver",instance="a"}
+        values: "0+60x2880 0+60x720"
+      - series: aid_maintenance_age_seconds{job="aid-api",instance="b"}
+        values: "0x3601"
+    alert_rule_test:
+      - eval_time: 48h
+        alertname: AidMaintenanceStale
+        exp_alerts: []
+      - eval_time: 60h
+        alertname: AidMaintenanceStale
+        exp_alerts: []
+
+  - name: three runs in three hours end in three ways, and one of them lost its lease
+    interval: 1m
+    input_series:
+      - series: aid_content_runs_total{job="aid-deliver",instance="a",outcome="gated"}
+        values: "0x29 1x150"
+      - series: aid_content_runs_total{job="aid-deliver",instance="a",outcome="deadline"}
+        values: "0x89 1x90"
+      - series: aid_content_runs_total{job="aid-deliver",instance="a",outcome="abandoned"}
+        values: "0x149 1x30"
+      - series: aid_content_runs_total{job="aid-deliver",instance="c",outcome="gated"}
+        values: "0x29 1x150"
+      - series: aid_content_runs_total{job="aid-deliver",instance="c",outcome="deadline"}
+        values: "0x89 1x90"
+      - series: aid_content_runs_total{job="aid-deliver",instance="c",outcome="abandoned"}
+        values: "0x149 1x30"
+      - series: aid_content_runs_total{job="aid-api",instance="b",outcome="gated"}
+        values: "0x180"
+      - series: aid_content_runs_total{job="aid-api",instance="b",outcome="deadline"}
+        values: "0x180"
+      - series: aid_content_runs_total{job="aid-api",instance="b",outcome="abandoned"}
+        values: "0x180"
+      - series: aid_lease_lost_total{job="aid-deliver",instance="a",name="content"}
+        values: "0x159 1x20"
+      - series: aid_lease_lost_total{job="aid-api",instance="b",name="content"}
+        values: "0x180"
+    alert_rule_test:
+      - eval_time: 60m
+        alertname: AidContentRunsFailing
+        exp_alerts: []
+      - eval_time: 120m
+        alertname: AidContentRunsFailing
+        exp_alerts:
+          - exp_labels:
+              severity: ticket
+            exp_annotations:
+              summary: At least two content runs of the last three hours published nothing.
+              runbook: docs/operations/runbooks/edition-stale.md#runs-end-without-an-edition
+      - eval_time: 158m
+        alertname: AidContentLeaseLost
+        exp_alerts: []
+      - eval_time: 165m
+        alertname: AidContentLeaseLost
+        exp_alerts:
+          - exp_labels:
+              severity: ticket
+            exp_annotations:
+              summary: A content run lost its lease while it was working.
+              runbook: docs/operations/runbooks/edition-stale.md#a-run-lost-its-lease
+
+  - name: one failed run that two workers report is one
+    interval: 1m
+    input_series:
+      - series: aid_content_runs_total{job="aid-deliver",instance="a",outcome="failed"}
+        values: "0x60 1x120"
+      - series: aid_content_runs_total{job="aid-deliver",instance="c",outcome="failed"}
+        values: "0x60 1x120"
+      - series: aid_content_runs_total{job="aid-api",instance="b",outcome="failed"}
+        values: "0x181"
+    alert_rule_test:
+      - eval_time: 120m
+        alertname: AidContentRunsFailing
+        exp_alerts: []
+
+  - name: the model fails and its budget is spent
+    interval: 1m
+    input_series:
+      - series: aid_llm_fallback_ratio{job="aid-deliver",instance="a"}
+        values: "0x9 0.4x120"
+      - series: aid_llm_fallback_ratio{job="aid-api",instance="b"}
+        values: "0x130"
+      - series: aid_llm_calls_total{job="aid-deliver",instance="a",stage="score",outcome="budget_spent"}
+        values: "0x29 3x100"
+      - series: aid_llm_calls_total{job="aid-api",instance="b",stage="score",outcome="budget_spent"}
+        values: "0x130"
+    alert_rule_test:
+      - eval_time: 60m
+        alertname: AidModelFallbackHigh
+        exp_alerts: []
+      - eval_time: 110m
+        alertname: AidModelFallbackHigh
+        exp_alerts:
+          - exp_labels:
+              severity: ticket
+            exp_annotations:
+              summary: Over a quarter of the entries were scored without the model.
+              runbook: docs/operations/runbooks/edition-stale.md#the-model-fails-or-its-budget-is-spent
+      - eval_time: 29m
+        alertname: AidModelBudgetSpent
+        exp_alerts: []
+      - eval_time: 35m
+        alertname: AidModelBudgetSpent
+        exp_alerts:
+          - exp_labels:
+              severity: ticket
+            exp_annotations:
+              summary: The daily token budget is spent; the model stages stand still until 00:00 UTC.
+              runbook: docs/operations/runbooks/edition-stale.md#the-model-fails-or-its-budget-is-spent
+
+  - name: every unsubscribe fails at night, when probes are nearly all of the requests
+    interval: 1m
+    input_series:
+      - series: aid_http_requests_total{job="aid-api",instance="b",route="/readyz",method="GET",status="200"}
+        values: "_ 1+36x479"
+      - series: aid_http_requests_total{job="aid-api",instance="b",route="/healthz",method="GET",status="200"}
+        values: "_ 1+18x479"
+      - series: aid_http_requests_total{job="aid-api",instance="b",route="/metrics",method="GET",status="200"}
+        values: "_ 1+12x479"
+      - series: aid_http_requests_total{job="aid-api",instance="b",route="/unsubscribe",method="POST",status="500"}
+        values: "_x9 1x2 2x2 3x2 4x2 5x2 6x2 7x2 8x2 9x2 10x2 11x2 12x2 13x2 14x2 15x2 16x2 17x2 18x2 19x2 20x2 21x2 22x2 23x2 24x2 25x2 26x2 27x2 28x2 29x2 30x2 31x2 32x2 33x2 34x2 35x2 36x2 37x2 38x2 39x2 40x2 41x2 42x2 43x2 44x2 45x2 46x2 47x2 48x2 49x2 50x2 51x2 52x2 53x2 54x2 55x2 56x2 57x2 58x2 59x2 60x2 61x2 62x2 63x2 64x2 65x2 66x2 67x2 68x2 69x2 70x2 71x2 72x2 73x2 74x2 75x2 76x2 77x2 78x2 79x2 80x2 81x2 82x2 83x2 84x2 85x2 86x2 87x2 88x2 89x2 90x2 91x2 92x2 93x2 94x2 95x2 96x2 97x2 98x2 99x2 100x2 101x2 102x2 103x2 104x2 105x2 106x2 107x2 108x2 109x2 110x2 111x2 112x2 113x2 114x2 115x2 116x2 117x2 118x2 119x2 120x2 121x2 122x2 123x2 124x2 125x2 126x2 127x2 128x2 129x2 130x2 131x2 132x2 133x2 134x2 135x2 136x2 137x2 138x2 139x2 140x2 141x2 142x2 143x2 144x2 145x2 146x2 147x2 148x2 149x2"
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: AidApiErrorsFast
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: AidApiErrorsFast
+        exp_alerts:
+          - exp_labels:
+              severity: page
+            exp_annotations:
+              summary: The API fails so often that the month's error budget is gone in two days.
+              description: "Failing: 100%."
+              runbook: docs/operations/runbooks/service-unavailable.md#the-api-answers-with-errors
+      - eval_time: 90m
+        alertname: AidApiErrorsSlow
+        exp_alerts:
+          - exp_labels:
+              severity: ticket
+            exp_annotations:
+              summary: The API fails so often that the month's error budget is gone in five days.
+              description: "Failing: 100%."
+              runbook: docs/operations/runbooks/service-unavailable.md#the-api-answers-with-errors
+
+  - name: one request in twenty fails
+    interval: 1m
+    input_series:
+      - series: aid_http_requests_total{job="aid-api",instance="b",route="/login",method="POST",status="200"}
+        values: "_ 1+95x60"
+      - series: aid_http_requests_total{job="aid-api",instance="b",route="/login",method="POST",status="500"}
+        values: "_ 1+5x60"
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: AidApiErrorsFast
+        exp_alerts:
+          - exp_labels:
+              severity: page
+            exp_annotations:
+              summary: The API fails so often that the month's error budget is gone in two days.
+              description: "Failing: 5.1%."
+              runbook: docs/operations/runbooks/service-unavailable.md#the-api-answers-with-errors
+
+  - name: two errors at night are no reason to wake somebody
+    interval: 1m
+    input_series:
+      - series: aid_http_requests_total{job="aid-api",instance="b",route="/readyz",method="GET",status="200"}
+        values: "_ 1+36x119"
+      - series: aid_http_requests_total{job="aid-api",instance="b",route="/healthz",method="GET",status="200"}
+        values: "_ 1+18x119"
+      - series: aid_http_requests_total{job="aid-api",instance="b",route="/metrics",method="GET",status="200"}
+        values: "_ 1+12x119"
+      - series: aid_http_requests_total{job="aid-api",instance="b",route="/login",method="POST",status="200"}
+        values: "_x9 1x2 2x2 3x100"
+      - series: aid_http_requests_total{job="aid-api",instance="b",route="/login",method="POST",status="500"}
+        values: "_x9 1x2 2x2 3x100"
+    alert_rule_test:
+      - eval_time: 16m
+        alertname: AidApiErrorsFast
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: AidApiErrorsFast
+        exp_alerts: []
+      - eval_time: 16m
+        alertname: AidApiErrorsSlow
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: AidApiErrorsSlow
+        exp_alerts: []
+
+  - name: a process holds nearly all its connections
+    interval: 1m
+    input_series:
+      - series: aid_db_pool_in_use{job="aid-deliver",instance="a"}
+        values: "0x9 9x20"
+      - series: aid_db_pool_in_use{job="aid-api",instance="b"}
+        values: "0x30"
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: AidDatabasePoolFull
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: AidDatabasePoolFull
+        exp_alerts:
+          - exp_labels:
+              severity: ticket
+              job: aid-deliver
+              instance: a
+            exp_annotations:
+              summary: A process has used nearly all its database connections for five minutes.
+              runbook: docs/operations/runbooks/service-unavailable.md#the-database-is-slow-or-away

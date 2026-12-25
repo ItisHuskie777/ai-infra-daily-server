@@ -13,45 +13,40 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from app.models import DigestEventPlacement
 from app.models import DigestStyle
 from app.models import Interests
-from app.models import Profile
 from app.models import QuizQuestion
-from app.models import TechnicalDepth
 from app.models import Topic
 from app.pipeline import quiz
 from app.pipeline import recommend
 from app.pipeline.quiz import QuizError
-from tests.fakes.world import World
-from tests.unit.pipeline.builders import placement
-from tests.unit.pipeline.builders import ranked_event
 
 pytestmark = pytest.mark.requirement("FR7.2b")
 
-# Ordinals 0, 1 and 2 modulo 3.
-DAY_FEWER = "2026-11-03"
-DAY_LENGTH = "2026-11-04"
-DAY_DEPTH = "2026-11-05"
+# An even and an odd ordinal.
+DAY_FEWER = "2026-11-04"
+DAY_LENGTH = "2026-11-03"
 
 
-def profile(style: DigestStyle = DigestStyle.BALANCED) -> Profile:
-    return Profile(
-        email="owner@example.org",
-        timezone="Europe/London",
-        delivery_hour=8,
-        digest_style=style,
+def resolve(
+    question: QuizQuestion,
+    answer: str,
+    *,
+    style: DigestStyle = DigestStyle.BALANCED,
+    interests: Interests | None = None,
+) -> object:
+    return quiz.resolve_answer(
+        question, answer, digest_style=style, interests=interests or Interests()
     )
 
 
 class TestDatesUsed:
-    def test_the_three_dates_cover_the_three_remainders(self) -> None:
+    def test_the_two_dates_cover_the_two_remainders(self) -> None:
         remainders = [
-            date.fromisoformat(day).toordinal() % 3
-            for day in (DAY_FEWER, DAY_LENGTH, DAY_DEPTH)
+            date.fromisoformat(day).toordinal() % 2 for day in (DAY_FEWER, DAY_LENGTH)
         ]
 
-        assert remainders == [0, 1, 2]
+        assert remainders == [0, 1]
 
 
 class TestStepped:
@@ -95,47 +90,14 @@ class TestLengthLadder:
     def test_every_rung_and_answer(
         self, style: DigestStyle, answer: str, expected: DigestStyle
     ) -> None:
-        interests = Interests(technical_depth=TechnicalDepth.DEEP)
+        interests = Interests(topics=("serving",))
 
-        outcome = quiz.resolve_answer(
-            QuizQuestion.LENGTH, answer, profile(style), interests
-        )
+        outcome = resolve(QuizQuestion.LENGTH, answer, style=style, interests=interests)
 
         assert outcome == quiz.QuizOutcome(
-            profile=profile(expected),
+            digest_style=expected,
             interests=interests,
             message=f"The digest edition is now {expected.value}.",
-        )
-
-
-class TestDepthLadder:
-    @pytest.mark.parametrize(
-        ("depth", "answer", "expected"),
-        [
-            (TechnicalDepth.HIGH_LEVEL, "less", TechnicalDepth.HIGH_LEVEL),
-            (TechnicalDepth.HIGH_LEVEL, "same", TechnicalDepth.HIGH_LEVEL),
-            (TechnicalDepth.HIGH_LEVEL, "more", TechnicalDepth.PRACTICAL),
-            (TechnicalDepth.PRACTICAL, "less", TechnicalDepth.HIGH_LEVEL),
-            (TechnicalDepth.PRACTICAL, "same", TechnicalDepth.PRACTICAL),
-            (TechnicalDepth.PRACTICAL, "more", TechnicalDepth.DEEP),
-            (TechnicalDepth.DEEP, "less", TechnicalDepth.PRACTICAL),
-            (TechnicalDepth.DEEP, "same", TechnicalDepth.DEEP),
-            (TechnicalDepth.DEEP, "more", TechnicalDepth.DEEP),
-        ],
-    )
-    def test_every_rung_and_answer(
-        self, depth: TechnicalDepth, answer: str, expected: TechnicalDepth
-    ) -> None:
-        owner = profile(DigestStyle.BRIEF)
-
-        outcome = quiz.resolve_answer(
-            QuizQuestion.DEPTH, answer, owner, Interests(technical_depth=depth)
-        )
-
-        assert outcome == quiz.QuizOutcome(
-            profile=owner,
-            interests=Interests(technical_depth=expected),
-            message=f"Technical depth is now {expected.value}.",
         )
 
 
@@ -144,13 +106,12 @@ class TestTopicAnswers:
     def test_more_of_a_topic_raises_its_weight_by_the_quiz_step(
         self, topic: Topic
     ) -> None:
-        outcome = quiz.resolve_answer(
-            QuizQuestion.TOPICS, topic.value, profile(), Interests()
-        )
+        outcome = resolve(QuizQuestion.TOPICS, topic.value)
 
         label = recommend.TOPIC_LABELS[topic].lower()
+
         assert outcome == quiz.QuizOutcome(
-            profile=profile(),
+            digest_style=DigestStyle.BALANCED,
             interests=Interests(topic_weights={topic: 1.3}),
             message=f"More on {label} from now on.",
         )
@@ -159,13 +120,12 @@ class TestTopicAnswers:
     def test_less_of_a_topic_lowers_its_weight_by_the_quiz_step(
         self, topic: Topic
     ) -> None:
-        outcome = quiz.resolve_answer(
-            QuizQuestion.FEWER_TOPICS, topic.value, profile(), Interests()
-        )
+        outcome = resolve(QuizQuestion.FEWER_TOPICS, topic.value)
 
         label = recommend.TOPIC_LABELS[topic].lower()
+
         assert outcome == quiz.QuizOutcome(
-            profile=profile(),
+            digest_style=DigestStyle.BALANCED,
             interests=Interests(topic_weights={topic: 0.7}),
             message=f"Less on {label} from now on.",
         )
@@ -173,11 +133,10 @@ class TestTopicAnswers:
     def test_other_weights_are_kept(self) -> None:
         interests = Interests(topic_weights={Topic.POLICY: 0.55, Topic.MODELS: 1.5})
 
-        outcome = quiz.resolve_answer(
-            QuizQuestion.TOPICS, "models", profile(), interests
-        )
+        outcome = resolve(QuizQuestion.TOPICS, "models", interests=interests)
 
         assert isinstance(outcome, quiz.QuizOutcome)
+
         assert outcome.interests.topic_weights == {
             Topic.POLICY: 0.55,
             Topic.MODELS: 1.6,
@@ -198,18 +157,12 @@ class TestInvalidAnswers:
             (QuizQuestion.LENGTH, "MORE"),
             (QuizQuestion.LENGTH, ""),
             (QuizQuestion.LENGTH, "1"),
-            (QuizQuestion.DEPTH, "agents"),
-            (QuizQuestion.DEPTH, "deeper"),
-            (QuizQuestion.DEPTH, ""),
         ],
     )
     def test_an_answer_outside_the_question_is_invalid(
         self, question: QuizQuestion, answer: str
     ) -> None:
-        assert (
-            quiz.resolve_answer(question, answer, profile(), Interests())
-            is QuizError.INVALID
-        )
+        assert resolve(question, answer) is QuizError.INVALID
 
     @given(
         question=st.sampled_from(list(QuizQuestion)),
@@ -222,123 +175,84 @@ class TestInvalidAnswers:
             ),
         ),
         style=st.sampled_from(list(DigestStyle)),
-        depth=st.sampled_from(list(TechnicalDepth)),
     )
     def test_any_text_gives_an_outcome_or_invalid_and_changes_no_input(
         self,
         question: QuizQuestion,
         answer: str,
         style: DigestStyle,
-        depth: TechnicalDepth,
     ) -> None:
-        owner = profile(style)
-        interests = Interests(technical_depth=depth, topic_weights={Topic.MODELS: 1.6})
-        before = (owner.model_dump(), interests.model_dump())
+        interests = Interests(topic_weights={Topic.MODELS: 1.6})
+        before = interests.model_dump()
 
-        outcome = quiz.resolve_answer(question, answer, owner, interests)
+        outcome = resolve(question, answer, style=style, interests=interests)
 
-        assert (owner.model_dump(), interests.model_dump()) == before
+        assert interests.model_dump() == before
+
         valid = (
             answer in {topic.value for topic in Topic}
             if question in {QuizQuestion.TOPICS, QuizQuestion.FEWER_TOPICS}
             else answer in {"less", "same", "more"}
         )
+
         assert isinstance(outcome, quiz.QuizOutcome) is valid
         assert (outcome is QuizError.INVALID) is not valid
 
         if isinstance(outcome, quiz.QuizOutcome):  # smell: the other half is INVALID
-            # One answer changes the profile or the interests, never both.
-            assert outcome.profile == owner or outcome.interests == interests
+            # One answer changes the style or the interests, never both.
+            assert outcome.digest_style is style or outcome.interests == interests
             assert outcome.message != ""
 
 
-def placements_with(*topic_lists: tuple[Topic, ...]) -> list[DigestEventPlacement]:
-    return [
-        placement(ranked_event(f"e{index}", topics=topics))
-        for index, topics in enumerate(topic_lists)
-    ]
+class TestQuizzesForStories:
+    @pytest.mark.parametrize("day", [DAY_FEWER, DAY_LENGTH])
+    def test_without_two_topics_only_the_length_is_asked(self, day: str) -> None:
+        for stories in ([], [(Topic.MODELS,), (Topic.MODELS,)]):
+            asked = quiz.quizzes_for_stories(stories, date=day)
 
-
-class TestBuildQuizzes:
-    def test_without_two_topics_only_the_rotating_question_is_asked(self) -> None:
-        one_topic = placements_with((Topic.MODELS,), (Topic.MODELS,))
-
-        assert [q.question for q in quiz.build_quizzes([], date=DAY_LENGTH)] == [
-            QuizQuestion.LENGTH
-        ]
-        assert [q.question for q in quiz.build_quizzes(one_topic, date=DAY_DEPTH)] == [
-            QuizQuestion.DEPTH
-        ]
-
-    def test_fewer_topics_falls_back_to_length_without_two_topics(self) -> None:
-        one_topic = placements_with((Topic.MODELS,))
-
-        quizzes = quiz.build_quizzes(one_topic, date=DAY_FEWER)
-
-        assert [q.question for q in quizzes] == [QuizQuestion.LENGTH]
+            assert [entry.question for entry in asked] == [QuizQuestion.LENGTH]
 
     @pytest.mark.parametrize(
         ("day", "second"),
-        [
-            (DAY_FEWER, QuizQuestion.FEWER_TOPICS),
-            (DAY_LENGTH, QuizQuestion.LENGTH),
-            (DAY_DEPTH, QuizQuestion.DEPTH),
-        ],
+        [(DAY_FEWER, QuizQuestion.FEWER_TOPICS), (DAY_LENGTH, QuizQuestion.LENGTH)],
     )
-    def test_the_second_question_rotates_by_day(
+    def test_the_second_question_alternates_by_day(
         self, day: str, second: QuizQuestion
     ) -> None:
-        two_topics = placements_with((Topic.MODELS,), (Topic.POLICY,))
+        asked = quiz.quizzes_for_stories([(Topic.MODELS,), (Topic.POLICY,)], date=day)
 
-        quizzes = quiz.build_quizzes(two_topics, date=day)
-
-        assert [q.question for q in quizzes] == [QuizQuestion.TOPICS, second]
+        assert [entry.question for entry in asked] == [QuizQuestion.TOPICS, second]
 
     def test_topic_options_are_the_four_most_common_in_order(self) -> None:
-        placements = placements_with(
+        stories = [
             (Topic.AGENTS, Topic.TOOLING),
             (Topic.AGENTS, Topic.MODELS),
             (Topic.AGENTS,),
             (Topic.MODELS,),
             (Topic.POLICY,),
             (Topic.BUSINESS,),
-        )
-
-        more, fewer = quiz.build_quizzes(placements, date=DAY_FEWER)
-
-        assert [option.answer for option in more.options] == [
-            "agents",
-            "models",
-            "tooling",
-            "policy",
         ]
-        assert [option.label for option in more.options] == [
-            "Agents",
-            "Model releases",
-            "Developer tools",
-            "Safety and policy",
+
+        more, fewer = quiz.quizzes_for_stories(stories, date=DAY_FEWER)
+
+        assert [(option.answer, option.label) for option in more.options] == [
+            ("agents", "Agents"),
+            ("models", "Model releases"),
+            ("tooling", "Developer tools"),
+            ("policy", "Safety and policy"),
         ]
+
         assert fewer.options == more.options
         assert more.prompt == "Which of today's topics do you want more of?"
         assert fewer.prompt == "Which of today's topics do you want less of?"
 
-    def test_exactly_two_topics_is_enough_for_a_topic_question(self) -> None:
-        placements = placements_with((Topic.AGENTS, Topic.MODELS))
+    def test_the_length_offers_less_same_more(self) -> None:
+        (length,) = quiz.quizzes_for_stories([], date=DAY_LENGTH)
 
-        more = quiz.build_quizzes(placements, date=DAY_LENGTH)[0]
-
-        assert [option.answer for option in more.options] == ["agents", "models"]
-
-    def test_length_and_depth_offer_less_same_more(self) -> None:
-        length = quiz.build_quizzes([], date=DAY_LENGTH)[0]
-        depth = quiz.build_quizzes([], date=DAY_DEPTH)[0]
-
-        assert [option.answer for option in length.options] == ["less", "same", "more"]
-        assert [option.answer for option in depth.options] == ["less", "same", "more"]
-        assert [option.label for option in length.options] == [
-            "Too long",
-            "About right",
-            "Too short",
+        assert [(option.answer, option.label) for option in length.options] == [
+            ("less", "Too long"),
+            ("same", "About right"),
+            ("more", "Too short"),
         ]
 
     @given(
@@ -348,97 +262,15 @@ class TestBuildQuizzes:
     def test_every_offered_answer_is_one_resolve_answer_accepts(
         self, day: date, topics: list[Topic]
     ) -> None:
-        placements = placements_with(*((topic,) for topic in topics))
+        stories = [(topic,) for topic in topics]
 
-        quizzes = quiz.build_quizzes(placements, date=day.isoformat())
+        asked = quiz.quizzes_for_stories(stories, date=day.isoformat())
 
-        assert 1 <= len(quizzes) <= 2
-        assert len({q.question for q in quizzes}) == len(quizzes)
+        assert 1 <= len(asked) <= 2
+        assert len({entry.question for entry in asked}) == len(asked)
 
-        for asked in quizzes:
-            for option in asked.options:
-                outcome = quiz.resolve_answer(
-                    asked.question, option.answer, profile(), Interests()
-                )
-                assert isinstance(outcome, quiz.QuizOutcome)
-
-
-class TestApplyAnswer:
-    async def _digest_id(self, world: World) -> str:
-        world.new_items("alpha", 2)
-        outcome = await world.run()
-        assert outcome.digest_id is not None
-
-        return outcome.digest_id
-
-    async def test_a_valid_answer_is_recorded_and_returned(self, world: World) -> None:
-        digest_id = await self._digest_id(world)
-
-        outcome = await quiz.apply_answer(
-            world.ctx,
-            digest_id=digest_id,
-            question=QuizQuestion.LENGTH,
-            answer="more",
-            profile=profile(),
-            interests=Interests(),
-            now=world.clock.now(),
+        assert all(
+            isinstance(resolve(entry.question, option.answer), quiz.QuizOutcome)
+            for entry in asked
+            for option in entry.options
         )
-
-        assert isinstance(outcome, quiz.QuizOutcome)
-        assert outcome.profile.digest_style is DigestStyle.DEEP
-
-    async def test_the_same_question_cannot_be_answered_twice(
-        self, world: World
-    ) -> None:
-        digest_id = await self._digest_id(world)
-
-        async def answer(text: str) -> object:
-            return await quiz.apply_answer(
-                world.ctx,
-                digest_id=digest_id,
-                question=QuizQuestion.LENGTH,
-                answer=text,
-                profile=profile(),
-                interests=Interests(),
-                now=world.clock.now(),
-            )
-
-        assert isinstance(await answer("more"), quiz.QuizOutcome)
-        assert await answer("more") is QuizError.ALREADY_ANSWERED
-        assert await answer("less") is QuizError.ALREADY_ANSWERED
-
-    async def test_an_invalid_answer_does_not_use_up_the_question(
-        self, world: World
-    ) -> None:
-        digest_id = await self._digest_id(world)
-
-        async def answer(text: str) -> object:
-            return await quiz.apply_answer(
-                world.ctx,
-                digest_id=digest_id,
-                question=QuizQuestion.DEPTH,
-                answer=text,
-                profile=profile(),
-                interests=Interests(),
-                now=world.clock.now(),
-            )
-
-        assert await answer("deeper") is QuizError.INVALID
-        assert isinstance(await answer("more"), quiz.QuizOutcome)
-
-    async def test_two_questions_of_one_digest_are_independent(
-        self, world: World
-    ) -> None:
-        digest_id = await self._digest_id(world)
-
-        for question in (QuizQuestion.LENGTH, QuizQuestion.DEPTH):
-            outcome = await quiz.apply_answer(
-                world.ctx,
-                digest_id=digest_id,
-                question=question,
-                answer="same",
-                profile=profile(),
-                interests=Interests(),
-                now=world.clock.now(),
-            )
-            assert isinstance(outcome, quiz.QuizOutcome)

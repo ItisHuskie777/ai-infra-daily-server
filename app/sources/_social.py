@@ -76,6 +76,7 @@ def looks_like_login_url(url: str) -> bool:
 def is_blocked(page: RenderedPage, *, has_content: bool) -> bool:
     """The wall markers are ordinary words a post may contain, so the page text only
     counts when nothing was extracted from the page."""
+
     if looks_like_login_url(page.final_url):
         return True
 
@@ -84,6 +85,7 @@ def is_blocked(page: RenderedPage, *, has_content: bool) -> bool:
 
 def parse_count(raw: Count) -> int | None:
     """Parses display counts such as `1,234`, `1.2K` or `3.4万`; no digits is None."""
+
     if isinstance(raw, bool):
         return None
 
@@ -113,6 +115,7 @@ def parse_count(raw: Count) -> int | None:
 
 def parse_aria_counts(label: str) -> AriaCounts:
     """Reads counts out of X `aria-label`s such as `12 replies, 3 reposts, 45 likes`."""
+
     counts: dict[str, int] = {}
 
     for match in _ARIA_COUNT.finditer(label):
@@ -134,6 +137,7 @@ def parse_aria_counts(label: str) -> AriaCounts:
 
 def to_datetime(value: Count, *, fallback: datetime) -> datetime:
     """Numbers are epoch milliseconds (the sites' `time` fields); strings are dates."""
+
     if isinstance(value, bool) or value is None:
         return fallback
 

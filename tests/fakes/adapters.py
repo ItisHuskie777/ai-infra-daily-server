@@ -3,8 +3,8 @@ from collections.abc import Sequence
 from datetime import datetime
 from typing import override
 
-from app.context import AbstractContext
 from app.context import ImplementsSourceAdapter
+from app.context import StageContext
 from app.models import ItemKind
 from app.models import Language
 from app.models import Source
@@ -34,7 +34,9 @@ def make_item(
 ) -> SourceItem:
     """A valid item at `https://<source>.example.org/<slug>`. Items that share `story`
     get near-identical vectors from `HashEmbeddings`, so they form one event."""
+
     marker = "" if story is None else f"[story:{story}] "
+
     built = normalise.build_item(
         source_id=source_id,
         kind=kind,
@@ -45,6 +47,7 @@ def make_item(
         author=author,
         language_hint=language_hint,
     )
+
     assert not is_error(built)
 
     return built
@@ -74,6 +77,7 @@ class ScriptedAdapter(ImplementsSourceAdapter):
         """The new items go first, as a feed lists its newest entries first. The
         service keeps the newest entries of a source and breaks a tie of publication
         times by the order of the feed."""
+
         current = self._behaviours.get(source_id)
         kept = current if isinstance(current, list) else []
         self._behaviours[source_id] = [*items, *kept]
@@ -92,7 +96,7 @@ class ScriptedAdapter(ImplementsSourceAdapter):
 
     @override
     async def fetch(
-        self, ctx: AbstractContext, source: Source
+        self, ctx: StageContext, source: Source
     ) -> OnSuccess[list[SourceItem]]:
         self.fetched.append(source.id)
         behaviour = self._behaviours.get(source.id, [])

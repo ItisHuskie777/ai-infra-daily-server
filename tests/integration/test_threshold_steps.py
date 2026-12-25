@@ -12,6 +12,7 @@ the 32-bit float nearest to the shipped one, and plants a cosine equal to it: "a
 least" includes the threshold."""
 
 import logging
+from datetime import UTC
 from datetime import timedelta
 
 import numpy
@@ -38,6 +39,7 @@ _NEAR_DUPLICATE = "Item is a near-duplicate of an event member (FR2.3)."
 
 def _planted(cosine: numpy.float32) -> vectors.Vector:
     """The vector, after checking that the service will see exactly this cosine."""
+
     vector = planted_exactly(cosine)
     assert vectors.cosine_similarity(vector, unit(0)) == float(cosine)
 
@@ -180,9 +182,9 @@ async def _thread_id(world: World, event: Event) -> str | None:
 
 async def _joins_the_thread(world: World, cosine: numpy.float32) -> bool:
     first = await _event(world, 1, unit(0))
-    await threads.link_events_to_threads(world.ctx, [first.id])
+    await threads.link_events(world.ctx, [first.id], zone=UTC)
     second = await _event(world, 2, _planted(cosine))
-    await threads.link_events_to_threads(world.ctx, [second.id])
+    await threads.link_events(world.ctx, [second.id], zone=UTC)
 
     return await _thread_id(world, second) == await _thread_id(world, first)
 
@@ -220,12 +222,13 @@ class TestThreadThreshold:
         the rule for ties and not a difference in rounding. No requirement names
         the rule; the test records the one the service has, so that it stays one
         rule."""
+
         _, above = steps_around(settings.THREAD_SIMILARITY_THRESHOLD)
         earlier = await _event(world, 1, unit(1))
-        await threads.link_events_to_threads(world.ctx, [earlier.id])
+        await threads.link_events(world.ctx, [earlier.id], zone=UTC)
         world.clock.advance(timedelta(hours=1))
         later = await _event(world, 2, unit(2))
-        await threads.link_events_to_threads(world.ctx, [later.id])
+        await threads.link_events(world.ctx, [later.id], zone=UTC)
         world.clock.advance(timedelta(hours=1))
         vector = planted_exactly(above, base=1, other=3)
         vector[2] = above
@@ -233,7 +236,7 @@ class TestThreadThreshold:
         assert vectors.cosine_similarity(vector, unit(2)) == float(above)
         newest = await _event(world, 3, vector)
 
-        await threads.link_events_to_threads(world.ctx, [newest.id])
+        await threads.link_events(world.ctx, [newest.id], zone=UTC)
 
         assert await _thread_id(world, newest) == await _thread_id(world, later)
         assert await _thread_id(world, newest) != await _thread_id(world, earlier)

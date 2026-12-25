@@ -29,6 +29,7 @@ async def test_comments_and_engagement_come_back_as_they_were_stored(
             "tags": ("models", "release"),
         }
     )
+
     await world.ctx.items.insert_new([item], first_seen_at=world.clock.now())
 
     stored = (await world.ctx.items.find_by_ids([item.id]))[0]
@@ -54,6 +55,7 @@ async def test_an_author_comes_back_as_written(world: World) -> None:
     item = make_item(
         "alpha", "signed", published_at=world.clock.now(), author="Ann Example"
     )
+
     await world.ctx.items.insert_new([item], first_seen_at=world.clock.now())
 
     stored = (await world.ctx.items.find_by_ids([item.id]))[0]

@@ -108,6 +108,7 @@ class TestLoopGuard:
             await embed.embed_pending_items(world.ctx, batch_size=2)
 
         assert [len(call) for call in world.embeddings.calls] == [2]
+
         assert [record.getMessage() for record in caplog.records] == [
             "Items did not leave the unembedded set after being stored; stopping."
         ]

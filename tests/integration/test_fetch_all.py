@@ -116,6 +116,7 @@ async def _scenario(modes: tuple[str, ...], deadline: float) -> None:
     outcome = await _fetch(world)
 
     assert list(outcome.items) == expected
+
     assert outcome.health == tuple(
         SourceHealth(
             source_id=source,
@@ -126,9 +127,11 @@ async def _scenario(modes: tuple[str, ...], deadline: float) -> None:
         )
         for source, mode in zip(_SOURCES, modes, strict=True)
     )
+
     rows = await world.database.fetch_all(
         "SELECT source_id, ok, error, detail, item_count FROM source_runs ORDER BY id"
     )
+
     assert rows == [
         {
             "source_id": source,
@@ -139,6 +142,7 @@ async def _scenario(modes: tuple[str, ...], deadline: float) -> None:
         }
         for source, mode in zip(_SOURCES, modes, strict=True)
     ]
+
     await world.close()
 
 
@@ -220,11 +224,13 @@ class TestWhichSourcesAreFetched:
 
         assert world.adapter.fetched.count("off") == 0
         assert sorted(world.adapter.fetched) == ["alpha", "beta", "gamma"]
+
         assert [health.source_id for health in outcome.health] == [
             "alpha",
             "beta",
             "gamma",
         ]
+
         assert outcome.items == ()
 
     async def test_no_sources_gives_an_empty_outcome(self, world: World) -> None:
@@ -270,6 +276,7 @@ class TestCaps:
         shared = _items(world, "alpha", 1)[0]
         own = _items(world, "beta", 2)[1]
         world.adapter.give("alpha", [shared])
+
         world.adapter.give(
             "beta", [shared.model_copy(update={"source_id": "beta"}), own]
         )

@@ -1,25 +1,23 @@
 """QA6a: looking for the service's secrets in everything the service puts out.
 
 `tests/test.env` gives every secret setting a canary: a value that occurs nowhere
-else, so that finding it in a log record, an email, a response, a stored row or the
-preview file proves a leak and a search that finds nothing has something to miss.
+else, so that finding it in a log record, an email, a response or a stored row proves a
+leak and a search that finds nothing has something to miss.
 
-Six settings are secrets. Each lets its holder do something as the owner:
+Each secret setting lets its holder do something as the service:
 
-- `DEEPSEEK_API_KEY`, the API key of the model provider: spends the owner's credit.
-- `RESEND_API_KEY`, the API key of the email provider: sends mail as the owner's
-  domain.
-- `OWNER_TOKEN`, the bearer token of the owner API: changes sources and preferences
-  and starts runs.
-- `FEEDBACK_SECRET`, the signing key of the link tokens: forges any link of any
-  digest.
-- `XIAOHONGSHU_COOKIE` and `X_COOKIE`, the session cookies of the owner's accounts:
-  act as the owner on the platform.
+- `DATABASE_URL`: reads and changes everything that is stored.
+- `LLM_API_KEY` and `RESEND_API_KEY`: spend the credit of the model provider, and send
+  mail as the service's domains.
+- `SECRET_KEYS` and `EMAIL_HMAC_KEYS`: forge email links and CSRF tokens, and tell
+  which address a stored hash belongs to.
+- `RESEND_WEBHOOK_SECRETS`: forges bounce reports. `OPERATOR_TOKENS`: pauses delivery.
+- `XIAOHONGSHU_COOKIE`, `X_COOKIE` and `REDDIT_CLIENT_SECRET`: act as the accounts the
+  sources are read with.
 
-The other settings are not: addresses, names, an hour, a path. `OWNER_EMAIL` is
-personal and is in every email by design.
+The other settings are not: addresses, names, a path.
 
-A token signed with `FEEDBACK_SECRET` is not the secret, and the emails are full of
+A token signed with one of `SECRET_KEYS` is not the secret, and the emails are full of
 them. A canary in what a client sent is not a leak when the response repeats it to
 that client (a confirm page shows the fields of its link), so the response check
 takes the request and sets aside the canaries already in it.
@@ -47,29 +45,45 @@ from app import settings
 from app.adapters.database import ImplementsDatabase
 
 SECRET_SETTINGS = (
-    "DEEPSEEK_API_KEY",
+    "DATABASE_URL",
     "RESEND_API_KEY",
-    "OWNER_TOKEN",
-    "FEEDBACK_SECRET",
     "XIAOHONGSHU_COOKIE",
     "X_COOKIE",
+    "LLM_API_KEY",
+    "REDDIT_CLIENT_SECRET",
+    "SECRET_KEYS",
+    "EMAIL_HMAC_KEYS",
+    "RESEND_WEBHOOK_SECRETS",
+    "OPERATOR_TOKENS",
 )
 # A setting whose name has one of these words is taken to be a secret until this
 # module says otherwise; `tests/unit/test_secrets.py` compares.
-SECRET_WORDS = ("KEY", "TOKEN", "SECRET", "COOKIE", "PASSWORD", "CREDENTIAL")
+SECRET_WORDS = (
+    "DATABASE_URL",
+    "KEY",
+    "TOKEN",
+    "SECRET",
+    "COOKIE",
+    "PASSWORD",
+    "CREDENTIAL",
+)
+# The reference of an approval, which is logged.
+NOT_SECRET = frozenset({"COOKIE_SOURCES_APPROVED"})
 _CANARY = re.compile(r"canary-[a-z0-9-]+")
 
 
 def canaries() -> dict[str, str]:
     """Every canary of the current settings, by a label that names its setting."""
+
     found: dict[str, str] = {}
 
     for name in SECRET_SETTINGS:
-        value = str(getattr(settings, name))
+        setting = getattr(settings, name)
+        value = ",".join(setting) if isinstance(setting, tuple) else str(setting)
         parts = _CANARY.findall(value)
 
         if len(parts) <= 1:
-            found[name] = value
+            found[name] = parts[0] if parts else value
         else:
             found.update({f"{name}[{index}]": part for index, part in enumerate(parts)})
 
@@ -79,6 +93,7 @@ def canaries() -> dict[str, str]:
 def _base64_cores(value: bytes) -> set[str]:
     """What base64 makes of `value` at each of the three positions it can have in
     a longer run of bytes, without the characters that depend on its neighbours."""
+
     cores: set[str] = set()
 
     for before in range(3):
@@ -93,6 +108,7 @@ def _base64_cores(value: bytes) -> set[str]:
 
 def spellings(value: str) -> set[str]:
     """The forms the search looks for one canary in."""
+
     raw = value.encode()
 
     return {
@@ -110,6 +126,7 @@ def spellings(value: str) -> set[str]:
 def _needles(found: tuple[tuple[str, str], ...]) -> tuple[tuple[str, str], ...]:
     """Every spelling of every canary with its label. The settings rarely change
     during a run of the tests and the search is made for every log record."""
+
     return tuple(
         (label, spelling) for label, value in found for spelling in spellings(value)
     )
@@ -119,7 +136,9 @@ def find(text: str) -> list[str]:
     """The labels of the canaries that are in `text` in any spelling. The text is
     also searched with its percent-encoding and its HTML escapes undone, which finds
     a canary that was encoded only in part."""
+
     haystacks = {text, unquote(text), html.unescape(text)}
+
     hits = {
         label
         for label, spelling in _needles(tuple(canaries().items()))
@@ -137,8 +156,7 @@ def _flat(value: object) -> str:
 
 
 class Watch:
-    """Collects what was found, with where. A test, or the fixture that watches
-    every system and API test, asks for `findings` at the end."""
+    """Collects what was found, with where. A test asks for `findings` at the end."""
 
     def __init__(self) -> None:
         self.findings: list[str] = []
@@ -152,6 +170,7 @@ class Watch:
     def log_record(self, record: logging.LogRecord) -> None:
         """The line the service writes for the record: its formatter decides what
         of the message, the extra fields and the traceback reaches the log."""
+
         self.text("log", f"{record.name}: {record.msg}", self._formatter.format(record))
 
     def email(self, *, subject: str, html: str, text: str, headers: str = "") -> None:
@@ -171,11 +190,15 @@ class Watch:
     ) -> None:
         """`sent` is everything the client sent. A canary in it is the client's own
         and is not reported when the response repeats it."""
+
         own = set(find(sent))
+
         answer = "\n".join(
             [*(f"{name}: {value}" for name, value in headers.items()), body]
         )
+
         self.searched["response"] = self.searched.get("response", 0) + 1
+
         self.findings.extend(
             f"{label} in response ({request} -> {status})"
             for label in find(answer)
@@ -184,6 +207,7 @@ class Watch:
 
     async def database(self, database: ImplementsDatabase) -> None:
         """Every column of every row of every table."""
+
         tables = await database.fetch_all(
             "SELECT name FROM sqlite_master WHERE type = 'table'"
         )

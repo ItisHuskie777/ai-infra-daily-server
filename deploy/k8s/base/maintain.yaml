@@ -1,0 +1,61 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: aid-maintain
+  labels:
+    app.kubernetes.io/name: aid-maintain
+spec:
+  schedule: "20 2 * * *"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 5
+  jobTemplate:
+    spec:
+      # Times of a CronJob are UTC unless `timeZone` is set. Keep this one away from the
+      # delivery hour.
+      activeDeadlineSeconds: 3600
+      # The next hour or day is the retry.
+      backoffLimit: 0
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: aid-maintain
+            app.kubernetes.io/part-of: ai-infra-daily
+        spec:
+          serviceAccountName: aid-maintain
+          restartPolicy: Never
+          terminationGracePeriodSeconds: 60
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: maintain
+              image: aid-runtime
+              args: ["aid", "maintain"]
+              envFrom:
+                - configMapRef:
+                    name: aid-maintain
+                - secretRef:
+                    name: aid-maintain
+              resources:
+                requests:
+                  cpu: 100m
+                  memory: 256Mi
+                limits:
+                  memory: 768Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              volumeMounts:
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: tmp
+              emptyDir:
+                sizeLimit: 64Mi

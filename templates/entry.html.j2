@@ -1,0 +1,23 @@
+<div style="margin:0 0 28px 0;">
+{% if event.day_badge %}
+<span style="display:inline-block;margin:0 0 6px 0;padding:2px 8px;border-radius:10px;background-color:#fef3c7;color:#92400e;font-size:12px;font-weight:bold;">{{ event.day_badge }}</span>
+{% endif %}
+<h3 lang="{{ event.language }}" style="margin:0 0 6px 0;font-size:17px;line-height:1.35;">
+{% if event.url %}<a href="{{ event.url }}" style="color:#1d4ed8;text-decoration:none;">{{ event.title }}</a>{% else %}{{ event.title }}{% endif %}{% if event.domain %} <span lang="en" style="font-size:13px;font-weight:normal;color:#6b7280;">({{ event.domain }})</span>{% endif %}
+</h3>
+<p lang="{{ event.language }}" style="margin:0 0 8px 0;">{{ event.summary }}</p>
+{% if event.takes %}
+<p style="margin:12px 0 4px 0;font-size:14px;font-weight:bold;color:#374151;">Different takes</p>
+{% for take in event.takes %}
+<blockquote style="margin:6px 0;padding:6px 12px;border-left:3px solid #d1d5db;color:#374151;"><span lang="{{ take.language }}">&ldquo;{{ take.quote }}&rdquo;</span>
+<span style="display:block;margin-top:4px;font-size:13px;color:#6b7280;">{{ take.author }}{% if take.stance %} &middot; <span lang="{{ take.stance_language }}">{{ take.stance }}</span>{% endif %} &middot; <a href="{{ take.url }}" style="color:#6b7280;">source</a></span></blockquote>
+{% endfor %}
+{% endif %}
+{% if event.feedback %}
+<p style="margin:8px 0 0 0;font-size:12px;color:#6b7280;">Feedback:
+{% for link in event.feedback %}
+<a href="{{ link.url }}" style="color:#6b7280;">{{ link.label }}</a>{% if not loop.last %} &middot;{% endif %}
+{% endfor %}
+</p>
+{% endif %}
+</div>

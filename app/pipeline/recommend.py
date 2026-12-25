@@ -6,11 +6,8 @@ from app import settings
 from app.models import EventWithItems
 from app.models import Interests
 from app.models import Model
-from app.models import RankedEvent
 from app.models import Source
 from app.models import Topic
-from app.vectors import Vector
-from app.vectors import cosine_similarity
 
 _NEUTRAL_WEIGHT = 1.0
 _SECONDS_PER_HOUR = 3600.0
@@ -22,14 +19,12 @@ TOPIC_LABELS: dict[Topic, str] = {
     Topic.TRAINING: "Training and fine-tuning",
     Topic.AGENTS: "Agents",
     Topic.TOOLING: "Developer tools",
-    Topic.RESEARCH: "Research in agentic O-RAN",
+    Topic.RESEARCH: "Research",
     Topic.OPEN_SOURCE: "Open-source models",
     Topic.POLICY: "Safety and policy",
     Topic.BUSINESS: "Industry and funding",
     Topic.PRODUCTS: "Products and applications",
 }
-
-
 TOPIC_DESCRIPTIONS: dict[Topic, str] = {
     Topic.MODELS: "a new model or model version, its capabilities and benchmarks",
     Topic.INFERENCE: "running models: serving, latency, quantisation, local inference",
@@ -37,9 +32,7 @@ TOPIC_DESCRIPTIONS: dict[Topic, str] = {
     Topic.TRAINING: "training and fine-tuning methods, data and recipes",
     Topic.AGENTS: "agents, agent frameworks and how they are built or evaluated",
     Topic.TOOLING: "libraries, SDKs and tools for people who build with AI",
-    Topic.RESEARCH: (
-        f"papers and studies in the reader's research field: {settings.RESEARCH_FIELD}"
-    ),
+    Topic.RESEARCH: "papers and studies: new methods, results and evaluations",
     Topic.OPEN_SOURCE: "open-weight model ecosystems and licences",
     Topic.POLICY: (
         "safety, security incidents, data leaks, regulation, lawsuits, politics "
@@ -87,8 +80,9 @@ def signals_for(
 
 
 def topic_affinity(topics: Sequence[Topic], weights: Mapping[Topic, float]) -> float:
-    """Mean of the owner's weights for the event's topics; untagged events and topics
+    """Mean of the reader's weights for the event's topics; untagged events and topics
     never rated are neutral."""
+
     if len(topics) == 0:
         return _NEUTRAL_WEIGHT
 
@@ -98,6 +92,7 @@ def topic_affinity(topics: Sequence[Topic], weights: Mapping[Topic, float]) -> f
 def coverage_boost(distinct_sources: int) -> float:
     """A story several independent sources carry matters more than one a single feed
     mentions."""
+
     extra = min(max(distinct_sources, 1), settings.COVERAGE_BOOST_MAX_SOURCES) - 1
 
     return 1.0 + settings.COVERAGE_BOOST_PER_SOURCE * extra
@@ -109,6 +104,7 @@ def freshness(age_hours: float) -> float:
 
 def substance(text_length: int) -> float:
     """Holds back events with next to no body text; there is nothing to summarise."""
+
     if text_length < settings.THIN_CONTENT_CHARACTERS:
         return settings.THIN_CONTENT_FACTOR
 
@@ -130,38 +126,14 @@ def adjust_topic_weights(
     weights: Mapping[Topic, float], topics: Sequence[Topic], step: float
 ) -> dict[Topic, float]:
     """Moves each topic's weight by `step`, clamped to the configured range."""
+
     adjusted = dict(weights)
 
     for topic in dict.fromkeys(topics):
         moved = adjusted.get(topic, _NEUTRAL_WEIGHT) + step
+
         adjusted[topic] = round(
             min(settings.TOPIC_WEIGHT_MAX, max(settings.TOPIC_WEIGHT_MIN, moved)), 3
         )
 
     return adjusted
-
-
-def diversify(
-    ranked: Sequence[RankedEvent], vectors: Mapping[str, Vector]
-) -> list[RankedEvent]:
-    """Holds back repeats (FR5.5): walking down the ranking, an event too similar to one
-    already kept tells the same story and is dropped. Events beyond the pool, and
-    events without a vector, are kept as they are."""
-    kept: list[RankedEvent] = []
-    kept_vectors: list[Vector] = []
-
-    for event in ranked[: settings.DIVERSIFY_POOL_SIZE]:
-        vector = vectors.get(event.id)
-
-        if vector is not None and any(
-            cosine_similarity(vector, other) >= settings.REDUNDANCY_SIMILARITY_THRESHOLD
-            for other in kept_vectors
-        ):
-            continue
-
-        kept.append(event)
-
-        if vector is not None:
-            kept_vectors.append(vector)
-
-    return [*kept, *ranked[settings.DIVERSIFY_POOL_SIZE :]]

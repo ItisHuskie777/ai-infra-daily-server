@@ -18,7 +18,6 @@ from app.adapters.http import HttpResponse
 from app.context import ImplementsSourceAdapter
 from app.models import BlueskyConfig
 from app.models import HackerNewsConfig
-from app.models import RedditConfig
 from app.models import RssConfig
 from app.models import SourceConfig
 from app.models import XConfig
@@ -29,7 +28,6 @@ from app.sources import x
 from app.sources._common import FetchError
 from app.sources.bluesky import BlueskyAdapter
 from app.sources.hn import HackerNewsAdapter
-from app.sources.reddit import RedditAdapter
 from app.sources.rss import RssAdapter
 from app.sources.x import XAdapter
 from app.sources.xiaohongshu import XiaohongshuAdapter
@@ -42,7 +40,6 @@ from tests.unit.sources.test_adapters_parse import BSKY_AUTHOR
 from tests.unit.sources.test_adapters_parse import HN
 from tests.unit.sources.test_adapters_parse import HN_FRONT
 from tests.unit.sources.test_adapters_parse import NOTE_ID
-from tests.unit.sources.test_adapters_parse import REDDIT_FEED
 from tests.unit.sources.test_adapters_parse import YOUTUBE_FEED
 from tests.unit.sources.test_adapters_parse import ScriptedBrowser
 from tests.unit.sources.test_adapters_parse import fetch
@@ -59,6 +56,7 @@ def _hn_with_comments_reply(reply: HttpResponse | HttpError) -> TableHttp:
     http = served(
         HN_FRONT, {"hits": [{"objectID": _STORY, "title": "A new model", "points": 50}]}
     )
+
     http.serve(_COMMENTS_URL, reply)
 
     return http
@@ -79,9 +77,11 @@ class TestHackerNews:
 
         assert isinstance(fetched, list)
         assert [item.comments for item in fetched] == [()]
+
         assert logs.interface_record(caplog, "Failed to fetch HN comments.") == {
             "story": _STORY
         }
+
         assert logs.interface_records(caplog, "Unexpected HN item payload.") == []
 
     @pytest.mark.parametrize("body", ["not json", '{"children": "none"}'])
@@ -94,9 +94,11 @@ class TestHackerNews:
 
         assert isinstance(fetched, list)
         assert [item.comments for item in fetched] == [()]
+
         assert logs.interface_record(caplog, "Unexpected HN item payload.") == {
             "story": _STORY
         }
+
         assert logs.interface_records(caplog, "Failed to fetch HN comments.") == []
 
     def test_comments_that_arrive_log_neither_warning(
@@ -120,7 +122,9 @@ class TestX:
         the id are checked against the address pattern first, and a tweet without
         text gets a title from the handle. The item builder is replaced for one
         card so that the record is seen at all."""
+
         build = x._build_item
+
         monkeypatch.setattr(
             x,
             "_build_item",
@@ -130,10 +134,12 @@ class TestX:
                 else build(source, card, now=now)
             ),
         )
+
         cards = [
             {"id": "1790000000000000001", "handle": "ada_l", "text": "kept"},
             {"id": "1790000000000000002", "handle": "ada_l", "text": "left out"},
         ]
+
         browser = ScriptedBrowser(
             {"https://x.com/home": rendered("https://x.com/home", cards)}
         )
@@ -147,6 +153,7 @@ class TestX:
 
         assert isinstance(fetched, list)
         assert [item.title for item in fetched] == ["kept"]
+
         assert logs.interface_record(
             caplog, "Skipped a tweet that did not normalise."
         ) == {"tweet_id": "1790000000000000002", "error": "invalid_item"}
@@ -160,16 +167,20 @@ class TestXiaohongshu:
     ) -> list[str]:
         """The titles of the items of a feed with one note, whose page is
         `note_page`."""
+
         card = {"note_id": NOTE_ID, "url": note_url, "title": "卡片标题"}
+
         browser = ScriptedBrowser(
             {_XHS_FEED: rendered(_XHS_FEED, [card]), note_url: note_page}
         )
+
         fetched = fetch(
             XiaohongshuAdapter(cookie="web_session=1"),
             self.CONFIG,
             TableHttp(),
             browser=browser,
         )
+
         assert isinstance(fetched, list)
 
         return [item.title for item in fetched]
@@ -204,6 +215,7 @@ class TestXiaohongshu:
         assert logs.interface_record(
             caplog, "Note page looks like a login wall; using feed card only."
         ) == {"note_id": NOTE_ID}
+
         assert caplog.messages == [
             "Note page looks like a login wall; using feed card only."
         ]
@@ -212,6 +224,7 @@ class TestXiaohongshu:
         self, caplog: pytest.LogCaptureFixture
     ) -> None:
         """A card is accepted on its id alone, so its address can be anything."""
+
         address = "javascript:void(0)"
 
         assert self._fetch(rendered(address, {"title": "详情"}), note_url=address) == []
@@ -246,14 +259,8 @@ class TestXiaohongshu:
             BSKY_AUTHOR,
             400,
         ),
-        (
-            RedditAdapter(),
-            RedditConfig(subreddit="LocalLLaMA", sort="top", limit=15),
-            REDDIT_FEED,
-            403,
-        ),
     ],
-    ids=["rss", "youtube", "hn", "bluesky", "reddit"],
+    ids=["rss", "youtube", "hn", "bluesky"],
 )
 def test_a_source_that_answers_with_an_error_status_is_logged_with_the_status(
     adapter: ImplementsSourceAdapter,
@@ -265,9 +272,11 @@ def test_a_source_that_answers_with_an_error_status_is_logged_with_the_status(
     """A status is the usual reason a source turns unhealthy: 404 or 410 when a feed
     moved, 403 when the site blocks the service, 5xx when it is down. Each asks
     something different of the operator."""
+
     fetched = fetch(adapter, config, served(url, "", status=status))
 
     assert fetched is FetchError.FETCH_FAILED
+
     assert logs.interface_record(caplog, "Source answered with an error status.") == {
         "url": url,
         "status": status,

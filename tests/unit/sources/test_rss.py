@@ -223,6 +223,7 @@ class TestEntryFields:
             '<rss version="2.0"><channel><item><title>2026</title>'
             "<link>https://site.example.com/n</link></item></channel></rss>"
         )
+
         fetched = fetch(document, language=Language.ZH)
         assert isinstance(fetched, list)
 
@@ -235,6 +236,7 @@ class TestEntryFields:
             "<item><title>Kept</title><link>https://site.example.com/k</link></item>"
             "</channel></rss>"
         )
+
         fetched = fetch(document)
         assert isinstance(fetched, list)
 
@@ -249,6 +251,7 @@ class TestEntryFields:
             "<published>2026-11-01T10:00:00Z</published>"
             "<updated>2026-11-02T10:00:00Z</updated></entry></feed>"
         )
+
         fetched = fetch(document)
         assert isinstance(fetched, list)
         (item,) = fetched
@@ -310,6 +313,7 @@ class TestFailures:
     @pytest.mark.parametrize("status", [301, 404, 429, 500, 503])
     def test_a_status_outside_200_to_299_is_a_fetch_failure(self, status: int) -> None:
         http = TableHttp()
+
         http.serve(
             FEED_URL, response(FEED_URL, TestEntryFields.DOCUMENT, status=status)
         )
@@ -334,6 +338,7 @@ class TestFailures:
         source = make_source(
             HackerNewsConfig(mode="front", min_points=0, comment_limit=0)
         )
+
         http = TableHttp()
 
         fetched = fetch_now(RssAdapter(), light_context(http), source)
@@ -364,6 +369,7 @@ class TestFailures:
                 ]
             )
         )
+
         assert isinstance(fetched, list)
         (item,) = fetched
 

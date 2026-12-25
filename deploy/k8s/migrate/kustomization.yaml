@@ -1,0 +1,7 @@
+# Run to its end before each rollout (docs/operations/kubernetes.md). A Job cannot be
+# changed, so the one of the last release is deleted first.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: ai-infra-daily
+resources:
+  - job.yaml

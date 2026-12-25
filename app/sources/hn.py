@@ -5,8 +5,8 @@ from urllib.parse import quote
 import pydantic
 
 from app import logging
-from app.context import AbstractContext
 from app.context import ImplementsSourceAdapter
+from app.context import StageContext
 from app.models import Comment
 from app.models import Engagement
 from app.models import HackerNewsConfig
@@ -95,7 +95,7 @@ def _to_comment(comment: _AlgoliaComment) -> Comment | None:
 
 
 async def _fetch_top_comments(
-    ctx: AbstractContext, story_id: str, limit: int
+    ctx: StageContext, story_id: str, limit: int
 ) -> list[Comment]:
     if limit == 0:
         return []
@@ -115,6 +115,7 @@ async def _fetch_top_comments(
         return []
 
     ranked = sorted(parsed.children, key=_comment_weight, reverse=True)
+
     comments = [
         comment
         for comment in (_to_comment(child) for child in ranked)
@@ -125,7 +126,7 @@ async def _fetch_top_comments(
 
 
 async def _build_story(
-    ctx: AbstractContext,
+    ctx: StageContext,
     source: Source,
     config: HackerNewsConfig,
     hit: _Hit,
@@ -159,7 +160,7 @@ class HackerNewsAdapter(ImplementsSourceAdapter):
 
     @override
     async def fetch(
-        self, ctx: AbstractContext, source: Source
+        self, ctx: StageContext, source: Source
     ) -> OnSuccess[list[SourceItem]]:
         if not isinstance(source.config, HackerNewsConfig):
             return FetchError.UNSUPPORTED
@@ -186,10 +187,13 @@ class HackerNewsAdapter(ImplementsSourceAdapter):
             if (hit.points or 0) >= config.min_points
             and (hit.title or "").strip() != ""
         ]
+
         semaphore = asyncio.Semaphore(_COMMENT_FETCH_CONCURRENCY)
+
         built = await asyncio.gather(
             *(_build_story(ctx, source, config, hit, semaphore) for hit in hits)
         )
+
         items: list[SourceItem] = []
 
         for item in built:

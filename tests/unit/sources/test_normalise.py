@@ -70,6 +70,7 @@ def joined(parts: dict[str, str]) -> str:
 def settles(*addresses: str) -> bool:
     """False for an address with outer white space, which is trimmed by design; the
     equivalence properties leave those out."""
+
     return all(address == address.strip() for address in addresses)
 
 
@@ -164,6 +165,7 @@ class TestCanonicaliseUrl:
         # space is not kept as it is.
         assume(url == url.strip())
         before = parse_qsl(parts_of(url)["query"][1:], keep_blank_values=True)
+
         after = parse_qsl(
             urlsplit(normalise.canonicalise_url(url)).query, keep_blank_values=True
         )
@@ -205,6 +207,7 @@ class TestCanonicaliseUrl:
     @pinned("url", URL_COVER)
     def test_the_case_of_scheme_and_host_does_not_change_the_id(self, url: str) -> None:
         parts = parts_of(url)
+
         shouted = {
             **parts,
             "scheme": parts["scheme"].upper(),
@@ -436,6 +439,7 @@ class TestBuildItem:
             "text": "Some English body text.",
             "published_at": FALLBACK,
         }
+
         built = normalise.build_item(**{**arguments, **changes})  # type: ignore[arg-type]
         assert isinstance(built, SourceItem | NormaliseError)
 
@@ -530,6 +534,7 @@ class TestBuildItem:
 
     def test_the_other_fields_are_passed_through(self) -> None:
         engagement = Engagement(likes=3)
+
         item = self.build(
             engagement=engagement,
             tags=["a", "b"],

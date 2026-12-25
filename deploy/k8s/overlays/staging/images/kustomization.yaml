@@ -1,0 +1,11 @@
+# The images of the release, named once for the migration and for the service. Replace
+# the registry and both digests with those the build printed; the zeros exist nowhere.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+images:
+  - name: aid-runtime
+    newName: registry.example.org/aid-runtime
+    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+  - name: aid-content
+    newName: registry.example.org/aid-content
+    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000

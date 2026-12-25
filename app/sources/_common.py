@@ -15,6 +15,7 @@ class FetchError(ServiceError):
     PARSE_FAILED = "parse_failed"
     NOT_CONFIGURED = "not_configured"
     UNSUPPORTED = "unsupported"
+    NOT_ALLOWED = "not_allowed"
     BLOCKED = "blocked"
     RATE_LIMITED = "rate_limited"
 
@@ -27,6 +28,7 @@ def answered(response: OnSuccess[HttpResponse]) -> TypeIs[HttpResponse]:
     """Whether a source's request got an answer the adapter can read. A status
     outside 2xx is logged here: the fetch error an adapter returns for it does not
     carry the status, and the status is what tells the operator what to do."""
+
     if is_error(response):
         return False
 

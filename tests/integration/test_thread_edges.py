@@ -5,6 +5,7 @@ event at a time, so the state kept between events of one call was never used twi
 two events joining the same thread, and an event choosing between two threads."""
 
 import math
+from datetime import UTC
 from datetime import timedelta
 
 import pytest
@@ -23,6 +24,7 @@ pytestmark = pytest.mark.requirement("FR4.1")
 
 async def _event(world: World, name: str, cosine: float, *, other: int = 1) -> str:
     """An event of one item whose vector has the given cosine with axis 0."""
+
     event_id = f"evt-{name:0>32}"
     item = make_item("alpha", name, published_at=world.clock.now())
     await make_event(world, event_id, [item], title=f"Story {name}")
@@ -43,12 +45,12 @@ async def test_two_events_of_one_story_in_one_run_join_the_same_thread(
     world: World,
 ) -> None:
     first = await _event(world, "a1", 1.0)
-    await threads.link_events_to_threads(world.ctx, [first])
+    await threads.link_events(world.ctx, [first], zone=UTC)
     world.clock.advance(timedelta(days=1))
     second = await _event(world, "a2", 0.9)
     third = await _event(world, "a3", 0.85)
 
-    linked = await threads.link_events_to_threads(world.ctx, [second, third])
+    linked = await threads.link_events(world.ctx, [second, third], zone=UTC)
 
     thread_id = await _thread_of(world, first)
     assert thread_id is not None
@@ -64,16 +66,17 @@ async def test_an_event_joins_the_more_similar_of_two_threads(world: World) -> N
     """Two stories 60 degrees apart, so neither is a continuation of the other. The
     new event lies between them, 40 degrees from the first (cosine 0.77) and 20 from
     the second (cosine 0.94): both clear the threshold of 0.72."""
+
     second_story = await _event(world, "b2", 0.5)
-    await threads.link_events_to_threads(world.ctx, [second_story])
+    await threads.link_events(world.ctx, [second_story], zone=UTC)
     world.clock.advance(timedelta(hours=1))
     # Linked last, so it is the thread compared first: the weaker match comes first.
     first_story = await _event(world, "b1", 1.0)
-    await threads.link_events_to_threads(world.ctx, [first_story])
+    await threads.link_events(world.ctx, [first_story], zone=UTC)
     assert await _thread_of(world, first_story) != await _thread_of(world, second_story)
 
     world.clock.advance(timedelta(hours=1))
     new = await _event(world, "b3", math.cos(math.radians(40)))
-    await threads.link_events_to_threads(world.ctx, [new])
+    await threads.link_events(world.ctx, [new], zone=UTC)
 
     assert await _thread_of(world, new) == await _thread_of(world, second_story)

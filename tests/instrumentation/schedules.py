@@ -36,10 +36,12 @@ async def stored(
     gave it, and the table is read in that order. Two schedules can store the same
     set of rows in two orders; no column shows that, and a query without a complete
     `ORDER BY` can."""
+
     names = await database.fetch_all(
         "SELECT name FROM sqlite_master WHERE type = 'table' "
         "AND name NOT LIKE 'sqlite_%' ORDER BY name"
     )
+
     tables = [str(row["name"]) for row in names if row["name"] not in _NOT_COMPARED]
 
     if in_order_of_storing:
@@ -62,6 +64,7 @@ async def stored(
 def differences(runs: Sequence[Run[Observation]]) -> list[str]:
     """One line for every schedule that gave another observation than the first
     schedule did: the parts that differ and the choices that run it again."""
+
     first = runs[0]
     found: list[str] = []
 

@@ -91,9 +91,36 @@ class TestReadFaults:
         self, database: FaultyDatabase
     ) -> None:
         """The tests of a killed run look at the database before they revive it."""
+
         database.kill_at(1)
 
         with pytest.raises(ProcessKilled):
             await database.execute("INSERT INTO notes (body) VALUES ('second')")
+
+        assert await database.fetch_all("SELECT body FROM notes") == [{"body": "first"}]
+
+
+class TestReturningWrites:
+    """A statement with RETURNING gives rows as a read does, and it is a write."""
+
+    async def test_it_is_counted_as_a_write(self, database: FaultyDatabase) -> None:
+        rows = await database.execute_returning(
+            "INSERT INTO notes (body) VALUES ('second') RETURNING id"
+        )
+
+        assert rows == [{"id": 2}]
+        assert (database.reads, database.writes) == (0, 1)
+
+    async def test_the_write_faults_reach_it(self, database: FaultyDatabase) -> None:
+        database.fail_at(1)
+        statement = "UPDATE notes SET body = 'changed' RETURNING id"
+
+        with pytest.raises(InjectedFault, match="write 1 failed"):
+            await database.execute_returning(statement)
+
+        database.kill_on("UPDATE notes")
+
+        with pytest.raises(ProcessKilled):
+            await database.execute_returning(statement)
 
         assert await database.fetch_all("SELECT body FROM notes") == [{"body": "first"}]

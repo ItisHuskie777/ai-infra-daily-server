@@ -68,6 +68,7 @@ class TestEveryOrder:
         """Two calls wait, then two again once one has answered and the third task is
         let in, then two, then one: 2 * 2 * 2 * 1 schedules, and in none of them does
         a call answer before two of the earlier tasks have."""
+
         runs = list(explore(_together(4, limit=2)))
 
         assert len(runs) == 8
@@ -82,6 +83,7 @@ class TestEveryOrder:
         """The tree is not a permutation tree here: after the last call of one task
         only the other task is left. The orders are the 4! / (2! * 2!) ways to merge
         two sequences."""
+
         orders = [run.result for run in explore(_together(2, calls_each=2))]
 
         assert len(orders) == 6
@@ -105,6 +107,7 @@ class TestEveryOrder:
     def test_a_scenario_that_changes_between_runs_is_reported(self) -> None:
         """The walk finds the next schedule from the widths of the last run, so it is
         only complete for a scenario that repeats itself."""
+
         visits = itertools.count()
 
         async def scenario(gate: Gate) -> None:
@@ -130,6 +133,7 @@ class TestSchedules:
     def test_a_recorded_schedule_runs_the_same_order_again(self) -> None:
         """This is how a failing order becomes a regression test: the choices of the
         failing run are written into the test as `Explicit([...])`."""
+
         for recorded in sample(_together(4, limit=2, calls_each=2), range(10)):
             replayed = run_schedule(
                 _together(4, limit=2, calls_each=2), Explicit(recorded.choices)

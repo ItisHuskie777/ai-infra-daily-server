@@ -19,11 +19,9 @@ from hypothesis import given
 from hypothesis import strategies as st
 from hypothesis_jsonschema import from_schema
 
-from app import settings
 from app.adapters import llm
 from app.adapters.llm import LlmError
 from app.adapters.llm import OpenAiCompatibleLlm
-from app.adapters.llm import UnconfiguredLlm
 from app.pipeline import edit
 from app.pipeline import originals
 from app.pipeline import rank
@@ -34,7 +32,7 @@ type Handler = Callable[[httpx.Request], httpx.Response]
 
 REPLY_SCHEMAS: tuple[type[pydantic.BaseModel], ...] = (
     rank._ScoreSheet,
-    edit._Plan,
+    edit._Groups,
     summarise._ModelSummary,
     originals._Verdict,
 )
@@ -321,6 +319,7 @@ class TestProblems:
         lines = self.problems_of({})
 
         assert lines.count("\n") == 4
+
         assert [line[:3] for line in lines.split("\n")] == [
             "- a",
             "- b",
@@ -344,10 +343,12 @@ class TestProblems:
 
 def _corrupted(valid: object) -> st.SearchStrategy[object]:
     """A valid reply, or the same reply with one part removed or replaced."""
+
     if not isinstance(valid, dict) or len(valid) == 0:
         return st.one_of(st.just(valid), st.just([valid]), st.just(None))
 
     keys = sorted(valid)
+
     junk = st.one_of(
         st.none(), st.integers(), st.text(max_size=5), st.lists(st.integers())
     )
@@ -384,6 +385,7 @@ class TestReplySchemas:
         if is_error(answer):
             assert answer is LlmError.INVALID_RESPONSE
             assert len(server.bodies) == 2
+
             with pytest.raises(pydantic.ValidationError):
                 schema.model_validate(reply)
         else:
@@ -405,31 +407,32 @@ class TestReplySchemas:
         assert is_error(answer) or type(answer) is schema
 
 
-class TestUnconfigured:
-    async def test_the_stand_in_refuses_every_call(self) -> None:
-        answer = await UnconfiguredLlm().complete_json(
-            system="s", user="u", schema=Answer
-        )
+def created() -> OpenAiCompatibleLlm:
+    return llm.create(
+        api_key="test-key", base_url="https://llm.example.org/v1", model="test-model"
+    )
 
-        assert answer is LlmError.NOT_CONFIGURED
 
-    def test_no_key_gives_the_stand_in(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr(settings, "DEEPSEEK_API_KEY", "")
+class TestCreate:
+    def test_the_client_uses_the_address_the_key_and_the_model_given(self) -> None:
+        built = created()
 
-        assert isinstance(llm.default(), UnconfiguredLlm)
+        assert built._model == "test-model"
+        assert str(built._client.base_url).startswith("https://llm.example.org/v1")
+        assert built._client.api_key == "test-key"
+        assert built._client.max_retries == 2
 
-    def test_a_key_gives_the_real_adapter_on_the_configured_model(
+    def test_a_proxy_of_the_environment_is_not_used_and_no_redirect_is_followed(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        monkeypatch.setattr(settings, "DEEPSEEK_API_KEY", "sk-test")
+        monkeypatch.setenv("HTTPS_PROXY", "http://proxy.example.org:3128")
+        monkeypatch.setenv("ALL_PROXY", "http://proxy.example.org:3128")
 
-        built = llm.default()
+        client = created()._client._client
 
-        assert isinstance(built, OpenAiCompatibleLlm)
-        assert built._model == settings.LLM_MODEL
-        assert str(built._client.base_url).startswith(settings.DEEPSEEK_BASE_URL)
-        assert built._client.api_key == "sk-test"
-        assert built._client.max_retries == 2
+        assert client.trust_env is False
+        assert client.follow_redirects is False
+        assert client._mounts == {}
 
     def test_every_error_names_its_service(self) -> None:
         assert {error.service() for error in LlmError} == {"llm"}
@@ -437,9 +440,8 @@ class TestUnconfigured:
 
 @pytest.mark.requirement("QA4a")
 class TestWhatOneCallCanCost:
-    """The bound on the calls of a run (`tests/instrumentation/cost.py`) counts calls
-    of `complete_json`. These pin the two factors between such a call and what the
-    provider sees: the attempts of the adapter and the retries of its client."""
+    """These pin the two factors between a call of `complete_json` and what the provider
+    sees: the attempts of the adapter and the retries of its client."""
 
     def test_a_call_is_at_most_two_attempts(self) -> None:
         assert llm._JSON_ATTEMPTS == 2
@@ -459,17 +461,18 @@ class TestWhatOneCallCanCost:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """The worst sequence: two transport failures and then a reply that does not
-        validate, on both attempts. The client is built by `default()`, so the
+        validate, on both attempts. The client is built by `create`, so the
         retry count is the one production runs with."""
+
         failures = [httpx.Response(500, json={"error": {"message": "busy"}})] * 2
         invalid = completion('{"name": ""}')
         server = Server(*failures, invalid, *failures, invalid, invalid)
-        monkeypatch.setattr(settings, "DEEPSEEK_API_KEY", "test-key")
-        built = llm.default()
-        assert isinstance(built, OpenAiCompatibleLlm)
+        built = created()
+
         client = built._client.with_options(
             http_client=httpx.AsyncClient(transport=httpx.MockTransport(server))
         )
+
         # The client waits between retries; the wait is not what is tested.
         monkeypatch.setattr(client, "_calculate_retry_timeout", lambda *_: 0.0)
 

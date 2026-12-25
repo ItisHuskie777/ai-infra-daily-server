@@ -29,6 +29,7 @@ class TestContrastRatio:
     def test_the_two_greys_around_the_limit_fall_on_either_side_of_it(self) -> None:
         """#767676 is the lightest grey that passes on white; one step lighter in
         each channel fails. A formula that is slightly off moves this boundary."""
+
         assert accessibility.contrast_ratio("#767676", "#fff") >= 4.5
         assert accessibility.contrast_ratio("#777777", "#fff") < 4.5
 
@@ -40,6 +41,7 @@ class TestContrastRatio:
     def test_luminance_runs_from_black_to_white(self) -> None:
         assert accessibility.relative_luminance("#000") == 0.0
         assert accessibility.relative_luminance("#FFF") == pytest.approx(1.0)
+
         # Green carries most of the weight, blue the least.
         assert (
             accessibility.relative_luminance("#00ff00")
@@ -49,6 +51,7 @@ class TestContrastRatio:
 
     def test_the_dark_end_of_a_channel_is_linear(self) -> None:
         """Below 0.03928 the transfer function is a straight line; #0a0a0a is there."""
+
         assert accessibility.relative_luminance("#0a0a0a") == pytest.approx(
             10 / 255 / 12.92
         )
@@ -82,6 +85,7 @@ class TestEffectiveColours:
             '<div style="color:#111111;background-color:#eeeeee">'
             '<p><span style="font-size:12px">text</span></p></div>'
         )
+
         (span,) = [node for node in page.nodes if node.tag == "span"]
 
         assert (page.text_colour(span), page.background(span)) == ("#111111", "#eeeeee")
@@ -92,6 +96,7 @@ class TestEffectiveColours:
             '<p style="color:#222222"><span style="background-color:#dddddd">text'
             "</span></p></div>"
         )
+
         (span,) = [node for node in page.nodes if node.tag == "span"]
 
         assert (page.text_colour(span), page.background(span)) == ("#222222", "#dddddd")

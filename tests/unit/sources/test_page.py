@@ -70,6 +70,7 @@ def element(children: st.SearchStrategy[str]) -> st.SearchStrategy[str]:
         st.lists(children, max_size=3),
         st.booleans(),
     )
+
     link = st.builds(
         lambda href, inner: f'<a href="{href}">{inner}</a>', hrefs, children
     )
@@ -147,6 +148,7 @@ class TestLinks:
         assert result.links == (
             page.PageLink(url="https://other.example.com/report", text="the report"),
         )
+
         assert result.text == "See the report"
 
     @pytest.mark.parametrize("tag", ["li", "blockquote", "h1", "h2", "h3"])
@@ -256,6 +258,7 @@ class TestArticlePart:
             "https://menu.example.com/a",
             "https://other.example.com/r",
         ]
+
         assert result.text == "outside\nshortin"
 
     @pytest.mark.parametrize(("length", "article_only"), [(199, False), (200, True)])

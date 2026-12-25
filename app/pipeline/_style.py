@@ -2,9 +2,8 @@ import re
 
 from app.models import Language
 
-# House style for every headline and summary in the digest, drawn from the owner's
-# humanizer guide: state the fact plainly, name who did it, and leave out the habits
-# that make text read as generated.
+# House style for every headline and summary in the digest: state the fact plainly,
+# name who did it, and leave out the habits that make text read as generated.
 RULES_EN = """Writing style:
 - Headline: one plain sentence in sentence case (capitalise only the first word and
   proper names) that says what happened. Do not copy a post title that is a question,
@@ -67,6 +66,7 @@ def tidy(text: str, language: Language) -> str:
     becomes a hyphen, a pair of dashes around an aside becomes parentheses, any other
     dash becomes a comma, and English text gets straight quotes. Tidying text that is
     already tidy changes nothing."""
+
     # NOTE: One pass can leave work behind in two ways. A tab or a run of spaces
     # between "a" and "r/" becomes one space only after the article was looked for,
     # and of two spaced hyphens that share a space only the first is replaced. The

@@ -1,11 +1,14 @@
 import asyncio
 import ipaddress
+import json
 import socket
 from abc import ABC
 from abc import abstractmethod
+from collections.abc import Collection
 from collections.abc import Mapping
 from collections.abc import Sequence
 from typing import override
+from urllib.parse import urlencode
 from urllib.parse import urljoin
 from urllib.parse import urlsplit
 
@@ -22,7 +25,8 @@ logger = logging.get_logger(__name__)
 
 _MAX_REDIRECTS = 5
 _REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
-_ALLOWED_SCHEMES = frozenset({"http", "https"})
+_DEFAULT_PORTS = {"http": 80, "https": 443}
+_CREDENTIAL_HEADERS = frozenset({"authorization", "cookie"})
 _MAX_ADDRESSES_TRIED = 3
 _NAT64 = ipaddress.ip_network("64:ff9b::/96")
 # The per-phase timeout never trips on a server that drips bytes; this bounds the whole
@@ -84,11 +88,32 @@ class ImplementsHttp(ABC):
     async def close(self) -> None: ...
 
 
-class HttpxClient(ImplementsHttp):
-    __slots__ = ("_client",)
+class ImplementsFormPost(ABC):
+    """Apart from `ImplementsHttp` because only a token request needs a form."""
 
-    def __init__(self, client: httpx.AsyncClient) -> None:
+    @abstractmethod
+    async def post_form(
+        self,
+        url: str,
+        fields: Mapping[str, str],
+        *,
+        headers: Mapping[str, str] | None = None,
+        timeout_seconds: float = settings.SOURCE_FETCH_TIMEOUT_SECONDS,
+    ) -> OnSuccess[HttpResponse]: ...
+
+
+class HttpxClient(ImplementsHttp, ImplementsFormPost):
+    __slots__ = ("_client", "_post_origins")
+
+    def __init__(
+        self, client: httpx.AsyncClient, *, post_origins: Collection[str] = ()
+    ) -> None:
+        """`post_origins` are the providers of the configuration, the only addresses
+        that may be private, and only for a POST: what is read with GET comes from
+        feeds and pages, which could otherwise name a provider's address."""
+
         self._client = client
+        self._post_origins = frozenset(filter(None, map(_origin, post_origins)))
 
     @override
     async def get(
@@ -99,25 +124,23 @@ class HttpxClient(ImplementsHttp):
         timeout_seconds: float = settings.SOURCE_FETCH_TIMEOUT_SECONDS,
     ) -> OnSuccess[HttpResponse]:
         """Follows redirects one hop at a time, refusing any hop to a private address
-        and any oversized body, since source URLs come from feeds."""
+        and any oversized body, since source URLs come from feeds. A redirect to
+        another site is asked for without the credentials of the first."""
+
         current = url
 
         for _ in range(_MAX_REDIRECTS + 1):
-            addresses = await _public_addresses(current)
+            addresses = await _checked_addresses(current)
 
-            if not addresses:
-                # NOTE: No address is also what a URL that is not a web link and a
-                # host that does not resolve give, so the message names none of the
-                # three causes as the one.
-                logger.warning(
-                    "Refused a request to a URL with no public address.",
-                    extra={"url": current},
-                )
+            if is_error(addresses):
+                return addresses
 
-                return HttpError.FORBIDDEN_ADDRESS
-
-            response = await self._get_pinned(
-                current, addresses, headers, timeout_seconds
+            response = await self._send_pinned(
+                "GET",
+                current,
+                addresses,
+                headers=headers,
+                timeout_seconds=timeout_seconds,
             )
 
             if is_error(response) or response.status not in _REDIRECT_STATUSES:
@@ -130,22 +153,38 @@ class HttpxClient(ImplementsHttp):
 
             current = urljoin(current, location)
 
+            if _origin(current) != _origin(url):
+                headers = _without_credentials(headers or {})
+
         logger.warning("HTTP redirects did not end.", extra={"url": url})
 
         return HttpError.TOO_MANY_REDIRECTS
 
-    async def _get_pinned(
+    async def _send_pinned(
         self,
+        method: str,
         url: str,
         addresses: Sequence[str],
+        *,
         headers: Mapping[str, str] | None,
         timeout_seconds: float,
+        content: bytes | None = None,
     ) -> OnSuccess[HttpResponse]:
         """Connects to the addresses that were checked, one after another until one
         answers. Letting the client resolve the name again would let a hostile DNS
         server answer with a private address the second time."""
+
         for address in addresses[:_MAX_ADDRESSES_TRIED]:
-            response = await self._get_once(url, address, headers, timeout_seconds)
+            # NOTE: Only a connection that was never made is tried elsewhere, so a
+            # POST cannot arrive twice.
+            response = await self._send_once(
+                method,
+                url,
+                address,
+                headers=headers,
+                timeout_seconds=timeout_seconds,
+                content=content,
+            )
 
             if response is not HttpError.UNREACHABLE:
                 return response
@@ -156,17 +195,22 @@ class HttpxClient(ImplementsHttp):
 
         return HttpError.NETWORK
 
-    async def _get_once(
+    async def _send_once(
         self,
+        method: str,
         url: str,
         address: str,
+        *,
         headers: Mapping[str, str] | None,
         timeout_seconds: float,
+        content: bytes | None,
     ) -> OnSuccess[HttpResponse]:
         target = httpx.URL(url)
+
         request = self._client.build_request(
-            "GET",
+            method,
             target.copy_with(host=address),
+            content=content,
             headers={
                 **(headers or {}),
                 "host": target.netloc.decode("ascii"),
@@ -225,6 +269,14 @@ class HttpxClient(ImplementsHttp):
         headers: Mapping[str, str] | None = None,
         timeout_seconds: float = settings.SOURCE_FETCH_TIMEOUT_SECONDS,
     ) -> OnSuccess[HttpResponse]:
+        if _origin(url) not in self._post_origins:
+            return await self._post_checked(
+                url,
+                json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode(),
+                headers={"content-type": "application/json", **(headers or {})},
+                timeout_seconds=timeout_seconds,
+            )
+
         try:
             response = await self._client.post(
                 url, json=payload, headers=dict(headers or {}), timeout=timeout_seconds
@@ -239,6 +291,50 @@ class HttpxClient(ImplementsHttp):
             return HttpError.NETWORK
 
         return _to_response(response)
+
+    @override
+    async def post_form(
+        self,
+        url: str,
+        fields: Mapping[str, str],
+        *,
+        headers: Mapping[str, str] | None = None,
+        timeout_seconds: float = settings.SOURCE_FETCH_TIMEOUT_SECONDS,
+    ) -> OnSuccess[HttpResponse]:
+        return await self._post_checked(
+            url,
+            urlencode(fields).encode(),
+            headers={
+                "content-type": "application/x-www-form-urlencoded",
+                **(headers or {}),
+            },
+            timeout_seconds=timeout_seconds,
+        )
+
+    async def _post_checked(
+        self,
+        url: str,
+        content: bytes,
+        *,
+        headers: Mapping[str, str],
+        timeout_seconds: float,
+    ) -> OnSuccess[HttpResponse]:
+        """Like `get`, without following a redirect: the body and the headers of a POST
+        belong to the address they were written for."""
+
+        addresses = await _checked_addresses(url)
+
+        if is_error(addresses):
+            return addresses
+
+        return await self._send_pinned(
+            "POST",
+            url,
+            addresses,
+            headers=headers,
+            timeout_seconds=timeout_seconds,
+            content=content,
+        )
 
     @override
     async def close(self) -> None:
@@ -260,9 +356,55 @@ async def _read_capped(response: httpx.Response) -> bytes | None:
     return b"".join(chunks)
 
 
+async def is_public_url(url: str) -> bool:
+    """Whether `get` would connect to the host now. It asks again at every fetch."""
+
+    return len(await _public_addresses(url)) > 0
+
+
+def _without_credentials(headers: Mapping[str, str]) -> dict[str, str]:
+    return {
+        name: value
+        for name, value in headers.items()
+        if name.lower() not in _CREDENTIAL_HEADERS
+    }
+
+
+def _origin(url: str) -> str | None:
+    """Scheme, host and port; None for what is not a web address."""
+
+    try:
+        parts = urlsplit(url)
+        port = parts.port
+    except ValueError:
+        # NOTE: urlsplit raises on a malformed host or port and has no other form.
+        return None
+
+    if parts.scheme not in _DEFAULT_PORTS or parts.hostname is None:
+        return None
+
+    return f"{parts.scheme}://{parts.hostname}:{port or _DEFAULT_PORTS[parts.scheme]}"
+
+
+async def _checked_addresses(url: str) -> OnSuccess[tuple[str, ...]]:
+    addresses = await _public_addresses(url)
+
+    if addresses:
+        return addresses
+
+    # NOTE: No address is also what a URL that is not a web link and a host that does
+    # not resolve give, so the message names none of the three causes as the one.
+    logger.warning(
+        "Refused a request to a URL with no public address.", extra={"url": url}
+    )
+
+    return HttpError.FORBIDDEN_ADDRESS
+
+
 async def _public_addresses(url: str) -> tuple[str, ...]:
     """The addresses the host resolves to, or none when the URL is not a web link, does
     not resolve, or resolves to any address that is not on the public internet."""
+
     try:
         parts = urlsplit(url)
         port = parts.port
@@ -271,13 +413,13 @@ async def _public_addresses(url: str) -> tuple[str, ...]:
         # and pages, so a malformed one is refused like any other bad address.
         return ()
 
-    if parts.scheme not in _ALLOWED_SCHEMES or parts.hostname is None:
+    if parts.scheme not in _DEFAULT_PORTS or parts.hostname is None:
         return ()
 
     try:
         found = await asyncio.get_running_loop().getaddrinfo(
             parts.hostname,
-            port or (443 if parts.scheme == "https" else 80),
+            port or _DEFAULT_PORTS[parts.scheme],
             type=socket.SOCK_STREAM,
         )
     except OSError, UnicodeError:
@@ -296,6 +438,7 @@ def _is_public(address: str) -> bool:
     """A unicast address on the public internet. `is_global` alone also accepts
     multicast groups and NAT64 addresses, and a NAT64 address reaches whatever IPv4
     address its last four bytes name, which can be a private one."""
+
     parsed = ipaddress.ip_address(address)
 
     if isinstance(parsed, ipaddress.IPv6Address) and parsed in _NAT64:
@@ -313,13 +456,22 @@ def _to_response(response: httpx.Response) -> HttpResponse:
     )
 
 
-def default() -> ImplementsHttp:
+def create(*, user_agent: str, post_origins: Collection[str]) -> HttpxClient:
     # NOTE: `get` follows redirects itself, hop by hop; a POST carries an API key and
-    # is never redirected.
+    # is never redirected. A proxy named in the environment would resolve the names
+    # again and so undo the check of the addresses.
     client = httpx.AsyncClient(
         follow_redirects=False,
-        headers={"user-agent": settings.USER_AGENT},
+        trust_env=False,
+        headers={"user-agent": user_agent},
         limits=httpx.Limits(max_connections=settings.SOURCE_FETCH_CONCURRENCY * 2),
     )
 
-    return HttpxClient(client)
+    return HttpxClient(client, post_origins=post_origins)
+
+
+def default() -> ImplementsHttp:
+    return create(
+        user_agent=settings.USER_AGENT,
+        post_origins=(settings.EMAIL_PROVIDER_BASE_URL,),
+    )

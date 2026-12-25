@@ -1,20 +1,21 @@
 import asyncio
 from abc import ABC
 from abc import abstractmethod
+from typing import TYPE_CHECKING
 from typing import override
 from urllib.parse import urlsplit
-
-from playwright.async_api import Browser
-from playwright.async_api import Error as PlaywrightError
-from playwright.async_api import Playwright
-from playwright.async_api import TimeoutError as PlaywrightTimeoutError
-from playwright.async_api import async_playwright
-from playwright.async_api._generated import SetCookieParam
 
 from app import logging
 from app.models import Model
 from app.result import OnSuccess
 from app.result import ServiceError
+
+# NOTE: Only the content image has the package, and the other commands import this
+# module with the rest of the adapters. The functions that need it import it.
+if TYPE_CHECKING:
+    from playwright.async_api import Browser
+    from playwright.async_api import Playwright
+    from playwright.async_api._generated import SetCookieParam
 
 logger = logging.get_logger(__name__)
 
@@ -77,12 +78,16 @@ class PlaywrightBrowser(ImplementsBrowser):
         script: str | None = None,
         scrolls: int = 0,
     ) -> OnSuccess[RenderedPage]:
+        from playwright.async_api import Error as PlaywrightError  # noqa: PLC0415
+        from playwright.async_api import TimeoutError as PlaywrightTimeoutError  # noqa: PLC0415
+
         browser = await self._launched()
         context = await browser.new_context(user_agent=_USER_AGENT, locale="en-GB")
         await context.add_cookies(_cookies_for(url, cookie_header))
 
         try:
             page = await context.new_page()
+
             await page.goto(
                 url, timeout=_NAVIGATION_TIMEOUT_MS, wait_until="networkidle"
             )
@@ -119,6 +124,8 @@ class PlaywrightBrowser(ImplementsBrowser):
             self._playwright = None
 
     async def _launched(self) -> Browser:
+        from playwright.async_api import async_playwright  # noqa: PLC0415
+
         async with self._lock:
             if self._browser is None:
                 self._playwright = await async_playwright().start()
@@ -142,7 +149,7 @@ def _cookies_for(url: str, cookie_header: str) -> list[SetCookieParam]:
             continue
 
         cookies.append(
-            SetCookieParam(name=name, value=value, domain=f".{domain}", path="/")
+            {"name": name, "value": value, "domain": f".{domain}", "path": "/"}
         )
 
     return cookies

@@ -2,17 +2,18 @@ import asyncio
 from abc import ABC
 from abc import abstractmethod
 from collections.abc import Sequence
+from typing import TYPE_CHECKING
 from typing import override
 
 import numpy
-from fastembed import TextEmbedding
-from fastembed.common.model_description import ModelSource
-from fastembed.common.model_description import PoolingType
 
 from app import logging
 from app import settings
 from app import vectors
 from app.vectors import Vector
+
+if TYPE_CHECKING:
+    from fastembed import TextEmbedding
 
 logger = logging.get_logger(__name__)
 
@@ -48,6 +49,7 @@ class FastembedEmbeddings(ImplementsEmbeddings):
             return []
 
         model = await self._loaded()
+
         # NOTE: ONNX inference is CPU-bound and synchronous, so it runs in a thread.
         embedded = await asyncio.to_thread(
             lambda: list(model.embed(list(texts), batch_size=_INFERENCE_BATCH_SIZE))
@@ -69,12 +71,19 @@ class FastembedEmbeddings(ImplementsEmbeddings):
                 logger.info(
                     "Loading the embedding model.", extra={"model": self._model_name}
                 )
+
                 self._model = await asyncio.to_thread(_load, self._model_name)
 
             return self._model
 
 
 def _load(model_name: str) -> TextEmbedding:
+    # NOTE: Imported here because only the content image has the package, and the other
+    # commands import this module with the rest of the adapters.
+    from fastembed import TextEmbedding  # noqa: PLC0415
+    from fastembed.common.model_description import ModelSource  # noqa: PLC0415
+    from fastembed.common.model_description import PoolingType  # noqa: PLC0415
+
     supported = {model["model"] for model in TextEmbedding.list_supported_models()}
 
     # NOTE: fastembed ships no dense bge-m3, so the official ONNX export is registered

@@ -15,6 +15,7 @@ import pytest
 
 from app import settings
 from app.adapters import http
+from app.adapters import llm
 from app.adapters.http import HttpError
 from app.adapters.http import HttpResponse
 from app.adapters.http import HttpxClient
@@ -142,6 +143,7 @@ class TestPublicAddresses:
         """The partition, checked by counting. The classes are the blocks the address
         registries set aside, as the standard library lists them, and each must hold
         one of the literals of the three tests above."""
+
         refused = [
             ipaddress.ip_address(str(host).strip("[]"))
             for test in (
@@ -278,6 +280,7 @@ class TestGetRedirects:
 
     async def chain(self, hops: int) -> tuple[object, list[str]]:
         """A server that redirects `hops` times and then answers 200."""
+
         paths: list[str] = []
 
         def handler(request: httpx.Request) -> httpx.Response:
@@ -395,6 +398,7 @@ class TestGetRedirects:
     async def test_each_phase_of_the_request_has_the_timeout_asked_for(self) -> None:
         """The total time is cut at three timeouts; a connect or a read that stalls
         must give up after one."""
+
         seen: list[httpx.Request] = []
 
         def handler(request: httpx.Request) -> httpx.Response:
@@ -405,6 +409,7 @@ class TestGetRedirects:
         await client_over(handler).get(f"http://{PUBLIC}/", timeout_seconds=7.5)
 
         (request,) = seen
+
         assert request.extensions["timeout"] == {
             "connect": 7.5,
             "read": 7.5,
@@ -613,7 +618,8 @@ class TestPostJson:
         client = HttpxClient(
             httpx.AsyncClient(
                 transport=httpx.MockTransport(handler), follow_redirects=False
-            )
+            ),
+            post_origins=("https://api.example",),
         )
 
         response = await client.post_json("https://api.example/emails", {})
@@ -685,3 +691,104 @@ class TestDefaultClient:
 def test_every_http_error_names_its_service() -> None:
     assert {error.service() for error in HttpError} == {"http"}
     assert all(is_error(error) for error in HttpError)
+
+
+class TestPostGuard:
+    """Decision D6: a POST is checked like a GET, but for the configured providers."""
+
+    async def test_a_post_to_a_private_address_is_refused(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        requests: list[httpx.Request] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            requests.append(request)
+
+            return httpx.Response(200)
+
+        resolve_to(monkeypatch, {"inside.example": ["10.0.0.5"]})
+        client = client_over(handler)
+
+        as_json = await client.post_json("https://inside.example/x", {})
+        as_form = await client.post_form("https://inside.example/x", {})
+
+        assert as_json is HttpError.FORBIDDEN_ADDRESS
+        assert as_form is HttpError.FORBIDDEN_ADDRESS
+        assert requests == []
+
+    async def test_a_post_goes_to_the_address_that_was_checked(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        requests: list[httpx.Request] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            requests.append(request)
+
+            return httpx.Response(200)
+
+        resolve_to(monkeypatch, {"forms.example": [PUBLIC]})
+
+        reply = await client_over(handler).post_form(
+            "https://forms.example/token", {"grant_type": "client credentials"}
+        )
+
+        assert isinstance(reply, HttpResponse)
+        assert requests[0].url.host == PUBLIC
+        assert requests[0].headers["host"] == "forms.example"
+        assert requests[0].content == b"grant_type=client+credentials"
+
+    async def test_only_the_exact_origin_of_a_provider_is_exempt_and_only_for_posts(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        resolve_to(monkeypatch, {"model.example": ["10.0.0.5"]})
+
+        client = client_over(
+            lambda _: httpx.Response(200),
+            post_origins=("http://model.example:8000/v1",),
+        )
+
+        exempt = await client.post_json("http://model.example:8000/v1/chat", {})
+        other_port = await client.post_json("http://model.example:9000/v1/chat", {})
+        fetched = await client.get("http://model.example:8000/v1/models")
+
+        assert isinstance(exempt, HttpResponse)
+        assert other_port is HttpError.FORBIDDEN_ADDRESS
+        assert fetched is HttpError.FORBIDDEN_ADDRESS
+
+    async def test_credentials_do_not_follow_a_redirect_to_another_site(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        seen: list[httpx.Headers] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            seen.append(request.headers)
+
+            if len(seen) == 1:
+                return redirect_to("https://two.example/")
+
+            return httpx.Response(200)
+
+        resolve_to(monkeypatch, {"one.example": [PUBLIC], "two.example": [PUBLIC]})
+
+        await client_over(handler).get(
+            "https://one.example/", headers={"Authorization": "Bearer t", "x-a": "b"}
+        )
+
+        assert [headers.get("authorization") for headers in seen] == ["Bearer t", None]
+        assert [headers.get("x-a") for headers in seen] == ["b", "b"]
+
+    async def test_the_proxy_of_the_environment_is_not_used(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("HTTPS_PROXY", "http://proxy.example:3128")
+        monkeypatch.setenv("ALL_PROXY", "http://proxy.example:3128")
+
+        client = http.create(user_agent="test", post_origins=())
+        model = llm.create(api_key="k", base_url="https://api.example/v1", model="m")
+
+        assert client._client.trust_env is False
+        assert client._client._mounts == {}
+        assert isinstance(model, llm.OpenAiCompatibleLlm)
+        assert model._client._client.trust_env is False
+        assert model._client._client._mounts == {}
+        await client.close()

@@ -1,0 +1,107 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: aid-deliver
+  labels: &labels
+    app.kubernetes.io/name: aid-deliver
+spec:
+  # Each worker takes its share of the send rate from DELIVERY_WORKERS, so the two
+  # numbers must be equal. Change both in the same overlay. One worker is fast enough
+  # for 50,000 readers (docs/operations/capacity.md); the second is there for a failure.
+  replicas: 2
+  selector:
+    matchLabels: *labels
+  # Old and new workers together would send above the rate that was agreed.
+  strategy:
+    type: Recreate
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: aid-deliver
+        app.kubernetes.io/part-of: ai-infra-daily
+    spec:
+      serviceAccountName: aid-deliver
+      # Above the 60 seconds a batch may take.
+      terminationGracePeriodSeconds: 90
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: *labels
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: deliver
+          image: aid-runtime
+          args: ["aid", "deliver"]
+          env:
+            - name: DELIVERY_WORKERS
+              value: "2"
+          envFrom:
+            - configMapRef:
+                name: aid-deliver
+            - secretRef:
+                name: aid-deliver
+          ports:
+            - name: internal
+              containerPort: 9090
+          # The process answers. Whether it makes progress is an alert and not a probe:
+          # a restart does not mend a database or a provider that is away.
+          startupProbe:
+            httpGet: &live
+              path: /metrics
+              port: internal
+            periodSeconds: 2
+            failureThreshold: 60
+          livenessProbe:
+            httpGet: *live
+            periodSeconds: 15
+            timeoutSeconds: 10
+            failureThreshold: 8
+          resources:
+            requests:
+              cpu: 500m
+              # A clean morning takes 330 MiB, one with a failing provider 500.
+              memory: 512Mi
+            limits:
+              memory: 1Gi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: aid-deliver-internal
+spec:
+  clusterIP: None
+  selector:
+    app.kubernetes.io/name: aid-deliver
+  ports:
+    - name: internal
+      port: 9090
+      targetPort: internal
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: aid-deliver
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: aid-deliver

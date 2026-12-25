@@ -5,15 +5,19 @@ pin the shape of a line: the fixed fields, the extra fields, the run id added by
 `scoped`, and the exception text.
 """
 
+import asyncio
+import gc
 import json
 import logging as stdlib_logging
 import sys
 from collections.abc import Iterator
 
 import pytest
+from pydantic import ValidationError
 
 from app import logging
 from app import settings
+from app.outbox_payload import OutboxPayload
 
 
 def record(
@@ -22,6 +26,7 @@ def record(
     built = stdlib_logging.LogRecord(
         "app.test", stdlib_logging.WARNING, "file.py", 1, message, (), None
     )
+
     built.created = 0.0
     vars(built).update(extra)
 
@@ -76,6 +81,51 @@ class TestJsonFormatter:
         assert line["exception"].startswith("Traceback")
         assert line["exception"].endswith("ValueError: broken input")
 
+    def test_a_stored_link_that_is_not_understood_is_not_quoted(self) -> None:
+        stored = '{"url": "https://news.example.org/confirm?token=t0k3n"}'
+
+        with pytest.raises(ValidationError) as refused:
+            OutboxPayload.model_validate_json(stored)
+
+        assert "expires_at" in str(refused.value)
+        assert "t0k3n" not in str(refused.value)
+
+
+class _DriverError(Exception):
+    """Like one of the driver, which writes a value of the statement into it."""
+
+    __module__ = "asyncpg.exceptions"
+
+
+class TestUnretrievedException:
+    def test_the_message_of_asyncio_does_not_quote_the_driver(
+        self, clean_root: stdlib_logging.Logger, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        async def failing() -> None:
+            raise _DriverError("invalid input 'ann@example.org'\nDETAIL: it's so")
+
+        async def grouped() -> None:
+            async with asyncio.TaskGroup() as group:
+                group.create_task(failing())
+
+        async def forgetting() -> None:
+            for action in (failing, grouped):
+                task = asyncio.create_task(action())
+                await asyncio.wait([task])
+                del task
+                gc.collect()
+
+        logging.configure(level="ERROR")
+
+        asyncio.run(forgetting())
+
+        lines = [json.loads(line) for line in capsys.readouterr().err.splitlines()]
+        assert [line["logger"] for line in lines] == ["asyncio"] * 2
+        assert "never retrieved" in lines[0]["message"]
+        assert "_DriverError([not shown])" in lines[0]["message"]
+        assert "ann@" not in json.dumps(lines)
+        assert "DETAIL" not in json.dumps(lines)
+
 
 class TestScoped:
     def test_fields_are_on_every_line_inside_the_block_and_gone_after(self) -> None:
@@ -99,6 +149,7 @@ class TestScoped:
             "b",
             "alpha",
         )
+
         assert outer["stage"] == "a"
         assert "source" not in outer
 
@@ -118,6 +169,7 @@ class TestScoped:
 @pytest.fixture
 def clean_root(monkeypatch: pytest.MonkeyPatch) -> Iterator[stdlib_logging.Logger]:
     """The root logger as before `configure`, put back afterwards."""
+
     root = stdlib_logging.getLogger()
     handlers = list(root.handlers)
     level = root.level
@@ -161,7 +213,7 @@ class TestConfigure:
 @pytest.mark.requirement("QA6a")
 class TestSecretsInALine:
     def test_a_secret_in_the_message_a_field_or_the_traceback_is_replaced(self) -> None:
-        key = settings.DEEPSEEK_API_KEY
+        key = settings.LLM_API_KEY
 
         try:
             raise RuntimeError(f"Illegal header value b'Bearer {key}'")
@@ -169,19 +221,20 @@ class TestSecretsInALine:
             built = record(
                 f"Refused {key}.", headers={"authorization": f"Bearer {key}"}
             )
+
             built.exc_info = sys.exc_info()
 
         line = logging._JsonFormatter().format(built)
 
         assert key not in line
-        assert json.loads(line)["message"] == "Refused [DEEPSEEK_API_KEY]."
-        assert json.loads(line)["headers"] == {
-            "authorization": "Bearer [DEEPSEEK_API_KEY]"
-        }
-        assert "Bearer [DEEPSEEK_API_KEY]'" in json.loads(line)["exception"]
+        assert json.loads(line)["message"] == "Refused [LLM_API_KEY]."
+
+        assert json.loads(line)["headers"] == {"authorization": "Bearer [LLM_API_KEY]"}
+
+        assert "Bearer [LLM_API_KEY]'" in json.loads(line)["exception"]
 
     def test_a_field_of_the_scope_is_searched_too(self) -> None:
-        with logging.scoped(note=settings.OWNER_TOKEN):
+        with logging.scoped(note=settings.OPERATOR_TOKENS[0]):
             line = formatted(record())
 
-        assert line["note"] == "[OWNER_TOKEN]"
+        assert line["note"] == "[OPERATOR_TOKENS]"

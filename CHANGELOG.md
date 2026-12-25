@@ -1,10 +1,61 @@
 # Changelog
 
-## Unreleased
+## 4.0.0 (not released yet)
 
-Forty defects found by testing the service, each fixed with a regression test in
-`tests/`. The ids D01 to D40 are the ones the tests and the code comments use. The
-requirement ids are those of [`docs/requirements.md`](docs/requirements.md).
+The service for one person becomes one for many readers.
+
+**A version 3 deployment cannot be upgraded in place.** The database is another engine with
+another schema, the settings have other names, and the commands of version 3 are gone. A
+version 3 deployment stays on the tag `v3-final`. Version 4 is installed beside it, with an
+empty PostgreSQL database.
+
+The preferences of the version 3 owner can be taken along once the new service runs and its
+first content run has added the sources:
+
+```bash
+aid import-legacy /path/to/version-3.db --email reader@example.org
+```
+
+[docs/operations/kubernetes.md](docs/operations/kubernetes.md#taking-over-the-preferences-of-version-3)
+shows how the file gets into a pod or a container.
+
+It reads the SQLite file and changes nothing in it. It makes an account for the address with the
+timezone, the delivery hour, the length of the digest, the topics, keywords and weights, and
+the sources that were muted or weighted, and sends the usual mail to confirm the address.
+Items, digests, feedback and secrets are not taken along.
+
+### Added
+
+- Accounts: sign-up for chosen domains, sign-in by a link, preferences, export, deletion.
+- An hourly edition for all readers, behind a gate, and a digest chosen for each from it.
+- Delivery workers with claims, one shared send rate, idempotent batches, and a pause on
+  bounces and complaints.
+- PostgreSQL with a role per command, `aid migrate`, `aid maintain`, `aid admin` with an audit
+  log, `aid config check`.
+- Metrics, alerts, a dashboard, runbooks, Kubernetes manifests, a Compose file and two images.
+- Reddit through its API with credentials.
+
+### Changed
+
+- Events are scored against an editorial brief instead of one person's profile.
+- `RESEARCH_FIELD` is empty by default, so any paper can be taken.
+- The text part of the digest has its section headings as written, with a line under them, and a
+  heading over the questions. Upper case is read letter by letter by some screen readers.
+- The review of the pool is asked for only when the pool has changed.
+
+### Removed
+
+- The owner API and its token, `aid run`, `aid api`, `aid prefs`, `aid sources`, `aid verify`,
+  `aid backup` and the systemd units.
+- SQLite as the database of a deployment. It serves the tests.
+- Pinned threads, the question on technical depth, and the personal timelines of X and
+  Xiaohongshu.
+
+## 3, after its last numbered release
+
+Forty defects found by testing the service, each fixed with a regression test. The ids D01 to
+D40 are the ones the tests and the code comments use. Some entries concern code that version 4
+no longer has, and the requirement ids are those of version 3.
 
 ### Fixed
 

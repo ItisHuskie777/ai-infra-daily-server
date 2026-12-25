@@ -29,6 +29,7 @@ def engagement_value(item: StoredItem) -> int:
 def chosen_items(placement: DigestEventPlacement) -> list[StoredItem]:
     """The items the selection picked for the digest, or every item of the event when
     none of the picked ones is left."""
+
     wanted = set(placement.item_ids)
     chosen = [item for item in placement.event.items if item.id in wanted]
 

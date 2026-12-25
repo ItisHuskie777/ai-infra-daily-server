@@ -10,8 +10,8 @@ import pydantic
 from app import logging
 from app import settings
 from app.adapters.browser import ImplementsBrowser
-from app.context import AbstractContext
 from app.context import ImplementsSourceAdapter
+from app.context import StageContext
 from app.models import Engagement
 from app.models import ItemKind
 from app.models import Language
@@ -143,6 +143,7 @@ def _build_item(
     canonical_url = _canonical_tweet_url(card.handle, card.id)
     text = _social.optional_string(card.text) or ""
     first_line = next((line for line in text.split("\n") if line.strip() != ""), "")
+
     title = (
         first_line[:_TITLE_LENGTH] if first_line != "" else f"Post by @{card.handle}"
     )
@@ -217,7 +218,7 @@ class XAdapter(ImplementsSourceAdapter):
 
     @override
     async def fetch(
-        self, ctx: AbstractContext, source: Source
+        self, ctx: StageContext, source: Source
     ) -> OnSuccess[list[SourceItem]]:
         config = source.config
 

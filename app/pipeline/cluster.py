@@ -6,7 +6,7 @@ import numpy
 from app import logging
 from app import settings
 from app import vectors
-from app.context import AbstractContext
+from app.context import StageContext
 from app.models import Event
 from app.models import EventWithItems
 from app.models import Model
@@ -46,6 +46,7 @@ class _Window:
         self.closed = closed_events
         self.items = [entry.item for entry in embedded]
         self.event_of: list[str | None] = [entry.item.event_id for entry in embedded]
+
         # NOTE: All paper feeds count as one origin: cross-listed abstracts of one field
         # resemble each other as much as two posts of a single blog do.
         self.origins = numpy.array(
@@ -71,12 +72,15 @@ class _Window:
     def nearest_event(self, row: int) -> _Placement | None:
         """The event of the most similar already placed item that clears the threshold
         for its origin; items of one origin must be closer to count as one event."""
+
         scores = self.matrix @ self.matrix[row]
+
         thresholds = numpy.where(
             self.origins == self.origins[row],
             settings.SAME_ORIGIN_SIMILARITY_THRESHOLD,
             settings.EVENT_SIMILARITY_THRESHOLD,
         )
+
         eligible = numpy.fromiter(
             (
                 event_id is not None and event_id not in self.closed
@@ -85,6 +89,7 @@ class _Window:
             dtype=numpy.bool_,
             count=len(self.event_of),
         )
+
         eligible &= scores >= thresholds
         eligible[row] = False
 
@@ -114,6 +119,7 @@ class _RunState:
 
 def event_id_for(item_id: str) -> str:
     """Deterministic so a retried run converges on the same event instead of a twin."""
+
     return f"evt-{item_id[:32]}"
 
 
@@ -122,7 +128,7 @@ def _to_event(event: EventWithItems) -> Event:
 
 
 async def _load_event(
-    ctx: AbstractContext, state: _RunState, event_id: str
+    ctx: StageContext, state: _RunState, event_id: str
 ) -> Event | None:
     cached = state.events.get(event_id)
 
@@ -141,7 +147,7 @@ async def _load_event(
 
 
 async def _join_event(
-    ctx: AbstractContext, state: _RunState, item: StoredItem, event_id: str
+    ctx: StageContext, state: _RunState, item: StoredItem, event_id: str
 ) -> bool:
     event = await _load_event(ctx, state, event_id)
 
@@ -162,7 +168,7 @@ async def _join_event(
 
 
 async def _create_event_for(
-    ctx: AbstractContext, state: _RunState, item: StoredItem
+    ctx: StageContext, state: _RunState, item: StoredItem
 ) -> str:
     event_id = event_id_for(item.id)
     existing = await _load_event(ctx, state, event_id)
@@ -191,7 +197,7 @@ async def _create_event_for(
 
 
 async def _place_row(
-    ctx: AbstractContext, state: _RunState, window: _Window, row: int
+    ctx: StageContext, state: _RunState, window: _Window, row: int
 ) -> None:
     item = window.items[row]
     nearest = window.nearest_event(row)
@@ -201,6 +207,7 @@ async def _place_row(
 
         if nearest.score >= settings.DUPLICATE_SIMILARITY_THRESHOLD:
             state.near_duplicates += 1
+
             logger.info(
                 "Item is a near-duplicate of an event member (FR2.3).",
                 extra={
@@ -224,7 +231,7 @@ async def _place_row(
     window.event_of[row] = await _create_event_for(ctx, state, item)
 
 
-async def _persist(ctx: AbstractContext, state: _RunState) -> None:
+async def _persist(ctx: StageContext, state: _RunState) -> None:
     now = ctx.clock.now()
 
     for event_id in state.created:
@@ -240,9 +247,10 @@ async def _persist(ctx: AbstractContext, state: _RunState) -> None:
 
 
 async def _closed_events(
-    ctx: AbstractContext, embedded: list[EmbeddedItem], *, now: datetime
+    ctx: StageContext, embedded: list[EmbeddedItem], *, now: datetime
 ) -> set[str]:
     """Events created more than EVENT_OPEN_HOURS ago take no new items."""
+
     event_ids = list({entry.item.event_id for entry in embedded if entry.item.event_id})
     created = await ctx.events.creation_times(event_ids)
     cutoff = now - timedelta(hours=settings.EVENT_OPEN_HOURS)
@@ -250,18 +258,22 @@ async def _closed_events(
     return {event_id for event_id, at in created.items() if at < cutoff}
 
 
-async def _cluster(ctx: AbstractContext) -> ClusterOutcome:
+async def _cluster(ctx: StageContext) -> ClusterOutcome:
     now = ctx.clock.now()
     window_start = now - timedelta(hours=settings.EVENT_WINDOW_HOURS)
+
     paper_sources = {
         source.id
         for source in await ctx.sources.list_all()
         if source.category == SourceCategory.PAPER
     }
+
     embedded = await ctx.items.list_embedded_since(window_start)
+
     window = _Window(
         embedded, paper_sources, await _closed_events(ctx, embedded, now=now)
     )
+
     state = _RunState()
     rows = window.pending_rows()
 
@@ -269,6 +281,7 @@ async def _cluster(ctx: AbstractContext) -> ClusterOutcome:
         await _place_row(ctx, state, window, row)
 
     await _persist(ctx, state)
+
     logger.info(
         "Clustered recent items.",
         extra={
@@ -282,10 +295,11 @@ async def _cluster(ctx: AbstractContext) -> ClusterOutcome:
     return ClusterOutcome(created=tuple(state.created), updated=tuple(state.updated))
 
 
-async def cluster_recent_items(ctx: AbstractContext) -> ClusterOutcome:
+async def cluster_recent_items(ctx: StageContext) -> ClusterOutcome:
     """Groups every unclustered embedded item of the event window into events by
     vector similarity (FR3.1); the event keeps its centroid item's title until it is
     summarised."""
+
     # NOTE: One product per item, each small. The run lease keeps a second clustering
     # from starting inside this block.
     with vectors.one_thread():

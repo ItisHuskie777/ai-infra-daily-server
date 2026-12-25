@@ -20,7 +20,9 @@ from app import settings
 from app.adapters import database
 from app.adapters.database import DatabaseError
 from app.adapters.database import SqliteDatabase
+from tests.instrumentation import logs
 
+_MIGRATIONS = settings.MIGRATIONS_DIRECTORY / "sqlite"
 COMMENTS = st.sampled_from(["-- a note", "--", "-- text; with a semicolon", ""])
 TAILS = st.sampled_from(
     [
@@ -36,6 +38,7 @@ TAILS = st.sampled_from(
 def scripts(draw: st.DrawFn) -> str:
     """Statements that each end a line, with comments and blank lines between them
     and with semicolons and line breaks inside string literals."""
+
     count = draw(st.integers(0, 5))
     lines: list[str] = []
 
@@ -134,12 +137,12 @@ class TestStatements:
         assert database._statements(script) == statements
 
     def test_the_migrations_of_the_service_split_without_an_error(self) -> None:
-        for path in sorted(settings.MIGRATIONS_DIRECTORY.glob("*.sql")):
+        for path in sorted(_MIGRATIONS.glob("*.sql")):
             script = path.read_text(encoding="utf-8")
             statements = database._statements(script)
 
             assert isinstance(statements, list), path.name
-            assert len(statements) > 0, path.name
+            assert len(statements) > 0 or path.name == "0002_grants.sql"
 
 
 class TestMigrate:
@@ -147,17 +150,16 @@ class TestMigrate:
         self, tmp_path: Path
     ) -> None:
         db = SqliteDatabase(str(tmp_path / "service.sqlite"))
-        names = sorted(
-            path.name for path in settings.MIGRATIONS_DIRECTORY.glob("*.sql")
-        )
 
-        first = await db.migrate(settings.MIGRATIONS_DIRECTORY)
-        second = await db.migrate(settings.MIGRATIONS_DIRECTORY)
+        names = sorted(path.name for path in _MIGRATIONS.glob("*.sql"))
+
+        first = await db.migrate(_MIGRATIONS)
+        second = await db.migrate(_MIGRATIONS)
 
         assert first == names
         assert second == []
         assert await applied(db) == names
-        assert {"items", "digests", "run_lease", "quiz_answers"} <= await tables(db)
+        assert {"items", "editions", "deliveries", "leases"} <= await tables(db)
         await db.close()
 
     async def test_a_second_process_finds_the_migrations_recorded(
@@ -165,9 +167,9 @@ class TestMigrate:
     ) -> None:
         path = str(tmp_path / "service.sqlite")
         first, second = SqliteDatabase(path), SqliteDatabase(path)
-        await first.migrate(settings.MIGRATIONS_DIRECTORY)
+        await first.migrate(_MIGRATIONS)
 
-        assert await second.migrate(settings.MIGRATIONS_DIRECTORY) == []
+        assert await second.migrate(_MIGRATIONS) == []
         await first.close()
         await second.close()
 
@@ -200,6 +202,7 @@ class TestMigrate:
     ) -> None:
         directory = tmp_path / "migrations"
         write(directory, "0001_ok.sql", "CREATE TABLE kept (v TEXT);")
+
         write(
             directory,
             "0002_bad.sql",
@@ -207,6 +210,7 @@ class TestMigrate:
             "INSERT INTO notes (id, body) VALUES (1, 'half');\n"
             "INSERT INTO missing VALUES (1);",
         )
+
         write(directory, "0003_later.sql", "CREATE TABLE later (v TEXT);")
 
         outcome = await db.migrate(directory)
@@ -235,6 +239,7 @@ class TestMigrate:
         self, tmp_path: Path, db: SqliteDatabase
     ) -> None:
         directory = tmp_path / "migrations"
+
         write(
             directory,
             "0001_cut.sql",
@@ -269,6 +274,7 @@ class TestWrites:
             "id": 1,
             "body": "a",
         }
+
         assert await db.fetch_one("SELECT * FROM notes WHERE id = ?", (2,)) is None
         assert await db.fetch_all("SELECT id FROM notes WHERE id = 2") == []
 
@@ -281,6 +287,7 @@ class TestWrites:
             await db.execute("INSERT INTO notes (id, body) VALUES (1, 'clash')")
 
         assert await db.execute("INSERT INTO notes (id, body) VALUES (2, 'next')") == 1
+
         assert [
             row["body"] for row in await db.fetch_all("SELECT body FROM notes")
         ] == [
@@ -319,10 +326,12 @@ class TestWrites:
         self, db: SqliteDatabase, failing_position: int
     ) -> None:
         await db.execute("INSERT INTO notes (id, body) VALUES (9, 'before')")
+
         statements: list[tuple[str, tuple[object, ...]]] = [
             ("INSERT INTO notes (id, body) VALUES (?, ?)", (1, "a")),
             ("UPDATE notes SET body = ? WHERE id = ?", ("changed", 9)),
         ]
+
         statements.insert(
             failing_position,
             ("INSERT INTO notes (id, body) VALUES (?, ?)", (9, "clash")),
@@ -334,6 +343,7 @@ class TestWrites:
         assert await db.fetch_all("SELECT id, body FROM notes") == [
             {"id": 9, "body": "before"}
         ]
+
         assert await db.execute("INSERT INTO notes (id, body) VALUES (2, 'next')") == 1
 
     async def test_an_empty_transaction_is_allowed(self, db: SqliteDatabase) -> None:
@@ -363,9 +373,11 @@ class TestAtomic:
     ) -> None:
         async with db.atomic():
             await db.execute("INSERT INTO notes (id, body) VALUES (1, 'a')")
+
             await db.execute_many(
                 "INSERT INTO notes (id, body) VALUES (?, ?)", [(2, "b"), (3, "c")]
             )
+
             await db.transaction([("UPDATE notes SET body = ? WHERE id = ?", ("d", 1))])
 
         assert await _bodies(db) == ["d", "b", "c"]
@@ -386,11 +398,13 @@ class TestAtomic:
         self, db: SqliteDatabase, failing: int
     ) -> None:
         await db.execute("INSERT INTO notes (id, body) VALUES (9, 'before')")
+
         writes = [
             "INSERT INTO notes (id, body) VALUES (1, 'a')",
             "UPDATE notes SET body = 'changed' WHERE id = 9",
             "INSERT INTO notes (id, body) VALUES (2, 'b')",
         ]
+
         writes[failing - 1] = "INSERT INTO notes (id, body) VALUES (9, 'clash')"
 
         with pytest.raises(sqlite3.IntegrityError):
@@ -516,26 +530,12 @@ class TestConnection:
         assert len(await other.fetch_all("SELECT * FROM notes")) == 2
         await other.close()
 
-    async def test_a_backup_is_a_database_with_the_same_rows(
-        self, tmp_path: Path, db: SqliteDatabase
-    ) -> None:
-        await db.execute("INSERT INTO notes (id, body) VALUES (1, 'saved')")
-        target = tmp_path / "backups" / "new-folder" / "copy.sqlite"
-
-        await db.backup(target)
-        await db.execute("INSERT INTO notes (id, body) VALUES (2, 'after the backup')")
-        copy = SqliteDatabase(str(target))
-
-        assert await copy.fetch_all("SELECT id, body FROM notes") == [
-            {"id": 1, "body": "saved"}
-        ]
-        await copy.close()
-
 
 @pytest.fixture
 async def opened(monkeypatch: pytest.MonkeyPatch) -> AsyncGenerator[list[object]]:
     """Every connection the adapter opens during the test. One that the adapter left
     open is closed here: its worker thread would keep the test process from ending."""
+
     connections: list[object] = []
     connect = database.aiosqlite.connect
 
@@ -556,6 +556,7 @@ async def opened(monkeypatch: pytest.MonkeyPatch) -> AsyncGenerator[list[object]
 
 def _works(connection: object) -> bool:
     """Whether the worker thread of an aiosqlite connection is still running."""
+
     return bool(connection._thread.is_alive())  # type: ignore[attr-defined]
 
 
@@ -573,9 +574,11 @@ class TestConnectingAtTheSameMoment:
         for round_ in range(60):
             path = str(tmp_path / f"{round_}.sqlite")
             adapters = [SqliteDatabase(path) for _ in range(4)]
+
             outcomes = await asyncio.gather(
                 *(adapter.connect() for adapter in adapters), return_exceptions=True
             )
+
             refused.extend(o for o in outcomes if isinstance(o, BaseException))
 
             for adapter in adapters:
@@ -594,6 +597,7 @@ class TestConnectingAtTheSameMoment:
     ) -> None:
         """Whatever refuses a statement of the set-up, the process must still be able
         to end: the worker thread of an open connection keeps it alive."""
+
         monkeypatch.setattr(database, "_SET_UP_PATIENCE_SECONDS", 0.0)
         blocker = sqlite3.connect(tmp_path / "held.sqlite")
         blocker.execute("PRAGMA locking_mode = EXCLUSIVE")
@@ -606,3 +610,24 @@ class TestConnectingAtTheSameMoment:
             blocker.close()
 
         assert [_works(connection) for connection in opened] == [False]
+
+
+class TestAttempt:
+    async def test_a_refused_statement_is_reported_as_a_value(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        database = SqliteDatabase(str(tmp_path / "attempt.sqlite"))
+
+        outcome = await database.attempt(lambda: database.execute("DROP TABLE none"))
+
+        assert outcome is DatabaseError.FAILED
+
+        assert await database.attempt(lambda: database.fetch_one("SELECT 1 AS a")) == {
+            "a": 1
+        }
+
+        assert (
+            logs.interface_record(caplog, "SQLite failed during a unit of work.") == {}
+        )
+
+        await database.close()

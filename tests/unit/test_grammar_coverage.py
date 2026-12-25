@@ -93,6 +93,7 @@ def test_the_parser_accepts_what_the_first_match_of_a_terminal_would_refuse() ->
 
 def test_coverage_adds_up_over_strings_and_counts_the_accepted_ones_once() -> None:
     reader = grammar_coverage.create_reader(_TINY)
+
     found, accepted = grammar_coverage.coverage(
         reader, ["helloa", "helloa", "byeab?", "byex!", "nothing"]
     )

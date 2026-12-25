@@ -1,0 +1,135 @@
+# Digests are late, waiting or lost
+
+Readers get their digest late or not at all. The clock of the objective is 45 minutes from
+the reader's due time; after `DELIVERY_CUTOFF_HOURS` (6) a digest expires and is not sent.
+
+The commands below use this shorthand:
+
+```bash
+aid() { kubectl -n ai-infra-daily exec deploy/aid-api -- aid "$@"; }
+```
+
+## First look
+
+Open the dashboard "Morning delivery" and read the top row from right to left.
+
+1. **Paused** is on: go to [Delivery is paused](mail-provider.md#delivery-is-paused).
+2. **Age of the edition** is over six hours: workers hold digests back on purpose, for up to
+   `EDITION_DEFER_MINUTES` (60), and then use the last edition younger than 24 hours. Go to
+   [edition-stale.md](edition-stale.md).
+3. `aid_breaker_open` is 1, or batches end other than `sent`: go to
+   [mail-provider.md](mail-provider.md#the-provider-refuses-or-is-away).
+4. None of these: the workers or the database are slow. Go on here.
+
+## The objective is missed
+
+Alert `AidDigestObjectiveMissed`. Less than 99 % of the digests that ended in the last two
+hours reached the provider in time. Find out which kind of end it was:
+
+```promql
+sum by (state) (increase(aid_deliveries_total[2h]))
+```
+
+- Mostly `sent`: they were late. See [Digests are waiting](#digests-are-waiting) for why.
+- `expired`, `failed` or `unknown`: see
+  [below](#deliveries-end-failed-expired-or-unknown).
+
+What is late is not lost. Do not restart workers that make progress.
+
+## Digests are waiting
+
+Alert `AidDigestsWaiting`. Something that may be sent has waited for 20 minutes.
+
+- Compare what is sent per second with the rate: `EMAIL_SENDS_PER_SECOND` less
+  `TRANSACTIONAL_SHARE`. If they are equal, the queue is only long. It will be empty after
+  open deliveries divided by that rate; if that is too late, the provider has to agree to a
+  higher rate before the setting is raised.
+- If less is sent, look at whether both workers run and tick
+  ([below](#a-worker-is-stalled-or-gone)), whether `replicas` equals `DELIVERY_WORKERS`, and
+  how long a batch takes at the provider.
+- If `aid_delivery_build_seconds` or the database is slow, go to
+  [service-unavailable.md](service-unavailable.md#the-database-is-slow-or-away).
+- What `DELIVERY_DAILY_CAP` holds back does not raise this alert; see
+  [below](#the-daily-cap-is-reached).
+
+## The daily cap is reached
+
+Alert `AidDailyCapReached`. As many digests as `DELIVERY_DAILY_CAP` allows went out since 00:00
+UTC, and more readers are due. They get theirs after midnight UTC, or none when
+`DELIVERY_CUTOFF_HOURS` end before that: then they end `expired`, and `AidDeliveriesFailing`
+follows.
+
+- The cap is one of a [stage](../rollout.md#stages), and more people signed up than the stage is
+  for: go to the next stage only as described there, or pause `signup_paused`.
+- The number of digests is higher than the number of readers: something is wrong. Pause
+  `delivery_paused` and find out what was sent before you raise the cap.
+
+While the cap holds digests back, and for two hours after, `AidDigestObjectiveMissed` is
+silent. Look at the lateness on the dashboard if you suspect another fault on that day.
+
+## A worker is stalled or gone
+
+Alerts `AidDeliveryWorkerStalled` and `AidDeliveryWorkersDown`.
+
+```bash
+kubectl -n ai-infra-daily get pods -l app.kubernetes.io/name=aid-deliver
+kubectl -n ai-infra-daily describe pod -l app.kubernetes.io/name=aid-deliver
+kubectl -n ai-infra-daily logs -l app.kubernetes.io/name=aid-deliver --since=15m --tail=-1
+```
+
+- Exit code 3 is the configuration: the log names each setting that is missing or wrong.
+- `OOMKilled`: raise the memory limit and note the size of the edition for the review.
+- Running, but no tick: often the database does not answer. If it does, delete that one pod.
+  Another worker takes over its deliveries when their claim ends, and a batch that was on
+  its way is repeated under the same key, which the provider recognises.
+
+Do not add replicas without changing `DELIVERY_WORKERS` too.
+
+## Deliveries end failed, expired or unknown
+
+Alert `AidDeliveriesFailing`. The column `error` says why:
+
+```sql
+SELECT state, error, count(*) FROM deliveries
+WHERE local_date >= to_char(now() - interval '1 day', 'YYYY-MM-DD')
+  AND state IN ('failed', 'expired', 'unknown')
+GROUP BY state, error ORDER BY count(*) DESC;
+```
+
+- `failed`: the provider refused the message itself, or the delivery failed
+  `MAX_DELIVERY_ATTEMPTS` times. Many with one error point to a fault in the rendering.
+- `failed` with `lost_claims`: four workers died, or lost the database, while they held this
+  digest. The last two times it was alone in their hands, so it is probably what killed them.
+  The log line `Digests ended because their workers were lost every time.` names the first twenty. Look at how the workers ended (`OOMKilled`, a signal) before you look at the digest.
+- `expired`: nobody sent it in time. The cause is in the sections above.
+- `unknown`: the provider may have it. It counts as sent and is never repeated, because two
+  digests are worse than none. Look the batch up at the provider by its idempotency key,
+  which is the `batch_id`.
+
+A digest that ended is not sent again. There is no command for it: tomorrow's digest has the
+stories the reader missed, as long as they are still in the edition.
+
+## One reader got nothing
+
+Ask for the address and look up the last deliveries:
+
+```sql
+SELECT d.local_date, d.state, d.error, d.due_at, d.finished_at, d.attempts, d.batch_id,
+       b.state AS batch_state, b.error AS batch_error, b.attempts AS batch_attempts
+FROM users u JOIN deliveries d ON d.user_id = u.id LEFT JOIN send_batches b ON b.id = d.batch_id
+WHERE u.email = 'reader@example.org' ORDER BY d.local_date DESC LIMIT 7;
+```
+
+- No row for the day: the account is not `active`, or the hour in its timezone is not here yet.
+- `sent`: the provider took it. Look for the `batch_id`, which is the idempotency key there, and
+  for a bounce in `email_events`.
+- Any other end: the column `error`, and the lines of the workers about the batch:
+
+  ```bash
+  kubectl -n ai-infra-daily logs -l app.kubernetes.io/name=aid-deliver --since=24h --tail=-1 \
+    | grep <batch_id>
+  ```
+
+## Afterwards
+
+Note when it began, how many digests were late or lost, and what would have shown it earlier.

@@ -76,6 +76,7 @@ def _is_log_call(node: ast.AST) -> bool:
 
 def _without_mutants(node: ast.AST) -> Iterator[ast.AST]:
     """Like `ast.walk`, leaving out the functions the mutation tool added."""
+
     if (
         isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)
         and _MUTANT_MARK in node.name
@@ -97,6 +98,7 @@ def calls_in(source: str, *, logger: str, file: str) -> list[Call]:
 
         assert isinstance(node, ast.Call)
         assert isinstance(node.func, ast.Attribute)
+
         found.append(
             Call(
                 logger=logger,
@@ -114,11 +116,13 @@ def calls_in(source: str, *, logger: str, file: str) -> list[Call]:
 def calls(package: Path) -> list[Call]:
     """Every log call of the package, in file and line order. `package` is the
     directory of the top-level package, whose name starts each logger name."""
+
     found: list[Call] = []
 
     for path in sorted(package.rglob("*.py")):
         relative = path.relative_to(package.parent)
         logger = ".".join(relative.with_suffix("").parts)
+
         found.extend(
             calls_in(
                 path.read_text(encoding="utf-8"), logger=logger, file=str(relative)
@@ -130,6 +134,7 @@ def calls(package: Path) -> list[Call]:
 
 def _module_strings(tree: ast.Module) -> dict[str, str]:
     """Module-level `NAME = "text"`, so a test may name its message once."""
+
     names: dict[str, str] = {}
 
     for node in tree.body:
@@ -169,6 +174,7 @@ def _messages_read(function: ast.AST, names: dict[str, str]) -> list[str]:
 
 def asserted_in(source: str, *, file: str) -> dict[str, list[str]]:
     """Message to the ids of the tests in this source that read it."""
+
     tree = ast.parse(source)
     names = _module_strings(tree)
     found: dict[str, list[str]] = {}
@@ -191,6 +197,7 @@ def asserted_in(source: str, *, file: str) -> dict[str, list[str]]:
 def asserted(tests: Path) -> dict[str, list[str]]:
     """Message to the ids of the tests that read it, for every test file under
     `tests`. Ids are relative to the directory that holds `tests`."""
+
     found: dict[str, list[str]] = {}
 
     for path in sorted(tests.rglob("test_*.py")):

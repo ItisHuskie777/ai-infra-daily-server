@@ -4,8 +4,8 @@ from typing import override
 import feedparser
 
 from app import logging
-from app.context import AbstractContext
 from app.context import ImplementsSourceAdapter
+from app.context import StageContext
 from app.models import ItemKind
 from app.models import Model
 from app.models import RssConfig
@@ -100,6 +100,7 @@ def _to_entry(raw: Mapping[str, object]) -> FeedEntry:
 def parse_feed(body: bytes) -> OnSuccess[list[FeedEntry]]:
     """Empty feeds parse to an empty list; a document that is not a feed at all is a
     parse failure."""
+
     parsed = feedparser.parse(body)
     entries = [_to_entry(entry) for entry in parsed.entries]
 
@@ -114,7 +115,7 @@ def item_kind_for(category: SourceCategory) -> ItemKind:
     return _ITEM_KINDS[category]
 
 
-async def fetch_feed(ctx: AbstractContext, url: str) -> OnSuccess[list[FeedEntry]]:
+async def fetch_feed(ctx: StageContext, url: str) -> OnSuccess[list[FeedEntry]]:
     response = await ctx.http.get(url)
 
     if not answered(response):
@@ -131,7 +132,7 @@ class RssAdapter(ImplementsSourceAdapter):
 
     @override
     async def fetch(
-        self, ctx: AbstractContext, source: Source
+        self, ctx: StageContext, source: Source
     ) -> OnSuccess[list[SourceItem]]:
         if not isinstance(source.config, RssConfig):
             return FetchError.UNSUPPORTED

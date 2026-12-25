@@ -79,6 +79,7 @@ def canonicalise_url(url: str) -> str:
     fragment, sorts the remaining parameters and strips trailing slashes from the path,
     so the same page always hashes to the same item id (FR2.1). Text that is not an
     address with a scheme and a host is returned trimmed."""
+
     trimmed = url.strip()
 
     try:
@@ -103,6 +104,7 @@ def canonicalise_url(url: str) -> str:
         for name, value in parse_qsl(parts.query, keep_blank_values=True)
         if not _is_tracking_param(name)
     )
+
     # NOTE: An address with no path and one with "/" are the same page.
     path = parts.path.rstrip("/") or "/"
     canonical = urlunsplit((scheme, host, path, urlencode(kept), ""))
@@ -156,6 +158,7 @@ def strip_html(markup: str) -> str:
 
 def parse_datetime(value: str | None, *, fallback: datetime) -> datetime:
     """Accepts ISO 8601 and RFC 2822; naive values are taken as UTC."""
+
     if value is None or value.strip() == "":
         return fallback
 
@@ -212,11 +215,13 @@ def build_item(
 ) -> OnSuccess[SourceItem]:
     """`canonical_source` is the content URL when the discussion page differs from
     the thing it points at; `language_hint` applies when detection is inconclusive."""
+
     canonical_url = canonicalise_url(canonical_source or url)
 
     # NOTE: Links go into the email as hrefs; only web links are kept.
     if not (_is_web_link(url) and _is_web_link(canonical_url)):
         return NormaliseError.INVALID_ITEM
+
     detected = detect_language(f"{title}\n{text}")
     language = detected
 

@@ -4,21 +4,28 @@ import time
 from abc import ABC
 from abc import abstractmethod
 from collections.abc import AsyncGenerator
+from collections.abc import Awaitable
+from collections.abc import Callable
 from collections.abc import Iterable
 from collections.abc import Mapping
 from collections.abc import Sequence
 from contextlib import AbstractAsyncContextManager
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
+from datetime import datetime
+from datetime import timedelta
 from pathlib import Path
 from typing import override
 
 import aiosqlite
 
 from app import logging
-from app import settings
+from app.adapters import clock as system_clock
+from app.adapters.clock import ImplementsClock
 from app.result import OnSuccess
 from app.result import ServiceError
 from app.result import is_error
+from app.timestamps import to_iso
 
 type Row = Mapping[str, object]
 type Params = Sequence[object]
@@ -33,13 +40,69 @@ _SET_UP_RETRY_SECONDS = 0.01
 
 class DatabaseError(ServiceError):
     MIGRATION_FAILED = "migration_failed"
+    # Whether a write of the work took effect is not known.
+    FAILED = "failed"
 
     @override
     def service(self) -> str:
         return "database"
 
 
+@dataclass(frozen=True, slots=True)
+class Dialect:
+    """What the engines do not share; everything else in a repository is one text."""
+
+    # Also the folder of the engine's files under `migrations/`.
+    name: str
+    # Ends a SELECT that picks rows to work on; empty on SQLite, which has one writer.
+    skip_locked: str
+    # Ends a SELECT that locks its rows in the order it names; empty on SQLite too.
+    for_update: str
+
+    def claim(
+        self,
+        *,
+        table: str,
+        where: str,
+        order_by: str,
+        assignments: str,
+        returning: str,
+        key: str = "id",
+    ) -> str:
+        """The statement by which one of several workers takes rows that no other
+        worker is taking. Its parameters are those of `where`, then the limit, then
+        those of `assignments`. The arguments are fragments written in a repository,
+        never values. `returning` names its columns: `*` differs between engines."""
+
+        return (
+            f"WITH claimable AS MATERIALIZED (SELECT {key} AS claimable_key "  # nosec B608
+            f"FROM {table} WHERE {where} ORDER BY {order_by} LIMIT ? "
+            f"{self.skip_locked}) UPDATE {table} SET {assignments} FROM claimable "
+            f"WHERE {table}.{key} = claimable.claimable_key RETURNING {returning}"
+        )
+
+    def change_in_order(self, *, table: str, where: str, assignments: str) -> str:
+        """Changes rows in the order of their ids, and returns the ids. Two such
+        statements that meet on the same rows wait for each other, while plain updates
+        lock them in any order and can end in a deadlock. The parameters are those of
+        `where`, then those of `assignments`."""
+
+        return (
+            "WITH chosen AS MATERIALIZED (SELECT id AS chosen_id "  # nosec B608
+            f"FROM {table} WHERE {where} ORDER BY id {self.for_update}) "
+            f"UPDATE {table} SET {assignments} FROM chosen "
+            f"WHERE {table}.id = chosen.chosen_id RETURNING {table}.id"
+        )
+
+
+SQLITE = Dialect(name="sqlite", skip_locked="", for_update="")
+
+
 class ImplementsDatabase(ABC):
+    @property
+    @abstractmethod
+    def dialect(self) -> Dialect: ...
+
     @abstractmethod
     async def connect(self) -> None: ...
 
@@ -54,10 +117,18 @@ class ImplementsDatabase(ABC):
     async def execute_many(self, sql: str, rows: Iterable[Params]) -> None: ...
 
     @abstractmethod
+    async def execute_returning(self, sql: str, params: Params = ()) -> list[Row]:
+        """A write with a RETURNING clause; the rows come in no particular order."""
+
+    @abstractmethod
     async def fetch_one(self, sql: str, params: Params = ()) -> Row | None: ...
 
     @abstractmethod
     async def fetch_all(self, sql: str, params: Params = ()) -> list[Row]: ...
+
+    @abstractmethod
+    async def now(self) -> datetime:
+        """The clock of the database, which every process shares: `app_now()`."""
 
     @abstractmethod
     async def transaction(self, statements: Sequence[tuple[str, Params]]) -> None:
@@ -67,29 +138,41 @@ class ImplementsDatabase(ABC):
     def atomic(self) -> AbstractAsyncContextManager[None]:
         """One unit across calls: every write the task makes inside the block takes
         effect when the block ends, or none does if it is left by an exception or a
-        cancellation. Reads inside see the writes so far. Other tasks wait for the
-        block to end, so nothing inside may wait for another task that uses the
-        database, and blocks do not nest."""
+        cancellation. Reads inside see the writes so far.
+
+        The block belongs to the task that opened it. A task started inside is not
+        part of it and does not see its writes. Other tasks do not wait for the block,
+        except on SQLite, which has one connection; nothing inside may therefore wait
+        for another task that uses the database. A constraint error inside ends the
+        block: PostgreSQL refuses every later statement, so the error is not caught
+        there. Blocks do not nest."""
+
+    @abstractmethod
+    async def attempt[T](self, work: Callable[[], Awaitable[T]]) -> OnSuccess[T]:
+        """Does the work, and reports a failure of the database as `FAILED`. Any other
+        exception is a fault of the program and goes on."""
 
     @abstractmethod
     async def migrate(self, directory: Path) -> OnSuccess[list[str]]:
         """Applies every `*.sql` file not yet recorded, in name order, each in its own
         transaction; returns the names applied. Safe to run from several processes."""
 
-    @abstractmethod
-    async def backup(self, path: Path) -> None:
-        """Writes a consistent copy of the live database to `path`."""
-
 
 class SqliteDatabase(ImplementsDatabase):
-    __slots__ = ("_atomic_task", "_connection", "_lock", "_path")
+    __slots__ = ("_atomic_task", "_clock", "_connection", "_lock", "_path")
 
-    def __init__(self, path: str) -> None:
+    def __init__(self, path: str, *, clock: ImplementsClock | None = None) -> None:
         self._path = path
+        self._clock = system_clock.default() if clock is None else clock
         self._connection: aiosqlite.Connection | None = None
         self._lock = asyncio.Lock()
         # The task inside an `atomic` block; it holds the lock until the block ends.
         self._atomic_task: asyncio.Task[object] | None = None
+
+    @property
+    @override
+    def dialect(self) -> Dialect:
+        return SQLITE
 
     @override
     async def connect(self) -> None:
@@ -99,19 +182,23 @@ class SqliteDatabase(ImplementsDatabase):
         await asyncio.to_thread(
             lambda: Path(self._path).parent.mkdir(parents=True, exist_ok=True)
         )
+
         connection = await aiosqlite.connect(self._path)
+        is_ready = False
 
         try:
             connection.row_factory = sqlite3.Row
             await connection.execute("PRAGMA busy_timeout = 5000")
             await _switch_to_write_ahead_log(connection)
             await connection.execute("PRAGMA foreign_keys = ON")
-        except BaseException:
+            await connection.create_function("app_now", 0, self._now_text)
+            await connection.create_function("app_now_plus", 1, self._now_text)
+            is_ready = True
+        finally:
             # NOTE: An open connection has a worker thread, and a thread that is
             # left running keeps the process from ending.
-            await connection.close()
-
-            raise
+            if not is_ready:
+                await connection.close()
 
         self._connection = connection
         logger.debug("Connected to the SQLite database.", extra={"path": self._path})
@@ -137,6 +224,13 @@ class SqliteDatabase(ImplementsDatabase):
             await connection.executemany(sql, [tuple(row) for row in rows])
 
     @override
+    async def execute_returning(self, sql: str, params: Params = ()) -> list[Row]:
+        async with self._write() as connection:
+            rows = await connection.execute_fetchall(sql, tuple(params))
+
+        return [_to_mapping(row) for row in rows]
+
+    @override
     async def fetch_one(self, sql: str, params: Params = ()) -> Row | None:
         async with (
             self._locked() as connection,
@@ -155,6 +249,10 @@ class SqliteDatabase(ImplementsDatabase):
             rows = await cursor.fetchall()
 
         return [_to_mapping(row) for row in rows]
+
+    @override
+    async def now(self) -> datetime:
+        return self._clock.now()
 
     @override
     async def transaction(self, statements: Sequence[tuple[str, Params]]) -> None:
@@ -178,6 +276,15 @@ class SqliteDatabase(ImplementsDatabase):
                 self._atomic_task = None
 
     @override
+    async def attempt[T](self, work: Callable[[], Awaitable[T]]) -> OnSuccess[T]:
+        try:
+            return await work()
+        except sqlite3.Error, OSError:
+            logger.exception("SQLite failed during a unit of work.")
+
+            return DatabaseError.FAILED
+
+    @override
     async def migrate(self, directory: Path) -> OnSuccess[list[str]]:
         connection = await self._connected()
         paths = await asyncio.to_thread(lambda: sorted(directory.glob("*.sql")))
@@ -189,6 +296,7 @@ class SqliteDatabase(ImplementsDatabase):
                 "(name TEXT PRIMARY KEY, "
                 "applied_at TEXT NOT NULL DEFAULT (datetime('now')))"
             )
+
             await connection.commit()
 
             for path in paths:
@@ -206,13 +314,10 @@ class SqliteDatabase(ImplementsDatabase):
 
         return applied
 
-    @override
-    async def backup(self, path: Path) -> None:
-        connection = await self._connected()
-        await asyncio.to_thread(lambda: path.parent.mkdir(parents=True, exist_ok=True))
+    def _now_text(self, seconds: float = 0.0) -> str:
+        """Runs on the thread of the connection."""
 
-        async with self._lock:
-            await connection.execute("VACUUM INTO ?", (str(path),))
+        return to_iso(self._clock.now() + timedelta(seconds=seconds))
 
     @asynccontextmanager
     async def _write(self) -> AsyncGenerator[aiosqlite.Connection]:
@@ -221,6 +326,7 @@ class SqliteDatabase(ImplementsDatabase):
         transaction open, blocking other processes until the next unrelated write
         committed whatever it had half done. Inside the task's own `atomic` block
         the write joins that block, which commits or rolls back at its end."""
+
         if self._in_atomic():
             yield await self._connected()
 
@@ -280,6 +386,7 @@ def _statements(script: str) -> OnSuccess[list[str]]:
     """Splits a migration file into complete statements, so they can run inside one
     transaction; `executescript` would commit before starting. SQL left over after the
     last `;` is an error, not something to skip and record as applied."""
+
     statements: list[str] = []
     buffer = ""
 
@@ -301,6 +408,7 @@ async def _switch_to_write_ahead_log(connection: aiosqlite.Connection) -> None:
     refuses the second at once with "database is locked", whatever the busy timeout
     says, so the statement is asked again until it is granted or the patience runs
     out."""
+
     give_up_at = time.monotonic() + _SET_UP_PATIENCE_SECONDS
 
     while True:
@@ -321,6 +429,7 @@ async def _apply_migration(
     """Checks and records the migration inside an immediate transaction, so a second
     process waits and then finds it recorded; a failing statement rolls the whole
     file back."""
+
     statements = _statements(script)
 
     if is_error(statements):
@@ -359,7 +468,3 @@ async def _apply_migration(
     await connection.commit()
 
     return True
-
-
-def default() -> ImplementsDatabase:
-    return SqliteDatabase(settings.DATABASE_PATH)

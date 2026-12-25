@@ -137,6 +137,7 @@ class TestTidy:
         the result again changed it. Found by counting passes over every text of up
         to six of the characters the rewrites react to: the count grew with the
         length of such a tail."""
+
         text = "a" + tail * repeats
 
         tidied = _style.tidy(text, language)
@@ -169,6 +170,7 @@ class TestTidy:
     )
     def test_text_that_needs_the_second_pass(self, text: str, expected: str) -> None:
         """The two ways one pass leaves work behind, which is why `tidy` makes two."""
+
         assert _style._tidy_once(text, Language.EN) != expected
         assert _style.tidy(text, Language.EN) == expected
 
@@ -179,6 +181,7 @@ class TestTidy:
         """`tidy` makes two passes and no more. This checks every text of up to five
         of the characters the rewrites react to, so the claim rests on more than the
         argument in the comment there."""
+
         unsettled = [
             text
             for length in range(1, 6)

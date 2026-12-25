@@ -1,0 +1,389 @@
+-- The schema of version 4.0 for SQLite, which only the tests use. The same tables,
+-- columns and keys exist for PostgreSQL in `migrations/postgres`, where the comments on
+-- them are, and a test compares the two. `app_now()` and `app_now_plus(seconds)` are
+-- registered by the adapter.
+
+CREATE TABLE sources (
+  id TEXT NOT NULL PRIMARY KEY,
+  name TEXT NOT NULL,
+  kind TEXT NOT NULL
+    CHECK (kind IN ('rss', 'hn', 'reddit', 'bluesky', 'youtube', 'xiaohongshu', 'x')),
+  category TEXT NOT NULL
+    CHECK (category IN ('media', 'vendor', 'author', 'community', 'paper')),
+  language TEXT NOT NULL CHECK (language IN ('en', 'zh', 'other')),
+  enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
+  weight REAL NOT NULL DEFAULT 1.0,
+  config_json TEXT NOT NULL,
+  terms_reference TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE source_runs (
+  id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+  source_id TEXT NOT NULL REFERENCES sources (id),
+  started_at TEXT NOT NULL,
+  finished_at TEXT NOT NULL,
+  ok INTEGER NOT NULL CHECK (ok IN (0, 1)),
+  error TEXT,
+  detail TEXT,
+  item_count INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX source_runs_source_started ON source_runs (source_id, started_at);
+
+CREATE TABLE threads (
+  id TEXT NOT NULL PRIMARY KEY,
+  title TEXT NOT NULL,
+  first_seen_at TEXT NOT NULL,
+  last_seen_at TEXT NOT NULL,
+  day_count INTEGER NOT NULL DEFAULT 1
+);
+CREATE INDEX threads_last_seen ON threads (last_seen_at);
+
+CREATE TABLE events (
+  id TEXT NOT NULL PRIMARY KEY,
+  thread_id TEXT REFERENCES threads (id),
+  title TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  centroid_item_id TEXT,
+  score_json TEXT
+);
+CREATE INDEX events_updated ON events (updated_at);
+CREATE INDEX events_thread ON events (thread_id);
+
+CREATE TABLE items (
+  id TEXT NOT NULL PRIMARY KEY,
+  source_id TEXT NOT NULL REFERENCES sources (id),
+  kind TEXT NOT NULL
+    CHECK (kind IN ('primary', 'media', 'commentary', 'discussion')),
+  url TEXT NOT NULL,
+  canonical_url TEXT NOT NULL,
+  title TEXT NOT NULL,
+  author TEXT,
+  language TEXT NOT NULL CHECK (language IN ('en', 'zh', 'other')),
+  published_at TEXT NOT NULL,
+  first_seen_at TEXT NOT NULL,
+  text TEXT NOT NULL,
+  engagement_json TEXT,
+  comments_json TEXT NOT NULL DEFAULT '[]',
+  tags_json TEXT NOT NULL DEFAULT '[]',
+  embedding BLOB,
+  event_id TEXT REFERENCES events (id)
+);
+CREATE INDEX items_published ON items (published_at);
+CREATE INDEX items_event ON items (event_id);
+CREATE INDEX items_source ON items (source_id, published_at);
+
+CREATE TABLE event_summaries (
+  event_id TEXT NOT NULL REFERENCES events (id) ON DELETE CASCADE,
+  signature TEXT NOT NULL,
+  headline TEXT NOT NULL,
+  summary TEXT NOT NULL,
+  language TEXT NOT NULL CHECK (language IN ('en', 'zh', 'other')),
+  payload_json TEXT NOT NULL,
+  item_ids_json TEXT NOT NULL,
+  item_kinds_json TEXT NOT NULL,
+  topics_json TEXT NOT NULL,
+  title_key TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (event_id, signature)
+);
+
+-- What an operator took out of every digest. The mark lives as long as the event, so it
+-- outlives the editions, and the event cannot come back without it.
+CREATE TABLE withdrawn_events (
+  event_id TEXT NOT NULL REFERENCES events (id) ON DELETE CASCADE,
+  -- The event the operator named; its own id for that one. An event that shared entries
+  -- with two named events has a row for each, and is out until both are undone.
+  withdrawn_with TEXT NOT NULL,
+  withdrawn_at TEXT NOT NULL,
+  PRIMARY KEY (event_id, withdrawn_with)
+);
+
+-- One row: which entries of the pool the last review found to be one story.
+CREATE TABLE pool_reviews (
+  id TEXT NOT NULL PRIMARY KEY CHECK (id = 'latest'),
+  fingerprint TEXT NOT NULL,
+  same_story_json TEXT NOT NULL,
+  reviewed_at TEXT NOT NULL
+);
+
+CREATE TABLE editions (
+  id TEXT NOT NULL PRIMARY KEY,
+  run_id TEXT NOT NULL,
+  state TEXT NOT NULL
+    CHECK (state IN ('draft', 'published', 'held', 'revoked', 'gated')),
+  created_at TEXT NOT NULL,
+  published_at TEXT,
+  released_at TEXT,
+  entry_count INTEGER NOT NULL DEFAULT 0,
+  stats_json TEXT NOT NULL DEFAULT '{}'
+);
+CREATE INDEX editions_state_released ON editions (state, released_at);
+
+CREATE TABLE edition_entries (
+  edition_id TEXT NOT NULL REFERENCES editions (id) ON DELETE CASCADE,
+  event_id TEXT NOT NULL,
+  signature TEXT NOT NULL,
+  summary_signature TEXT NOT NULL,
+  section TEXT NOT NULL
+    CHECK (section IN ('models', 'research', 'infrastructure', 'agents', 'business',
+      'policy', 'other')),
+  rank INTEGER NOT NULL,
+  score REAL NOT NULL,
+  topics_json TEXT NOT NULL,
+  item_ids_json TEXT NOT NULL,
+  signals_json TEXT NOT NULL,
+  html_fragment TEXT NOT NULL,
+  text_fragment TEXT NOT NULL,
+  title_key TEXT NOT NULL,
+  unpublished INTEGER NOT NULL DEFAULT 0 CHECK (unpublished IN (0, 1)),
+  PRIMARY KEY (edition_id, event_id)
+);
+
+CREATE TABLE edition_pairs (
+  edition_id TEXT NOT NULL REFERENCES editions (id) ON DELETE CASCADE,
+  event_a TEXT NOT NULL,
+  event_b TEXT NOT NULL,
+  PRIMARY KEY (edition_id, event_a, event_b)
+);
+
+CREATE TABLE runs (
+  id TEXT NOT NULL PRIMARY KEY,
+  kind TEXT NOT NULL CHECK (kind IN ('content', 'maintain')),
+  started_at TEXT NOT NULL,
+  finished_at TEXT,
+  stage TEXT NOT NULL,
+  outcome TEXT
+    CHECK (outcome IN ('succeeded', 'published', 'gated', 'paused', 'dry_run',
+      'skipped', 'failed', 'cancelled', 'crashed', 'abandoned')),
+  detail TEXT,
+  edition_id TEXT
+);
+CREATE INDEX runs_kind_started ON runs (kind, started_at);
+
+CREATE TABLE llm_usage (
+  day TEXT NOT NULL PRIMARY KEY,
+  tokens INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE pool_keywords (
+  keyword TEXT NOT NULL PRIMARY KEY,
+  users INTEGER NOT NULL
+);
+
+CREATE TABLE leases (
+  name TEXT NOT NULL PRIMARY KEY,
+  holder TEXT,
+  epoch INTEGER NOT NULL,
+  expires_at TEXT NOT NULL
+);
+
+CREATE TABLE system_flags (
+  name TEXT NOT NULL PRIMARY KEY
+    CHECK (name IN ('delivery_paused', 'publish_paused', 'signup_paused')),
+  value INTEGER NOT NULL CHECK (value IN (0, 1)),
+  updated_at TEXT NOT NULL,
+  updated_by TEXT NOT NULL
+);
+
+CREATE TABLE users (
+  id TEXT NOT NULL PRIMARY KEY,
+  email TEXT UNIQUE,
+  status TEXT NOT NULL
+    CHECK (status IN ('pending', 'active', 'unsubscribed', 'suspended', 'deleted')),
+  timezone TEXT NOT NULL,
+  delivery_hour INTEGER NOT NULL CHECK (delivery_hour BETWEEN 0 AND 23),
+  digest_style TEXT NOT NULL
+    CHECK (digest_style IN ('brief', 'balanced', 'deep')),
+  interests_json TEXT NOT NULL DEFAULT '{}',
+  interests_version INTEGER NOT NULL DEFAULT 0,
+  canary INTEGER NOT NULL DEFAULT 0 CHECK (canary IN (0, 1)),
+  jitter_slot INTEGER NOT NULL CHECK (jitter_slot BETWEEN 0 AND 59),
+  soft_bounces INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  verified_at TEXT,
+  updated_at TEXT NOT NULL,
+  deleted_at TEXT
+);
+CREATE INDEX users_cohort ON users (timezone, delivery_hour, id)
+  WHERE status = 'active';
+
+CREATE TABLE consents (
+  id TEXT NOT NULL PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+  text_version TEXT NOT NULL,
+  requested_at TEXT NOT NULL,
+  confirmed_at TEXT,
+  ip TEXT
+);
+CREATE INDEX consents_user ON consents (user_id);
+
+CREATE TABLE login_tokens (
+  token_hash TEXT NOT NULL PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+  email_hmac TEXT NOT NULL,
+  purpose TEXT NOT NULL CHECK (purpose IN ('confirm', 'login')),
+  nonce_hash TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  used_at TEXT
+);
+CREATE INDEX login_tokens_address ON login_tokens (email_hmac, purpose);
+CREATE INDEX login_tokens_user ON login_tokens (user_id);
+CREATE INDEX login_tokens_expiry ON login_tokens (expires_at);
+
+CREATE TABLE sessions (
+  token_hash TEXT NOT NULL PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+  created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  last_seen_at TEXT NOT NULL
+);
+CREATE INDEX sessions_user ON sessions (user_id);
+CREATE INDEX sessions_expiry ON sessions (expires_at);
+
+CREATE TABLE rate_limits (
+  bucket_hmac TEXT NOT NULL,
+  window_start TEXT NOT NULL,
+  count INTEGER NOT NULL,
+  PRIMARY KEY (bucket_hmac, window_start)
+);
+
+CREATE TABLE suppressions (
+  email_hmac TEXT NOT NULL PRIMARY KEY,
+  reason TEXT NOT NULL
+    CHECK (reason IN ('hard_bounce', 'soft_bounce', 'complaint', 'invalid_address',
+      'manual')),
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE user_sources (
+  user_id TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+  source_id TEXT NOT NULL REFERENCES sources (id) ON DELETE CASCADE,
+  weight REAL NOT NULL DEFAULT 1.0,
+  muted INTEGER NOT NULL DEFAULT 0 CHECK (muted IN (0, 1)),
+  PRIMARY KEY (user_id, source_id)
+);
+
+CREATE TABLE deliveries (
+  id TEXT NOT NULL PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+  local_date TEXT NOT NULL,
+  state TEXT NOT NULL
+    CHECK (state IN ('queued', 'claimed', 'built', 'sending', 'sent', 'skipped',
+      'failed', 'unknown', 'expired', 'cancelled')),
+  attempts INTEGER NOT NULL DEFAULT 0,
+  -- Claims that ran out in the hands of a worker. They are no attempts.
+  lost_claims INTEGER NOT NULL DEFAULT 0,
+  claim_epoch INTEGER NOT NULL DEFAULT 0,
+  claimed_by TEXT,
+  available_at TEXT NOT NULL,
+  due_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  edition_id TEXT,
+  placements_json TEXT,
+  subject TEXT,
+  link_kid TEXT,
+  link_expires_at TEXT,
+  render_version INTEGER,
+  batch_id TEXT,
+  provider_message_id TEXT,
+  error TEXT,
+  created_at TEXT NOT NULL,
+  finished_at TEXT,
+  UNIQUE (user_id, local_date)
+);
+CREATE INDEX deliveries_open ON deliveries (available_at)
+  WHERE state IN ('queued', 'claimed', 'built');
+CREATE INDEX deliveries_batch ON deliveries (batch_id);
+
+CREATE TABLE send_batches (
+  id TEXT NOT NULL PRIMARY KEY,
+  state TEXT NOT NULL
+    CHECK (state IN ('pending', 'sending', 'sent', 'failed', 'unknown', 'dissolved')),
+  attempts INTEGER NOT NULL DEFAULT 0,
+  claim_epoch INTEGER NOT NULL DEFAULT 0,
+  claimed_by TEXT,
+  available_at TEXT NOT NULL,
+  payload_sha256 TEXT,
+  payload BLOB,
+  created_at TEXT NOT NULL,
+  finished_at TEXT,
+  error TEXT
+);
+CREATE INDEX send_batches_open ON send_batches (available_at)
+  WHERE state IN ('pending', 'sending');
+
+-- One mail to one address. It is claimed and fenced like a delivery, and is worthless
+-- once the token in it has expired. No user stands behind a mail to an unknown address.
+CREATE TABLE outbox (
+  id TEXT NOT NULL PRIMARY KEY,
+  kind TEXT NOT NULL CHECK (kind IN ('confirm', 'login', 'unsubscribe')),
+  user_id TEXT REFERENCES users (id) ON DELETE CASCADE,
+  email TEXT NOT NULL,
+  payload_json TEXT NOT NULL,
+  state TEXT NOT NULL
+    CHECK (state IN ('queued', 'sending', 'sent', 'failed')),
+  attempts INTEGER NOT NULL DEFAULT 0,
+  claim_epoch INTEGER NOT NULL DEFAULT 0,
+  claimed_by TEXT,
+  available_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  provider_message_id TEXT,
+  created_at TEXT NOT NULL,
+  sent_at TEXT
+);
+CREATE INDEX outbox_open ON outbox (available_at)
+  WHERE state IN ('queued', 'sending');
+CREATE INDEX outbox_user ON outbox (user_id);
+
+CREATE TABLE reactions (
+  id TEXT NOT NULL PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+  delivery_id TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('feedback', 'quiz')),
+  event_id TEXT,
+  source_id TEXT,
+  question TEXT
+    CHECK (question IN ('topics', 'fewer_topics', 'length')),
+  answer TEXT,
+  signal TEXT
+    CHECK (signal IN ('more_like_this', 'less_like_this', 'mute_source')),
+  created_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX reactions_once ON reactions (
+  user_id,
+  delivery_id,
+  kind,
+  COALESCE(event_id, ''),
+  COALESCE(source_id, ''),
+  COALESCE(question, ''),
+  COALESCE(signal, '')
+);
+
+CREATE TABLE email_events (
+  id TEXT NOT NULL PRIMARY KEY,
+  provider_event_id TEXT NOT NULL UNIQUE,
+  user_id TEXT REFERENCES users (id) ON DELETE CASCADE,
+  delivery_id TEXT,
+  -- An event can come before the answer to the request, when no delivery has the id yet.
+  provider_message_id TEXT,
+  type TEXT NOT NULL
+    CHECK (type IN ('sent', 'delivered', 'delayed', 'hard_bounce', 'soft_bounce',
+      'complaint', 'failed')),
+  created_at TEXT NOT NULL
+);
+CREATE INDEX email_events_user ON email_events (user_id);
+-- For the daily purge: three months hold some millions of events.
+CREATE INDEX email_events_created ON email_events (created_at);
+
+CREATE TABLE audit_log (
+  id TEXT NOT NULL PRIMARY KEY,
+  actor TEXT NOT NULL,
+  action TEXT NOT NULL,
+  target TEXT,
+  detail_json TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT NOT NULL
+);

@@ -119,6 +119,7 @@ def test_the_tracked_files_of_this_repository_have_nothing_shaped_like_a_secret(
     None
 ):
     """The check itself: it runs in the fast CI job with the other unit tests."""
+
     _needs_a_checkout()
 
     assert len(check_secrets.tracked_files()) > 250
