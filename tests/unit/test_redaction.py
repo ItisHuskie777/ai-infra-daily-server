@@ -42,6 +42,26 @@ class TestRedact:
             f"bad cookie {second_name}=[{name}]"
         )
 
+    @pytest.mark.parametrize("name", redaction._LISTS)
+    def test_each_entry_of_a_list_of_secrets_is_replaced(self, name: str) -> None:
+        first, second = getattr(settings, name)
+
+        assert redaction.redact(f"{first} and {second}") == f"[{name}] and [{name}]"
+
+    def test_the_database_address_and_its_password_are_replaced(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        url = "postgresql://aid_app:dummy%2Fword-1@db.example:5432/aid"
+        monkeypatch.setattr(settings, "DATABASE_URL", url)
+
+        assert redaction.redact(f"cannot reach {url}") == "cannot reach [DATABASE_URL]"
+        assert redaction.redact("bad password dummy%2Fword-1") == (
+            "bad password [DATABASE_URL]"
+        )
+        assert redaction.redact("bad password dummy/word-1") == (
+            "bad password [DATABASE_URL]"
+        )
+
     def test_a_short_cookie_value_is_left_since_it_is_a_word_of_other_texts(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:

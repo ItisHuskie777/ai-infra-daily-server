@@ -4,7 +4,7 @@
 else, so that finding it in a log record, an email, a response, a stored row or the
 preview file proves a leak and a search that finds nothing has something to miss.
 
-Six settings are secrets. Each lets its holder do something as the owner:
+Each secret setting lets its holder do something as the owner or the service:
 
 - `DEEPSEEK_API_KEY`, the API key of the model provider: spends the owner's credit.
 - `RESEND_API_KEY`, the API key of the email provider: sends mail as the owner's
@@ -15,6 +15,14 @@ Six settings are secrets. Each lets its holder do something as the owner:
   digest.
 - `XIAOHONGSHU_COOKIE` and `X_COOKIE`, the session cookies of the owner's accounts:
   act as the owner on the platform.
+- `LLM_API_KEY` and `REDDIT_CLIENT_SECRET`, the version 4 credentials of the model
+  provider and of Reddit.
+- `SECRET_KEYS` and `EMAIL_HMAC_KEYS`: forge email links and CSRF tokens, and tell
+  which address a stored hash belongs to.
+- `RESEND_WEBHOOK_SECRETS`: forges bounce reports. `OPERATOR_TOKENS`: pauses delivery.
+
+`DATABASE_URL` is one as well. It is not set in the test run, so it has no canary; its
+redaction is tested in `tests/unit/test_redaction.py`.
 
 The other settings are not: addresses, names, an hour, a path. `OWNER_EMAIL` is
 personal and is in every email by design.
@@ -53,10 +61,18 @@ SECRET_SETTINGS = (
     "FEEDBACK_SECRET",
     "XIAOHONGSHU_COOKIE",
     "X_COOKIE",
+    "LLM_API_KEY",
+    "REDDIT_CLIENT_SECRET",
+    "SECRET_KEYS",
+    "EMAIL_HMAC_KEYS",
+    "RESEND_WEBHOOK_SECRETS",
+    "OPERATOR_TOKENS",
 )
 # A setting whose name has one of these words is taken to be a secret until this
 # module says otherwise; `tests/unit/test_secrets.py` compares.
 SECRET_WORDS = ("KEY", "TOKEN", "SECRET", "COOKIE", "PASSWORD", "CREDENTIAL")
+# The reference of an approval, which is logged, and a list of public words.
+NOT_SECRET = frozenset({"COOKIE_SOURCES_APPROVED", "RESEARCH_FIELD_KEYWORDS"})
 _CANARY = re.compile(r"canary-[a-z0-9-]+")
 
 
@@ -65,7 +81,8 @@ def canaries() -> dict[str, str]:
     found: dict[str, str] = {}
 
     for name in SECRET_SETTINGS:
-        value = str(getattr(settings, name))
+        setting = getattr(settings, name)
+        value = ",".join(setting) if isinstance(setting, tuple) else str(setting)
         parts = _CANARY.findall(value)
 
         if len(parts) <= 1:

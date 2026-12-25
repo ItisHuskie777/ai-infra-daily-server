@@ -1,35 +1,274 @@
+import ipaddress
 import os
+import re
+import zoneinfo
+from collections.abc import Sequence
+from email.utils import parseaddr
+from ipaddress import IPv4Network
+from ipaddress import IPv6Network
 from pathlib import Path
+from typing import Literal
+from urllib.parse import urlsplit
 
-DATABASE_PATH = os.environ["DATABASE_PATH"]
+type Command = Literal[
+    "serve",
+    "deliver",
+    "content",
+    "maintain",
+    "migrate",
+    "admin",
+    "import-legacy",
+    "legacy",
+]
+type Network = IPv4Network | IPv6Network
 
-DEEPSEEK_API_KEY = os.environ["DEEPSEEK_API_KEY"]
-DEEPSEEK_BASE_URL = os.environ["DEEPSEEK_BASE_URL"]
-LLM_MODEL = os.environ["LLM_MODEL"]
-EMBEDDING_MODEL = os.environ["EMBEDDING_MODEL"]
+LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+_WHOLE_NUMBER = re.compile(r"-?[0-9]+")
+_DECIMAL = re.compile(r"[0-9]+(\.[0-9]+)?")
+_DOMAIN = re.compile(
+    r"(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]"
+)
+_LOG_LEVELS = frozenset({"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"})
 
-OWNER_EMAIL = os.environ["OWNER_EMAIL"]
-RESEND_API_KEY = os.environ["RESEND_API_KEY"]
-EMAIL_FROM = os.environ["EMAIL_FROM"]
-TIMEZONE = os.environ["TIMEZONE"]
-DELIVERY_HOUR = int(os.environ["DELIVERY_HOUR"])
-DIGEST_STYLE = os.environ["DIGEST_STYLE"]
+# NOTE: No setting is read in a way that fails at import. One image runs every command
+# and each process is given only the secrets it needs, so a value that is absent or
+# malformed is noted here, and `require` reports it to the commands that use it.
+_ABSENT: set[str] = set()
+_INVALID: dict[str, str] = {}
 
-PUBLIC_BASE_URL = os.environ["PUBLIC_BASE_URL"].rstrip("/")
-OWNER_TOKEN = os.environ["OWNER_TOKEN"]
-FEEDBACK_SECRET = os.environ["FEEDBACK_SECRET"]
-API_HOST = os.environ["API_HOST"]
-API_PORT = int(os.environ["API_PORT"])
-# A secret that is set but shorter than this stops the API from starting.
+
+def _legacy(name: str) -> str:
+    """A version 3 setting. It must be present, and empty can be a valid choice."""
+    if name not in os.environ:
+        _ABSENT.add(name)
+
+    return os.environ.get(name, "")
+
+
+def _text(name: str, default: str = "") -> str:
+    return os.environ.get(name, "").strip() or default
+
+
+def _integer(name: str, default: int, *, low: int, high: int) -> int:
+    text = _text(name, str(default))
+
+    # NOTE: The length is bounded because `int` raises on a very long run of digits.
+    if (
+        _WHOLE_NUMBER.fullmatch(text) is None
+        or len(text) > 18
+        or not low <= int(text) <= high
+    ):
+        _INVALID[name] = f"must be a whole number from {low} to {high}"
+
+        return default
+
+    return int(text)
+
+
+def _decimal(name: str, default: float, *, low: float, high: float) -> float:
+    text = _text(name, str(default))
+
+    if _DECIMAL.fullmatch(text) is None or not low <= float(text) <= high:
+        _INVALID[name] = f"must be a number from {low} to {high}"
+
+        return default
+
+    return float(text)
+
+
+def _switch(name: str, *, default: bool) -> bool:
+    text = _text(name, "true" if default else "false")
+
+    if text not in {"true", "false"}:
+        _INVALID[name] = "must be true or false"
+
+        return default
+
+    return text == "true"
+
+
+def _list(name: str) -> tuple[str, ...]:
+    """Comma-separated, in order, without empty entries."""
+    entries = (entry.strip() for entry in _text(name).split(","))
+
+    return tuple(entry for entry in entries if entry != "")
+
+
+def _networks(name: str) -> tuple[Network, ...]:
+    networks: list[Network] = []
+
+    for entry in _list(name):
+        try:
+            networks.append(ipaddress.ip_network(entry))
+        except ValueError:
+            # NOTE: The ipaddress module has no parser that does not raise.
+            _INVALID[name] = "must be a list of addresses or networks (10.0.0.0/8)"
+
+    return tuple(networks)
+
+
+# Settings of the version 3 commands (`aid run`, `aid prefs` and the others that keep a
+# SQLite file). They go away with those commands.
+DATABASE_PATH = _legacy("DATABASE_PATH")
+DEEPSEEK_API_KEY = _legacy("DEEPSEEK_API_KEY")
+DEEPSEEK_BASE_URL = _legacy("DEEPSEEK_BASE_URL")
+OWNER_EMAIL = _legacy("OWNER_EMAIL")
+EMAIL_FROM = _legacy("EMAIL_FROM")
+TIMEZONE = _legacy("TIMEZONE")
+DELIVERY_HOUR = _integer("DELIVERY_HOUR", 8, low=0, high=23)
+DIGEST_STYLE = _legacy("DIGEST_STYLE")
+OWNER_TOKEN = _legacy("OWNER_TOKEN")
+FEEDBACK_SECRET = _legacy("FEEDBACK_SECRET")
+
+# Read by both versions.
+LLM_MODEL = _legacy("LLM_MODEL")
+EMBEDDING_MODEL = _legacy("EMBEDDING_MODEL")
+RESEND_API_KEY = _legacy("RESEND_API_KEY")
+PUBLIC_BASE_URL = _legacy("PUBLIC_BASE_URL").rstrip("/")
+API_HOST = _text("API_HOST", "127.0.0.1")
+API_PORT = _integer("API_PORT", 8000, low=1, high=65_535)
+# An empty cookie means nobody has connected that platform: its sources are off.
+XIAOHONGSHU_COOKIE = os.environ.get("XIAOHONGSHU_COOKIE", "")
+X_COOKIE = os.environ.get("X_COOKIE", "")
+LOG_LEVEL = _text("LOG_LEVEL", "INFO")
+
+if LOG_LEVEL not in _LOG_LEVELS:
+    _INVALID["LOG_LEVEL"] = f"must be one of {', '.join(sorted(_LOG_LEVELS))}"
+    LOG_LEVEL = "INFO"
+
+# A secret that is set but shorter than this stops the command from starting.
 MIN_SECRET_LENGTH = 20
 # The largest request the API reads; its own requests are a few hundred bytes.
 MAX_REQUEST_BYTES = 65_536
 
-# An empty cookie means the owner has not connected that platform: its sources are off.
-XIAOHONGSHU_COOKIE = os.environ.get("XIAOHONGSHU_COOKIE", "")
-X_COOKIE = os.environ.get("X_COOKIE", "")
+# Database. An empty DATABASE_URL also means that the commands both versions have
+# (migrate, serve, maintain) run their version 3 form.
+DATABASE_URL = _text("DATABASE_URL")
+DATABASE_POOL_MIN = _integer("DATABASE_POOL_MIN", 1, low=0, high=1_000)
+DATABASE_POOL_MAX = _integer("DATABASE_POOL_MAX", 10, low=1, high=1_000)
 
-LOG_LEVEL = os.environ["LOG_LEVEL"]
+# Model provider and the content run.
+LLM_API_KEY = _text("LLM_API_KEY")
+LLM_BASE_URL = _text("LLM_BASE_URL").rstrip("/")
+# Tokens per UTC day over all runs; the model stages stop when they are spent.
+LLM_DAILY_TOKEN_BUDGET = _integer(
+    "LLM_DAILY_TOKEN_BUDGET", 5_000_000, low=1, high=10**12
+)
+CONTENT_RUN_DEADLINE_MINUTES = _integer(
+    "CONTENT_RUN_DEADLINE_MINUTES", 45, low=1, high=1_440
+)
+LLM_STAGE_DEADLINE_MINUTES = _integer(
+    "LLM_STAGE_DEADLINE_MINUTES", 15, low=1, high=1_440
+)
+# What every event is scored against. It describes the publication, never a reader.
+EDITORIAL_BRIEF = _text(
+    "EDITORIAL_BRIEF",
+    "A daily digest for engineers who build and operate AI systems: models and "
+    "releases, inference, training, hardware, agents and tools, open source, research "
+    "with practical consequences, and the business and policy news that affects them.",
+)
+# Off: the Research section takes any paper. On: only work in RESEARCH_FIELD.
+RESEARCH_FIELD_ENABLED = _switch("RESEARCH_FIELD_ENABLED", default=False)
+# Quoted readers' and authors' comments, word for word.
+TAKES_ENABLED = _switch("TAKES_ENABLED", default=False)
+# No entry means that no domain is blocked.
+LINK_DOMAIN_BLOCKLIST = tuple(
+    domain.lower() for domain in _list("LINK_DOMAIN_BLOCKLIST")
+)
+# The reference of the approval to use a person's session cookie. Empty means there is
+# none, and the content command refuses to start with a cookie set.
+COOKIE_SOURCES_APPROVED = _text("COOKIE_SOURCES_APPROVED")
+# Without both, Reddit sources report that they are not configured.
+REDDIT_CLIENT_ID = _text("REDDIT_CLIENT_ID")
+REDDIT_CLIENT_SECRET = _text("REDDIT_CLIENT_SECRET")
+
+# The pool of events an edition is made from.
+POOL_PER_SECTION = _integer("POOL_PER_SECTION", 100, low=1, high=10_000)
+POOL_PER_TOPIC = _integer("POOL_PER_TOPIC", 30, low=0, high=10_000)
+POOL_MAX_EVENTS = _integer("POOL_MAX_EVENTS", 600, low=1, high=10_000)
+POOL_KEYWORDS_MAX = _integer("POOL_KEYWORDS_MAX", 200, low=0, high=10_000)
+POOL_KEYWORD_MIN_USERS = _integer("POOL_KEYWORD_MIN_USERS", 5, low=1, high=1_000_000)
+# Places inside POOL_MAX_EVENTS kept for keyword matches, and per topic after them.
+POOL_KEYWORD_SLOTS = _integer("POOL_KEYWORD_SLOTS", 100, low=0, high=10_000)
+POOL_TOPIC_FLOOR = _integer("POOL_TOPIC_FLOOR", 10, low=0, high=10_000)
+
+# The gate an edition passes to be published, and how long one is used and kept.
+EDITION_MIN_ENTRIES = _integer("EDITION_MIN_ENTRIES", 20, low=1, high=10_000)
+EDITION_MIN_SECTIONS_WITH_ENTRIES = _integer(
+    "EDITION_MIN_SECTIONS_WITH_ENTRIES", 3, low=1, high=7
+)
+# Of the median entry count of the last seven days' editions.
+EDITION_MIN_MEDIAN_RATIO = _decimal("EDITION_MIN_MEDIAN_RATIO", 0.5, low=0, high=1)
+EDITION_MAX_SUMMARY_FAILURE_RATIO = _decimal(
+    "EDITION_MAX_SUMMARY_FAILURE_RATIO", 0.2, low=0, high=1
+)
+EDITION_MAX_HEURISTIC_RATIO = _decimal(
+    "EDITION_MAX_HEURISTIC_RATIO", 0.5, low=0, high=1
+)
+EDITION_RETENTION_HOURS = _integer("EDITION_RETENTION_HOURS", 72, low=24, high=8_760)
+EDITION_MAX_AGE_HOURS = _integer("EDITION_MAX_AGE_HOURS", 6, low=1, high=168)
+EDITION_DEFER_MINUTES = _integer("EDITION_DEFER_MINUTES", 60, low=0, high=1_440)
+# After the deferral, the oldest edition that is still sent.
+EDITION_FALLBACK_MAX_AGE_HOURS = _integer(
+    "EDITION_FALLBACK_MAX_AGE_HOURS", 24, low=1, high=168
+)
+CANARY_PERCENT = _decimal("CANARY_PERCENT", 1.0, low=0, high=100)
+CANARY_HOLD_MINUTES = _integer("CANARY_HOLD_MINUTES", 30, low=0, high=1_440)
+CANARY_LEAD_MINUTES = _integer("CANARY_LEAD_MINUTES", 30, low=0, high=1_440)
+
+# Email.
+EMAIL_PROVIDER_BASE_URL = _text(
+    "EMAIL_PROVIDER_BASE_URL", "https://api.resend.com"
+).rstrip("/")
+EMAIL_FROM_DIGEST = _text("EMAIL_FROM_DIGEST")
+EMAIL_FROM_TRANSACTIONAL = _text("EMAIL_FROM_TRANSACTIONAL")
+# Messages per second over all workers.
+EMAIL_SENDS_PER_SECOND = _decimal("EMAIL_SENDS_PER_SECOND", 50.0, low=0.1, high=10_000)
+TRANSACTIONAL_SHARE = _decimal("TRANSACTIONAL_SHARE", 0.1, low=0.01, high=0.9)
+EMAIL_BATCH_MAX_BYTES = _integer(
+    "EMAIL_BATCH_MAX_BYTES", 8_000_000, low=100_000, high=40_000_000
+)
+COMPANY_ADDRESS = _text("COMPANY_ADDRESS")
+
+# Delivery.
+DELIVERY_WORKERS = _integer("DELIVERY_WORKERS", 2, low=1, high=1_000)
+# 0 switches the cap off.
+DELIVERY_DAILY_CAP = _integer("DELIVERY_DAILY_CAP", 0, low=0, high=10_000_000)
+DELIVERY_JITTER_MINUTES = _integer("DELIVERY_JITTER_MINUTES", 15, low=1, high=60)
+DELIVERY_CUTOFF_HOURS = _integer("DELIVERY_CUTOFF_HOURS", 6, low=1, high=22)
+MIN_DELIVERY_GAP_HOURS = _integer("MIN_DELIVERY_GAP_HOURS", 12, low=0, high=22)
+MAX_DELIVERY_ATTEMPTS = _integer("MAX_DELIVERY_ATTEMPTS", 5, low=1, high=100)
+BOUNCE_PAUSE_RATIO = _decimal("BOUNCE_PAUSE_RATIO", 0.05, low=0.001, high=1)
+COMPLAINT_PAUSE_RATIO = _decimal("COMPLAINT_PAUSE_RATIO", 0.003, low=0.0001, high=1)
+SOFT_BOUNCE_LIMIT = _integer("SOFT_BOUNCE_LIMIT", 3, low=1, high=100)
+
+# Keys. In each list the first entry is used for new values and all are accepted.
+SECRET_KEYS = _list("SECRET_KEYS")
+EMAIL_HMAC_KEYS = _list("EMAIL_HMAC_KEYS")
+RESEND_WEBHOOK_SECRETS = _list("RESEND_WEBHOOK_SECRETS")
+# No token means that the POST routes of the internal port are off.
+OPERATOR_TOKENS = _list("OPERATOR_TOKENS")
+
+# HTTP and accounts.
+INTERNAL_PORT = _integer("INTERNAL_PORT", 9090, low=1, high=65_535)
+# No entry means that `X-Forwarded-For` is never believed.
+TRUSTED_PROXIES = _networks("TRUSTED_PROXIES")
+# `*` alone opens sign-up to every domain; it has to be written out.
+SIGNUP_ALLOWED_DOMAINS = tuple(
+    domain.lower() for domain in _list("SIGNUP_ALLOWED_DOMAINS")
+)
+SIGNUP_MAILS_PER_HOUR = _integer("SIGNUP_MAILS_PER_HOUR", 2_000, low=1, high=1_000_000)
+SIGNUP_MAILS_PER_ADDRESS_PER_HOUR = _integer(
+    "SIGNUP_MAILS_PER_ADDRESS_PER_HOUR", 3, low=1, high=100
+)
+# A whole company can share one address behind NAT.
+SIGNUP_REQUESTS_PER_IP_PER_HOUR = _integer(
+    "SIGNUP_REQUESTS_PER_IP_PER_HOUR", 10_000, low=1, high=10_000_000
+)
+SUPPORT_EMAIL = _text("SUPPORT_EMAIL")
+PRIVACY_URL = _text("PRIVACY_URL")
+DEFAULT_TIMEZONE = _text("DEFAULT_TIMEZONE", "UTC")
+DEFAULT_DELIVERY_HOUR = _integer("DEFAULT_DELIVERY_HOUR", 8, low=0, high=23)
 
 MIGRATIONS_DIRECTORY = Path(__file__).resolve().parent.parent / "migrations"
 BACKUP_DIRECTORY = Path(DATABASE_PATH).parent / "backups"
@@ -134,3 +373,373 @@ MIN_RECOMMENDATION_SCORE = 0.05
 DIGEST_COMPACT = True
 FEEDBACK_TOKEN_DAYS = 14
 USER_AGENT = "ai-infra-daily/3.0 (personal digest; contact via repository)"
+
+_LEGACY = (
+    "DATABASE_PATH",
+    "DEEPSEEK_API_KEY",
+    "DEEPSEEK_BASE_URL",
+    "LLM_MODEL",
+    "EMBEDDING_MODEL",
+    "OWNER_EMAIL",
+    "RESEND_API_KEY",
+    "EMAIL_FROM",
+    "TIMEZONE",
+    "DIGEST_STYLE",
+    "PUBLIC_BASE_URL",
+    "OWNER_TOKEN",
+    "FEEDBACK_SECRET",
+)
+# What a version 4 command cannot start without.
+REQUIRED: dict[Command, tuple[str, ...]] = {
+    "migrate": ("DATABASE_URL",),
+    "serve": (
+        "DATABASE_URL",
+        "SECRET_KEYS",
+        "EMAIL_HMAC_KEYS",
+        "RESEND_WEBHOOK_SECRETS",
+        "PUBLIC_BASE_URL",
+        "SIGNUP_ALLOWED_DOMAINS",
+        "SUPPORT_EMAIL",
+        "PRIVACY_URL",
+    ),
+    "deliver": (
+        "DATABASE_URL",
+        "SECRET_KEYS",
+        "EMAIL_HMAC_KEYS",
+        "RESEND_API_KEY",
+        "EMAIL_FROM_DIGEST",
+        "EMAIL_FROM_TRANSACTIONAL",
+        "PUBLIC_BASE_URL",
+        "COMPANY_ADDRESS",
+    ),
+    "content": (
+        "DATABASE_URL",
+        "LLM_API_KEY",
+        "LLM_BASE_URL",
+        "LLM_MODEL",
+        "EMBEDDING_MODEL",
+    ),
+    "maintain": ("DATABASE_URL",),
+    "admin": ("DATABASE_URL",),
+    "import-legacy": ("DATABASE_URL", "EMAIL_HMAC_KEYS"),
+}
+_DATABASE_POOL = ("DATABASE_POOL_MIN", "DATABASE_POOL_MAX")
+# What a command reads when it is set and has a default for when it is not.
+OPTIONAL: dict[Command, tuple[str, ...]] = {
+    "migrate": ("LOG_LEVEL",),
+    "serve": (
+        "LOG_LEVEL",
+        *_DATABASE_POOL,
+        "API_HOST",
+        "API_PORT",
+        "INTERNAL_PORT",
+        "OPERATOR_TOKENS",
+        "TRUSTED_PROXIES",
+        "SIGNUP_MAILS_PER_HOUR",
+        "SIGNUP_MAILS_PER_ADDRESS_PER_HOUR",
+        "SIGNUP_REQUESTS_PER_IP_PER_HOUR",
+        "SOFT_BOUNCE_LIMIT",
+        "DEFAULT_TIMEZONE",
+        "DEFAULT_DELIVERY_HOUR",
+    ),
+    "deliver": (
+        "LOG_LEVEL",
+        *_DATABASE_POOL,
+        "INTERNAL_PORT",
+        "EMAIL_PROVIDER_BASE_URL",
+        "EMAIL_SENDS_PER_SECOND",
+        "TRANSACTIONAL_SHARE",
+        "EMAIL_BATCH_MAX_BYTES",
+        "DELIVERY_WORKERS",
+        "DELIVERY_DAILY_CAP",
+        "DELIVERY_JITTER_MINUTES",
+        "DELIVERY_CUTOFF_HOURS",
+        "MIN_DELIVERY_GAP_HOURS",
+        "MAX_DELIVERY_ATTEMPTS",
+        "BOUNCE_PAUSE_RATIO",
+        "COMPLAINT_PAUSE_RATIO",
+        "CANARY_PERCENT",
+        "CANARY_LEAD_MINUTES",
+        "EDITION_MAX_AGE_HOURS",
+        "EDITION_DEFER_MINUTES",
+        "EDITION_FALLBACK_MAX_AGE_HOURS",
+    ),
+    "content": (
+        "LOG_LEVEL",
+        *_DATABASE_POOL,
+        "LLM_DAILY_TOKEN_BUDGET",
+        "CONTENT_RUN_DEADLINE_MINUTES",
+        "LLM_STAGE_DEADLINE_MINUTES",
+        "EDITORIAL_BRIEF",
+        "RESEARCH_FIELD_ENABLED",
+        "TAKES_ENABLED",
+        "LINK_DOMAIN_BLOCKLIST",
+        "COOKIE_SOURCES_APPROVED",
+        "XIAOHONGSHU_COOKIE",
+        "X_COOKIE",
+        "REDDIT_CLIENT_ID",
+        "REDDIT_CLIENT_SECRET",
+        "POOL_PER_SECTION",
+        "POOL_PER_TOPIC",
+        "POOL_MAX_EVENTS",
+        "POOL_KEYWORDS_MAX",
+        "POOL_KEYWORD_SLOTS",
+        "POOL_TOPIC_FLOOR",
+        "EDITION_MIN_ENTRIES",
+        "EDITION_MIN_SECTIONS_WITH_ENTRIES",
+        "EDITION_MIN_MEDIAN_RATIO",
+        "EDITION_MAX_SUMMARY_FAILURE_RATIO",
+        "EDITION_MAX_HEURISTIC_RATIO",
+        "CANARY_HOLD_MINUTES",
+    ),
+    "maintain": (
+        "LOG_LEVEL",
+        *_DATABASE_POOL,
+        "EDITION_RETENTION_HOURS",
+        "POOL_KEYWORDS_MAX",
+        "POOL_KEYWORD_MIN_USERS",
+    ),
+    "admin": ("LOG_LEVEL", *_DATABASE_POOL),
+    "import-legacy": (
+        "LOG_LEVEL",
+        *_DATABASE_POOL,
+        "DEFAULT_TIMEZONE",
+        "DEFAULT_DELIVERY_HOUR",
+    ),
+}
+
+
+def _is_loopback(url: str) -> bool:
+    return urlsplit(url).hostname in LOOPBACK_HOSTS
+
+
+def _is_url(url: str) -> bool:
+    try:
+        parts = urlsplit(url)
+
+        return parts.hostname is not None and parts.port != 0
+    except ValueError:
+        # NOTE: urlsplit raises on a malformed host or port and has no other form.
+        return False
+
+
+def _url_problems(name: str, url: str, *, loopback_allowed: bool) -> list[str]:
+    if url == "":
+        return []
+
+    if not _is_url(url):
+        return [f"{name} must be an https address"]
+
+    if url.startswith("https://"):
+        return []
+
+    # NOTE: Plain HTTP to this machine carries nothing over a network. The smoke test
+    # and the load test reach the fake provider that way.
+    if loopback_allowed and url.startswith("http://") and _is_loopback(url):
+        return []
+
+    return [f"{name} must be an https address"]
+
+
+def _secret_problems(name: str, secrets: Sequence[str]) -> list[str]:
+    problems: list[str] = []
+
+    if any(len(s) < MIN_SECRET_LENGTH or len(set(s)) < 8 for s in secrets):
+        problems.append(
+            f"{name} has a weak entry: each needs at least {MIN_SECRET_LENGTH} "
+            "characters and 8 different ones (`openssl rand -hex 32`)"
+        )
+
+    if len(set(secrets)) != len(secrets):
+        problems.append(f"{name} has the same entry twice")
+
+    return problems
+
+
+def _domain_of(sender: str) -> str:
+    return parseaddr(sender)[1].rpartition("@")[2].lower()
+
+
+def _pool_problems() -> list[str]:
+    if DATABASE_POOL_MIN > DATABASE_POOL_MAX:
+        return ["DATABASE_POOL_MIN must not be above DATABASE_POOL_MAX"]
+
+    return []
+
+
+def _database_problems() -> list[str]:
+    if DATABASE_URL == "":
+        return []
+
+    if DATABASE_URL.startswith(("postgresql://", "postgres://")):
+        return []
+
+    return ["DATABASE_URL must start with postgresql://"]
+
+
+def _key_problems() -> list[str]:
+    problems = [
+        *_secret_problems("SECRET_KEYS", SECRET_KEYS),
+        *_secret_problems("EMAIL_HMAC_KEYS", EMAIL_HMAC_KEYS),
+    ]
+
+    if set(SECRET_KEYS) & set(EMAIL_HMAC_KEYS):
+        problems.append("SECRET_KEYS and EMAIL_HMAC_KEYS must not share an entry")
+
+    return problems
+
+
+def _default_problems() -> list[str]:
+    if DEFAULT_TIMEZONE in zoneinfo.available_timezones():
+        return []
+
+    return ["DEFAULT_TIMEZONE is not a known timezone"]
+
+
+def _signup_problems() -> list[str]:
+    if SIGNUP_ALLOWED_DOMAINS in {(), ("*",)}:
+        return []
+
+    if all(_DOMAIN.fullmatch(domain) for domain in SIGNUP_ALLOWED_DOMAINS):
+        return []
+
+    return ["SIGNUP_ALLOWED_DOMAINS must be a list of domains, or * alone"]
+
+
+def _serve_problems() -> list[str]:
+    problems = [
+        *_key_problems(),
+        *_secret_problems("OPERATOR_TOKENS", OPERATOR_TOKENS),
+        *_secret_problems("RESEND_WEBHOOK_SECRETS", RESEND_WEBHOOK_SECRETS),
+        *_url_problems("PUBLIC_BASE_URL", PUBLIC_BASE_URL, loopback_allowed=True),
+        *_url_problems("PRIVACY_URL", PRIVACY_URL, loopback_allowed=True),
+        *_signup_problems(),
+        *_default_problems(),
+    ]
+
+    if len(OPERATOR_TOKENS) > 2:
+        problems.append("OPERATOR_TOKENS must have at most two entries")
+
+    if API_PORT == INTERNAL_PORT:
+        problems.append("INTERNAL_PORT must differ from API_PORT")
+
+    return problems
+
+
+def _sender_problems() -> list[str]:
+    senders = {
+        "EMAIL_FROM_DIGEST": EMAIL_FROM_DIGEST,
+        "EMAIL_FROM_TRANSACTIONAL": EMAIL_FROM_TRANSACTIONAL,
+    }
+    problems = [
+        f"{name} must be an address, or a name with an address in angle brackets"
+        for name, sender in senders.items()
+        if sender != "" and _DOMAIN.fullmatch(_domain_of(sender)) is None
+    ]
+
+    if problems or "" in senders.values():
+        return problems
+
+    # NOTE: Mail providers judge a sending domain as a whole, so complaints about the
+    # digest must not stop the login mails.
+    if _domain_of(EMAIL_FROM_DIGEST) == _domain_of(EMAIL_FROM_TRANSACTIONAL):
+        return [
+            "EMAIL_FROM_TRANSACTIONAL must use another subdomain than EMAIL_FROM_DIGEST"
+        ]
+
+    return []
+
+
+def _deliver_problems() -> list[str]:
+    problems = [
+        *_key_problems(),
+        *_sender_problems(),
+        *_url_problems("PUBLIC_BASE_URL", PUBLIC_BASE_URL, loopback_allowed=True),
+        *_url_problems(
+            "EMAIL_PROVIDER_BASE_URL", EMAIL_PROVIDER_BASE_URL, loopback_allowed=True
+        ),
+    ]
+    largest_gap = 24 - DELIVERY_CUTOFF_HOURS - 1
+
+    # NOTE: A digest sent at the end of one day's window must not cost the reader the
+    # next day's.
+    if largest_gap < MIN_DELIVERY_GAP_HOURS:
+        problems.append(
+            f"MIN_DELIVERY_GAP_HOURS must be at most {largest_gap} "
+            "(24 - DELIVERY_CUTOFF_HOURS - 1)"
+        )
+
+    if DELIVERY_CUTOFF_HOURS * 60 <= EDITION_DEFER_MINUTES:
+        problems.append("EDITION_DEFER_MINUTES must be below DELIVERY_CUTOFF_HOURS")
+
+    if EDITION_FALLBACK_MAX_AGE_HOURS < EDITION_MAX_AGE_HOURS:
+        problems.append(
+            "EDITION_FALLBACK_MAX_AGE_HOURS must not be below EDITION_MAX_AGE_HOURS"
+        )
+
+    return problems
+
+
+def _content_problems() -> list[str]:
+    problems = _url_problems("LLM_BASE_URL", LLM_BASE_URL, loopback_allowed=True)
+
+    if (XIAOHONGSHU_COOKIE or X_COOKIE) and COOKIE_SOURCES_APPROVED == "":
+        problems.append(
+            "COOKIE_SOURCES_APPROVED must name the approval when a cookie is set"
+        )
+
+    if (REDDIT_CLIENT_ID == "") != (REDDIT_CLIENT_SECRET == ""):
+        problems.append("REDDIT_CLIENT_ID and REDDIT_CLIENT_SECRET go together")
+
+    if CONTENT_RUN_DEADLINE_MINUTES < LLM_STAGE_DEADLINE_MINUTES:
+        problems.append(
+            "LLM_STAGE_DEADLINE_MINUTES must not be above CONTENT_RUN_DEADLINE_MINUTES"
+        )
+
+    if POOL_MAX_EVENTS < POOL_KEYWORD_SLOTS:
+        problems.append("POOL_KEYWORD_SLOTS must not be above POOL_MAX_EVENTS")
+
+    if POOL_MAX_EVENTS < EDITION_MIN_ENTRIES:
+        problems.append("EDITION_MIN_ENTRIES must not be above POOL_MAX_EVENTS")
+
+    return problems
+
+
+def _combination_problems(command: Command) -> list[str]:
+    match command:
+        case "serve":
+            return [*_database_problems(), *_pool_problems(), *_serve_problems()]
+        case "deliver":
+            return [*_database_problems(), *_pool_problems(), *_deliver_problems()]
+        case "content":
+            return [*_database_problems(), *_pool_problems(), *_content_problems()]
+        case "import-legacy":
+            return [
+                *_database_problems(),
+                *_pool_problems(),
+                *_secret_problems("EMAIL_HMAC_KEYS", EMAIL_HMAC_KEYS),
+                *_default_problems(),
+            ]
+        case "migrate":
+            return _database_problems()
+        case _:
+            return [*_database_problems(), *_pool_problems()]
+
+
+def require(command: Command) -> tuple[str, ...]:
+    """What keeps `command` from starting, one line each; none means it can start. A
+    line names settings and never quotes a value, since many of them are secrets."""
+    if command == "legacy":
+        used: tuple[str, ...] = (*_LEGACY, "DELIVERY_HOUR", "API_PORT", "LOG_LEVEL")
+        missing = [name for name in _LEGACY if name in _ABSENT]
+        combined: list[str] = []
+    else:
+        used = (*REQUIRED[command], *OPTIONAL[command])
+        missing = [name for name in REQUIRED[command] if globals()[name] in ("", ())]
+        combined = _combination_problems(command)
+
+    return (
+        *(f"{name} is not set" for name in missing),
+        *(f"{name} {_INVALID[name]}" for name in used if name in _INVALID),
+        *combined,
+    )
