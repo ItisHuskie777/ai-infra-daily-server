@@ -294,6 +294,8 @@ CREATE TABLE deliveries (
     CHECK (state IN ('queued', 'claimed', 'built', 'sending', 'sent', 'skipped',
       'failed', 'unknown', 'expired', 'cancelled')),
   attempts INTEGER NOT NULL DEFAULT 0,
+  -- Claims that ran out in the hands of a worker. They are no attempts.
+  lost_claims INTEGER NOT NULL DEFAULT 0,
   claim_epoch INTEGER NOT NULL DEFAULT 0,
   claimed_by TEXT COLLATE "C",
   available_at TEXT COLLATE "C" NOT NULL,
@@ -389,6 +391,8 @@ CREATE TABLE email_events (
   provider_event_id TEXT COLLATE "C" NOT NULL UNIQUE,
   user_id TEXT COLLATE "C" REFERENCES users (id) ON DELETE CASCADE,
   delivery_id TEXT COLLATE "C",
+  -- An event can come before the answer to the request, when no delivery has the id yet.
+  provider_message_id TEXT COLLATE "C",
   type TEXT COLLATE "C" NOT NULL
     CHECK (type IN ('sent', 'delivered', 'delayed', 'hard_bounce', 'soft_bounce',
       'complaint', 'failed')),

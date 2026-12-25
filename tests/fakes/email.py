@@ -54,6 +54,11 @@ class BatchRecorder:
     def recipients(self) -> list[str]:
         return [message.to for message in self.delivered]
 
+    def forget_keys(self) -> None:
+        """As the provider does after 24 hours."""
+
+        self._accepted.clear()
+
     def _accept(
         self, messages: tuple[EmailMessage, ...], idempotency_key: str
     ) -> SentBatch | BatchFailure:

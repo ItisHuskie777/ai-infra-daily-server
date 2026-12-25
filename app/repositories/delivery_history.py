@@ -3,6 +3,7 @@ from datetime import datetime
 from app.adapters.database import ImplementsDatabase
 from app.models import Model
 from app.repositories._common import from_iso
+from app.repositories._common import state_in
 
 
 class PastDelivery(Model):
@@ -45,8 +46,8 @@ class DeliveryHistoryRepository:
         """A digest that is already with the provider cannot be called back."""
 
         return await self._db.execute(
-            "UPDATE deliveries SET state = 'cancelled', finished_at = app_now() "
-            "WHERE user_id = ? AND state IN ('queued', 'claimed', 'built')",
+            "UPDATE deliveries SET state = 'cancelled', finished_at = app_now() "  # nosec B608
+            f"WHERE user_id = ? AND {state_in('queued', 'claimed', 'built')}",
             (user_id,),
         )
 

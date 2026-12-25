@@ -21,6 +21,7 @@ from pathlib import Path
 import pytest
 
 from app import metrics
+from app.repositories.deliveries import MAX_LOST_CLAIMS
 from tests.fakes import delivery
 from tests.fakes import dying_worker
 from tests.fakes.delivery import DeliveryWorld
@@ -219,6 +220,44 @@ async def test_a_worker_killed_at_any_step_costs_nobody_a_digest_and_doubles_non
     recipients = [str(entry["to"]) for entry in site.accepted]
     assert sorted(recipients) == [f"{user}@example.org" for user in users]
     assert codes == [0, 0]
+
+
+async def test_a_digest_that_kills_its_worker_ends_and_the_others_arrive_once(
+    world: DeliveryWorld, site: Site
+) -> None:
+    users = await world.add_users(_USERS)
+    await world.add_edition()
+    await world.enqueue()
+    site.start_provider(latency_ms=0)
+    fatal = users[_USERS // 2]
+    command = _module("tests.fakes.dying_worker")
+    ends: list[int] = []
+
+    for _ in range(MAX_LOST_CLAIMS):
+        dying, _ = site.start_worker(*command, f"digest:{fatal}")
+        ends.append(dying.wait(_PATIENCE_SECONDS))
+        # What it held is free again.
+        await world.advance(minutes=4)
+
+    last = site.start_worker(*command, f"digest:{fatal}")
+    states = await _wait_for_the_end(world)
+
+    assert _stop([last]) == [0]
+    assert ends == [-signal.SIGKILL] * MAX_LOST_CLAIMS
+    ended = await world.delivery(fatal)
+    assert (ended["state"], ended["error"]) == ("failed", "lost_claims")
+    assert Counter(states.values()) == {"sent": _USERS - 1, "failed": 1}
+    recipients = [str(entry["to"]) for entry in site.accepted]
+
+    assert sorted(recipients) == [
+        f"{user}@example.org" for user in users if user != fatal
+    ]
+
+    rows = await world.database.fetch_all(
+        "SELECT lost_claims FROM deliveries WHERE user_id <> ?", (fatal,)
+    )
+
+    assert {row["lost_claims"] for row in rows} == {1}
 
 
 async def test_several_workers_send_one_digest_to_each_reader_over_two_days(

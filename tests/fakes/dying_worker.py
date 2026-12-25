@@ -1,6 +1,9 @@
 """`aid deliver` that kills itself with SIGKILL at a chosen step.
 
     python -m tests.fakes.dying_worker STEP
+    python -m tests.fakes.dying_worker digest:USER
+
+The second one dies whenever it writes the digest of that user, and else goes on.
 
 It is the real command in a process of its own; one method is replaced by one that does
 the real work and then ends the process, as the kernel does when memory runs out."""
@@ -19,6 +22,7 @@ from app.adapters.email import EmailMessage
 from app.adapters.email import ResendEmail
 from app.adapters.email import SentBatch
 from app.delivery import batches
+from app.delivery import digests
 from app.delivery.digests import DigestLoop
 from app.repositories.deliveries import DeliveryRepository
 
@@ -67,6 +71,18 @@ def _die_while_asking() -> None:
     ResendEmail.send_batch = replaced  # type: ignore[method-assign]
 
 
+def _die_of_the_digest(user_id: str) -> None:
+    real = digests._make_one
+
+    def replaced(order: digests._Order, *args: object) -> object:
+        if order.delivery.user_id == user_id:
+            _die()
+
+        return real(order, *args)  # type: ignore[arg-type]
+
+    digests._make_one = replaced  # type: ignore[assignment]
+
+
 def main() -> None:
     step = sys.argv.pop()
 
@@ -81,6 +97,8 @@ def main() -> None:
             _die_while_asking()
         case "accepted":
             _die_after(ResendEmail, "send_batch")
+        case _ if step.startswith("digest:"):
+            _die_of_the_digest(step.removeprefix("digest:"))
         case _:
             sys.exit(f"unknown step: {step}")
 
