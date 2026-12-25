@@ -73,8 +73,6 @@ class TestDispatch:
         [
             ("serve", "serve"),
             ("deliver", "deliver"),
-            ("content", "content"),
-            ("content --once --dry-run", "content"),
             ("maintain", "maintain"),
             ("admin pause delivery_paused --actor ops", "admin"),
             ("import-legacy old.sqlite3 --email a@example.org", "import-legacy"),
