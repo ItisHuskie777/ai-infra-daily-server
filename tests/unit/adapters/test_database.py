@@ -22,6 +22,7 @@ from app.adapters.database import DatabaseError
 from app.adapters.database import SqliteDatabase
 from tests.instrumentation import logs
 
+_MIGRATIONS = settings.MIGRATIONS_DIRECTORY / "sqlite"
 COMMENTS = st.sampled_from(["-- a note", "--", "-- text; with a semicolon", ""])
 TAILS = st.sampled_from(
     [
@@ -136,12 +137,12 @@ class TestStatements:
         assert database._statements(script) == statements
 
     def test_the_migrations_of_the_service_split_without_an_error(self) -> None:
-        for path in sorted(settings.MIGRATIONS_DIRECTORY.glob("*.sql")):
+        for path in sorted(_MIGRATIONS.glob("*.sql")):
             script = path.read_text(encoding="utf-8")
             statements = database._statements(script)
 
             assert isinstance(statements, list), path.name
-            assert len(statements) > 0, path.name
+            assert len(statements) > 0 or path.name == "0002_grants.sql"
 
 
 class TestMigrate:
@@ -150,17 +151,15 @@ class TestMigrate:
     ) -> None:
         db = SqliteDatabase(str(tmp_path / "service.sqlite"))
 
-        names = sorted(
-            path.name for path in settings.MIGRATIONS_DIRECTORY.glob("*.sql")
-        )
+        names = sorted(path.name for path in _MIGRATIONS.glob("*.sql"))
 
-        first = await db.migrate(settings.MIGRATIONS_DIRECTORY)
-        second = await db.migrate(settings.MIGRATIONS_DIRECTORY)
+        first = await db.migrate(_MIGRATIONS)
+        second = await db.migrate(_MIGRATIONS)
 
         assert first == names
         assert second == []
         assert await applied(db) == names
-        assert {"items", "digests", "run_lease", "quiz_answers"} <= await tables(db)
+        assert {"items", "editions", "deliveries", "leases"} <= await tables(db)
         await db.close()
 
     async def test_a_second_process_finds_the_migrations_recorded(
@@ -168,9 +167,9 @@ class TestMigrate:
     ) -> None:
         path = str(tmp_path / "service.sqlite")
         first, second = SqliteDatabase(path), SqliteDatabase(path)
-        await first.migrate(settings.MIGRATIONS_DIRECTORY)
+        await first.migrate(_MIGRATIONS)
 
-        assert await second.migrate(settings.MIGRATIONS_DIRECTORY) == []
+        assert await second.migrate(_MIGRATIONS) == []
         await first.close()
         await second.close()
 
@@ -530,22 +529,6 @@ class TestConnection:
         assert len(await db.fetch_all("SELECT * FROM notes")) == 2
         assert len(await other.fetch_all("SELECT * FROM notes")) == 2
         await other.close()
-
-    async def test_a_backup_is_a_database_with_the_same_rows(
-        self, tmp_path: Path, db: SqliteDatabase
-    ) -> None:
-        await db.execute("INSERT INTO notes (id, body) VALUES (1, 'saved')")
-        target = tmp_path / "backups" / "new-folder" / "copy.sqlite"
-
-        await db.backup(target)
-        await db.execute("INSERT INTO notes (id, body) VALUES (2, 'after the backup')")
-        copy = SqliteDatabase(str(target))
-
-        assert await copy.fetch_all("SELECT id, body FROM notes") == [
-            {"id": 1, "body": "saved"}
-        ]
-
-        await copy.close()
 
 
 @pytest.fixture

@@ -1,6 +1,7 @@
 import asyncio
 import os
 from collections.abc import AsyncGenerator
+from collections.abc import Generator
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -16,7 +17,6 @@ from tests.fakes import stores
 from tests.fakes.stores import OpenDatabase
 from tests.fakes.world import World
 from tests.fakes.world import build_world
-from tests.instrumentation import recorder
 
 # A mutation tool such as mutmut runs each test several times in one process, on a new
 # instance of its test class each time, which Hypothesis reports as a health problem.
@@ -38,10 +38,42 @@ settings.register_profile(
     "fast", max_examples=50, derandomize=True, database=None, **_SHARED
 )
 settings.register_profile("ci", max_examples=200, **_EXPLORING, **_SHARED)
-settings.register_profile(
-    "nightly", max_examples=2000, stateful_step_count=50, **_EXPLORING, **_SHARED
-)
+settings.register_profile("nightly", max_examples=2000, **_EXPLORING, **_SHARED)
 settings.load_profile(os.environ.get("HYPOTHESIS_PROFILE", "fast"))
+
+
+def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
+    """A test that needs the server says so, or `-m "not postgres"` would run it."""
+
+    unmarked = [
+        item.nodeid
+        for item in items
+        if "postgres_server" in getattr(item, "fixturenames", ())
+        and item.get_closest_marker("postgres") is None
+    ]
+
+    if unmarked:
+        raise pytest.UsageError(f"not marked `postgres`: {', '.join(unmarked)}")
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_makereport(
+    item: pytest.Item,
+) -> Generator[None, pytest.TestReport, pytest.TestReport]:
+    """PostgreSQL is the engine of the service, so on CI a skipped test of it is a
+    failure and not a letter in the output."""
+
+    report = yield
+
+    if (
+        report.skipped
+        and "CI" in os.environ
+        and item.get_closest_marker("postgres") is not None
+    ):
+        report.outcome = "failed"
+        report.longrepr = "A PostgreSQL test was skipped on CI."
+
+    return report
 
 
 _OPENED: list[SqliteDatabase] = []
@@ -74,7 +106,8 @@ async def close_databases_left_open(
 
 @pytest.fixture
 async def world() -> AsyncGenerator[World]:
-    """The service over fakes with three enabled sources: alpha, beta and gamma."""
+    """The stages of a content run over fakes with three enabled sources:
+    alpha, beta and gamma."""
 
     built = await build_world()
 
@@ -91,7 +124,7 @@ def postgres_server() -> Iterator[str]:
 
 @pytest.fixture(scope="session")
 def postgres_template(postgres_server: str) -> Iterator[str]:
-    """The name of a database with the 4.0 schema and no rows."""
+    """The name of a database with the schema and no rows."""
 
     name = stores.new_name()
 
@@ -117,7 +150,7 @@ async def _migrate_postgres(address: str) -> None:
 
 @pytest.fixture
 def postgres_url(postgres_server: str, postgres_template: str) -> Iterator[str]:
-    """The address of a database of its own for the test, with the 4.0 schema."""
+    """The address of a database of its own for the test, with the schema."""
 
     name = stores.new_name()
 
@@ -132,7 +165,7 @@ def postgres_url(postgres_server: str, postgres_template: str) -> Iterator[str]:
 
 @pytest.fixture(params=["sqlite", pytest.param("postgres", marks=pytest.mark.postgres)])
 def open_store(request: pytest.FixtureRequest, tmp_path: Path) -> OpenDatabase:
-    """Opens the test's database, with the 4.0 schema, once for every call: each result
+    """Opens the test's database, with the schema, once for every call: each result
     has connections of its own, as each process of the service has."""
 
     if request.param == "postgres":
@@ -153,13 +186,3 @@ async def store(open_store: OpenDatabase) -> AsyncGenerator[ImplementsDatabase]:
     yield database
 
     await database.close()
-
-
-def pytest_configure(config: pytest.Config) -> None:
-    config.addinivalue_line(
-        "markers", "postgres: needs a PostgreSQL server (see tests/fakes/stores.py)"
-    )
-
-
-def pytest_sessionfinish() -> None:
-    recorder.write_if_requested()

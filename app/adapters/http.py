@@ -473,5 +473,5 @@ def create(*, user_agent: str, post_origins: Collection[str]) -> HttpxClient:
 def default() -> ImplementsHttp:
     return create(
         user_agent=settings.USER_AGENT,
-        post_origins=(settings.EMAIL_PROVIDER_BASE_URL, settings.LLM_BASE_URL),
+        post_origins=(settings.EMAIL_PROVIDER_BASE_URL,),
     )

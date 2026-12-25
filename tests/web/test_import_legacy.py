@@ -14,7 +14,6 @@ from app.adapters.database import SqliteDatabase
 from app.commands import _common
 from app.commands import import_legacy
 from app.models import DigestStyle
-from app.models import TechnicalDepth
 from tests.instrumentation import logs
 from tests.web.site import ANN
 from tests.web.site import Site
@@ -147,9 +146,8 @@ class TestImport:
 
         assert interests["keywords_include"] == ["vLLM"]
         assert interests["keywords_exclude"] == ["crypto"]
-        assert interests["followed_authors"] == ["Someone"]
         assert interests["blocked_sources"] == ["beta"]
-        assert interests["technical_depth"] == TechnicalDepth.HIGH_LEVEL
+        assert "followed_authors" not in interests
         assert interests["topic_weights"] == {"inference": 1.5}
 
         chosen = await site.store.fetch_all(
@@ -238,11 +236,7 @@ class TestImport:
         assert user is not None
         stored = json.loads(str(user["interests_json"]))
 
-        assert (user["digest_style"], stored["technical_depth"]) == (
-            "balanced",
-            "practical",
-        )
-
+        assert user["digest_style"] == "balanced"
         assert user["timezone"] != "Mars/Base"
         assert 0 <= int(str(user["delivery_hour"])) <= 23
         assert (stored["topics"], stored["topic_weights"]) == ([], {})

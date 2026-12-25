@@ -1,4 +1,4 @@
-"""The repositories that version 4 keeps, on the 4.0 schema and on both engines. Their
+"""The repositories of the news, on both engines. Their
 rules in detail are tested in `test_repositories.py`; what is asked here is whether each
 statement is accepted and means the same."""
 
@@ -19,7 +19,6 @@ from app.models import Topic
 from app.repositories import EventRepository
 from app.repositories import ItemRepository
 from app.repositories import SourceRepository
-from app.repositories import SourceRun
 from app.repositories import StoreError
 from app.repositories import SystemFlag
 from app.repositories import SystemFlagRepository
@@ -95,38 +94,6 @@ class TestSources:
             await sources.set_weight("x", weight=1.0, now=START) is StoreError.NOT_FOUND
         )
 
-    async def test_weights_outside_the_range_are_listed(
-        self, store: ImplementsDatabase
-    ) -> None:
-        sources = await _seed(store)
-        await sources.set_weight("beta", weight=9.5, now=START)
-
-        outside = await sources.weights_outside(minimum=0.2, maximum=2.0)
-
-        assert [(found.source_id, found.weight) for found in outside] == [("beta", 9.5)]
-
-    async def test_old_runs_are_pruned(self, store: ImplementsDatabase) -> None:
-        sources = await _seed(store)
-
-        for hours in (0, 1, 2):
-            await sources.record_run(
-                SourceRun(
-                    source_id="alpha",
-                    started_at=START + timedelta(hours=hours),
-                    finished_at=START + timedelta(hours=hours, seconds=3),
-                    ok=hours > 0,
-                    error=None if hours > 0 else "timeout",
-                    detail=None,
-                    item_count=hours,
-                )
-            )
-
-        assert await sources.prune_runs_before(START + timedelta(hours=1)) == 1
-
-        assert await store.fetch_all(
-            "SELECT ok, item_count FROM source_runs ORDER BY started_at"
-        ) == [{"ok": 1, "item_count": 1}, {"ok": 1, "item_count": 2}]
-
 
 class TestItems:
     async def test_only_new_items_are_stored_and_reported(
@@ -164,7 +131,7 @@ class TestItems:
         assert len(await items.find_by_ids(inserted)) == 1001
         assert await items.insert_new(many, first_seen_at=START) == []
 
-    async def test_vectors_are_kept_and_pruned(self, store: ImplementsDatabase) -> None:
+    async def test_vectors_are_kept(self, store: ImplementsDatabase) -> None:
         await _seed(store)
         items = ItemRepository(store)
         old = make_item("alpha", "old", published_at=START - timedelta(days=40))
@@ -173,16 +140,12 @@ class TestItems:
         queue = [item.id for item in await items.list_unembedded(limit=10)]
         await items.store_embeddings([(old.id, unit(0)), (new.id, unit(1))])
 
-        pruned = await items.prune_before(START - timedelta(days=30))
-
         vector = await items.find_embedding(new.id)
         assert queue == [new.id, old.id]
-        assert pruned == 1
         assert vector is not None
         assert numpy.array_equal(vector, unit(1))
-        assert await items.find_embedding(old.id) is None
         assert await items.list_unembedded(limit=10) == []
-        listed = await items.list_embedded_since(START - timedelta(days=60))
+        listed = await items.list_embedded_since(START - timedelta(days=1))
         assert [entry.item.id for entry in listed] == [new.id]
 
 
@@ -223,8 +186,6 @@ class TestEventsAndThreads:
             first_seen_at=START,
             last_seen_at=START,
             day_count=1,
-            pinned=False,
-            pinned_query=None,
         )
 
         await threads.create(thread)
@@ -232,18 +193,12 @@ class TestEventsAndThreads:
         await events.update(_event("e1", thread_id="t"))
         await threads.update(thread.model_copy(update={"day_count": 2}))
 
-        assert await threads.set_pinned("t", pinned=True, query="q") is None
+        (listed,) = await events.list_by_thread("t")
+        (active,) = await threads.list_active(since=START)
 
-        assert (
-            await threads.set_pinned("x", pinned=True, query="q")
-            is StoreError.NOT_FOUND
-        )
-
-        assert [event.id for event in await events.list_by_thread("t")] == ["e1"]
-        pinned = await threads.list_pinned(since=START)
-        assert pinned == await threads.list_active(since=START)
-        assert [(found.day_count, found.pinned_query) for found in pinned] == [(2, "q")]
-        assert await threads.find_by_id("t") == pinned[0]
+        assert listed.id == "e1"
+        assert active.day_count == 2
+        assert await threads.find_by_id("t") == active
         assert await threads.find_by_id("x") is StoreError.NOT_FOUND
 
 

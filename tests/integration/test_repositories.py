@@ -1,5 +1,5 @@
 """The repositories are tested against real SQLite, because their rules live in SQL:
-which digests count as sent (FR2.2), what a conflict is, what a seed may overwrite.
+what a conflict is, what a seed may overwrite.
 Category partition covers the states a row can be in, and boundary values cover the
 query chunk of 500 ids and every `>=` or `<` on a timestamp."""
 
@@ -9,21 +9,10 @@ from datetime import timedelta
 import numpy
 import pytest
 
-from app import settings
-from app.models import DeliveryStatus
-from app.models import DigestSection
-from app.models import DigestStyle
 from app.models import EventScore
-from app.models import Feedback
-from app.models import FeedbackSignal
-from app.models import Interests
 from app.models import ItemKind
-from app.models import Profile
-from app.models import QuizQuestion
 from app.models import RssConfig
-from app.models import RunStatus
 from app.models import SourceItem
-from app.models import TechnicalDepth
 from app.models import Thread
 from app.models import Topic
 from app.repositories import StoreError
@@ -33,11 +22,8 @@ from tests.fakes.adapters import make_item
 from tests.fakes.embeddings import unit
 from tests.fakes.world import START
 from tests.fakes.world import World
-from tests.integration.conftest import digest
 from tests.integration.conftest import event_of
 from tests.integration.conftest import make_event
-from tests.integration.conftest import placement_for
-from tests.integration.conftest import save_digest
 from tests.integration.conftest import store
 
 
@@ -45,120 +31,6 @@ def _one(world: World, source: str, slug: str) -> list[SourceItem]:
     return [
         make_item(source, slug, published_at=world.clock.now() - timedelta(hours=1))
     ]
-
-
-@pytest.mark.requirement("FR2.2")
-@pytest.mark.requirement("QA3")
-class TestFilterAlreadySent:
-    @pytest.mark.parametrize(
-        ("status", "counts"),
-        [
-            (DeliveryStatus.SENT, True),
-            (DeliveryStatus.PENDING, False),
-            (DeliveryStatus.FAILED, False),
-        ],
-    )
-    async def test_only_a_sent_digest_makes_its_items_sent(
-        self, world: World, status: DeliveryStatus, counts: bool
-    ) -> None:
-        items = _one(world, "alpha", "a")
-        await make_event(world, "evt-a", items)
-        await save_digest(world, "d1", ["evt-a"], status=status)
-
-        sent = await world.ctx.items.filter_already_sent([items[0].id, "unknown"])
-
-        assert sent == ({items[0].id} if counts else set())
-
-    async def test_an_item_in_a_failed_and_a_sent_digest_is_sent(
-        self, world: World
-    ) -> None:
-        items = _one(world, "alpha", "a")
-        await make_event(world, "evt-a", items)
-        await save_digest(world, "d1", ["evt-a"], status=DeliveryStatus.FAILED)
-
-        await save_digest(
-            world, "d2", ["evt-a"], status=DeliveryStatus.SENT, date="2026-11-03"
-        )
-
-        assert await world.ctx.items.filter_already_sent([items[0].id]) == {items[0].id}
-
-    async def test_no_ids_gives_no_ids(self, world: World) -> None:
-        assert await world.ctx.items.filter_already_sent([]) == set()
-
-    @pytest.mark.parametrize("count", [1, 499, 500, 501, 1000, 1001])
-    async def test_every_sent_id_is_found_on_both_sides_of_a_query_chunk(
-        self, world: World, count: int
-    ) -> None:
-        await make_event(world, "evt-a", _one(world, "alpha", "a"))
-        asked = [f"item-{index:04d}" for index in range(count)]
-        # Every second id was sent, and so were the ids at the edges of each chunk.
-        edges = {0, 498, 499, 500, 501, 999, 1000, count - 1}
-
-        was_sent = {
-            item_id
-            for index, item_id in enumerate(asked)
-            if index % 2 == 0 or index in edges
-        }
-
-        placement = await placement_for(world, "evt-a")
-
-        await world.ctx.digests.save(
-            digest("d1", date="2026-11-02", created_at=world.clock.now()),
-            [placement.model_copy(update={"item_ids": tuple(sorted(was_sent))})],
-        )
-
-        await world.ctx.digests.set_delivery_status("d1", DeliveryStatus.SENT, None)
-
-        assert await world.ctx.items.filter_already_sent(asked) == was_sent
-
-    async def test_repeated_ids_in_the_question_do_not_matter(
-        self, world: World
-    ) -> None:
-        items = _one(world, "alpha", "a")
-        await make_event(world, "evt-a", items)
-        await save_digest(world, "d1", ["evt-a"], status=DeliveryStatus.SENT)
-        asked = [items[0].id] * 600 + ["other"] * 600
-
-        assert await world.ctx.items.filter_already_sent(asked) == {items[0].id}
-
-
-@pytest.mark.requirement("FR2.2")
-class TestSentTitles:
-    async def test_titles_come_from_sent_digests_inside_the_window(
-        self, world: World
-    ) -> None:
-        for slug in ("early", "edge", "late", "pending"):
-            await make_event(world, f"evt-{slug}", _one(world, "alpha", slug))
-
-        now = world.clock.now()
-        since = now - timedelta(days=7)
-
-        await save_digest(
-            world,
-            "d-early",
-            ["evt-early"],
-            status=DeliveryStatus.SENT,
-            created_at=since - timedelta(microseconds=1),
-        )
-
-        await save_digest(
-            world, "d-edge", ["evt-edge"], status=DeliveryStatus.SENT, created_at=since
-        )
-
-        await save_digest(
-            world, "d-late", ["evt-late"], status=DeliveryStatus.SENT, created_at=now
-        )
-
-        await save_digest(
-            world, "d-pending", ["evt-pending"], status=DeliveryStatus.PENDING
-        )
-
-        titles = await world.ctx.items.sent_titles_since(since)
-
-        assert sorted(titles) == [
-            "Report edge from alpha",
-            "Report late from alpha",
-        ]
 
 
 @pytest.mark.requirement("FR2.1")
@@ -329,276 +201,9 @@ class TestStoredVectors:
         assert stored.tolist() == pytest.approx([0.6, 0.8, 0.0, 0.0])
 
 
-class TestPruneItems:
-    async def test_pruning_empties_old_items_and_keeps_their_rows(
-        self, world: World
-    ) -> None:
-        cutoff = world.clock.now() - timedelta(days=30)
-        old = make_item("alpha", "old", published_at=cutoff - timedelta(seconds=1))
-        edge = make_item("alpha", "edge", published_at=cutoff)
-        await make_event(world, "evt-old", [old])
-        await store(world, [edge])
-        await world.ctx.items.store_embeddings([(old.id, unit(0)), (edge.id, unit(1))])
-        await save_digest(world, "d1", ["evt-old"], status=DeliveryStatus.SENT)
-
-        pruned = await world.ctx.items.prune_before(cutoff)
-
-        assert pruned == 1
-        kept_old, kept_edge = await world.ctx.items.find_by_ids([old.id, edge.id])
-        assert kept_old.text == ""
-        assert kept_old.comments == ()
-        assert kept_old.title == old.title
-        assert kept_old.event_id == "evt-old"
-        assert kept_edge.text == edge.text
-        assert await world.ctx.items.find_embedding(old.id) is None
-        assert await world.ctx.items.find_embedding(edge.id) is not None
-        # An emptied item must not be embedded again, and it still counts as sent.
-        assert await world.ctx.items.list_unembedded(limit=10) == []
-        assert await world.ctx.items.filter_already_sent([old.id]) == {old.id}
-        assert await world.ctx.items.prune_before(cutoff) == 0
-
-    async def test_an_old_item_with_text_and_no_vector_is_pruned_out_of_the_queue(
-        self, world: World
-    ) -> None:
-        cutoff = world.clock.now() - timedelta(days=30)
-        old = make_item("alpha", "old", published_at=cutoff - timedelta(days=1))
-        await store(world, [old])
-
-        assert await world.ctx.items.prune_before(cutoff) == 1
-        assert await world.ctx.items.list_unembedded(limit=10) == []
-
-
-class TestDigests:
-    async def test_a_digest_and_its_placements_read_back(self, world: World) -> None:
-        await make_event(world, "evt-a", _one(world, "alpha", "a"))
-        await make_event(world, "evt-b", _one(world, "beta", "b"))
-
-        placements = [
-            await placement_for(
-                world,
-                "evt-b",
-                section=DigestSection.RESEARCH,
-                position=0,
-                relevance=0.25,
-                topics=(Topic.RESEARCH, Topic.AGENTS),
-            ),
-            await placement_for(world, "evt-a", position=1, relevance=0.75),
-        ]
-
-        saved = digest("d1", date="2026-11-02", created_at=world.clock.now())
-
-        await world.ctx.digests.save(saved, placements)
-
-        assert await world.ctx.digests.find_by_id("d1") == saved
-        listed = await world.ctx.digests.list_placements("d1")
-
-        assert [(p.event_id, p.section, p.position) for p in listed] == [
-            ("evt-a", DigestSection.MODELS, 1),
-            ("evt-b", DigestSection.RESEARCH, 0),
-        ]
-
-        assert listed[1].topics == (Topic.RESEARCH, Topic.AGENTS)
-        assert listed[1].relevance_score == 0.25
-        assert listed[1].rationale == "planted"
-        assert listed[1].item_ids == placements[0].item_ids
-        assert await world.ctx.digests.list_placements("missing") == []
-
-    async def test_a_save_that_fails_half_way_leaves_nothing(
-        self, world: World
-    ) -> None:
-        await make_event(world, "evt-a", _one(world, "alpha", "a"))
-        good = await placement_for(world, "evt-a")
-        saved = digest("d1", date="2026-11-02", created_at=world.clock.now())
-
-        # The same event twice breaks the primary key on the second placement.
-        with pytest.raises(sqlite3.IntegrityError):
-            await world.ctx.digests.save(saved, [good, good])
-
-        assert is_error(await world.ctx.digests.find_by_id("d1"))
-        assert await world.ctx.digests.list_placements("d1") == []
-        # The connection is usable again: the failed transaction was rolled back.
-        await world.ctx.digests.save(saved, [good])
-        assert len(await world.ctx.digests.list_placements("d1")) == 1
-
-    async def test_the_latest_sent_date_ignores_unsent_digests(
-        self, world: World
-    ) -> None:
-        assert await world.ctx.digests.latest_sent_date() is None
-
-        await save_digest(
-            world, "d1", [], status=DeliveryStatus.SENT, date="2026-11-01"
-        )
-
-        await save_digest(
-            world, "d0", [], status=DeliveryStatus.SENT, date="2026-10-30"
-        )
-
-        await save_digest(
-            world, "d2", [], status=DeliveryStatus.PENDING, date="2026-11-02"
-        )
-
-        await save_digest(
-            world, "d3", [], status=DeliveryStatus.FAILED, date="2026-11-03"
-        )
-
-        assert await world.ctx.digests.latest_sent_date() == "2026-11-01"
-
-    async def test_the_delivery_status_and_error_are_stored(self, world: World) -> None:
-        await save_digest(world, "d1", [], status=DeliveryStatus.PENDING)
-
-        await world.ctx.digests.set_delivery_status(
-            "d1", DeliveryStatus.FAILED, "network"
-        )
-
-        failed = await world.ctx.digests.find_by_id("d1")
-        await world.ctx.digests.set_delivery_status("d1", DeliveryStatus.SENT, None)
-        sent = await world.ctx.digests.find_by_id("d1")
-
-        assert not is_error(failed)
-        assert not is_error(sent)
-        assert (failed.delivery_status, failed.delivery_error) == ("failed", "network")
-        assert (sent.delivery_status, sent.delivery_error) == ("sent", None)
-
-    async def test_the_digest_of_a_date_is_the_newest_one_built_for_it(
-        self, world: World
-    ) -> None:
-        now = world.clock.now()
-        await save_digest(world, "d1", [], status=DeliveryStatus.FAILED, created_at=now)
-
-        await save_digest(
-            world,
-            "d2",
-            [],
-            status=DeliveryStatus.PENDING,
-            created_at=now + timedelta(hours=1),
-        )
-
-        await save_digest(
-            world, "other", [], status=DeliveryStatus.SENT, date="2026-11-03"
-        )
-
-        found = await world.ctx.digests.find_by_date("2026-11-02")
-
-        assert not is_error(found)
-        assert found.id == "d2"
-
-        assert (
-            await world.ctx.digests.find_by_date("2026-11-04") is StoreError.NOT_FOUND
-        )
-
-        assert await world.ctx.digests.find_by_id("missing") is StoreError.NOT_FOUND
-
-    async def test_recent_digests_are_newest_first_and_limited(
-        self, world: World
-    ) -> None:
-        now = world.clock.now()
-
-        for index in range(3):
-            await save_digest(
-                world,
-                f"d{index}",
-                [],
-                status=DeliveryStatus.SENT,
-                date=f"2026-11-0{index + 1}",
-                created_at=now + timedelta(days=index),
-            )
-
-        recent = await world.ctx.digests.list_recent(limit=2)
-
-        assert [found.id for found in recent] == ["d2", "d1"]
-
-
-@pytest.mark.requirement("FR7.2b")
-class TestActsOnce:
-    def _feedback(
-        self,
-        world: World,
-        signal: FeedbackSignal = FeedbackSignal.MORE_LIKE_THIS,
-        *,
-        source_id: str | None = "alpha",
-        digest_id: str | None = "d1",
-    ) -> Feedback:
-        return Feedback(
-            created_at=world.clock.now(),
-            digest_id=digest_id,
-            event_id=None,
-            item_id=None,
-            source_id=source_id,
-            signal=signal,
-        )
-
-    async def test_the_same_feedback_twice_is_a_conflict(self, world: World) -> None:
-        await save_digest(world, "d1", [], status=DeliveryStatus.SENT)
-
-        first = await world.ctx.digests.record_feedback(self._feedback(world))
-        world.clock.advance(timedelta(days=1))
-        second = await world.ctx.digests.record_feedback(self._feedback(world))
-
-        assert first is None
-        assert second is StoreError.CONFLICT
-        rows = await world.database.fetch_all("SELECT id FROM feedback")
-        assert len(rows) == 1
-
-    async def test_feedback_that_differs_in_one_field_is_recorded(
-        self, world: World
-    ) -> None:
-        await save_digest(world, "d1", [], status=DeliveryStatus.SENT)
-
-        await save_digest(
-            world, "d2", [], status=DeliveryStatus.SENT, date="2026-11-03"
-        )
-
-        variants = [
-            self._feedback(world),
-            self._feedback(world, FeedbackSignal.LESS_LIKE_THIS),
-            self._feedback(world, source_id="beta"),
-            self._feedback(world, source_id=None),
-            self._feedback(world, digest_id="d2"),
-            self._feedback(world, digest_id=None),
-        ]
-
-        outcomes = [
-            await world.ctx.digests.record_feedback(variant) for variant in variants
-        ]
-
-        repeats = [
-            await world.ctx.digests.record_feedback(variant) for variant in variants
-        ]
-
-        assert outcomes == [None] * 6
-        assert repeats == [StoreError.CONFLICT] * 6
-
-    async def test_a_question_takes_one_answer_per_digest(self, world: World) -> None:
-        await save_digest(world, "d1", [], status=DeliveryStatus.SENT)
-
-        await save_digest(
-            world, "d2", [], status=DeliveryStatus.SENT, date="2026-11-03"
-        )
-
-        now = world.clock.now()
-        record = world.ctx.digests.record_quiz_answer
-
-        assert await record("d1", QuizQuestion.LENGTH, "less", now=now) is None
-
-        assert (
-            await record("d1", QuizQuestion.LENGTH, "more", now=now)
-            is StoreError.CONFLICT
-        )
-
-        assert await record("d1", QuizQuestion.DEPTH, "less", now=now) is None
-        assert await record("d2", QuizQuestion.LENGTH, "less", now=now) is None
-
-        rows = await world.database.fetch_all(
-            "SELECT answer FROM quiz_answers WHERE digest_id = 'd1' "
-            "AND question = 'length'"
-        )
-
-        assert rows == [{"answer": "less"}]
-
-
 @pytest.mark.requirement("FR1.4")
 class TestSources:
-    async def test_a_seed_never_overwrites_what_the_owner_edited(
+    async def test_a_seed_never_overwrites_what_an_operator_edited(
         self, world: World
     ) -> None:
         now = world.clock.now()
@@ -681,183 +286,6 @@ class TestSources:
         assert (sources["alpha"].weight, sources["alpha"].enabled) == (0.2, True)
         assert (sources["beta"].weight, sources["beta"].enabled) == (1.0, False)
         assert (sources["gamma"].weight, sources["gamma"].enabled) == (1.0, True)
-
-
-class TestRuns:
-    async def _finished(
-        self, world: World, run_id: str, outcome: RunStatus | None, minutes: int = 0
-    ) -> None:
-        started = world.clock.now() + timedelta(minutes=minutes)
-        await world.ctx.runs.start(run_id, now=started)
-
-        if outcome is not None:
-            await world.ctx.runs.finish(
-                run_id, now=started, outcome=outcome, detail="d", digest_id=None
-            )
-
-    @pytest.mark.requirement("FR7.1")
-    async def test_failed_crashed_and_abandoned_runs_count_as_failures(
-        self, world: World
-    ) -> None:
-        for status in RunStatus:
-            await self._finished(world, f"run-{status.value}", status)
-
-        await self._finished(world, "run-open", None)
-
-        assert await world.ctx.runs.count_failed_since(world.clock.now()) == 3
-
-    @pytest.mark.requirement("FR7.1")
-    async def test_a_failure_counts_from_the_start_of_the_period_on(
-        self, world: World
-    ) -> None:
-        await self._finished(world, "edge", RunStatus.FAILED)
-        since = world.clock.now()
-
-        assert await world.ctx.runs.count_failed_since(since) == 1
-
-        assert (
-            await world.ctx.runs.count_failed_since(since + timedelta(microseconds=1))
-            == 0
-        )
-
-        assert await world.ctx.runs.count_failed_since(since - timedelta(days=1)) == 1
-
-    async def test_a_run_record_follows_the_run(self, world: World) -> None:
-        await save_digest(world, "d1", [], status=DeliveryStatus.SENT)
-        await world.ctx.runs.start("r1", now=world.clock.now())
-        started = (await world.ctx.runs.list_recent(limit=1))[0]
-        await world.ctx.runs.set_stage("r1", "fetch")
-        world.clock.advance(timedelta(minutes=5))
-
-        await world.ctx.runs.finish(
-            "r1",
-            now=world.clock.now(),
-            outcome=RunStatus.SENT,
-            detail="sent",
-            digest_id="d1",
-        )
-
-        finished = (await world.ctx.runs.list_recent(limit=1))[0]
-
-        assert started.model_dump() == {
-            "id": "r1",
-            "started_at": START,
-            "finished_at": None,
-            "stage": "started",
-            "outcome": None,
-            "detail": None,
-            "digest_id": None,
-        }
-
-        assert finished.model_dump() == {
-            "id": "r1",
-            "started_at": START,
-            "finished_at": START + timedelta(minutes=5),
-            "stage": "fetch",
-            "outcome": RunStatus.SENT,
-            "detail": "sent",
-            "digest_id": "d1",
-        }
-
-    async def test_unfinished_runs_are_abandoned_except_the_current_one(
-        self, world: World
-    ) -> None:
-        await self._finished(world, "dead", None)
-        await self._finished(world, "done", RunStatus.SENT, minutes=1)
-        await self._finished(world, "current", None, minutes=2)
-        world.clock.advance(timedelta(hours=2))
-
-        await world.ctx.runs.abandon_unfinished(
-            except_id="current", now=world.clock.now()
-        )
-
-        runs = {run.id: run for run in await world.ctx.runs.list_recent(limit=10)}
-        assert runs["dead"].outcome is RunStatus.ABANDONED
-        assert runs["dead"].finished_at == world.clock.now()
-        assert runs["done"].outcome is RunStatus.SENT
-        assert runs["done"].finished_at == START + timedelta(minutes=1)
-        assert runs["current"].outcome is None
-        assert runs["current"].finished_at is None
-
-    async def test_recent_runs_are_newest_first_and_limited(self, world: World) -> None:
-        await self._finished(world, "first", RunStatus.SENT, minutes=0)
-        await self._finished(world, "third", RunStatus.SENT, minutes=2)
-        await self._finished(world, "second", RunStatus.SENT, minutes=1)
-        await self._finished(world, "tie", RunStatus.SENT, minutes=2)
-
-        recent = await world.ctx.runs.list_recent(limit=3)
-
-        assert [run.id for run in recent] == ["tie", "third", "second"]
-
-    async def test_pruning_keeps_recent_and_unfinished_runs(self, world: World) -> None:
-        await self._finished(world, "old", RunStatus.SENT, minutes=-1)
-        await self._finished(world, "old-open", None, minutes=-1)
-        await self._finished(world, "edge", RunStatus.SENT)
-
-        await world.database.execute(
-            "INSERT INTO source_runs (source_id, started_at, finished_at, ok, "
-            "item_count) VALUES ('alpha', ?, ?, 1, 0), ('alpha', ?, ?, 1, 0)",
-            (
-                "2026-11-02T08:59:00.000000Z",
-                "2026-11-02T08:59:00.000000Z",
-                "2026-11-02T09:00:00.000000Z",
-                "2026-11-02T09:00:00.000000Z",
-            ),
-        )
-
-        removed = await world.ctx.runs.prune_before(world.clock.now())
-
-        assert removed == 2
-        kept = {run.id for run in await world.ctx.runs.list_recent(limit=10)}
-        assert kept == {"old-open", "edge"}
-        rows = await world.database.fetch_all("SELECT started_at FROM source_runs")
-        assert rows == [{"started_at": "2026-11-02T09:00:00.000000Z"}]
-
-
-class TestPreferences:
-    async def test_before_any_edit_the_profile_comes_from_the_settings(
-        self, world: World
-    ) -> None:
-        assert await world.ctx.preferences.profile() == Profile(
-            email=settings.OWNER_EMAIL,
-            timezone="Europe/London",
-            delivery_hour=8,
-            digest_style=DigestStyle.BALANCED,
-        )
-
-        assert await world.ctx.preferences.interests() == Interests()
-
-    async def test_saved_preferences_read_back_and_the_last_save_wins(
-        self, world: World
-    ) -> None:
-        now = world.clock.now()
-
-        profile = Profile(
-            email="me@example.org",
-            timezone="Asia/Shanghai",
-            delivery_hour=23,
-            digest_style=DigestStyle.DEEP,
-        )
-
-        interests = Interests(
-            topics=("agents",),
-            keywords_include=("vllm",),
-            blocked_sources=("beta",),
-            technical_depth=TechnicalDepth.DEEP,
-            topic_weights={Topic.AGENTS: 1.3},
-        )
-
-        await world.ctx.preferences.save_profile(
-            profile.model_copy(update={"delivery_hour": 1}), now=now
-        )
-
-        await world.ctx.preferences.save_profile(profile, now=now)
-        await world.ctx.preferences.save_interests(interests, now=now)
-
-        assert await world.ctx.preferences.profile() == profile
-        assert await world.ctx.preferences.interests() == interests
-        rows = await world.database.fetch_all("SELECT key FROM preferences")
-        assert sorted(str(row["key"]) for row in rows) == ["interests", "profile"]
 
 
 class TestEvents:
@@ -943,71 +371,31 @@ class TestThreads:
             first_seen_at=START - timedelta(days=10),
             last_seen_at=START + seen,
             day_count=1,
-            pinned=False,
-            pinned_query=None,
         )
 
-    async def test_a_pipeline_update_cannot_change_a_pin(self, world: World) -> None:
-        thread = self._thread("t1")
-        await world.ctx.threads.create(thread)
-
-        assert (
-            await world.ctx.threads.set_pinned("t1", pinned=True, query="vllm release")
-            is None
-        )
-
-        await world.ctx.threads.update(
-            thread.model_copy(update={"day_count": 4, "title": "Renamed"})
-        )
-
-        found = await world.ctx.threads.find_by_id("t1")
-        assert not is_error(found)
-
-        assert found == thread.model_copy(
-            update={
-                "day_count": 4,
-                "title": "Renamed",
-                "pinned": True,
-                "pinned_query": "vllm release",
-            }
-        )
-
-    async def test_unpinning_clears_the_query(self, world: World) -> None:
-        await world.ctx.threads.create(self._thread("t1"))
-        await world.ctx.threads.set_pinned("t1", pinned=True, query="q")
-
-        await world.ctx.threads.set_pinned("t1", pinned=False, query="ignored")
-
-        assert await world.ctx.threads.find_by_id("t1") == self._thread("t1")
-
-    async def test_pinning_an_unknown_thread_is_not_found(self, world: World) -> None:
-        assert (
-            await world.ctx.threads.set_pinned("nope", pinned=True, query="q")
-            is StoreError.NOT_FOUND
-        )
-
-        assert await world.ctx.threads.find_by_id("nope") is StoreError.NOT_FOUND
-
-    @pytest.mark.requirement("FR4.2")
-    async def test_active_and_pinned_lists_start_at_the_boundary(
+    async def test_an_update_changes_the_day_count_and_the_last_seen_time(
         self, world: World
     ) -> None:
+        thread = self._thread("t1")
+        await world.ctx.threads.create(thread)
+        later = thread.model_copy(update={"day_count": 4, "last_seen_at": START})
+
+        await world.ctx.threads.update(later)
+
+        assert await world.ctx.threads.find_by_id("t1") == later
+        assert await world.ctx.threads.find_by_id("nope") is StoreError.NOT_FOUND
+
+    async def test_the_active_list_starts_at_the_boundary(self, world: World) -> None:
         for thread_id, seen in (
             ("stale", timedelta(seconds=-1)),
             ("edge", timedelta(0)),
             ("fresh", timedelta(hours=1)),
-            ("unpinned", timedelta(hours=2)),
         ):
             await world.ctx.threads.create(self._thread(thread_id, seen=seen))
 
-            if thread_id != "unpinned":
-                await world.ctx.threads.set_pinned(thread_id, pinned=True, query="q")
-
         active = await world.ctx.threads.list_active(since=START)
-        pinned = await world.ctx.threads.list_pinned(since=START)
 
-        assert [thread.id for thread in active] == ["unpinned", "fresh", "edge"]
-        assert [thread.id for thread in pinned] == ["fresh", "edge"]
+        assert [thread.id for thread in active] == ["fresh", "edge"]
 
     async def test_the_events_of_a_thread_are_listed_oldest_first(
         self, world: World

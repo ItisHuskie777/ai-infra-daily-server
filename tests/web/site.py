@@ -174,6 +174,22 @@ class Site:
 
         return delivery_id
 
+    async def add_edition(self, edition_id: str, *, event_id: str) -> None:
+        await self.store.execute(
+            "INSERT INTO editions (id, run_id, state, created_at, published_at, "
+            "released_at, entry_count) "
+            "VALUES (?, 'run-1', 'published', app_now(), app_now(), app_now(), 1)",
+            (edition_id,),
+        )
+
+        await self.store.execute(
+            "INSERT INTO edition_entries (edition_id, event_id, signature, "
+            "summary_signature, section, rank, score, topics_json, item_ids_json, "
+            "signals_json, html_fragment, text_fragment, title_key) "
+            "VALUES (?, ?, 's', 's', 'models', 0, 0.5, '[]', '[]', '{}', '', '', 't')",
+            (edition_id, event_id),
+        )
+
     async def add_story(self, event_id: str = "event-1") -> None:
         await self.store.execute(
             "INSERT INTO events (id, title, created_at, updated_at) "

@@ -3,6 +3,9 @@ defined elsewhere, and nothing complains when one of them is renamed. These test
 
 import json
 import re
+import shutil
+import subprocess
+import sys
 import tomllib
 from collections.abc import Callable
 from collections.abc import Iterator
@@ -19,7 +22,7 @@ from app.settings import Command
 _ROOT = Path(__file__).resolve().parents[2]
 _KUBERNETES = _ROOT / "deploy" / "k8s"
 _MONITORING = _ROOT / "deploy" / "monitoring"
-_DOCKERFILE = (_ROOT / "deploy" / "v4.Dockerfile").read_text()
+_DOCKERFILE = (_ROOT / "deploy" / "Dockerfile").read_text()
 _COMMANDS: tuple[Command, ...] = ("serve", "deliver", "content", "maintain", "migrate")
 # Set by the image that holds the model.
 _IN_THE_IMAGE = {"content": {"EMBEDDING_MODEL"}}
@@ -70,7 +73,7 @@ def _kubernetes_settings(command: Command) -> set[str]:
 
 
 def _compose_settings(command: Command) -> set[str]:
-    compose = _documents(_ROOT / "compose.v4.yaml")[0]
+    compose = _documents(_ROOT / "compose.yaml")[0]
     service = "api" if command == "serve" else command
 
     return set(_at(compose, "services", service, "environment"))
@@ -180,6 +183,33 @@ class TestImages:
         assert set(listed[1].split()) == reached(without=set()) - reached(
             without={"fastembed", "playwright"}
         )
+
+    def test_the_model_is_loaded_with_the_modules_that_were_copied(
+        self, tmp_path: Path
+    ) -> None:
+        """The stage copies a few files by name, so that other edits keep its layer."""
+
+        stage = _DOCKERFILE.split(" AS model\n")[1].split("\nFROM ")[0]
+        copied = re.findall(r"^COPY (.+) (\S+)$", stage, flags=re.MULTILINE)
+
+        for sources, target in copied:
+            folder = tmp_path / target
+            folder.mkdir(parents=True, exist_ok=True)
+
+            for source in sources.split():
+                shutil.copy(_ROOT / source, folder)
+
+        imported = subprocess.run(
+            [sys.executable, "-c", "import app.adapters.embeddings"],
+            cwd=tmp_path,
+            env={},
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+        assert copied != []
+        assert imported.returncode == 0, imported.stderr
 
     def test_no_image_gets_the_tests_the_scripts_or_the_whole_folder(self) -> None:
         copied = [
@@ -297,9 +327,9 @@ class TestMonitoring:
 
 def _links() -> Iterator[tuple[Path, str]]:
     pages = [
-        *(_ROOT / "docs" / "operations").rglob("*.md"),
-        _ROOT / "docs" / "privacy.md",
-        _ROOT / "docs" / "roadmap.md",
+        *_ROOT.glob("*.md"),
+        *(_ROOT / "docs").rglob("*.md"),
+        _ROOT / "migrations" / "README.md",
     ]
 
     for page in pages:
@@ -312,6 +342,9 @@ def test_every_link_between_the_documents_has_a_target() -> None:
     links = list(_links())
 
     for page, target in links:
+        if target.startswith("https://"):
+            continue
+
         file, _, anchor = target.partition("#")
         linked = (page.parent / file).resolve() if file != "" else page
 
@@ -319,3 +352,25 @@ def test_every_link_between_the_documents_has_a_target() -> None:
         assert anchor == "" or anchor in _slugs(linked), (page.name, target)
 
     assert len(links) > 30
+
+
+def test_the_reference_of_the_settings_is_complete() -> None:
+    reference = (_ROOT / "docs" / "environment.md").read_text()
+
+    rows = re.findall(
+        r"^\| `([A-Z][A-Z0-9_]+)` \|.*\| ([a-z, -]+) \|$", reference, re.M
+    )
+
+    described = {name: set(commands.split(", ")) for name, commands in rows}
+
+    read = {
+        name: {
+            command
+            for command in settings.REQUIRED
+            if name in {*settings.REQUIRED[command], *settings.OPTIONAL[command]}
+        }
+        for names in (*settings.REQUIRED.values(), *settings.OPTIONAL.values())
+        for name in names
+    }
+
+    assert described == read

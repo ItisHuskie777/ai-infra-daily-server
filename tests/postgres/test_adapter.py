@@ -4,7 +4,6 @@ skipped because someone holds them, deadlocks, and connections that break."""
 import asyncio
 import time
 from collections.abc import AsyncGenerator
-from pathlib import Path
 
 import asyncpg
 import pytest
@@ -292,13 +291,6 @@ class TestFailures:
             )
             == {}
         )
-
-    async def test_a_backup_is_left_to_the_tools_of_the_server(
-        self, database: PostgresDatabase, tmp_path: Path
-    ) -> None:
-        outcome = await database.backup(tmp_path / "copy")
-
-        assert outcome is DatabaseError.NOT_SUPPORTED
 
 
 @pytest.fixture

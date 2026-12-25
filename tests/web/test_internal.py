@@ -62,12 +62,14 @@ class TestOperatorRoutes:
         change = {"flag": "delivery_paused", "value": True}
 
         for headers in ({}, {"authorization": "Bearer wrong"}, {"authorization": ""}):
-            for path in ("/internal/flags", "/internal/content-run"):
-                answer = await site.scraper().post(path, json=change, headers=headers)
-                assert answer.status_code == 401
+            answer = await site.scraper().post(
+                "/internal/flags", json=change, headers=headers
+            )
+
+            assert answer.status_code == 401
 
         entries = await _entries(site)
-        assert len(entries) == 6
+        assert len(entries) == 3
         assert {entry[0] for entry in entries} == {"refused"}
         assert await site.value("SELECT count(*) FROM system_flags") == 0
 
@@ -88,15 +90,6 @@ class TestOperatorRoutes:
         assert codes == [422, 401]
         assert len(await _entries(site)) == 2
         assert await site.value("SELECT count(*) FROM system_flags") == 0
-
-    async def test_a_content_run_cannot_be_started_and_says_so(
-        self, site: Site
-    ) -> None:
-        answer = await site.scraper().post("/internal/content-run", headers=_BEARER)
-
-        assert answer.status_code == 501
-        assert answer.json()["error"] == "not_implemented"
-        assert [entry[1] for entry in await _entries(site)] == ["internal.content-run"]
 
     async def test_without_operator_tokens_there_are_no_such_routes(
         self, site: Site, monkeypatch: pytest.MonkeyPatch

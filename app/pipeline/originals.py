@@ -1,5 +1,4 @@
 import asyncio
-from collections.abc import Awaitable
 from collections.abc import Callable
 from collections.abc import Sequence
 
@@ -7,7 +6,6 @@ from pydantic import BaseModel
 
 from app import logging
 from app import settings
-from app.context import AbstractContext
 from app.context import StageContext
 from app.models import DigestEventPlacement
 from app.models import ItemKind
@@ -23,7 +21,6 @@ from app.sources import page
 from app.sources.page import Page
 from app.sources.page import PageLink
 
-type WasSent = Callable[[str], Awaitable[bool]]
 type IsWanted = Callable[[DigestEventPlacement], bool]
 
 logger = logging.get_logger(__name__)
@@ -294,31 +291,16 @@ async def _original_of(
 
 
 async def _led_by(
-    ctx: StageContext,
-    placement: DigestEventPlacement,
-    found: SourceItem | None,
-    was_sent: WasSent,
-) -> DigestEventPlacement | None:
-    """The placement led by the original found for it, the placement unchanged when
-    none was found, or None when the original was already sent."""
+    ctx: StageContext, placement: DigestEventPlacement, found: SourceItem | None
+) -> DigestEventPlacement:
+    """The placement led by the original found for it, or unchanged without one."""
 
     if found is None:
         return placement
 
     original = await _store(ctx, found, placement.event.id)
 
-    if original is None:
-        return placement
-
-    if await was_sent(original.id):
-        logger.info(
-            "Dropped a translation of a story already sent.",
-            extra={"event_id": placement.event.id, "original": original.url},
-        )
-
-        return None
-
-    return lead_with(placement, original)
+    return placement if original is None else lead_with(placement, original)
 
 
 def lead_with(
@@ -342,18 +324,15 @@ def lead_with(
 
 def without_shared_originals(
     before: Sequence[DigestEventPlacement],
-    after: Sequence[DigestEventPlacement | None],
+    after: Sequence[DigestEventPlacement],
 ) -> list[DigestEventPlacement]:
     """Pure: drops an entry whose original is already carried by another entry of the
-    digest, and the entries marked None."""
+    edition."""
 
     carried = {item_id for placement in before for item_id in placement.item_ids}
     kept: list[DigestEventPlacement] = []
 
     for old, new in zip(before, after, strict=True):
-        if new is None:
-            continue
-
         added = [item_id for item_id in new.item_ids if item_id not in old.item_ids]
 
         if any(item_id in carried for item_id in added):
@@ -365,22 +344,10 @@ def without_shared_originals(
     return kept
 
 
-async def attach_originals(
-    ctx: AbstractContext, placements: Sequence[DigestEventPlacement]
-) -> list[DigestEventPlacement]:
-    """Leaves out an entry whose original the owner has already received."""
-
-    async def was_sent(item_id: str) -> bool:
-        return len(await ctx.items.filter_already_sent([item_id])) > 0
-
-    return await attach(ctx, placements, was_sent=was_sent, is_wanted=lambda _: True)
-
-
 async def attach(
     ctx: StageContext,
     placements: Sequence[DigestEventPlacement],
     *,
-    was_sent: WasSent,
     is_wanted: IsWanted,
 ) -> list[DigestEventPlacement]:
     """Entries whose only coverage is Chinese media are traced through the links of
@@ -403,11 +370,11 @@ async def attach(
 
     found = await asyncio.gather(*(traced(placement) for placement in placements))
 
-    # NOTE: Stored one entry after the other, in the order of the digest. Two entries
+    # NOTE: Stored one entry after the other, in the order given. Two entries
     # can trace to the same page; the page then belongs to the first of them, which
-    # is the one the digest keeps, whichever lookup answered first.
+    # is the one that is kept, whichever lookup answered first.
     results = [
-        await _led_by(ctx, placement, original, was_sent)
+        await _led_by(ctx, placement, original)
         for placement, original in zip(placements, found, strict=True)
     ]
 
@@ -422,7 +389,7 @@ async def attach(
             "attached": sum(
                 1
                 for old, new in zip(placements, results, strict=True)
-                if new is not None and new.item_ids != old.item_ids
+                if new.item_ids != old.item_ids
             ),
             "dropped": len(placements) - len(kept),
         },

@@ -6,29 +6,32 @@ import pytest
 from app import cli
 from app import keys
 from app.adapters import http
-from app.adapters.database import ImplementsDatabase
 from app.commands import _common
 from app.commands import admin
-from app.repositories import StoreError
-from app.result import OnSuccess
+from app.keys import Keyrings
+from app.repositories.audit_log import AuditLogRepository
+from app.repositories.suppressions import SuppressionReason
 from app.web import context
 from tests.fakes.database import FaultyDatabase
+from tests.fakes.database import InjectedFault
 from tests.instrumentation import logs
 from tests.web.site import ANN
 from tests.web.site import BOB
 from tests.web.site import Site
 
+_NO_KEYS = Keyrings()
 
-async def _run(site: Site, line: str) -> int:
-    """The command as the operator types it. The process has a database address and no
-    keys, so the context has none either."""
+
+async def _run(site: Site, line: str, *, keyrings: Keyrings = _NO_KEYS) -> int:
+    """The command as the operator types it. The process has a database address and,
+    but for `unsuppress`, needs no keys."""
 
     arguments = cli._build_parser().parse_args(
         ["admin", *line.split(), "--actor", "ops"]
     )
 
     ctx = context.create_context(
-        site.store, clock=site.ctx.clock, ids=site.ctx.ids, keyrings=keys.Keyrings()
+        site.store, clock=site.ctx.clock, ids=site.ctx.ids, keyrings=keyrings
     )
 
     return await admin.execute(ctx, arguments)
@@ -73,6 +76,73 @@ class TestUsers:
         assert await site.value("SELECT count(*) FROM outbox") == 1
         assert await _audit(site) == [("ops", "user.suspend", user_id)]
 
+    async def test_a_suspension_undone_lets_the_user_in_and_sends_nothing_before(
+        self, site: Site
+    ) -> None:
+        await site.member()
+        user_id = await site.user_id()
+        await _run(site, f"user suspend {ANN}")
+
+        assert await _run(site, f"user unsuspend {ANN}") == 0
+
+        undone = await site.value("SELECT status FROM users")
+        await site.member()
+
+        assert undone == "unsubscribed"
+        assert await site.value("SELECT status FROM users") == "active"
+
+        assert await _audit(site) == [
+            ("ops", "user.suspend", user_id),
+            ("ops", "user.unsuspend", user_id),
+        ]
+
+    async def test_only_a_suspension_can_be_undone(self, site: Site) -> None:
+        await site.member()
+
+        assert await _run(site, f"user unsuspend {ANN}") == 1
+        assert await site.value("SELECT status FROM users") == "active"
+        assert await _audit(site) == []
+
+    async def test_a_suppression_is_lifted_whichever_key_it_was_made_with(
+        self, site: Site
+    ) -> None:
+        await site.member()
+        user_id = await site.user_id()
+
+        for key in site.ctx.keys.email:
+            await site.ctx.suppressions.add(
+                keys.mac(key, ANN), SuppressionReason.HARD_BOUNCE
+            )
+
+        await site.ctx.suppressions.add("another", SuppressionReason.COMPLAINT)
+
+        found = await _run(site, f"user unsuppress {ANN}", keyrings=site.ctx.keys)
+        again = await _run(site, f"user unsuppress {ANN}", keyrings=site.ctx.keys)
+
+        assert (found, again) == (0, 1)
+        assert await site.value("SELECT count(*) FROM suppressions") == 1
+        assert await _audit(site) == [("ops", "user.unsuppress", user_id)]
+
+    async def test_a_suppression_is_lifted_when_the_account_is_gone(
+        self, site: Site
+    ) -> None:
+        mac = keys.mac(site.ctx.keys.email[0], ANN)
+        await site.ctx.suppressions.add(mac, SuppressionReason.COMPLAINT)
+
+        found = await _run(site, f"user unsuppress {ANN}", keyrings=site.ctx.keys)
+
+        assert found == 0
+        assert await _audit(site) == [("ops", "user.unsuppress", None)]
+
+    @pytest.mark.parametrize(
+        ("address", "text"), [(ANN, "EMAIL_HMAC_KEYS"), ("ann", "not an address")]
+    )
+    async def test_a_suppression_that_cannot_be_looked_up_is_a_failure(
+        self, site: Site, capsys: pytest.CaptureFixture[str], address: str, text: str
+    ) -> None:
+        assert await _run(site, f"user unsuppress {address}") == 1
+        assert text in capsys.readouterr().out
+
     async def test_a_canary_is_switched_on_and_off(self, site: Site) -> None:
         await site.member()
 
@@ -103,7 +173,7 @@ class TestUsers:
     async def test_an_unknown_address_is_a_failure(
         self, site: Site, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        for action in ("suspend", "canary", "delete", "export"):
+        for action in ("suspend", "unsuspend", "canary", "delete", "export"):
             assert await _run(site, f"user {action} {ANN}") == 1
 
         assert ANN not in capsys.readouterr().out
@@ -263,42 +333,53 @@ class TestSources:
         assert len(await _audit(site)) == 1
 
 
-class _Editions:
-    """Stands for the delivery package."""
-
-    def __init__(self, _: ImplementsDatabase) -> None:
-        pass
-
-    async def hold(self, edition_id: str) -> OnSuccess[None]:
-        return None
-
-    async def release(self, edition_id: str) -> OnSuccess[None]:
-        return None
-
-    async def revoke(self, edition_id: str) -> OnSuccess[None]:
-        return StoreError.NOT_FOUND
-
-    async def unpublish_event(self, edition_id: str, event_id: str) -> OnSuccess[None]:
-        return None
-
-
 class TestEditions:
+    async def _states(self, site: Site) -> tuple[object, object]:
+        return (
+            await site.value("SELECT state FROM editions"),
+            await site.value("SELECT unpublished FROM edition_entries"),
+        )
+
     async def test_an_edition_that_is_not_there_is_reported(
         self, site: Site, capsys: pytest.CaptureFixture[str]
     ) -> None:
         assert await _run(site, "edition hold e1") == 1
         assert "edition e1: not_found" in capsys.readouterr().out
+        assert await _audit(site) == []
 
-    async def test_a_change_is_audited_and_a_refusal_is_not(
-        self, site: Site, monkeypatch: pytest.MonkeyPatch
+    async def test_each_change_is_audited_and_a_refusal_is_not(
+        self, site: Site
     ) -> None:
-        monkeypatch.setattr(admin, "EDITION_CONTROL", _Editions)
+        await site.add_edition("e1", event_id="v1")
 
         assert await _run(site, "edition hold e1") == 0
+        assert await _run(site, "edition hold e1") == 1
+        assert await _run(site, "edition release e1") == 0
         assert await _run(site, "event unpublish e1 v1") == 0
-        assert await _run(site, "edition revoke e1") == 1
+        assert await _run(site, "event unpublish e1 v9") == 1
+        assert await _run(site, "edition revoke e1") == 0
+
+        assert await self._states(site) == ("revoked", 1)
 
         assert await _audit(site) == [
             ("ops", "edition.hold", "e1"),
+            ("ops", "edition.release", "e1"),
             ("ops", "event.unpublish", "e1"),
+            ("ops", "edition.revoke", "e1"),
         ]
+
+    @pytest.mark.parametrize("line", ["edition revoke e1", "event unpublish e1 v1"])
+    async def test_a_change_whose_entry_cannot_be_written_does_not_happen(
+        self, site: Site, monkeypatch: pytest.MonkeyPatch, line: str
+    ) -> None:
+        await site.add_edition("e1", event_id="v1")
+
+        async def refuse(*_: object, **__: object) -> None:
+            raise InjectedFault("no entry")
+
+        monkeypatch.setattr(AuditLogRepository, "add", refuse)
+
+        with pytest.raises(InjectedFault):
+            await _run(site, line)
+
+        assert await self._states(site) == ("published", 0)

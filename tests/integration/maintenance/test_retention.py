@@ -380,12 +380,10 @@ class TestContent:
         store = ctx.database
         await rows.add(store, "sources", id="alpha")
         old = ago(days=91)
-        cases = ("dead", "lately", "pinned", "shown", "undated")
+        cases = ("dead", "lately", "shown", "undated")
 
         for name in cases:
-            await rows.add(
-                store, "threads", id=name, at=old, pinned=int(name == "pinned")
-            )
+            await rows.add(store, "threads", id=name, at=old)
 
             await rows.add(
                 store,
@@ -418,7 +416,7 @@ class TestContent:
 
         assert await left(store, "items") == ["lately", "shown", "undated"]
         assert await left(store, "events") == ["lately", "shown", "undated"]
-        assert await left(store, "threads") == ["lately", "pinned", "shown", "undated"]
+        assert await left(store, "threads") == ["lately", "shown", "undated"]
 
 
 class TestRecords:

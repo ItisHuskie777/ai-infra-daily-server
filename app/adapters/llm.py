@@ -7,7 +7,6 @@ import openai
 import pydantic
 
 from app import logging
-from app import settings
 from app.result import OnSuccess
 from app.result import ServiceError
 
@@ -38,7 +37,6 @@ class LlmError(ServiceError):
     RATE_LIMITED = "rate_limited"
     UNAUTHORISED = "unauthorised"
     INVALID_RESPONSE = "invalid_response"
-    NOT_CONFIGURED = "not_configured"
     # The caller's own limits; the provider was not asked, or not waited for.
     BUDGET_SPENT = "budget_spent"
     OUT_OF_TIME = "out_of_time"
@@ -195,24 +193,6 @@ class OpenAiCompatibleLlm(ImplementsLlm):
         return content
 
 
-class UnconfiguredLlm(ImplementsLlm):
-    """Stands in when no API key is set, so commands that never call the model (and the
-    heuristic fallbacks of those that do) still work."""
-
-    __slots__ = ()
-
-    @override
-    async def complete_json[M: pydantic.BaseModel](
-        self,
-        *,
-        system: str,
-        user: str,
-        schema: type[M],
-        temperature: float = 0.2,
-    ) -> OnSuccess[M]:
-        return LlmError.NOT_CONFIGURED
-
-
 def create(
     *, api_key: str, base_url: str, model: str, tokens: TokenCounter | None = None
 ) -> OpenAiCompatibleLlm:
@@ -230,16 +210,3 @@ def create(
     )
 
     return OpenAiCompatibleLlm(client, model=model, tokens=tokens)
-
-
-def default() -> ImplementsLlm:
-    if settings.DEEPSEEK_API_KEY == "":
-        logger.warning("No LLM API key configured; model calls will fail.")
-
-        return UnconfiguredLlm()
-
-    return create(
-        api_key=settings.DEEPSEEK_API_KEY,
-        base_url=settings.DEEPSEEK_BASE_URL,
-        model=settings.LLM_MODEL,
-    )

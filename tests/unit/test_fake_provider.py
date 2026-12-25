@@ -331,7 +331,7 @@ async def test_the_process_serves_the_mail_adapter_and_its_record_survives_a_kil
 ) -> None:
     running, url = process
     client = http.create(user_agent="test", post_origins=(url,))
-    adapter = ResendEmail(client, api_key="test", sender="", base_url=url)
+    adapter = ResendEmail(client, api_key="test", base_url=url)
 
     messages = [
         EmailMessage(

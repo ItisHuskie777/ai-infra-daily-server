@@ -39,8 +39,6 @@ _SOURCE_CHOICES = (
     (1.5, "More"),
     (2.0, "Much more"),
 )
-# The shared label is that of version 3, whose research section had one narrow field.
-_TOPIC_LABELS = {**recommend.TOPIC_LABELS, Topic.RESEARCH: "Research"}
 _ERRORS: dict[ServiceError, str] = {
     PreferenceError.UNKNOWN_TIMEZONE: "Choose a timezone from the list.",
     PreferenceError.INVALID_HOUR: "Choose an hour from the list.",
@@ -152,7 +150,7 @@ async def _source_changes(
 async def parse(
     ctx: WebContext, user: User, form: Mapping[str, str]
 ) -> OnSuccess[ParsedForm]:
-    """What the page does not show, such as followed authors, stays as it is."""
+    """What the page does not show, such as blocked sources, stays as it is."""
 
     style = form.get("digest_style", "")
     sources = await _source_changes(ctx, user, form)
@@ -191,7 +189,7 @@ async def page(
     topics = [
         _Choice(
             id=topic.value,
-            name=_TOPIC_LABELS[topic],
+            name=recommend.TOPIC_LABELS[topic],
             weight=weights.get(topic, 1.0),
             choices=_choices(_TOPIC_CHOICES, weights.get(topic, 1.0)),
         )

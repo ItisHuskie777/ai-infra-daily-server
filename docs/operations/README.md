@@ -1,7 +1,7 @@
-# Operating version 4
+# Operations
 
-Version 4 serves many subscribers from PostgreSQL. The single-user server of version 3 is
-described in [`../deployment.md`](../deployment.md) and is not affected by these pages.
+The service is a few processes and one PostgreSQL database. [../system.md](../system.md)
+explains how they work together, and [../environment.md](../environment.md) lists the settings.
 
 | Page | For |
 | --- | --- |
@@ -12,7 +12,7 @@ described in [`../deployment.md`](../deployment.md) and is not affected by these
 | [go-live.md](go-live.md) | What has to be true before the first stage |
 | [verification.md](verification.md) | What has been checked, where, and what has not |
 | [../privacy.md](../privacy.md) | The personal data, and the decisions the company still has to take |
-| [../roadmap.md](../roadmap.md) | What version 4.0 leaves out |
+| [../roadmap.md](../roadmap.md) | What the service leaves out |
 
 Runbooks:
 

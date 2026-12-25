@@ -41,6 +41,7 @@ _TABLES = {
     "login_tokens",
     "outbox",
     "pool_keywords",
+    "pool_reviews",
     "rate_limits",
     "reactions",
     "runs",

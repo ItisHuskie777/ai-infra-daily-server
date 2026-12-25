@@ -3,8 +3,8 @@ from collections.abc import Sequence
 from datetime import datetime
 from typing import override
 
-from app.context import AbstractContext
 from app.context import ImplementsSourceAdapter
+from app.context import StageContext
 from app.models import ItemKind
 from app.models import Language
 from app.models import Source
@@ -96,7 +96,7 @@ class ScriptedAdapter(ImplementsSourceAdapter):
 
     @override
     async def fetch(
-        self, ctx: AbstractContext, source: Source
+        self, ctx: StageContext, source: Source
     ) -> OnSuccess[list[SourceItem]]:
         self.fetched.append(source.id)
         behaviour = self._behaviours.get(source.id, [])

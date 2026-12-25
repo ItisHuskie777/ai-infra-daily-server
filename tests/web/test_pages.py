@@ -25,7 +25,7 @@ async def _links(site: Site, user_id: str) -> dict[str, str]:
         "/feedback": site.action_token(
             "feedback", "mute_source", "e", "alpha", **owner
         ),
-        "/quiz": site.action_token("quiz", "depth", "more", **owner),
+        "/quiz": site.action_token("quiz", "length", "more", **owner),
         "/unsubscribe": site.unsubscribe_token(user_id),
     }
 
@@ -184,10 +184,7 @@ class TestPreferencePage:
 
         await site.store.execute(
             "UPDATE users SET interests_json = ?",
-            (
-                '{"keywords_include":["vllm"],"followed_authors":["someone"],'
-                '"topic_weights":{"inference":1.12}}',
-            ),
+            ('{"keywords_include":["vllm"],"topic_weights":{"inference":1.12}}',),
         )
 
         user_id = await site.user_id()

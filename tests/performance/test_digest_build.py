@@ -49,7 +49,6 @@ def _edition(chance: random.Random) -> StoredEdition:
                 summary=_SENTENCE * 4,
                 language=Language.EN,
                 url=f"https://news.example.org/articles/2026/12/{index}",
-                key_claims=(_SENTENCE, _SENTENCE),
                 feedback=(FeedbackSignal.MORE_LIKE_THIS, FeedbackSignal.LESS_LIKE_THIS),
             )
         )

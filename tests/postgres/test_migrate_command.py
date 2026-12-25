@@ -5,6 +5,8 @@ import pytest
 from app import settings
 from app.commands import migrate
 
+pytestmark = pytest.mark.postgres
+
 
 @pytest.fixture(autouse=True)
 def _server(empty_url: str, monkeypatch: pytest.MonkeyPatch) -> None:

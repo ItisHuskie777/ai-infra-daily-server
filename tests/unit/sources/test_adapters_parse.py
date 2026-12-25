@@ -1,5 +1,5 @@
 """Partition and boundary tests for the adapters that read JSON, Atom and rendered
-pages: Hacker News, Reddit, Bluesky, YouTube, X and Xiaohongshu.
+pages: Hacker News, Bluesky, YouTube, X and Xiaohongshu.
 
 Each adapter maps a vendor document to items and maps every way the vendor can fail
 to an error value (FR1.5). The tests give each class of reply once: a good document,
@@ -9,7 +9,6 @@ adapters are covered up to the extracted data and not beyond it.
 """
 
 import json
-from collections.abc import Mapping
 from datetime import UTC
 from datetime import datetime
 from datetime import timedelta
@@ -31,7 +30,6 @@ from app.models import Engagement
 from app.models import HackerNewsConfig
 from app.models import ItemKind
 from app.models import Language
-from app.models import RedditConfig
 from app.models import RssConfig
 from app.models import SourceConfig
 from app.models import SourceItem
@@ -46,7 +44,6 @@ from app.sources._common import FetchError
 from app.sources.bluesky import BlueskyAdapter
 from app.sources.bluesky import post_url
 from app.sources.hn import HackerNewsAdapter
-from app.sources.reddit import RedditAdapter
 from app.sources.x import XAdapter
 from app.sources.xiaohongshu import XiaohongshuAdapter
 from app.sources.youtube import YoutubeAdapter
@@ -61,7 +58,6 @@ HN = "https://hn.algolia.com/api/v1"
 HN_FRONT = f"{HN}/search?tags=front_page"
 BSKY = "https://public.api.bsky.app/xrpc"
 BSKY_AUTHOR = f"{BSKY}/app.bsky.feed.getAuthorFeed?actor=ada.example.com&limit=30"
-REDDIT_FEED = "https://www.reddit.com/r/LocalLLaMA/top/.rss?t=day&limit=15"
 YOUTUBE_FEED = "https://www.youtube.com/feeds/videos.xml?channel_id=UC123"
 NOTE_ID = "0123456789abcdef01234567"
 
@@ -73,7 +69,7 @@ def fetch(
     *,
     browser: ImplementsBrowser | None = None,
 ) -> list[SourceItem] | FetchError:
-    assert isinstance(http, TableHttp | SequenceHttp)
+    assert isinstance(http, TableHttp)
     ctx = light_context(http, browser=browser)  # type: ignore[arg-type]
     fetched = fetch_now(adapter, ctx, make_source(config))
     assert isinstance(fetched, list | FetchError)
@@ -87,42 +83,6 @@ def served(url: str, body: object, *, status: int = 200) -> TableHttp:
     http.serve(url, response(url, text, status=status))
 
     return http
-
-
-class SequenceHttp(ImplementsHttp):
-    """Answers each GET with the next reply of a list, for the adapters that ask the
-    same address twice."""
-
-    def __init__(self, replies: list[HttpResponse | HttpError]) -> None:
-        self._replies = replies
-        self.gets: list[str] = []
-
-    @override
-    async def get(
-        self,
-        url: str,
-        *,
-        headers: Mapping[str, str] | None = None,
-        timeout_seconds: float = settings.SOURCE_FETCH_TIMEOUT_SECONDS,
-    ) -> OnSuccess[HttpResponse]:
-        self.gets.append(url)
-
-        return self._replies.pop(0)
-
-    @override
-    async def post_json(
-        self,
-        url: str,
-        payload: object,
-        *,
-        headers: Mapping[str, str] | None = None,
-        timeout_seconds: float = settings.SOURCE_FETCH_TIMEOUT_SECONDS,
-    ) -> OnSuccess[HttpResponse]:
-        return HttpError.NETWORK
-
-    @override
-    async def close(self) -> None:
-        return None
 
 
 class ScriptedBrowser(ImplementsBrowser):
@@ -560,195 +520,6 @@ class TestYoutube:
 
         assert fetch(YoutubeAdapter(), config, TableHttp()) is FetchError.UNSUPPORTED
         assert YoutubeAdapter().kind == "youtube"
-
-
-class TestReddit:
-    CONFIG = RedditConfig(subreddit="LocalLLaMA", sort="top", limit=15)
-    THREAD = "https://www.reddit.com/r/LocalLLaMA/comments/1abc/a_post/"
-
-    @classmethod
-    def feed(cls, content: str) -> str:
-        escaped = (
-            content.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-        )
-
-        return (
-            '<feed xmlns="http://www.w3.org/2005/Atom"><entry>'
-            "<author><name>/u/ada</name></author>"
-            f'<content type="html">{escaped}</content>'
-            f'<link href="{cls.THREAD}"/><updated>2026-11-02T08:00:00+00:00</updated>'
-            "<title>A post</title></entry></feed>"
-        )
-
-    @staticmethod
-    def sleeper() -> tuple[list[float], RedditAdapter]:
-        slept: list[float] = []
-
-        async def sleep(seconds: float) -> None:
-            slept.append(seconds)
-
-        return slept, RedditAdapter(sleep=sleep)
-
-    def test_a_link_post_points_at_the_linked_page(self) -> None:
-        content = (
-            '<p>Body text</p> submitted by <a href="https://www.reddit.com/user/ada"> '
-            '/u/ada </a> <span><a href="https://lab.example.com/paper?a=1&amp;b=2">[link]</a>'
-            f'</span> <span><a href="{self.THREAD}">[comments]</a></span>'
-        )
-
-        fetched = fetch(
-            RedditAdapter(), self.CONFIG, served(REDDIT_FEED, self.feed(content))
-        )
-
-        assert isinstance(fetched, list)
-        (item,) = fetched
-
-        assert item.kind is ItemKind.DISCUSSION
-        assert item.url == self.THREAD
-        assert item.canonical_url == "https://lab.example.com/paper?a=1&b=2"
-        assert item.author == "ada"
-        assert item.title == "A post"
-        assert item.text == "Body text"
-        assert item.published_at == datetime(2026, 11, 2, 8, tzinfo=UTC)
-
-    def test_a_self_post_is_its_own_canonical_page(self) -> None:
-        content = f'<p>Question</p> <a href="{self.THREAD}">[link]</a>'
-
-        fetched = fetch(
-            RedditAdapter(), self.CONFIG, served(REDDIT_FEED, self.feed(content))
-        )
-
-        assert isinstance(fetched, list)
-
-        assert fetched[0].canonical_url == self.THREAD.rstrip("/")
-
-    def test_a_post_without_a_link_anchor_is_its_own_canonical_page(self) -> None:
-        fetched = fetch(
-            RedditAdapter(), self.CONFIG, served(REDDIT_FEED, self.feed("<p>x</p>"))
-        )
-
-        assert isinstance(fetched, list)
-
-        assert fetched[0].canonical_url == self.THREAD.rstrip("/")
-
-    @pytest.mark.parametrize(
-        ("http", "error"),
-        [
-            (served(REDDIT_FEED, "", status=403), FetchError.FETCH_FAILED),
-            (TableHttp(), FetchError.FETCH_FAILED),
-            (served(REDDIT_FEED, "<html>blocked</html>"), FetchError.PARSE_FAILED),
-        ],
-    )
-    def test_failures_are_error_values(
-        self, http: TableHttp, error: FetchError
-    ) -> None:
-        assert fetch(RedditAdapter(), self.CONFIG, http) is error
-
-    def test_another_kind_of_source_is_unsupported(self) -> None:
-        config = RssConfig(url="https://a.example.com/feed")
-
-        assert fetch(RedditAdapter(), config, TableHttp()) is FetchError.UNSUPPORTED
-        assert RedditAdapter().kind == "reddit"
-
-    def test_a_429_is_retried_once_after_the_announced_wait(self) -> None:
-        slept, adapter = self.sleeper()
-
-        limited = response(
-            REDDIT_FEED,
-            "",
-            status=429,
-            headers={"x-ratelimit-remaining": "0", "x-ratelimit-reset": "30"},
-        )
-
-        http = SequenceHttp([limited, response(REDDIT_FEED, self.feed("<p>x</p>"))])
-        fetched = fetch(adapter, self.CONFIG, http)
-
-        assert isinstance(fetched, list)
-        assert len(fetched) == 1
-        assert slept == [31.0]
-        assert http.gets == [REDDIT_FEED, REDDIT_FEED]
-
-    def test_a_second_429_is_a_fetch_failure(self) -> None:
-        slept, adapter = self.sleeper()
-        limited = response(REDDIT_FEED, "", status=429)
-        http = SequenceHttp([limited, limited])
-
-        assert fetch(adapter, self.CONFIG, http) is FetchError.FETCH_FAILED
-        assert slept == []
-
-    @pytest.mark.parametrize(
-        ("reset", "given_up"),
-        [("104", False), ("105", True), ("500", True)],
-    )
-    def test_a_wait_beyond_the_deadline_of_the_source_gives_up_at_once(
-        self, reset: str, given_up: bool
-    ) -> None:
-        """The budget is the source deadline less one request, 105 s here; the wait
-        is the announced reset plus one second, capped at 121 s."""
-
-        slept, adapter = self.sleeper()
-
-        limited = response(
-            REDDIT_FEED,
-            "",
-            status=429,
-            headers={"x-ratelimit-remaining": "0", "x-ratelimit-reset": reset},
-        )
-
-        http = SequenceHttp([limited, response(REDDIT_FEED, self.feed("<p>x</p>"))])
-        fetched = fetch(adapter, self.CONFIG, http)
-
-        assert (fetched is FetchError.RATE_LIMITED) is given_up
-        assert slept == ([] if given_up else [float(reset) + 1.0])
-
-    def test_the_next_fetch_waits_for_the_window_the_last_reply_announced(self) -> None:
-        slept, adapter = self.sleeper()
-
-        last_allowed = response(
-            REDDIT_FEED,
-            self.feed("<p>x</p>"),
-            headers={"x-ratelimit-remaining": "0.0", "x-ratelimit-reset": "12"},
-        )
-
-        plenty_left = response(
-            REDDIT_FEED,
-            self.feed("<p>x</p>"),
-            headers={"x-ratelimit-remaining": "1", "x-ratelimit-reset": "12"},
-        )
-
-        http = SequenceHttp([last_allowed, plenty_left, plenty_left])
-        ctx = light_context(TableHttp())
-        ctx._http = http
-        source = make_source(self.CONFIG)
-
-        for _ in range(3):
-            fetch_now(adapter, ctx, source)
-
-        assert slept == [13.0]
-
-    @pytest.mark.parametrize(
-        "headers",
-        [
-            {},
-            {"x-ratelimit-remaining": "0"},
-            {"x-ratelimit-reset": "30"},
-            {"x-ratelimit-remaining": "none", "x-ratelimit-reset": "30"},
-        ],
-    )
-    def test_incomplete_rate_limit_headers_mean_no_wait(
-        self, headers: dict[str, str]
-    ) -> None:
-        slept, adapter = self.sleeper()
-        reply = response(REDDIT_FEED, self.feed("<p>x</p>"), headers=headers)
-        http = SequenceHttp([reply, reply])
-        ctx = light_context(TableHttp())
-        ctx._http = http
-        source = make_source(self.CONFIG)
-
-        fetch_now(adapter, ctx, source)
-        fetch_now(adapter, ctx, source)
-
-        assert slept == []
 
 
 class TestX:

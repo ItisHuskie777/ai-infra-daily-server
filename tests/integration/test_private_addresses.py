@@ -6,15 +6,17 @@ the requirement is about: a feed that points or redirects to a private address i
 reported as a failed source, nothing is requested from that address, and the other
 sources still deliver (FR1.5)."""
 
+import dataclasses
+
 import httpx
 import pytest
 
 from app.adapters.http import HttpxClient
-from app.context import Context
 from app.models import RssConfig
 from app.models import Source
 from app.sources import fetch_all
 from app.sources.rss import RssAdapter
+from tests.fakes.world import StageFakes
 from tests.fakes.world import World
 
 pytestmark = [pytest.mark.requirement("S2"), pytest.mark.requirement("FR1.5")]
@@ -43,19 +45,12 @@ class Network:
         return self._replies.get(request.url.host, httpx.Response(404))
 
 
-def _context_with_real_http(world: World, network: Network) -> Context:
-    return Context(
+def _context_with_real_http(world: World, network: Network) -> StageFakes:
+    return dataclasses.replace(
+        world.ctx,
         http=HttpxClient(
             httpx.AsyncClient(transport=httpx.MockTransport(network.handler))
         ),
-        llm=world.llm,
-        embeddings=world.embeddings,
-        browser=None,
-        email=world.email,
-        clock=world.clock,
-        database=world.database,
-        ids=world.ids,
-        adapters=world.adapters,
     )
 
 

@@ -95,24 +95,5 @@ async def change_flag(request: Request, ctx: Ctx, index: Index) -> JSONResponse:
     return JSONResponse({"flag": change.flag.value, "value": change.value})
 
 
-@operator_router.post("/content-run")
-async def start_content_run(request: Request, ctx: Ctx, index: Index) -> JSONResponse:
-    """The schema has no place for a request that the content command would pick up, and
-    this process has no right to start a job."""
-
-    await _record(ctx, request, "internal.content-run", index)
-
-    if index is None:
-        return _refused()
-
-    return JSONResponse(
-        {
-            "error": "not_implemented",
-            "detail": "Start the content CronJob by hand; see the runbooks.",
-        },
-        status_code=501,
-    )
-
-
 def is_switched_on() -> bool:
     return len(settings.OPERATOR_TOKENS) > 0
