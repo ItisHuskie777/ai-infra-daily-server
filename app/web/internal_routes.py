@@ -1,5 +1,6 @@
 from typing import Annotated
 
+import pydantic
 from fastapi import APIRouter
 from fastapi import Depends
 from fastapi import Request
@@ -27,6 +28,14 @@ async def show_metrics() -> Response:
     return Response(metrics.render(), media_type=metrics.CONTENT_TYPE)
 
 
+def _parsed(body: bytes) -> FlagChange | None:
+    try:
+        return FlagChange.model_validate_json(body)
+    except pydantic.ValidationError:
+        # NOTE: Pydantic reports an invalid document by raising.
+        return None
+
+
 async def _record(
     ctx: Ctx, request: Request, action: str, token_index: int | None, **detail: object
 ) -> None:
@@ -52,13 +61,20 @@ type Index = Annotated[int | None, Depends(access.operator_index)]
 
 
 @operator_router.post("/flags")
-async def change_flag(
-    request: Request, ctx: Ctx, index: Index, change: FlagChange
-) -> JSONResponse:
+async def change_flag(request: Request, ctx: Ctx, index: Index) -> JSONResponse:
+    """Reads the body itself: the framework would answer a malformed one before this
+    could check the token and write the audit log."""
     if index is None:
         await _record(ctx, request, "internal.flags", None)
 
         return _refused()
+
+    change = _parsed(await request.body())
+
+    if change is None:
+        await _record(ctx, request, "internal.flags", index, malformed=True)
+
+        return JSONResponse({"error": "invalid_request"}, status_code=422)
 
     async with ctx.database.atomic():
         await ctx.system_flags.change(

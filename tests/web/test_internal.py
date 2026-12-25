@@ -69,6 +69,23 @@ class TestOperatorRoutes:
         assert {entry[0] for entry in entries} == {"refused"}
         assert await site.value("SELECT count(*) FROM system_flags") == 0
 
+    async def test_a_malformed_call_is_audited_and_changes_nothing(
+        self, site: Site
+    ) -> None:
+        site.private.add(_TOKEN)
+        codes = [
+            (
+                await site.scraper().post(
+                    "/internal/flags", content=b'{"flag":"other"}', headers=headers
+                )
+            ).status_code
+            for headers in (_BEARER, {})
+        ]
+
+        assert codes == [422, 401]
+        assert len(await _entries(site)) == 2
+        assert await site.value("SELECT count(*) FROM system_flags") == 0
+
     async def test_a_content_run_cannot_be_started_and_says_so(
         self, site: Site
     ) -> None:

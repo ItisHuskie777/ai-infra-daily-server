@@ -7,10 +7,13 @@ from app import cli
 from app import keys
 from app.adapters import http
 from app.adapters.database import ImplementsDatabase
+from app.commands import _common
 from app.commands import admin
 from app.repositories import StoreError
 from app.result import OnSuccess
 from app.web import context
+from tests.fakes.database import FaultyDatabase
+from tests.instrumentation.logs import interface_record
 from tests.web.site import ANN
 from tests.web.site import BOB
 from tests.web.site import Site
@@ -102,6 +105,28 @@ class TestUsers:
 
         assert ANN not in capsys.readouterr().out
         assert await _audit(site) == []
+
+
+class TestFailure:
+    async def test_an_unexpected_error_is_logged_without_its_text(
+        self,
+        site: Site,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        faulty = FaultyDatabase(site.store)
+        faulty.fail_at(1)
+        monkeypatch.setattr(_common, "open_database", lambda: faulty)
+        arguments = cli._build_parser().parse_args(
+            ["admin", "pause", "delivery_paused", "--actor", "ops"]
+        )
+
+        assert await admin.run(arguments) == 1
+
+        record = interface_record(caplog, "Operator command failed.")
+        assert record["error"] == "InjectedFault"
+        assert "write 1 failed" not in capsys.readouterr().out
 
 
 class TestLeavers:
