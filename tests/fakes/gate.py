@@ -61,6 +61,9 @@ from app import settings
 from app.adapters.database import ImplementsDatabase
 from app.adapters.database import Params
 from app.adapters.database import Row
+from app.adapters.email import BatchFailure
+from app.adapters.email import EmailMessage
+from app.adapters.email import SentBatch
 from app.adapters.http import HttpResponse
 from app.context import AbstractContext
 from app.models import Source
@@ -514,6 +517,14 @@ class GatedEmail(RecordingEmail):
             text=text,
             idempotency_key=idempotency_key,
         )
+
+    @override
+    async def send_batch(
+        self, messages: Sequence[EmailMessage], *, idempotency_key: str
+    ) -> SentBatch | BatchFailure:
+        await self._gate.passage(f"email-batch:{idempotency_key}")
+
+        return await super().send_batch(messages, idempotency_key=idempotency_key)
 
 
 def _statement(sql: str) -> str:
