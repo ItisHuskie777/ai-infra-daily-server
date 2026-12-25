@@ -9,11 +9,15 @@ from app.models import DigestSection
 from app.models import ItemKind
 from app.models import RankedEvent
 from app.models import SourceItem
+from app.pipeline.embed import build_embedding_text
 from app.repositories import EditionControl
 from app.result import is_error
 from tests.fakes.content_world import FULL_EDITION
 from tests.fakes.content_world import GROUPS
 from tests.fakes.content_world import ContentWorld
+from tests.fakes.content_world import numbers_of
+from tests.fakes.embeddings import planted
+from tests.fakes.embeddings import unit
 from tests.fakes.llm import SUMMARY
 
 
@@ -120,11 +124,12 @@ class TestWithdrawnEvents:
     async def test_the_events_merged_into_its_entry_are_withdrawn_too(
         self, content: ContentWorld
     ) -> None:
-        def join_the_first_two(user: str) -> dict[str, object]:
-            return {"same_story": [[0, 1]]}
+        # Too far apart for the clustering, and near enough for one story.
+        for title, vector in (("Tale one", unit(0)), ("Tale two", planted(0.69))):
+            for item in content.publish_items(title=title):
+                content.embeddings.plant(build_embedding_text(item), vector)
 
-        content.publish_items(4)
-        content.llm.on(GROUPS, join_the_first_two)
+        content.llm.on(GROUPS, lambda user: {"same_story": [numbers_of(user, "Tale")]})
         first = await content.run()
 
         rows = await content.rows(
