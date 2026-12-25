@@ -81,6 +81,31 @@ RECORDS: tuple[Record, ...] = (
         "anomaly",
     ),
     Record(
+        "app.adapters.email",
+        "error",
+        "Email provider refused a batch.",
+        {
+            "status": "HTTP status of the provider's answer",
+            "code": "the provider's name of the error, or null",
+            "error": "the `EmailError` the caller gets",
+            "messages": "number of messages in the batch",
+        },
+        "The email provider answered a batch with a status outside 2xx.",
+        "anomaly",
+    ),
+    Record(
+        "app.adapters.email",
+        "warning",
+        "Email provider accepted a batch without an id per message.",
+        {
+            "messages": "number of messages in the batch",
+            "ids": "number of ids in the answer",
+        },
+        "The messages are sent, but their ids are not known, so a later bounce cannot "
+        "be matched by id.",
+        "anomaly",
+    ),
+    Record(
         "app.adapters.http",
         "warning",
         "Refused a request to a URL with no public address.",

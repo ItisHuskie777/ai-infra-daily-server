@@ -25,6 +25,7 @@ from app.result import OnSuccess
 from tests.fakes.email import RecordingEmail
 from tests.fakes.http import TableHttp
 from tests.fakes.http import response
+from tests.instrumentation import logs
 
 ENDPOINT = "https://api.resend.com/emails"
 
@@ -214,9 +215,14 @@ class TestResendBatch:
         "body", ["", "<html>", "{}", '{"data": []}', '{"data": [{"id": "m-0"}]}']
     )
     async def test_an_accepted_batch_stays_accepted_when_its_ids_cannot_be_read(
-        self, body: str
+        self, body: str, caplog: pytest.LogCaptureFixture
     ) -> None:
         assert await refusal(200, body) == SentBatch(message_ids=(None, None))
+
+        record = logs.interface_record(
+            caplog, "Email provider accepted a batch without an id per message."
+        )
+        assert record["messages"] == 2
 
     @pytest.mark.parametrize(
         ("status", "name", "error"),
@@ -290,9 +296,9 @@ class TestResendBatch:
     ) -> None:
         await refusal(422, '{"name": "validation_error", "message": "a@example.org"}')
 
-        (record,) = caplog.records
-        assert vars(record)["code"] == "validation_error"
-        assert "a@example.org" not in str(vars(record))
+        record = logs.interface_record(caplog, "Email provider refused a batch.")
+        assert record["code"] == "validation_error"
+        assert "a@example.org" not in str(record)
 
 
 class TestBatchRecorder:
