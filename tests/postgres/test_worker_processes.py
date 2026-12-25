@@ -228,6 +228,9 @@ async def test_a_worker_killed_at_any_step_costs_nobody_a_digest_and_doubles_non
 async def test_a_digest_that_kills_its_worker_ends_and_the_others_arrive_once(
     world: DeliveryWorld, site: Site
 ) -> None:
+    """Twice it is one of an ordinary batch and takes the others along, which costs them
+    the time of two claims. Then it is alone."""
+
     users = await world.add_users(_USERS)
     await world.add_edition()
     await world.enqueue()
@@ -260,7 +263,7 @@ async def test_a_digest_that_kills_its_worker_ends_and_the_others_arrive_once(
         "SELECT lost_claims FROM deliveries WHERE user_id <> ?", (fatal,)
     )
 
-    assert {row["lost_claims"] for row in rows} == {1}
+    assert {row["lost_claims"] for row in rows} == {2}
 
 
 async def test_several_workers_send_one_digest_to_each_reader_over_two_days(

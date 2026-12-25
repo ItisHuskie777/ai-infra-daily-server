@@ -25,6 +25,7 @@ from app.delivery.editions import Editions
 from app.delivery.editions import Offers
 from app.delivery.editions import PreparedEdition
 from app.delivery.sending import Sender
+from app.repositories.deliveries import LOST_CLAIMS
 from app.repositories.deliveries import ClaimedDelivery
 from app.repositories.deliveries import DeliveryPins
 from app.repositories.recipients import Recipient
@@ -38,6 +39,7 @@ _MAX_IN_FLIGHT = 4
 _SWEEP_LIMIT = 1_000
 _BATCHES_GIVEN_UP_AT_ONCE = 100
 _RETRY_SECONDS = 60.0
+_IDS_LOGGED = 20
 _NOTHING_NEW = "nothing_new"
 # Far above what the lookback of a week holds.
 _SUMMARIES_KEPT = 20_000
@@ -172,8 +174,16 @@ class DigestLoop:
             max_attempts=settings.MAX_DELIVERY_ATTEMPTS, limit=_SWEEP_LIMIT
         )
 
-        for state, count in ended.items():
-            metrics.DELIVERIES.increment(count, state=state)
+        for delivery in ended:
+            metrics.DELIVERIES.increment(state=delivery.state)
+
+        lost = sorted(one.id for one in ended if one.error == LOST_CLAIMS)
+
+        if len(lost) > 0:
+            logger.warning(
+                "Digests ended because their workers were lost every time.",
+                extra={"count": len(lost), "deliveries": lost[:_IDS_LOGGED]},
+            )
 
         while unresolved := await self._ctx.batches.claim_unresolved(
             self._ctx.worker,

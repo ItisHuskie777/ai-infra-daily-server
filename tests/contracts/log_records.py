@@ -87,6 +87,18 @@ RECORDS: tuple[Record, ...] = (
     Record(
         "app.adapters.postgres",
         "warning",
+        "A database statement failed; trying again.",
+        {
+            "error": "name of the exception",
+            "attempt": "how many times it has been tried",
+        },
+        "The server undid a statement because of a deadlock, a conflict or a lock it "
+        "waited for too long, or the connection broke under a read.",
+        "anomaly",
+    ),
+    Record(
+        "app.adapters.postgres",
+        "warning",
         "Database connections were still in use at closing.",
         {},
         "The process ends while a statement runs; its connection is cut.",
@@ -672,6 +684,17 @@ RECORDS: tuple[Record, ...] = (
         {"batch_id": "id of the batch", "attempts": "attempts so far, with this one"},
         "The batch of a worker that died is repeated after a setting, a key or the "
         "program changed. It keeps its key, so nobody gets two digests.",
+        "anomaly",
+    ),
+    Record(
+        "app.delivery.digests",
+        "warning",
+        "Digests ended because their workers were lost every time.",
+        {
+            "count": "how many the sweep ended for this reason",
+            "deliveries": "ids of the first twenty",
+        },
+        "Every claim on a digest ran out: it probably kills the worker that has it.",
         "anomaly",
     ),
     Record(

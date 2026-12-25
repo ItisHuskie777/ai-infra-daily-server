@@ -76,6 +76,10 @@ tests:
         values: "0 3600x599"
       - series: aid_edition_age_seconds{job="aid-api",instance="b"}
         values: "0x600"
+      - series: aid_maintenance_age_seconds{job="aid-deliver",instance="a"}
+        values: "0 86400x599"
+      - series: aid_maintenance_age_seconds{job="aid-api",instance="b"}
+        values: "0x600"
       - series: aid_content_runs_total{job="aid-deliver",instance="a",outcome="published"}
         values: "0x59 1+0x540"
       - series: aid_content_runs_total{job="aid-api",instance="b",outcome="published"}
@@ -253,6 +257,15 @@ tests:
         exp_alerts: []
       - eval_time: 600m
         alertname: AidEditionStale
+        exp_alerts: []
+      - eval_time: 70m
+        alertname: AidMaintenanceStale
+        exp_alerts: []
+      - eval_time: 310m
+        alertname: AidMaintenanceStale
+        exp_alerts: []
+      - eval_time: 600m
+        alertname: AidMaintenanceStale
         exp_alerts: []
       - eval_time: 70m
         alertname: AidContentRunsFailing
@@ -778,6 +791,45 @@ tests:
               summary: The newest edition is over four and a half hours old; at six digests wait.
               description: "Age: 5h 0m 0s."
               runbook: docs/operations/runbooks/edition-stale.md#the-edition-is-old
+
+  - name: the maintenance has not succeeded for two days, or never since the installation
+    interval: 1m
+    input_series:
+      - series: aid_maintenance_age_seconds{job="aid-deliver",instance="a"}
+        values: "0+60x3600"
+      - series: aid_maintenance_age_seconds{job="aid-api",instance="b"}
+        values: "0x3600"
+    alert_rule_test:
+      - eval_time: 24h
+        alertname: AidMaintenanceStale
+        exp_alerts: []
+      - eval_time: 50h
+        alertname: AidMaintenanceStale
+        exp_alerts: []
+      - eval_time: 51h
+        alertname: AidMaintenanceStale
+        exp_alerts:
+          - exp_labels:
+              severity: ticket
+            exp_annotations:
+              summary: No daily maintenance has succeeded for over 50 hours.
+              description: "Since the last success or the installation: 2d 3h 0m 0s."
+              runbook: docs/operations/runbooks/maintenance-failed.md#the-maintenance-has-not-succeeded
+
+  - name: one failed maintenance is made good by the run of the next day
+    interval: 1m
+    input_series:
+      - series: aid_maintenance_age_seconds{job="aid-deliver",instance="a"}
+        values: "0+60x2880 0+60x720"
+      - series: aid_maintenance_age_seconds{job="aid-api",instance="b"}
+        values: "0x3601"
+    alert_rule_test:
+      - eval_time: 48h
+        alertname: AidMaintenanceStale
+        exp_alerts: []
+      - eval_time: 60h
+        alertname: AidMaintenanceStale
+        exp_alerts: []
 
   - name: three runs in three hours end in three ways, and one of them lost its lease
     interval: 1m

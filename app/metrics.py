@@ -265,6 +265,10 @@ LAST_CONTENT_SUCCESS_TIMESTAMP = Gauge(
     "aid_last_content_success_timestamp_seconds",
     "When a content run last published an edition.",
 )
+MAINTENANCE_AGE_SECONDS = Gauge(
+    "aid_maintenance_age_seconds",
+    "Time since a maintenance run last succeeded, or since the installation.",
+)
 
 DELIVERIES = Counter(
     "aid_deliveries_total",
