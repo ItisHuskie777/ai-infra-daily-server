@@ -16,7 +16,7 @@ notice for readers. Every decision marked **open** belongs to the company and ha
 | Answers to feedback and quiz links | `reactions` | To choose the stories | With the account |
 | Bounces, complaints and delivery reports | `email_events` | To stop mail that is not wanted | 90 days, or with the account |
 | Sessions, login tokens (only as hashes) | `sessions`, `login_tokens` | To sign in | Until they expire: 30 days and 15 minutes at most |
-| Keyed hash of the address, as proof that this browser was logged in to it | Cookie `__Host-known`, in the browser only | So that strangers cannot use up the login mails of a reader | One year, or until the account is deleted there |
+| A random number for the browser, the user id, and a keyed hash of both with the address, as proof that this browser was logged in to the account | Cookie `__Host-known`, in the browser only | So that strangers cannot use up the login mails of a reader | One year, also after logout, or until the account is deleted there. Without the account it proves nothing |
 | Address and purpose of a login mail | `outbox` | To send it | Deleted when sent, after one hour at the latest |
 | Keyed hash of an address, reason | `suppressions` | To never write again to somebody who complained | Not limited; survives the account |
 | Keyed hash of an address or client, count | `rate_limits` | Against abuse | 1 day |
