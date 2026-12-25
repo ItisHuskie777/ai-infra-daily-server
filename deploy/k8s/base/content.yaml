@@ -1,0 +1,61 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: aid-content
+  labels:
+    app.kubernetes.io/name: aid-content
+spec:
+  schedule: "5 * * * *"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 5
+  jobTemplate:
+    spec:
+      # Above CONTENT_RUN_DEADLINE_MINUTES (45), so that the run ends itself and records
+      # why, and below the hour, so that a stuck pod does not cost the next run.
+      activeDeadlineSeconds: 3300
+      # The next hour or day is the retry.
+      backoffLimit: 0
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: aid-content
+            app.kubernetes.io/part-of: ai-infra-daily
+        spec:
+          serviceAccountName: aid-content
+          restartPolicy: Never
+          terminationGracePeriodSeconds: 60
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: content
+              image: aid-content
+              args: ["aid", "content", "--once"]
+              envFrom:
+                - configMapRef:
+                    name: aid-content
+                - secretRef:
+                    name: aid-content
+              resources:
+                requests:
+                  cpu: "1"
+                  memory: 4Gi
+                limits:
+                  memory: 6Gi
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              volumeMounts:
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: tmp
+              emptyDir:
+                sizeLimit: 512Mi
