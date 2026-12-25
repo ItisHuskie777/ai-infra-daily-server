@@ -5,6 +5,7 @@ import re
 
 import pytest
 
+from app.adapters.llm import LlmError
 from app.content_figures import ContentOutcome
 from tests.fakes.content_world import FULL_EDITION
 from tests.fakes.content_world import GROUPS
@@ -79,31 +80,60 @@ class TestMerge:
 
 
 class TestScores:
-    async def test_a_batch_scored_worthless_is_neither_believed_nor_stored(
-        self, content: ContentWorld, caplog: pytest.LogCaptureFixture
+    async def test_a_hostile_title_costs_no_more_than_its_small_batch(
+        self, content: ContentWorld
     ) -> None:
         content.publish_items(title=_HOSTILE)
         content.llm.on(SCORE_SHEET, _wiping_out)
 
-        first = await content.run()
+        result = await content.run()
 
-        batches = logs.interface_records(
-            caplog,
-            "The model scored nearly a whole batch as worthless; using heuristic "
-            "scores.",
-        )
+        # Of 25 events two batches; the spoilt one, of 15 or of 10, again in threes.
+        assert len(content.llm.calls_for(SCORE_SHEET)) in {2 + 5, 2 + 4}
+        assert await _zeros(content) <= 2
+        assert result.figures.entries >= FULL_EDITION + 1 - 2
+        assert result.figures.outcome is ContentOutcome.PUBLISHED
+        assert result.figures.fallback_ratio == 0
 
-        # Which batch the item is in depends on the order of the ids.
-        spoilt = batches[0]["events"]
-        assert spoilt in {_BATCH, FULL_EDITION + 1 - _BATCH}
-        assert first.figures.fallback_ratio == round(spoilt / (FULL_EDITION + 1), 4)
-        assert await _zeros(content) == 0
+    async def test_an_honest_worthless_batch_is_believed_and_stored(
+        self, content: ContentWorld
+    ) -> None:
+        """Fifteen papers that nobody needs, on an ordinary day."""
 
-        content.llm.on(SCORE_SHEET, score_in_four_sections)
+        await content.run()
+        content.publish_items(_BATCH, title="A paper on nothing")
+        before = len(content.llm.calls_for(SCORE_SHEET))
+        content.llm.on(SCORE_SHEET, lambda user: _scores_for(user, others=0.0))
+
         second = await content.run()
 
-        assert second.figures.entries == FULL_EDITION + 1
+        assert len(content.llm.calls_for(SCORE_SHEET)) - before == 1 + 5
+        assert await _zeros(content) == _BATCH
+        assert second.figures.outcome is ContentOutcome.PUBLISHED
+        assert second.figures.entries == FULL_EDITION
         assert second.figures.fallback_ratio == 0
+
+        await content.run()
+
+        assert len(content.llm.calls_for(SCORE_SHEET)) - before == 1 + 5
+
+    async def test_a_small_batch_that_fails_gets_the_heuristic_scores(
+        self, content: ContentWorld
+    ) -> None:
+        content.publish_items(title=_HOSTILE)
+
+        def failing_the_second_time(user: str) -> Reply:
+            if len(re.findall(r"(?m)^Event evt-", user)) <= 3:
+                return LlmError.BUDGET_SPENT
+
+            return _wiping_out(user)
+
+        content.llm.on(SCORE_SHEET, failing_the_second_time)
+
+        result = await content.run()
+
+        assert result.figures.fallback_ratio in {15 / 25, 10 / 25}
+        assert await _zeros(content) == 0
 
     async def test_a_reply_cannot_score_the_events_of_another_batch(
         self, content: ContentWorld

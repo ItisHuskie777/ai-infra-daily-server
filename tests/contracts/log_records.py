@@ -628,15 +628,6 @@ RECORDS: tuple[Record, ...] = (
         "anomaly",
     ),
     Record(
-        "app.pipeline.rank",
-        "warning",
-        "The model scored nearly a whole batch as worthless; using heuristic scores.",
-        {"events": "number of events in the batch"},
-        "At least 80 % of a batch of five or more got a score near zero. A page may "
-        "have told the model to do so. The scores are not stored.",
-        "anomaly",
-    ),
-    Record(
         "app.pipeline.same_story",
         "warning",
         "The model grouped stories that are not alike; they stay apart.",
