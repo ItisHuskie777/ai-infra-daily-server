@@ -225,6 +225,7 @@ def environments(
         "SECRET_KEYS": secrets.token_hex(32),
         "EMAIL_HMAC_KEYS": secrets.token_hex(32),
         "PUBLIC_BASE_URL": "https://digest.example.org",
+        "SUPPORT_EMAIL": "support@example.org",
     }
 
     return {
@@ -233,7 +234,6 @@ def environments(
             "DATABASE_URL": api_url,
             "RESEND_WEBHOOK_SECRETS": f"whsec_{webhook_key}",
             "SIGNUP_ALLOWED_DOMAINS": "example.org",
-            "SUPPORT_EMAIL": "support@example.org",
             "PRIVACY_URL": "https://example.org/privacy",
         },
         "deliver": shared

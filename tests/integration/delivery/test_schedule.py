@@ -57,11 +57,16 @@ async def _digest_in_state(world: DeliveryWorld, state: str, *, hours: float) ->
     await world.add_edition()
 
     if state != "sent":
-        world.email.batches.script(
-            BatchFailure(error=EmailError.TIMEOUT, retry_after_seconds=5 * 3_600)
-        )
+        world.email.batches.script(BatchFailure(error=EmailError.TIMEOUT))
 
     await world.morning()
+
+    # As if no worker had come to ask again.
+    await world.database.execute(
+        "UPDATE send_batches SET available_at = ?",
+        (to_iso(MORNING + timedelta(hours=5)),),
+    )
+
     await world.advance(hours=hours)
     await world.deliver()
     assert (await world.delivery("ann"))["state"] == state

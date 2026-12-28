@@ -109,14 +109,18 @@ Alert `AidProviderRefusesAccess`. Waiting does not mend this.
   them, or the key is malformed. The log line `The provider refuses every batch; sending stops
   for a while.` has its `code`. Nobody is suppressed, and the digests wait until their cutoff.
   If the key and the domain are right, look for a fault in what a release sends.
+  With the log line `The provider refuses every account mail; they wait.` it was 20 login mails, and
+  sending goes on. If other login mails arrive, somebody asks for mail to addresses that the provider
+  does not take.
 - `quota`: the plan's volume is used up. Somebody with access to billing has to raise it.
   Login mail counts too, so nobody can sign in until then.
 
 ## A batch ended in a conflict
 
 Alert `AidEmailConflict`. A batch was repeated under its key with other bytes. The provider
-refused it, so nothing was sent twice, and its digests are counted as sent. The first request
-may or may not have been accepted; the provider's log shows it under the key.
+refused it, so nothing was sent twice. Its digests end as `unknown`: they are not sent again, and they
+count against [the objective](../slo.md#digests-on-time). The first request may or may not have been
+accepted; the provider's log shows it under the key.
 
 A batch from which a reader was taken out, because they left before the repeat, ends in the same
 way on purpose: its error is `reader_left`, and it raises no alert.

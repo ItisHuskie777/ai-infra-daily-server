@@ -131,7 +131,7 @@ class Sender:
 
     async def give_up(self, batch: SendBatch, *, was_asked: bool, error: str) -> None:
         """Ends a batch that must not be repeated. If the provider was asked, its
-        digests may have gone out, so they count as sent and are not made again."""
+        digests may have gone out, so they end as `unknown` and are not made again."""
 
         state = "unknown" if was_asked else "expired"
 

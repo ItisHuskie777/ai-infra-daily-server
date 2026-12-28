@@ -236,12 +236,14 @@ EMAIL_PROVIDER_BASE_URL = _text(
 ).rstrip("/")
 EMAIL_FROM_DIGEST = _text("EMAIL_FROM_DIGEST")
 EMAIL_FROM_TRANSACTIONAL = _text("EMAIL_FROM_TRANSACTIONAL")
-# Messages per second over all workers.
+# Messages per second over all workers: what the provider agreed to.
 EMAIL_SENDS_PER_SECOND = _decimal("EMAIL_SENDS_PER_SECOND", 50.0, low=0.1, high=10_000)
 # Resend counts requests for the whole account, and one mail to log in is one too.
 EMAIL_REQUESTS_PER_SECOND = _decimal(
     "EMAIL_REQUESTS_PER_SECOND", 10.0, low=0.1, high=10_000
 )
+# Slows the digests of a new domain and no login mail. 0 is no limit of its own.
+DIGEST_SENDS_PER_SECOND = _decimal("DIGEST_SENDS_PER_SECOND", 0.0, low=0, high=10_000)
 TRANSACTIONAL_SHARE = _decimal("TRANSACTIONAL_SHARE", 0.1, low=0.01, high=0.9)
 EMAIL_BATCH_MAX_BYTES = _integer(
     "EMAIL_BATCH_MAX_BYTES", 8_000_000, low=100_000, high=40_000_000
@@ -455,6 +457,7 @@ REQUIRED: dict[Command, tuple[str, ...]] = {
         "RESEND_API_KEY",
         "EMAIL_FROM_DIGEST",
         "EMAIL_FROM_TRANSACTIONAL",
+        "SUPPORT_EMAIL",
         "PUBLIC_BASE_URL",
         "COMPANY_ADDRESS",
     ),
@@ -505,6 +508,7 @@ OPTIONAL: dict[Command, tuple[str, ...]] = {
         "EMAIL_PROVIDER_BASE_URL",
         "EMAIL_SENDS_PER_SECOND",
         "EMAIL_REQUESTS_PER_SECOND",
+        "DIGEST_SENDS_PER_SECOND",
         "TRANSACTIONAL_SHARE",
         "EMAIL_BATCH_MAX_BYTES",
         "DELIVERY_WORKERS",
@@ -768,6 +772,14 @@ def _serve_problems() -> list[str]:
     return problems
 
 
+def _reply_problems() -> list[str]:
+    if SUPPORT_EMAIL == "" or _DOMAIN.fullmatch(domain_of(SUPPORT_EMAIL)) is not None:
+        return []
+
+    # NOTE: The provider would refuse every mail for it, and no address of a reader.
+    return ["SUPPORT_EMAIL must be an address, since the mails name it for answers"]
+
+
 def _sender_problems() -> list[str]:
     senders = {
         "EMAIL_FROM_DIGEST": EMAIL_FROM_DIGEST,
@@ -797,6 +809,7 @@ def _deliver_problems() -> list[str]:
     problems = [
         *_key_problems(),
         *_sender_problems(),
+        *_reply_problems(),
         *_url_problems("PUBLIC_BASE_URL", PUBLIC_BASE_URL, loopback_allowed=True),
         *_url_problems(
             "EMAIL_PROVIDER_BASE_URL", EMAIL_PROVIDER_BASE_URL, loopback_allowed=True

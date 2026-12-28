@@ -70,6 +70,8 @@ class TestMails:
         assert f'href="{url}"' in message.html
         assert message.html.count("href=") == 1
         assert settings.COMPANY_ADDRESS in message.text
+        assert message.reply_to == settings.SUPPORT_EMAIL
+        assert dict(message.headers) == {"X-Auto-Response-Suppress": "OOF, AutoReply"}
 
     async def test_the_code_and_the_language_of_the_request_are_in_the_mail(
         self, world: DeliveryWorld
@@ -255,6 +257,66 @@ class TestFailures:
         logs.interface_record(
             caplog, "The provider refuses every account mail; they wait."
         )
+
+    async def test_addresses_that_are_refused_keep_nobody_waiting(
+        self, world: DeliveryWorld
+    ) -> None:
+        """A stranger asks for mail to fifty addresses that the provider refuses, and
+        for as many again every ten minutes."""
+
+        strangers = [f"stranger-{index:03}" for index in range(100)]
+        world.email = PickyEmail(*strangers)
+        loop = OutboxLoop(world.context(), asyncio.Event())
+        late: list[str] = []
+
+        for minute in range(20):
+            if minute % 10 == 0:
+                for name in strangers[minute * 5 : minute * 5 + 50]:
+                    await world.add_mail(name)
+
+            await world.add_mail(f"reader-{minute:02}")
+
+            while await loop.step():
+                pass
+
+            if f"reader-{minute:02}" not in world.recipients:
+                late.append(f"reader-{minute:02}")
+
+            await world.advance(minutes=1)
+
+        assert late == []
+
+    async def test_a_mail_that_was_never_refused_is_claimed_first(
+        self, world: DeliveryWorld
+    ) -> None:
+        strangers = [f"stranger-{index:02}" for index in range(12)]
+        world.email = PickyEmail(*strangers)
+
+        for name in strangers:
+            await world.add_mail(name, minutes=60)
+
+        await _send(world)
+        await world.advance(minutes=5)
+        await world.add_mail("the-reader")
+
+        claimed = await world.context().outbox.claim("worker", limit=2, seconds=60)
+
+        assert len(claimed) == 2
+        assert claimed[0].id == "the-reader"
+
+    async def test_a_wait_of_hours_is_not_believed(self, world: DeliveryWorld) -> None:
+        await world.add_mail("ann")
+
+        world.email.batches.script(
+            BatchFailure(error=EmailError.QUOTA, status=429, retry_after_seconds=36_000)
+        )
+
+        await _send(world)
+        await world.advance(minutes=5)
+
+        await _send(world)
+
+        assert world.recipients == ["ann"]
 
     async def test_a_mail_that_was_refused_by_mistake_arrives(
         self, world: DeliveryWorld

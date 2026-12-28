@@ -340,7 +340,8 @@ LAST_ENQUEUE_TIMESTAMP = Gauge(
     "When this worker last looked for due digests without a failure; 0 before that.",
 )
 LAST_TICK_TIMESTAMP = Gauge(
-    "aid_last_tick_timestamp_seconds", "When this worker last finished a loop."
+    "aid_last_tick_timestamp_seconds",
+    "When this worker last finished a loop or waited for its rate.",
 )
 
 EMAIL_BATCHES = Counter(

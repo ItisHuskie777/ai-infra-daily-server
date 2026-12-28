@@ -8,6 +8,7 @@ from datetime import timedelta
 from app import logging
 from app import settings
 from app import texts
+from app.adapters.email import NO_AUTOMATIC_ANSWER
 from app.adapters.email import BatchFailure
 from app.adapters.email import EmailError
 from app.adapters.email import EmailMessage
@@ -25,6 +26,8 @@ logger = logging.get_logger(__name__)
 _CLAIM_LIMIT = 10
 _KEEP_SECONDS = 3_600.0
 _PURGE_SECONDS = 60.0
+# So many in a row can be the fault of the account and not of the addresses.
+_REFUSALS_FOR_AN_ALARM = 20
 
 
 def _filled(wording: WordedMail) -> WordedMail:
@@ -82,6 +85,8 @@ def message_for(mail: OutboxMail) -> EmailMessage:
         sender=settings.EMAIL_FROM_TRANSACTIONAL,
         to=mail.email,
         subject=wording.subject,
+        reply_to=settings.SUPPORT_EMAIL,
+        headers=(NO_AUTOMATIC_ANSWER,),
         html=html,
         text="\n\n".join(
             [
@@ -106,6 +111,7 @@ class OutboxLoop:
         "_budget",
         "_ctx",
         "_purged_at",
+        "_refusals",
         "_refused_at",
         "_stop",
     )
@@ -129,6 +135,7 @@ class OutboxLoop:
         # first refused, by the clock of the database.
         self._accepted_at: datetime | None = None
         self._refused_at: dict[str, datetime] = {}
+        self._refusals = 0
 
     async def run(self) -> None:
         while not self._stop.is_set():
@@ -244,6 +251,7 @@ class OutboxLoop:
             return
 
         self._breaker.accepted()
+        self._refusals = 0
         self._accepted_at = now
         await self._store_end(mail)
 
@@ -292,10 +300,7 @@ class OutboxLoop:
 
         if first is None:
             self._refused_at[mail.id] = await self._ctx.database.now()
-
-            if self._breaker.refused(now=time.monotonic()):
-                sending.count_refusals()
-                logger.error("The provider refuses every account mail; they wait.")
+            self._note_refusal()
         elif self._accepted_at is not None and self._accepted_at > first:
             del self._refused_at[mail.id]
             await self._ctx.outbox.fail(mail)
@@ -303,5 +308,18 @@ class OutboxLoop:
             return
 
         await self._ctx.outbox.release(
-            mail, delay_seconds=sending.wait_after_refusal(mail.attempts)
+            mail,
+            delay_seconds=sending.wait_after_refusal(mail.attempts),
+            was_refused=True,
         )
+
+    def _note_refusal(self) -> None:
+        """Raises the alarm and stops nothing. A stranger chooses the addresses of these
+        mails, and could otherwise keep everybody from logging in. The account mails
+        have a rate of their own, and each waits longer after every refusal."""
+
+        self._refusals += 1
+
+        if self._refusals % _REFUSALS_FOR_AN_ALARM == 0:
+            sending.count_refusals()
+            logger.error("The provider refuses every account mail; they wait.")

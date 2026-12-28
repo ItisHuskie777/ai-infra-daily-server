@@ -10,6 +10,7 @@ from datetime import datetime
 from datetime import timedelta
 
 from app import settings
+from app.adapters.email import NO_AUTOMATIC_ANSWER
 from app.adapters.email import EmailMessage
 from app.delivery.editions import PreparedEdition
 from app.delivery.select import Choice
@@ -298,7 +299,8 @@ def render_digest(
             subject=rendered.subject,
             html=rendered.html,
             text=rendered.text,
-            headers=rendered.headers,
+            reply_to=settings.SUPPORT_EMAIL,
+            headers=(*rendered.headers, NO_AUTOMATIC_ANSWER),
         )
     )
 

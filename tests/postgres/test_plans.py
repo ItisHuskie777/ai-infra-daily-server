@@ -249,6 +249,7 @@ async def _change_mails(database: _Recording) -> None:
         claimed_by="worker",
         epoch=1,
         attempts=1,
+        refusals=0,
         expires_at=MORNING,
     )
 

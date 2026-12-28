@@ -37,6 +37,7 @@ DELIVER = {
     "RESEND_API_KEY": "test-mail-key-0123456789",
     "EMAIL_FROM_DIGEST": "Digest <digest@news.example.org>",
     "EMAIL_FROM_TRANSACTIONAL": "Digest <account@mail.example.org>",
+    "SUPPORT_EMAIL": "support@example.org",
     "PUBLIC_BASE_URL": "https://digest.example.org",
     "COMPANY_ADDRESS": "1 Example Street",
 }
@@ -202,6 +203,7 @@ class TestCombinations:
                 "EMAIL_PROVIDER_BASE_URL",
             ),
             ("deliver", {"EMAIL_FROM_DIGEST": "nobody"}, "EMAIL_FROM_DIGEST"),
+            ("deliver", {"SUPPORT_EMAIL": "nobody"}, "SUPPORT_EMAIL"),
             (
                 "deliver",
                 {"EMAIL_FROM_TRANSACTIONAL": "other@NEWS.example.org"},

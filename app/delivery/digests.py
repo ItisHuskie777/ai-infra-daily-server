@@ -88,7 +88,8 @@ class DigestLoop:
 
         self._budget = pace.SendBudget(
             per_second=digests_per_second(),
-            capacity=MAX_BATCH_MESSAGES,
+            # Not a full batch at any rate: a slow one is there to spread the digests.
+            capacity=_claim_size(ctx),
             now=time.monotonic(),
         )
 
@@ -280,6 +281,8 @@ class DigestLoop:
 
                 return True
 
+            # A slow rate is waited for longer than a worker may stand still.
+            metrics.LAST_TICK_TIMESTAMP.set(time.time())
             await pause(self._stop, min(wait, self._ctx.timings.idle))
 
     async def _deliver(self, now: datetime) -> bool:
@@ -342,11 +345,7 @@ class DigestLoop:
 
         claimed = await self._ctx.deliveries.claim(
             self._ctx.worker,
-            limit=pace.claim_size(
-                per_second=digests_per_second(),
-                claim_seconds=self._ctx.timings.claim,
-                largest=MAX_BATCH_MESSAGES,
-            ),
+            limit=_claim_size(self._ctx),
             seconds=self._ctx.timings.claim,
             max_attempts=settings.MAX_DELIVERY_ATTEMPTS,
             regular_due_by=None if offers.regular is None else offers.regular.due_by,
@@ -588,10 +587,17 @@ class DigestLoop:
 def digests_per_second() -> float:
     """What this worker may send, after the share kept for confirmation and login."""
 
-    return (
-        settings.EMAIL_SENDS_PER_SECOND
-        * (1 - settings.TRANSACTIONAL_SHARE)
-        / settings.DELIVERY_WORKERS
+    agreed = settings.EMAIL_SENDS_PER_SECOND * (1 - settings.TRANSACTIONAL_SHARE)
+    own = settings.DIGEST_SENDS_PER_SECOND or agreed
+
+    return min(own, agreed) / settings.DELIVERY_WORKERS
+
+
+def _claim_size(ctx: DeliveryContext) -> int:
+    return pace.claim_size(
+        per_second=digests_per_second(),
+        claim_seconds=ctx.timings.claim,
+        largest=MAX_BATCH_MESSAGES,
     )
 
 

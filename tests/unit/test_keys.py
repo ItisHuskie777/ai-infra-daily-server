@@ -126,7 +126,6 @@ class TestNormaliseEmail:
             ("a@bücher.example", "a@xn--bcher-kva.example"),
             ("a@XN--BCHER-KVA.example", "a@xn--bcher-kva.example"),
             ("a@bu\u0308cher.example", "a@xn--bcher-kva.example"),
-            ("用户@example.org", "用户@example.org"),
         ],
     )
     def test_spellings_of_one_address_become_one(
@@ -159,6 +158,8 @@ class TestNormaliseEmail:
             "reader\u202e@example.org",
             "reader\u200b@example.org",
             "reader@example.org\n",
+            "\u00fcser@example.org",
+            "us\u0435r@example.org",
             "a" * 65 + "@example.org",
             f"a@{'b' * 64}.org",
         ],

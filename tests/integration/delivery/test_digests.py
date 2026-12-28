@@ -3,6 +3,7 @@ import json
 
 import pytest
 
+from app import metrics
 from app import settings
 from app.delivery.digests import DigestLoop
 from app.models import ItemKind
@@ -36,6 +37,36 @@ class TestMorning:
         assert str(sent["provider_message_id"]).startswith("msg-")
         assert sent["subject"] == "Story 0"
         assert [batch["state"] for batch in await world.batches()] == ["sent"]
+
+    async def test_an_answer_goes_to_a_person_and_none_is_automatic(
+        self, world: DeliveryWorld
+    ) -> None:
+        await world.add_user("ann")
+        await world.add_edition()
+
+        await world.morning()
+
+        (message,) = world.email.batches.delivered
+        assert message.reply_to == settings.SUPPORT_EMAIL
+        named = dict(message.headers)
+        assert named["X-Auto-Response-Suppress"] == "OOF, AutoReply"
+        assert "List-Unsubscribe" in named
+
+    async def test_a_worker_that_waits_for_its_rate_does_not_look_stalled(
+        self, world: DeliveryWorld, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(settings, "DIGEST_SENDS_PER_SECOND", 0.01)
+        monkeypatch.setattr(metrics.LAST_TICK_TIMESTAMP, "_last", 0.0)
+        await world.add_user("ann")
+        await world.add_edition()
+        await world.enqueue()
+        stop = asyncio.Event()
+        asyncio.get_running_loop().call_later(0.5, stop.set)
+
+        await DigestLoop(world.context(), stop).step()
+
+        assert world.recipients == []
+        assert metrics.LAST_TICK_TIMESTAMP.last_set > 0
 
     async def test_the_placements_name_event_summary_section_and_position(
         self, world: DeliveryWorld

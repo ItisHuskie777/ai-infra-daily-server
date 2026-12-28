@@ -137,7 +137,9 @@ class Breaker:
         return True
 
     def _open(self, now: float, seconds: float) -> float:
-        lasting = max(seconds, 1.0)
+        # What the provider asks for is no more than advice: an answer that names hours
+        # would keep everything back after its cause is gone.
+        lasting = min(max(seconds, 1.0), self._LONGEST_WAIT)
         self._open_until = max(self._open_until, now + lasting)
         self._opened_at = now
 

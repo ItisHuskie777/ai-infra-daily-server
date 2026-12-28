@@ -67,7 +67,7 @@ the service sets limits for a session and `aid migrate` holds a lock in it.
 | `SIGNUP_MAILS_PER_ADDRESS_PER_DAY` | What all clients together may ask for in the name of one address. Also the logins of one known browser in a day, and of all known browsers of an address in an hour | `10` | serve |
 | `SIGNUP_ADDRESSES_PER_IP_PER_HOUR` | Different addresses per hour from one client. A company that signs up faster from behind one address needs this and `SIGNUP_MAILS_PER_HOUR` raised | `1000` | serve |
 | `SIGNUP_REQUESTS_PER_IP_PER_HOUR` | Requests per hour from one client address. A company behind NAT shares one | `10000` | serve |
-| `SUPPORT_EMAIL` | Address shown on the pages | **Required** | serve |
+| `SUPPORT_EMAIL` | Address shown on the pages, to which answers to the mails go | **Required** by `serve`, `deliver` | serve, deliver |
 | `PRIVACY_URL` | Address of the privacy notice | **Required** | serve |
 | `DEFAULT_TIMEZONE` | Timezone of a new account that names none | `UTC` | serve, import-legacy |
 | `DEFAULT_DELIVERY_HOUR` | Delivery hour of a new account | `8` | serve, import-legacy |
@@ -97,7 +97,8 @@ how to set it up, and when `OIDC_TRUST_EMAIL` may be used.
 | `EMAIL_FROM_DIGEST` | Sender of the digests | **Required** | deliver |
 | `EMAIL_FROM_TRANSACTIONAL` | Sender of login mail. Must be on another subdomain | **Required** | deliver |
 | `COMPANY_ADDRESS` | Postal address in the footer of each digest | **Required** | deliver |
-| `EMAIL_SENDS_PER_SECOND` | Messages per second over all workers | `50.0` | deliver |
+| `EMAIL_SENDS_PER_SECOND` | Messages per second over all workers that the provider agreed to | `50.0` | deliver |
+| `DIGEST_SENDS_PER_SECOND` | Digests per second over all workers, for the [warm-up](operations/rollout.md#stages) of a new domain. It slows no login mail, and cannot raise the share of the digests in `EMAIL_SENDS_PER_SECOND`. `0` is no limit of its own | `0` | deliver |
 | `EMAIL_REQUESTS_PER_SECOND` | Requests per second the provider takes from the account. The workers together stay a tenth below it | `10.0` | deliver |
 | `TRANSACTIONAL_SHARE` | Part of that rate kept for login mail | `0.1` | deliver |
 | `EMAIL_BATCH_MAX_BYTES` | Largest request to the provider | `8000000` | deliver |
