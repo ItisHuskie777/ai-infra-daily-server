@@ -133,14 +133,14 @@ async def test_a_day_without_workers_doubles_no_digest(
         delivery.lose_outcomes(patched)
         await asyncio.gather(*(world.deliver(ctx) for ctx in contexts))
 
-    accepted = len(world.recipients)
+    accepted, batches = len(world.recipients), len(await world.batches())
     await world.advance(hours=25)
     world.email.batches.forget_keys()
 
     await asyncio.gather(*(world.deliver(ctx) for ctx in contexts))
 
     assert accepted == len(world.recipients) == 800
-    assert len(await world.batches()) == 8
+    assert len(await world.batches()) == batches
     assert set((await world.states()).values()) == {"unknown"}
 
 

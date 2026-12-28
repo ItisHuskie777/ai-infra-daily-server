@@ -462,7 +462,7 @@ async def _gateway(morning: Morning) -> None:
     ports: list[int] = []
 
     for number in range(1, _SCANNED_APIS + 1):
-        ports.append(load_processes.free_port())
+        ports.append(local_postgres.free_port())
         await morning.processes.start(f"serve-{number}", port=ports[-1])
 
         if not await load_processes.until_ready(f"http://127.0.0.1:{ports[-1]}"):
