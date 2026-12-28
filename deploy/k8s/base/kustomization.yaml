@@ -10,6 +10,7 @@ resources:
   - serviceaccounts.yaml
   - api.yaml
   - deliver.yaml
+  - operator.yaml
   - content.yaml
   - maintain.yaml
   - ingress.yaml

@@ -74,6 +74,16 @@ _PIECES = [
         ("Go to 1.2.3.4:8080 now", "Go to now"),
         ("Open data:text/html;base64,PGI+ now", "Open now"),
         ("Call tel:+441314960000 or javascript:alert`1` now", "Call or now"),
+        # Numbers that a telephone would call.
+        ("Call +1 800 555 0199 now", "Call now"),
+        ("Call (800) 555-0199 or 1-800-555-0199 now", "Call or now"),
+        ("Ring +44 20 7946 0958 now", "Ring now"),
+        ("\u62e8\u625313800138000\u54a8\u8be2", "\u62e8\u6253\u54a8\u8be2"),
+        ("Ring 400-820-8820 or 010-12345678 now", "Ring or now"),
+        # Amounts, dates and scores.
+        ("Raised $1,500,000,000 on 2026-12-28", "Raised $1,500,000,000 on 2026-12-28"),
+        ("13500000000 weights, up +25 points", "13500000000 weights, up +25 points"),
+        ("Sizes 512 128 4096, +12 345 users", "Sizes 512 128 4096, +12 345 users"),
         # What looks like an address and is a name, a number or an abbreviation.
         ("PyTorch drops torch.cuda.amp today", "PyTorch drops torch cuda amp today"),
         ("In torch.nn.functional.", "In torch nn functional."),

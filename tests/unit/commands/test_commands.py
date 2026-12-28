@@ -32,6 +32,7 @@ ADMIN_COMMANDS = [
     "user export a@example.org",
     "users deprovision --file leavers.txt",
     "users deleted --since 2026-12-01",
+    "editions min-hold --minutes 30",
     "digests requeue --date 2026-12-24",
     "suppressions lift --reason hard_bounce --since 2026-12-24 --until 2026-12-25",
     "source add s1 --name S --category media --language en --config {}",
@@ -250,7 +251,7 @@ class TestAdmin:
             for path in found
         )
 
-        assert len(found) == 21
+        assert len(found) == 22
         assert all("--actor" in leaf.format_usage() for leaf in found.values())
 
     @pytest.mark.parametrize("actor", ["", "  ", "ops\nforged line"])

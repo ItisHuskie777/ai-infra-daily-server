@@ -1,3 +1,4 @@
+from collections import Counter
 from collections.abc import Iterable
 from collections.abc import Iterator
 from collections.abc import Sequence
@@ -8,6 +9,7 @@ from app.models import EventWithItems
 from app.models import Model
 from app.models import RankedEvent
 from app.models import Topic
+from app.pipeline import _words
 from app.pipeline import select
 
 # A keyword has to be found again at delivery in `EntrySignals.keywords_text`, where a
@@ -51,11 +53,11 @@ def match_text(event: EventWithItems, topics: Sequence[Topic]) -> str:
     titles = dict.fromkeys([event.title, *(item.title for item in event.items)])
     words = [*(topic.value.replace("_", " ") for topic in topics), *titles]
 
-    return " ".join(" ".join(words).split()).lower()[:_TEXT_LIMIT]
+    return _words.text_of(*words)[:_TEXT_LIMIT]
 
 
 def keywords_text(headline: str, event: EventWithItems, topics: Sequence[Topic]) -> str:
-    return f"{headline.lower()[:_HEADLINE_LIMIT]} {match_text(event, topics)}"
+    return f"{_words.text_of(headline)[:_HEADLINE_LIMIT]}{match_text(event, topics)}"
 
 
 def _in_turns(queues: Iterable[Sequence[str]]) -> Iterator[str]:
@@ -70,6 +72,31 @@ def _in_turns(queues: Iterable[Sequence[str]]) -> Iterator[str]:
                 yield queue[position]
 
 
+def _without_floods(events: Iterable[RankedEvent]) -> list[RankedEvent]:
+    """In the order given, without what one source alone reports past its number."""
+
+    kept: list[RankedEvent] = []
+    counts: Counter[str] = Counter()
+
+    for event in events:
+        sources = {item.source_id for item in event.items}
+
+        if len(sources) == 1:
+            (source_id,) = sources
+            counts[source_id] += 1
+
+            if counts[source_id] > settings.POOL_EVENTS_PER_SOURCE:
+                continue
+
+        kept.append(event)
+
+    return kept
+
+
+def _is_about(text: str, needles: Sequence[str]) -> bool:
+    return any(needle in text for needle in needles)
+
+
 def build(events: Sequence[RankedEvent], keywords: Sequence[str]) -> Pool:
     """The events an edition is made from; `events` are best first and `keywords` most
     common first. Places are given in this order: to keywords the places reserved for
@@ -77,18 +104,23 @@ def build(events: Sequence[RankedEvent], keywords: Sequence[str]) -> Pool:
     topics again. A keyword brings in an event however low it scores, since it is there
     for the readers the general score does not serve."""
 
-    worthy = [
+    worthy = _without_floods(
         event
         for event in events
         if event.relevance_score >= settings.MIN_RECOMMENDATION_SCORE
-    ]
+    )
 
     texts = {event.id: match_text(event, event.topics) for event in events}
 
     matches = {
-        keyword: [event_id for event_id, text in texts.items() if keyword in text]
-        for keyword in {word.strip().lower(): None for word in keywords}
-        if keyword != ""
+        needles: [
+            event.id
+            for event in _without_floods(
+                event for event in events if _is_about(texts[event.id], needles)
+            )
+        ]
+        for needles in dict.fromkeys(_words.needles(word) for word in keywords)
+        if needles
     }
 
     of_topic = {

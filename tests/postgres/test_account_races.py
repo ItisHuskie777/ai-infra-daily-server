@@ -433,7 +433,7 @@ class TestRole:
         name = postgres_url.rpartition("/")[2]
 
         limited = PostgresDatabase(
-            stores.address_of(postgres_url, name, role="aid_app")
+            stores.address_of(postgres_url, name, role="aid_api")
         )
 
         async with open_site(database) as owner:

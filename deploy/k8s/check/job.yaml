@@ -103,6 +103,32 @@ spec:
             - name: database-ca
               mountPath: /etc/aid/database-ca
               readOnly: true
+        - name: operator
+          image: aid-runtime
+          # It reads what `admin` reads, and more.
+          args: ["aid", "config", "check", "--database", "--command", "import-legacy"]
+          envFrom:
+            - configMapRef:
+                name: aid-operator
+            - secretRef:
+                name: aid-operator
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: database-ca
+              mountPath: /etc/aid/database-ca
+              readOnly: true
         - name: content
           image: aid-content
           args: ["aid", "config", "check", "--database", "--command", "content"]

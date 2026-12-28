@@ -6,7 +6,7 @@ the reader's due time; after `DELIVERY_CUTOFF_HOURS` (6) a digest expires and is
 The commands below use this shorthand:
 
 ```bash
-aid() { kubectl -n ai-infra-daily exec deploy/aid-deliver -- aid "$@"; }
+aid() { kubectl -n ai-infra-daily exec deploy/aid-operator -- aid "$@"; }
 ```
 
 ## First look

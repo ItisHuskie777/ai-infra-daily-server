@@ -521,6 +521,33 @@ class TestSources:
         assert len(await _audit(site)) == 1
 
 
+class TestRules:
+    async def test_the_minimum_hold_is_set_and_audited(
+        self, site: Site, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        assert await _run(site, "editions min-hold --minutes 60") == 0
+        assert "wait 60 minutes or longer" in capsys.readouterr().out
+        assert await site.value("SELECT min_hold_seconds FROM edition_rules") == 3600
+
+        assert await site.store.fetch_all(
+            "SELECT actor, action, detail_json FROM audit_log"
+        ) == [
+            {
+                "actor": "ops",
+                "action": "editions.min-hold",
+                "detail_json": '{"minutes":60,"before":30}',
+            }
+        ]
+
+    @pytest.mark.parametrize("minutes", [-1, 1441])
+    async def test_a_hold_out_of_range_changes_nothing(
+        self, site: Site, minutes: int
+    ) -> None:
+        assert await _run(site, f"editions min-hold --minutes={minutes}") == 1
+        assert await site.value("SELECT min_hold_seconds FROM edition_rules") == 1800
+        assert await _audit(site) == []
+
+
 class TestEditions:
     async def _states(self, site: Site) -> tuple[object, object]:
         return (

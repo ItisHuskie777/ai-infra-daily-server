@@ -6,23 +6,20 @@ import random
 from collections.abc import AsyncGenerator
 from collections.abc import Awaitable
 from collections.abc import Callable
-from collections.abc import Sequence
 from datetime import datetime
 from datetime import timedelta
 
 import pytest
 
 from app import settings
-from app.adapters.database import ImplementsDatabase
 from app.adapters.postgres import PostgresDatabase
 from app.content_figures import ContentOutcome
 from app.repositories import EditionControl
-from app.repositories import withdrawals
 from app.repositories.deliveries import ClaimedDelivery
 from app.repositories.deliveries import DeliveryRepository
 from app.repositories.editions import EditionRepository
+from app.repositories.editions import EditionSize
 from app.repositories.retention import RetentionRepository
-from app.repositories.withdrawals import EntrySources
 from app.result import OnSuccess
 from tests.fakes import delivery
 from tests.fakes import stores
@@ -55,7 +52,7 @@ async def as_role(postgres_url: str) -> AsyncGenerator[Connect]:
 
 @pytest.fixture
 def operator(as_role: Connect) -> PostgresDatabase:
-    return as_role("aid_app")
+    return as_role("aid_operator")
 
 
 @pytest.fixture
@@ -122,14 +119,16 @@ def _when_the_draft_is_stored(
 ) -> None:
     """The run asks for the sizes of earlier editions between its last two writes."""
 
-    ask = EditionRepository.entry_counts_since
+    ask = EditionRepository.sizes_since
 
-    async def act_and_ask(self: EditionRepository, since: datetime) -> list[int]:
+    async def act_and_ask(
+        self: EditionRepository, since: datetime
+    ) -> list[EditionSize]:
         await act()
 
         return await ask(self, since)
 
-    monkeypatch.setattr(EditionRepository, "entry_counts_since", act_and_ask)
+    monkeypatch.setattr(EditionRepository, "sizes_since", act_and_ask)
 
 
 class TestContentRun:
@@ -231,19 +230,18 @@ class TestContentRun:
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         event_id = await _some_event(content)
-        turn_marks = withdrawals.turn_marks
+        publish = EditionRepository.publish
         commands: list[asyncio.Task[OnSuccess[tuple[str, ...]]]] = []
 
-        async def start_and_turn(
-            db: ImplementsDatabase, entries: Sequence[EntrySources]
-        ) -> None:
-            if len(commands) == 0:
-                commands.append(asyncio.create_task(_unpublish(operator, event_id)))
-                await _until_one_waits(operator)
+        async def start_and_publish(
+            self: EditionRepository, edition_id: str, *, hold: timedelta
+        ) -> bool:
+            commands.append(asyncio.create_task(_unpublish(operator, event_id)))
+            await _until_one_waits(operator)
 
-            await turn_marks(db, entries)
+            return await publish(self, edition_id, hold=hold)
 
-        monkeypatch.setattr(withdrawals, "turn_marks", start_and_turn)
+        monkeypatch.setattr(EditionRepository, "publish", start_and_publish)
 
         result = await content.run()
         (withdrawn,) = await asyncio.gather(*commands)
@@ -270,7 +268,11 @@ async def world(
 
 class TestPurge:
     async def test_the_mark_lives_as_long_as_the_event(
-        self, content: ContentWorld, operator: PostgresDatabase, as_role: Connect
+        self,
+        content: ContentWorld,
+        operator: PostgresDatabase,
+        as_role: Connect,
+        database: PostgresDatabase,
     ) -> None:
         event_id = await _some_event(content)
         await _unpublish(operator, event_id)
@@ -283,10 +285,10 @@ class TestPurge:
             return await content.rows("SELECT event_id FROM withdrawn_events")
 
         shown = await purge_events()
-        await content.database.execute("DELETE FROM editions")
+        await database.execute("DELETE FROM editions")
         with_items = await purge_events()
-        await content.database.execute("UPDATE items SET event_id = NULL")
-        await content.database.execute("DELETE FROM event_summaries")
+        await database.execute("UPDATE items SET event_id = NULL")
+        await database.execute("DELETE FROM event_summaries")
         gone = await purge_events()
 
         assert shown == with_items == [{"event_id": event_id}]

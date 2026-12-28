@@ -14,3 +14,7 @@ configMapGenerator:
     literals:
       - PUBLIC_BASE_URL=https://digest.example.org
       - DELIVERY_DAILY_CAP=500
+  - name: aid-operator
+    behavior: merge
+    literals:
+      - PUBLIC_BASE_URL=https://digest.example.org

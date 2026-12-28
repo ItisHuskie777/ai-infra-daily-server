@@ -37,6 +37,12 @@ configMapGenerator:
       - DATABASE_REPLICATION=synchronous
       # Digests per day over all workers; 0 is no limit. See docs/operations/rollout.md.
       - DELIVERY_DAILY_CAP=500
+  - name: aid-operator
+    literals:
+      - LOG_LEVEL=INFO
+      - DATABASE_POOL_MAX=2
+      - PUBLIC_BASE_URL=https://digest.example.org
+      - DEFAULT_TIMEZONE=UTC
   - name: aid-content
     literals:
       - LOG_LEVEL=INFO

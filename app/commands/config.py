@@ -1,4 +1,5 @@
 import argparse
+from datetime import timedelta
 
 from app import config_review
 from app import failover
@@ -6,11 +7,13 @@ from app import settings
 from app.adapters.database import DatabaseError
 from app.adapters.database import ImplementsDatabase
 from app.commands import _common
+from app.repositories.edition_rules import EditionRulesRepository
 from app.repositories.schema_version import SchemaVersionRepository
 from app.result import is_error
 from app.settings import Command
 from app.web import readiness
 
+_MINUTE = timedelta(minutes=1)
 _COMMANDS: tuple[Command, ...] = tuple(settings.REQUIRED)
 
 
@@ -57,6 +60,16 @@ async def _look_at(database: ImplementsDatabase, checked: list[Command]) -> list
     # The migration is what brings the schema to its version.
     if checked == ["migrate"]:
         return problems
+
+    if "content" in checked:
+        least = await EditionRulesRepository(database).min_hold()
+
+        if least != timedelta(minutes=settings.CANARY_HOLD_MINUTES):
+            problems.append(
+                f"the database holds an edition for {least / _MINUTE:g} minutes at "
+                f"least, and CANARY_HOLD_MINUTES is {settings.CANARY_HOLD_MINUTES}; "
+                "`aid admin editions min-hold` changes the first"
+            )
 
     version = await SchemaVersionRepository(database).current()
 

@@ -75,6 +75,12 @@ class ImplementsItemRepository(ABC):
     async def list_by_event(self, event_id: str) -> list[StoredItem]: ...
 
     @abstractmethod
+    async def list_by_events(
+        self, event_ids: Sequence[str]
+    ) -> dict[str, list[StoredItem]]:
+        """By event, each in the order of `list_by_event`."""
+
+    @abstractmethod
     async def assign_event(self, item_ids: Sequence[str], event_id: str) -> None: ...
 
 
@@ -182,7 +188,7 @@ class ItemRepository(ImplementsItemRepository):
         )
 
         return [
-            EmbeddedItem(to_stored_item(row), _to_vector(row["embedding"]))
+            EmbeddedItem(to_stored_item(row), to_vector(row["embedding"]))
             for row in rows
         ]
 
@@ -193,7 +199,7 @@ class ItemRepository(ImplementsItemRepository):
             (item_id,),
         )
 
-        return None if row is None else _to_vector(row["embedding"])
+        return None if row is None else to_vector(row["embedding"])
 
     @override
     async def list_by_event(self, event_id: str) -> list[StoredItem]:
@@ -204,6 +210,25 @@ class ItemRepository(ImplementsItemRepository):
         )
 
         return [to_stored_item(row) for row in rows]
+
+    @override
+    async def list_by_events(
+        self, event_ids: Sequence[str]
+    ) -> dict[str, list[StoredItem]]:
+        found: dict[str, list[StoredItem]] = {}
+
+        for chunk in id_lists(event_ids):
+            rows = await self._db.fetch_all(
+                f"SELECT {_COLUMNS} FROM items "  # nosec B608
+                f"WHERE event_id IN ({placeholders(len(chunk))}) "
+                "ORDER BY published_at, source_id, id",
+                chunk,
+            )
+
+            for row in rows:
+                found.setdefault(str(row["event_id"]), []).append(to_stored_item(row))
+
+        return found
 
     @override
     async def assign_event(self, item_ids: Sequence[str], event_id: str) -> None:
@@ -264,5 +289,5 @@ def to_stored_item(row: Row) -> StoredItem:
     )
 
 
-def _to_vector(blob: object) -> Vector:
+def to_vector(blob: object) -> Vector:
     return numpy.frombuffer(bytes(blob), dtype="<f4").astype(numpy.float32)  # type: ignore[call-overload]  # The column is a BLOB.

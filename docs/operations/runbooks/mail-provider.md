@@ -1,7 +1,7 @@
 # The mail provider refuses, readers complain, login mail waits
 
 ```bash
-aid() { kubectl -n ai-infra-daily exec deploy/aid-deliver -- aid "$@"; }
+aid() { kubectl -n ai-infra-daily exec deploy/aid-operator -- aid "$@"; }
 ```
 
 ## Delivery is paused

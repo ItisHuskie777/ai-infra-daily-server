@@ -7,6 +7,7 @@ from collections.abc import Mapping
 from datetime import UTC
 from datetime import date
 from datetime import datetime
+from datetime import timedelta
 from pathlib import Path
 from typing import assert_never
 
@@ -23,6 +24,7 @@ from app.models import Source
 from app.models import SourceCategory
 from app.models import XConfig
 from app.models import XiaohongshuConfig
+from app.repositories.edition_rules import EditionRulesRepository
 from app.repositories.suppressions import SuppressionReason
 from app.repositories.system_flags import SystemFlag
 from app.repositories.users import User
@@ -37,6 +39,10 @@ type _Actions = argparse._SubParsersAction[argparse.ArgumentParser]
 type _Handler = Callable[[WebContext, argparse.Namespace], Awaitable[int]]
 
 logger = logging.get_logger(__name__)
+
+_MINUTE = timedelta(minutes=1)
+# As CANARY_HOLD_MINUTES.
+_MAX_HOLD_MINUTES = 1_440
 
 
 def _actor(text: str) -> str:
@@ -78,6 +84,13 @@ def _configure_editions(areas: _Actions) -> None:
     ):
         _add(editions, action, text).add_argument("edition")
 
+    every = _group(areas, "editions", "set what holds for every edition")
+
+    min_hold = _add(
+        every, "min-hold", "how long readers wait for a new edition at the least"
+    )
+
+    min_hold.add_argument("--minutes", required=True, type=int)
     events = _group(areas, "event", "take one event out of every edition")
 
     for action, text in (
@@ -263,6 +276,30 @@ async def _change_edition(ctx: WebContext, args: argparse.Namespace) -> int:
         return _failed(f"edition {args.edition}: {changed}")
 
     return _done(f"edition {args.edition}: {args.action} done")
+
+
+async def _change_rules(ctx: WebContext, args: argparse.Namespace) -> int:
+    if not 0 <= args.minutes <= _MAX_HOLD_MINUTES:
+        return _failed(f"--minutes must be from 0 to {_MAX_HOLD_MINUTES}")
+
+    rules = EditionRulesRepository(ctx.database)
+    wanted = timedelta(minutes=args.minutes)
+
+    async with ctx.database.atomic():
+        before = await rules.min_hold()
+        await rules.set_min_hold(wanted)
+
+        await ctx.audit_log.add(
+            ctx.ids.new(),
+            actor=args.actor,
+            action="editions.min-hold",
+            detail={"minutes": args.minutes, "before": before // _MINUTE},
+        )
+
+    return _done(
+        f"editions published from now on wait {args.minutes} minutes or longer; "
+        "set CANARY_HOLD_MINUTES of the content run to the same"
+    )
 
 
 async def _change_event(ctx: WebContext, args: argparse.Namespace) -> int:
@@ -681,6 +718,7 @@ _AREAS: Mapping[str, _Handler] = {
     "pause": _change_flag,
     "resume": _change_flag,
     "edition": _change_edition,
+    "editions": _change_rules,
     "event": _change_event,
     "user": _change_user,
     "users": _change_users,

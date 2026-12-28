@@ -27,7 +27,7 @@ async def site(store: ImplementsDatabase, log: Lines) -> AsyncGenerator[Site]:
         PostgresDatabase(f"{store._url}?role={role}")
         if isinstance(store, PostgresDatabase)
         else store
-        for role in ("aid_api", "aid_app")
+        for role in ("aid_api", "aid_operator")
     )
 
     async with open_site(store, served=served, operated=operated) as opened:

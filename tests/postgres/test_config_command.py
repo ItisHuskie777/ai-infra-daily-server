@@ -58,3 +58,24 @@ async def test_a_schema_of_another_release_is_reported(
 
     assert await config.run(_arguments("maintain")) == 3
     assert "the schema has version 100" in capsys.readouterr().out
+
+
+async def test_a_hold_that_is_not_the_rule_of_the_database_is_reported(
+    url: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    await stores.migrate(PostgresDatabase(url))
+    monkeypatch.setattr(settings, "DATABASE_URL", f"{url}?role=aid_content")
+
+    async def database_is_ready() -> bool:
+        await config.run(_arguments("content"))
+
+        return "database: ok" in capsys.readouterr().out
+
+    assert await database_is_ready()
+
+    for minutes in (0, 60):
+        monkeypatch.setattr(settings, "CANARY_HOLD_MINUTES", minutes)
+        assert not await database_is_ready()
+
+    await stores.run(url, "UPDATE edition_rules SET min_hold_seconds = 3600")
+    assert await database_is_ready()

@@ -477,10 +477,6 @@ async def test_the_rights_of_the_service_role_are_enough(
     await OutboxLoop(ctx, asyncio.Event()).step()
     await FiguresLoop(ctx, asyncio.Event()).refresh()
 
-    async with database.atomic():
-        result = await EditionControl(database).hold("edition")
-
     await database.close()
 
     assert world.recipients == ["reader", "user-0000", "user-0001"]
-    assert result is None

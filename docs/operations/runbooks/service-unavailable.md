@@ -103,7 +103,7 @@ of digests that the provider has taken. The workers would send those again under
 first minute, or as soon as you can:
 
 ```bash
-aid() { kubectl -n ai-infra-daily exec deploy/aid-deliver -- aid "$@"; }
+aid() { kubectl -n ai-infra-daily exec deploy/aid-operator -- aid "$@"; }
 aid admin pause delivery_paused --actor "$(whoami)"
 aid admin status
 ```
@@ -145,6 +145,6 @@ Alert `AidSignupPaused`. The flag was set against abuse, by an operator. `aid ad
 whom. When the requests have stopped:
 
 ```bash
-kubectl -n ai-infra-daily exec deploy/aid-deliver -- \
+kubectl -n ai-infra-daily exec deploy/aid-operator -- \
   aid admin resume signup_paused --actor "$(whoami)"
 ```

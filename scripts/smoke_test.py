@@ -155,10 +155,10 @@ def entry_rows(edition_id: str, now: datetime) -> list[tuple[object, ...]]:
     return rows
 
 
-async def write_fixture(app_url: str) -> None:
+async def write_fixture(migrator_url: str) -> None:
     now = datetime.now(UTC)
     edition_id = str(uuid.uuid7())
-    connection = await asyncpg.connect(app_url)
+    connection = await asyncpg.connect(migrator_url)
 
     try:
         async with connection.transaction():
@@ -449,7 +449,7 @@ async def smoke_test(migrator_url: str, *, api_url: str, app_url: str) -> list[s
         if (code := await _migrate(migrator_url)) != 0:
             return [f"the {attempt} migration ended with {code}"]
 
-    await write_fixture(app_url)
+    await write_fixture(migrator_url)
     api_port = _free_port()
 
     with tempfile.TemporaryDirectory() as folder:

@@ -165,6 +165,7 @@ class TestManifests:
             for command, path, kind, where in (
                 ("serve", "base/api.yaml", "Deployment", spec),
                 ("deliver", "base/deliver.yaml", "Deployment", spec),
+                ("import-legacy", "base/operator.yaml", "Deployment", spec),
                 ("content", "base/content.yaml", "CronJob", of_job),
                 ("maintain", "base/maintain.yaml", "CronJob", of_job),
                 ("migrate", "migrate/job.yaml", "Job", spec),
@@ -186,7 +187,7 @@ class TestManifests:
         folder, _, file = named.pop().rpartition("/")
         assert file == "ca.crt"
         pods = [*_pods()]
-        assert len(pods) == 7
+        assert len(pods) == 8
 
         for pod in pods:
             volumes = {_at(entry, "name"): entry for entry in _at(pod, "volumes")}

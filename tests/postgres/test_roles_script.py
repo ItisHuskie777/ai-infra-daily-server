@@ -18,7 +18,7 @@ from tests.fakes import stores
 pytestmark = [pytest.mark.postgres, pytest.mark.slow]
 
 _SCRIPT = Path(__file__).resolve().parents[2] / "deploy" / "postgres" / "roles.sh"
-_ROLES = ("migrator", "api", "app", "content", "maintain", "readonly")
+_ROLES = ("migrator", "api", "app", "operator", "content", "maintain", "readonly")
 
 
 @dataclass(frozen=True)

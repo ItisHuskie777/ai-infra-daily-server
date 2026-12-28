@@ -38,10 +38,12 @@ async def world(world_address: str) -> AsyncGenerator[DeliveryWorld]:
 
     if world_address.startswith("postgresql://"):
         built = await delivery.create_world(delivery.postgres(world_address))
+        built.served = delivery.postgres(f"{world_address}?role=aid_app")()
     else:
         built = await delivery.create_world(None, path=world_address)
 
     yield built
 
     await built.close()
+    await built.served.close()
     await built.database.close()

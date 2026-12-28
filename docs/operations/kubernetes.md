@@ -4,7 +4,7 @@ The manifests are in `deploy/k8s`, built with kustomize:
 
 | Directory | Contents |
 | --- | --- |
-| `base` | API, delivery workers, content and purge jobs, ingress, network policies |
+| `base` | API, delivery workers, the pod for operator commands, content and purge jobs, ingress, network policies |
 | `settings` | The settings of every command |
 | `migrate` | The migration Job, run to its end before each release |
 | `check` | A Job that checks settings, secrets and database with the new image before a rollout |
@@ -70,7 +70,8 @@ supported. The service sets limits for a session, and `aid migrate` holds a lock
    ```bash
    export PGHOST=db.example.org PGUSER=admin PGPASSWORD=...
    export AID_MIGRATOR_PASSWORD=... AID_API_PASSWORD=... AID_APP_PASSWORD=...
-   export AID_CONTENT_PASSWORD=... AID_MAINTAIN_PASSWORD=... AID_READONLY_PASSWORD=...
+   export AID_OPERATOR_PASSWORD=... AID_CONTENT_PASSWORD=... AID_MAINTAIN_PASSWORD=...
+   export AID_READONLY_PASSWORD=...
    deploy/postgres/roles.sh
    ```
 
@@ -124,8 +125,9 @@ the service goes on meanwhile. If it gives up, find the long transaction and app
 
 The check runs `aid config check --database` for each command with the image, the settings, the
 secrets and the database role that the rollout is going to use. It reports what is missing, names that
-are nearly a setting, values from the examples of this repository, a schema that does not fit, and a
-missing synchronous standby. Do not go on while a line says `not ready`.
+are nearly a setting, values from the examples of this repository, a schema that does not fit, a
+missing synchronous standby, and a `CANARY_HOLD_MINUTES` that is not the hold of the database. Do
+not go on while a line says `not ready`.
 
 The delivery workers are stopped before the new ones start (`Recreate`), because both
 together would send above the agreed rate. Nothing is sent in between, and digests that
@@ -152,25 +154,36 @@ rules for authors are in [`migrations/README.md`](../../migrations/README.md).
 A new secret does not restart pods. After changing one:
 
 ```bash
-kubectl -n ai-infra-daily rollout restart deployment/aid-api deployment/aid-deliver
+kubectl -n ai-infra-daily rollout restart \
+  deployment/aid-api deployment/aid-deliver deployment/aid-operator
 ```
 
 ## Operator commands
 
-They run in a pod of the delivery workers, which has the database role they need. The role of the API
-has only the rights of its own pages.
+They run in the pod `aid-operator`, which does nothing by itself. It has a database role of its own:
+the roles of the API and of the workers have the rights of their own statements and no more.
 
 ```bash
-kubectl -n ai-infra-daily exec deploy/aid-deliver -- aid admin status
-kubectl -n ai-infra-daily exec deploy/aid-deliver -- \
+kubectl -n ai-infra-daily exec deploy/aid-operator -- aid admin status
+kubectl -n ai-infra-daily exec deploy/aid-operator -- \
   aid admin pause delivery_paused --actor "$(whoami)"
 ```
 
 `status` shows the flags and who set them, the newest editions and runs, digests by state and error,
 open batches and failing sources. `aid admin user status <address>` shows the last digests of one
-reader. `--actor` is written to the audit log. If no worker runs, no digest is sent either; the flags
-can then still be set by `POST /internal/flags` on the internal port of the API, with one of the
+reader. `--actor` is written to the audit log. If that pod does not run, the flags
+can still be set by `POST /internal/flags` on the internal port of the API, with one of the
 `OPERATOR_TOKENS`.
+
+How long an edition is held for the readers who are no canaries is a rule in the database as well, so
+that a content run that somebody else controls cannot shorten it. It is 30 minutes after the first
+migration, like the default of `CANARY_HOLD_MINUTES`; the longer of the two counts. Leave the setting
+alone for the first installation. To change both later, begin with the rule:
+
+```bash
+kubectl -n ai-infra-daily exec deploy/aid-operator -- \
+  aid admin editions min-hold --minutes 60 --actor "$(whoami)"
+```
 
 Whoever may `exec` into this namespace can do everything the service can, so restrict it.
 
@@ -202,11 +215,10 @@ sqlite3 v3-import.sqlite3 "ATTACH 'version-3.db' AS old;
   CREATE TABLE sources AS SELECT id, enabled, weight, config_json FROM old.sources;"
 ```
 
-Name one pod, since `deploy/aid-deliver` can mean another one each time:
+Then, with one pod that has the role for it:
 
 ```bash
-pod=$(kubectl -n ai-infra-daily get pods -l app.kubernetes.io/name=aid-deliver \
-  --field-selector=status.phase=Running -o jsonpath='{.items[0].metadata.name}')
+pod=deploy/aid-operator
 kubectl -n ai-infra-daily exec -i "$pod" -- sh -c 'cat > /tmp/v3.sqlite3' < v3-import.sqlite3
 kubectl -n ai-infra-daily exec "$pod" -- \
   aid import-legacy /tmp/v3.sqlite3 --email reader@example.org
