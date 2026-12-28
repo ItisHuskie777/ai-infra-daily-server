@@ -1,10 +1,13 @@
 import asyncio
+import time
 from contextlib import suppress
 from dataclasses import dataclass
 
+from app import settings
 from app.adapters.database import ImplementsDatabase
 from app.adapters.email import ImplementsEmail
 from app.adapters.ids import ImplementsIds
+from app.delivery import pace
 from app.keys import Keyrings
 from app.repositories.deliveries import DeliveryRepository
 from app.repositories.delivery_figures import DeliveryFigures
@@ -52,6 +55,9 @@ class DeliveryContext:
     outbox: OutboxSendingRepository
     figures: DeliveryFigures
     timings: Timings
+    # The provider counts requests over the whole account, so digests and account mails
+    # share one budget of them.
+    requests: pace.SendBudget
 
 
 def create_context(
@@ -77,6 +83,11 @@ def create_context(
         outbox=OutboxSendingRepository(database),
         figures=DeliveryFigures(database),
         timings=Timings() if timings is None else timings,
+        requests=pace.request_budget(
+            per_second=settings.EMAIL_REQUESTS_PER_SECOND,
+            workers=settings.DELIVERY_WORKERS,
+            now=time.monotonic(),
+        ),
     )
 
 

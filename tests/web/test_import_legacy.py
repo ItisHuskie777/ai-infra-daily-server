@@ -29,7 +29,7 @@ _PROFILE: dict[str, object] = {
     "email": _OWNER,
     "timezone": "Asia/Shanghai",
     "delivery_hour": 7,
-    "digest_style": "deep",
+    "digest_style": "brief",
 }
 _INTERESTS: dict[str, object] = {
     "topics": ["inference"],
@@ -125,6 +125,10 @@ async def _counts(site: Site) -> list[object]:
     ]
 
 
+async def _execute(site: Site, path: Path, *, email: str) -> int:
+    return await import_legacy.execute(site.operator(site.ctx.keys), path, email=email)
+
+
 class TestImport:
     async def test_the_owner_becomes_a_pending_user_with_the_same_choices(
         self, site: Site, old: Path
@@ -132,9 +136,7 @@ class TestImport:
         await _add_sources(site)
         before = _state(old)
 
-        assert (
-            await import_legacy.execute(site.ctx, old, email=" Ann@Example.org ") == 0
-        )
+        assert await _execute(site, old, email=" Ann@Example.org ") == 0
 
         user = await site.store.fetch_one("SELECT * FROM users")
         assert user is not None
@@ -170,7 +172,7 @@ class TestImport:
         self, site: Site, old: Path, capsys: pytest.CaptureFixture[str]
     ) -> None:
         await _add_sources(site)
-        assert await import_legacy.execute(site.ctx, old, email=ANN) == 0
+        assert await _execute(site, old, email=ANN) == 0
 
         stored = str(
             [
@@ -192,7 +194,7 @@ class TestImport:
     async def test_the_link_in_the_mail_confirms_in_a_browser_that_asked_for_nothing(
         self, site: Site, old: Path
     ) -> None:
-        await import_legacy.execute(site.ctx, old, email=ANN)
+        await _execute(site, old, email=ANN)
         assert await site.value("SELECT count(*) FROM consents") == 0
         browser = site.browser()
         link = await site.mail(ANN)
@@ -220,7 +222,7 @@ class TestImport:
     async def test_after_the_link_has_expired_a_sign_up_keeps_the_choices(
         self, site: Site, old: Path
     ) -> None:
-        await import_legacy.execute(site.ctx, old, email=ANN)
+        await _execute(site, old, email=ANN)
         await site.expire("login_tokens")
         assert (await site.member(ANN)) is not None
 
@@ -250,13 +252,13 @@ class TestImport:
     ) -> None:
         path = _file(tmp_path / "v3", profile=profile, interests=interests)
 
-        assert await import_legacy.execute(site.ctx, path, email=ANN) == 0
+        assert await _execute(site, path, email=ANN) == 0
 
         user = await site.store.fetch_one("SELECT * FROM users")
         assert user is not None
         stored = json.loads(str(user["interests_json"]))
 
-        assert user["digest_style"] == "balanced"
+        assert user["digest_style"] == "deep"
         assert user["timezone"] != "Mars/Base"
         assert 0 <= int(str(user["delivery_hour"])) <= 23
         assert (stored["topics"], stored["topic_weights"]) == ([], {})
@@ -266,7 +268,7 @@ class TestRefusal:
     async def _refused(self, site: Site, path: Path, email: str = ANN) -> None:
         before = await _counts(site)
 
-        assert await import_legacy.execute(site.ctx, path, email=email) == 1
+        assert await _execute(site, path, email=email) == 1
 
         assert await _counts(site) == before
 

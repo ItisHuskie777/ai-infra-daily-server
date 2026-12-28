@@ -24,6 +24,7 @@ from app.adapters.database import Dialect
 from app.adapters.database import ImplementsDatabase
 from app.adapters.database import Params
 from app.adapters.database import Row
+from app.adapters.database import ServerState
 from app.result import OnSuccess
 from app.result import is_error
 from app.timestamps import from_iso
@@ -34,10 +35,16 @@ type _Connection = PoolConnectionProxy[asyncpg.Record]
 logger = logging.get_logger(__name__)
 
 POSTGRES = Dialect(
-    name="postgres", skip_locked="FOR UPDATE SKIP LOCKED", for_update="FOR UPDATE"
+    name="postgres",
+    skip_locked="FOR UPDATE SKIP LOCKED",
+    for_update="FOR UPDATE",
+    has_arrays=True,
 )
 
 _CONNECT_TIMEOUT_SECONDS = 10.0
+# How long a task waits for a connection that another task gives back. Without a limit,
+# one table that somebody has locked makes every request wait for as long as the lock.
+_POOL_PATIENCE_SECONDS = 15.0
 _CLOSE_PATIENCE_SECONDS = 10.0
 # After a cancelled statement the server is asked to stop it, and after a failed block
 # to roll back. A server that is alive does either in milliseconds.
@@ -49,9 +56,20 @@ _ATTEMPTS = 3
 _MIGRATION_TIMEOUT_SECONDS = 3600.0
 # Any number will do, as long as nothing else in the database locks the same one.
 _MIGRATION_LOCK = 4_044_510_001
+_MIGRATION_LOCK_POLL_SECONDS = 0.5
+# A statement that waits for a table lock makes every later statement on that table
+# wait behind it, plain reads too. So a migration gives up soon, lets them pass and
+# comes back. The pauses add up to more than ten minutes, which outlasts most backups.
+_TABLE_LOCK_TIMEOUT = "3s"
+_TABLE_LOCK_PAUSES_SECONDS = (1.0, 2.0, 5.0, 10.0, 15.0, *([30.0] * 20))
+# The first line of a file for statements that PostgreSQL refuses in a transaction.
+_OUTSIDE_A_TRANSACTION = "-- aid: outside a transaction"
 # What the server does for every connection of the service. A client whose machine is
 # gone says no goodbye, and would keep its row locks for the two hours TCP waits.
 _SESSION = {
+    # A commit is answered once the synchronous standby has it. A digest whose record
+    # is lost in a failover is mailed a second time.
+    "synchronous_commit": "on",
     "idle_in_transaction_session_timeout": "30s",
     # Below the time a statement may take, so that the server says that it did nothing.
     "lock_timeout": "10s",
@@ -66,12 +84,15 @@ _UNREACHABLE = (
     asyncpg.PostgresConnectionError,
     asyncpg.CannotConnectNowError,
     asyncpg.TooManyConnectionsError,
+    # The address leads to a standby, as it can for a moment after a failover.
+    asyncpg.TargetServerAttributeNotMatched,
 )
 # The server undid the whole transaction, so the statement can be sent again.
 _ABORTED = (
     asyncpg.DeadlockDetectedError,
     asyncpg.SerializationError,
     asyncpg.LockNotAvailableError,
+    asyncpg.ReadOnlySQLTransactionError,
 )
 # The connection broke under the statement. Whether a write took effect is then
 # unknown, so only reads are sent again. A statement that ran out of time is not here.
@@ -169,8 +190,8 @@ class PostgresDatabase(ImplementsDatabase):
 
     @override
     async def connect(self) -> None:
-        pool, connection = await self._acquire()
-        await _release(pool, connection)
+        async with self._leased():
+            pass
 
     @override
     async def close(self) -> None:
@@ -260,18 +281,13 @@ class PostgresDatabase(ImplementsDatabase):
 
             return
 
-        pool, connection = await self._acquire()
+        async with self._leased() as connection, _unit(connection):
+            self._blocks[task] = connection
 
-        try:
-            async with _unit(connection):
-                self._blocks[task] = connection
-
-                try:
-                    yield
-                finally:
-                    del self._blocks[task]
-        finally:
-            await _release(pool, connection)
+            try:
+                yield
+            finally:
+                del self._blocks[task]
 
     @override
     async def attempt[T](self, work: Callable[[], Awaitable[T]]) -> OnSuccess[T]:
@@ -283,13 +299,32 @@ class PostgresDatabase(ImplementsDatabase):
             return DatabaseError.FAILED
 
     @override
+    async def server_state(self) -> ServerState:
+        row = await self.fetch_one(
+            "SELECT current_setting('transaction_read_only') = 'off' AS is_writable, "
+            "current_setting('synchronous_standby_names') <> '' AS is_synchronous"
+        )
+
+        assert row is not None
+
+        if not row["is_writable"] and self._pool is not None:
+            await _forget(self._pool)
+
+        return ServerState(
+            is_writable=bool(row["is_writable"]),
+            replicates_synchronously=bool(row["is_synchronous"]),
+        )
+
+    @override
     async def migrate(self, directory: Path) -> OnSuccess[list[str]]:
         paths = await asyncio.to_thread(lambda: sorted(directory.glob("*.sql")))
         applied: list[str] = []
-        pool, connection = await self._acquire()
 
-        try:
-            await _create_record_of_migrations(connection)
+        async with self._leased() as connection, _only_migration(connection):
+            await connection.execute(
+                "CREATE TABLE IF NOT EXISTS schema_migrations "
+                "(name TEXT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT now())"
+            )
 
             for path in paths:
                 script = await asyncio.to_thread(path.read_text, encoding="utf-8")
@@ -300,8 +335,6 @@ class PostgresDatabase(ImplementsDatabase):
 
                 if outcome:
                     applied.append(path.name)
-        finally:
-            await _release(pool, connection)
 
         if applied:
             logger.info("Applied database migrations.", extra={"names": applied})
@@ -328,10 +361,9 @@ class PostgresDatabase(ImplementsDatabase):
         attempt = 1
 
         while True:
-            pool, connection = await self._acquire()
-
             try:
-                return await work(connection)
+                async with self._leased() as connection:
+                    return await work(connection)
             except again_after as error:
                 if attempt == _ATTEMPTS:
                     raise
@@ -341,11 +373,22 @@ class PostgresDatabase(ImplementsDatabase):
                     "A database statement failed; trying again.",
                     extra={"error": type(error).__name__, "attempt": attempt},
                 )
-            finally:
-                await _release(pool, connection)
 
             await asyncio.sleep(_FIRST_DELAY_SECONDS * attempt)
             attempt += 1
+
+    @asynccontextmanager
+    async def _leased(self) -> AsyncGenerator[_Connection]:
+        pool, connection = await self._acquire()
+
+        try:
+            yield connection
+        except asyncpg.ReadOnlySQLTransactionError:
+            await _forget(pool)
+
+            raise
+        finally:
+            await _release(pool, connection)
 
     async def _acquire(self) -> tuple[_Pool, _Connection]:
         give_up_at = time.monotonic() + self._patience
@@ -353,20 +396,33 @@ class PostgresDatabase(ImplementsDatabase):
 
         while True:
             try:
-                pool = await self._opened()
+                async with asyncio.timeout(_POOL_PATIENCE_SECONDS):
+                    pool = await self._opened()
 
-                return pool, await pool.acquire()
-            except _UNREACHABLE:
+                    return pool, await pool.acquire()
+            except _UNREACHABLE as error:
+                # NOTE: A time that ran out is an OSError too.
+                if isinstance(error, TimeoutError) and self._is_exhausted():
+                    logger.warning(
+                        "No database connection was free in time.",
+                        extra={"connections": self._pool_max},
+                    )
+
+                    raise
+
                 if time.monotonic() + delay > give_up_at:
                     raise
 
                 logger.warning(
                     "The database cannot be reached; trying again.",
-                    extra={"delay_seconds": delay},
+                    extra={"delay_seconds": delay, "error": type(error).__name__},
                 )
 
             await asyncio.sleep(delay)
             delay = min(delay * 2, _LONGEST_DELAY_SECONDS)
+
+    def _is_exhausted(self) -> bool:
+        return self.connections_in_use >= self._pool_max
 
     async def _opened(self) -> _Pool:
         async with self._opening:
@@ -379,9 +435,19 @@ class PostgresDatabase(ImplementsDatabase):
                     command_timeout=self._command_timeout,
                     init=_read_numeric_as_number,
                     server_settings=_SESSION,
+                    # Whatever the address says: every command writes.
+                    target_session_attrs="read-write",
                 )
 
             return self._pool
+
+
+async def _forget(pool: _Pool) -> None:
+    """All connections of a pool lead to one server. When that has become read-only,
+    each is replaced before its next use, by one that is checked to be writable."""
+
+    logger.warning("The database server is read-only; connecting again.")
+    await pool.expire_connections()
 
 
 async def _release(pool: _Pool, connection: _Connection) -> None:
@@ -462,54 +528,102 @@ async def _read_numeric_as_number(connection: _Connection) -> None:
     )
 
 
-async def _lock_migrations(connection: _Connection) -> None:
-    """Held until the transaction ends, so a process that dies lets it go. A migration
-    waits for another one, and for the locks of its own statements, however long."""
+@asynccontextmanager
+async def _only_migration(connection: _Connection) -> AsyncGenerator[None]:
+    """One process migrates at a time; the others wait and then find nothing to do. The
+    server drops the lock with the connection of a process that dies.
 
-    await connection.execute("SET LOCAL lock_timeout = 0")
+    The lock is asked for again and again and not waited for: a statement that waits
+    counts as one that reads, and an index that is built concurrently waits for those,
+    so the two processes would wait for each other."""
 
-    await connection.execute(
-        "SELECT pg_advisory_xact_lock($1)",
-        _MIGRATION_LOCK,
-        timeout=_MIGRATION_TIMEOUT_SECONDS,
-    )
+    async with asyncio.timeout(_MIGRATION_TIMEOUT_SECONDS):
+        while not await connection.fetchval(  # noqa: ASYNC110  # Another process has it.
+            "SELECT pg_try_advisory_lock($1)", _MIGRATION_LOCK
+        ):
+            await asyncio.sleep(_MIGRATION_LOCK_POLL_SECONDS)
 
-
-async def _create_record_of_migrations(connection: _Connection) -> None:
-    async with connection.transaction():
-        await _lock_migrations(connection)
-
-        await connection.execute(
-            "CREATE TABLE IF NOT EXISTS schema_migrations "
-            "(name TEXT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT now())"
-        )
+    try:
+        yield
+    finally:
+        # The return to the pool lets go of the lock too, if this cannot.
+        with suppress(*_FAILED):
+            await connection.execute("SELECT pg_advisory_unlock($1)", _MIGRATION_LOCK)
 
 
 async def _apply_migration(
     connection: _Connection, name: str, script: str
 ) -> OnSuccess[bool]:
-    """The file and its record are one transaction under the lock, so a second process
-    waits and then finds the file recorded."""
+    recorded = await connection.fetchval(
+        "SELECT 1 FROM schema_migrations WHERE name = $1", name
+    )
 
-    try:
-        async with connection.transaction():
-            await _lock_migrations(connection)
+    if recorded is not None:
+        return False
 
-            recorded = await connection.fetchval(
-                "SELECT 1 FROM schema_migrations WHERE name = $1", name
+    apply = (
+        _apply_outside_a_transaction
+        if script.startswith(_OUTSIDE_A_TRANSACTION)
+        else _apply_in_a_transaction
+    )
+
+    for pause in _TABLE_LOCK_PAUSES_SECONDS:
+        try:
+            await apply(connection, name, script)
+        except asyncpg.LockNotAvailableError:
+            logger.warning(
+                "A migration waits for a table that is in use; trying again.",
+                extra={"migration": name, "delay_seconds": pause},
             )
+        except asyncpg.PostgresError:
+            logger.exception("PostgreSQL migration failed.", extra={"migration": name})
 
-            if recorded is not None:
-                return False
+            return DatabaseError.MIGRATION_FAILED
+        else:
+            return True
 
-            await connection.execute(script, timeout=_MIGRATION_TIMEOUT_SECONDS)
+        await asyncio.sleep(pause)
 
-            await connection.execute(
-                "INSERT INTO schema_migrations (name) VALUES ($1)", name
-            )
-    except asyncpg.PostgresError:
-        logger.exception("PostgreSQL migration failed.", extra={"migration": name})
+    logger.error(
+        "A migration gave up: a table it needs stayed in use.",
+        extra={"migration": name},
+    )
 
-        return DatabaseError.MIGRATION_FAILED
+    return DatabaseError.MIGRATION_FAILED
 
-    return True
+
+async def _apply_in_a_transaction(
+    connection: _Connection, name: str, script: str
+) -> None:
+    async with connection.transaction():
+        await connection.execute(f"SET LOCAL lock_timeout = '{_TABLE_LOCK_TIMEOUT}'")
+        await connection.execute(script, timeout=_MIGRATION_TIMEOUT_SECONDS)
+        await _record_migration(connection, name)
+
+
+async def _apply_outside_a_transaction(
+    connection: _Connection, name: str, script: str
+) -> None:
+    """Statement by statement, since PostgreSQL makes one transaction of several that
+    are sent together. A file that fails half way is run again from its start. What
+    belongs here locks out neither readers nor writers while it waits, so it may wait
+    for a transaction as long as that takes."""
+
+    await connection.execute("SET lock_timeout = 0")
+
+    for statement in _statements(script):
+        await connection.execute(statement, timeout=_MIGRATION_TIMEOUT_SECONDS)
+
+    await _record_migration(connection, name)
+
+
+def _statements(script: str) -> list[str]:
+    """One ends with a line that ends in a semicolon."""
+
+    parts = re.split(r";[ \t]*$", script, flags=re.MULTILINE)
+
+    return [part for part in parts if re.sub(r"--.*", "", part).strip() != ""]
+
+
+async def _record_migration(connection: _Connection, name: str) -> None:
+    await connection.execute("INSERT INTO schema_migrations (name) VALUES ($1)", name)

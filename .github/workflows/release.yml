@@ -1,0 +1,156 @@
+name: Release
+
+# Publishes the two images. It never starts by itself: a person starts it on `main`, or
+# pushes the tag of a version, such as v4.0.0. Nothing is installed anywhere; an operator
+# puts the digests of the summary into an overlay (docs/operations/kubernetes.md).
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+
+permissions: {}
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  gate:
+    name: gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      # Actions are pinned to a commit; a tag can be moved to different code.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: The start is from main or from the tag of this version
+        run: |
+          version=$(sed -n 's/^VERSION = "\(.*\)"$/\1/p' app/version.py)
+          test -n "$version"
+
+          case "$GITHUB_REF" in
+            refs/heads/main | "refs/tags/v$version") ;;
+            *) echo "$GITHUB_REF is neither main nor v$version" >&2; exit 1 ;;
+          esac
+
+      - name: CI and Operations passed for this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for workflow in ci.yml operations.yml; do
+            passed=$(gh api --jq .total_count \
+              "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs?head_sha=$GITHUB_SHA&status=success")
+
+            if [ "$passed" -eq 0 ]; then
+              echo "$workflow has not passed for $GITHUB_SHA" >&2
+              exit 1
+            fi
+          done
+
+  image:
+    name: ${{ matrix.target }} image
+    needs: gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    # An environment can ask for the approval of a second person.
+    environment: release
+    permissions:
+      contents: read
+      packages: write
+      # For the signature: the identity is this workflow, and there is no key to keep.
+      id-token: write
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [runtime, content]
+    steps:
+      # Actions are pinned to a commit; a tag can be moved to different code.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Released versions with the checksums their projects publish.
+      - name: Tools
+        run: |
+          fetch() {
+            curl -sSfL --retry 3 -o "$1" "$2"
+            echo "$3  $1" | sha256sum --check --strict -
+          }
+
+          mkdir -p "$RUNNER_TEMP/download" "$RUNNER_TEMP/tools"
+          cd "$RUNNER_TEMP/download"
+          fetch grype.tar.gz \
+            https://github.com/anchore/grype/releases/download/v0.124.0/grype_0.124.0_linux_amd64.tar.gz \
+            eac3d7bfde660dcf286c32da3e470e1dd957fe5fe31bf4b32967587b35fb28fe
+          tar -xzf grype.tar.gz -C "$RUNNER_TEMP/tools" grype
+          fetch syft.tar.gz \
+            https://github.com/anchore/syft/releases/download/v1.58.0/syft_1.58.0_linux_amd64.tar.gz \
+            8bf6b1b9f1cd0b9eaca595f8f4b45f5d2815850a5b0f78d31fac0023772d24e8
+          tar -xzf syft.tar.gz -C "$RUNNER_TEMP/tools" syft
+          fetch cosign \
+            https://github.com/sigstore/cosign/releases/download/v3.1.7/cosign-linux-amd64 \
+            51c91de4d1a42872db0067b48518175e8cb08f6c1d53c21bdc8cb1c552f53afe
+          install -m 755 cosign "$RUNNER_TEMP/tools/cosign"
+          echo "$RUNNER_TEMP/tools" >> "$GITHUB_PATH"
+
+      # The name of a tag or the commit. Whoever installs it uses the digest.
+      - name: Name
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          repository="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/aid-$TARGET"
+          tag=$([ "$GITHUB_REF_TYPE" = tag ] && echo "$GITHUB_REF_NAME" || echo "$GITHUB_SHA")
+          echo "IMAGE=$repository:$tag" >> "$GITHUB_ENV"
+          echo "REPOSITORY=$repository" >> "$GITHUB_ENV"
+
+      - name: Build
+        env:
+          TARGET: ${{ matrix.target }}
+        run: >
+          docker build -f deploy/Dockerfile --target "$TARGET"
+          --label "org.opencontainers.image.revision=$GITHUB_SHA"
+          --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          -t "$IMAGE" .
+
+      - name: List of what is inside
+        run: syft scan "docker:$IMAGE" -o "spdx-json=$RUNNER_TEMP/sbom.json"
+
+      # Before anything is published. What has no fix yet is reported and stops nothing.
+      - name: No serious vulnerability that has a fix
+        run: grype "sbom:$RUNNER_TEMP/sbom.json" --only-fixed --fail-on high
+
+      - name: Push
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+
+          # A version that is out is not replaced.
+          if [ "$GITHUB_REF_TYPE" = tag ] && docker manifest inspect "$IMAGE" > /dev/null 2>&1; then
+            echo "$IMAGE exists already" >&2
+            exit 1
+          fi
+
+          docker push "$IMAGE"
+          pushed=$(docker image inspect --format '{{index .RepoDigests 0}}' "$IMAGE")
+          echo "DIGEST=${pushed#*@}" >> "$GITHUB_ENV"
+
+      - name: Sign, and attach the list
+        run: |
+          cosign sign --yes "$REPOSITORY@$DIGEST"
+          cosign attest --yes --type spdxjson --predicate "$RUNNER_TEMP/sbom.json" \
+            "$REPOSITORY@$DIGEST"
+
+      - name: The signature is that of this workflow
+        run: >
+          cosign verify "$REPOSITORY@$DIGEST"
+          --certificate-oidc-issuer https://token.actions.githubusercontent.com
+          --certificate-identity "$GITHUB_SERVER_URL/$GITHUB_WORKFLOW_REF"
+
+      - name: Digest for the overlay
+        run: echo "\`$REPOSITORY@$DIGEST\`" >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,65 @@
+name: Audit
+
+on:
+  # Daily. A vulnerability becomes known without a push.
+  schedule:
+    - cron: "41 4 * * *"
+  workflow_dispatch:
+
+# The jobs only read the repository.
+permissions:
+  contents: read
+
+jobs:
+  dependencies:
+    name: dependencies
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # Actions are pinned to a commit; a tag can be moved to different code.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+
+      - name: Install
+        run: uv sync --all-groups --locked
+
+      # The exception has its reason in ci.yml.
+      - name: Known vulnerabilities in the dependencies
+        run: uv run pip-audit --ignore-vuln CVE-2026-137940
+
+  runtime-image:
+    name: runtime image
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      # Actions are pinned to a commit; a tag can be moved to different code.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Tools
+        run: |
+          fetch() {
+            curl -sSfL --retry 3 -o "$1" "$2"
+            echo "$3  $1" | sha256sum --check --strict -
+          }
+
+          mkdir -p "$RUNNER_TEMP/download" "$RUNNER_TEMP/tools"
+          cd "$RUNNER_TEMP/download"
+          fetch grype.tar.gz \
+            https://github.com/anchore/grype/releases/download/v0.124.0/grype_0.124.0_linux_amd64.tar.gz \
+            eac3d7bfde660dcf286c32da3e470e1dd957fe5fe31bf4b32967587b35fb28fe
+          tar -xzf grype.tar.gz -C "$RUNNER_TEMP/tools" grype
+          echo "$RUNNER_TEMP/tools" >> "$GITHUB_PATH"
+
+      - name: Build
+        run: docker build -f deploy/Dockerfile --target runtime -t aid-runtime .
+
+      # The system packages, which the lock file does not know. Both images have the same.
+      - name: No serious vulnerability that has a fix
+        run: grype docker:aid-runtime --only-fixed --fail-on high

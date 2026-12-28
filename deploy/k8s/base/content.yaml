@@ -45,6 +45,9 @@ spec:
                 requests:
                   cpu: "1"
                   memory: 4Gi
+                # Eight sources are read at once, by processes of up to 512 MiB each. The
+                # embedding model (3 GiB) is loaded when they have ended. A browser is
+                # several processes of up to 2 GiB each: measure before one is switched on.
                 limits:
                   memory: 6Gi
               securityContext:
@@ -55,7 +58,14 @@ spec:
               volumeMounts:
                 - name: tmp
                   mountPath: /tmp
+                - name: database-ca
+                  mountPath: /etc/aid/database-ca
+                  readOnly: true
           volumes:
             - name: tmp
               emptyDir:
                 sizeLimit: 512Mi
+            # `ca.crt`, which `sslrootcert` in DATABASE_URL names.
+            - name: database-ca
+              configMap:
+                name: aid-database-ca

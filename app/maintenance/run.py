@@ -18,7 +18,6 @@ from app.maintenance.batches import Batches
 from app.maintenance.context import MaintenanceContext
 from app.models import Model
 from app.result import is_error
-from app.web import privacy
 
 type Work = Callable[[MaintenanceContext, datetime, Batches], Awaitable[None]]
 
@@ -93,7 +92,7 @@ async def _run_step(
             extra={
                 "step": name,
                 "error": type(error).__name__,
-                "frames": privacy.frames(error),
+                "frames": logging.frames(error),
             },
         )
 

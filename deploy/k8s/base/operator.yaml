@@ -1,0 +1,60 @@
+# A place for `aid admin` and `aid import-legacy`: it runs nothing by itself. Its role may
+# do what the API and the workers may not, such as lifting the rule for the hold.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: aid-operator
+  labels: &labels
+    app.kubernetes.io/name: aid-operator
+spec:
+  replicas: 1
+  selector:
+    matchLabels: *labels
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: aid-operator
+        app.kubernetes.io/part-of: ai-infra-daily
+    spec:
+      serviceAccountName: aid-operator
+      # `sleep` does not listen to the signal.
+      terminationGracePeriodSeconds: 5
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: operator
+          image: aid-runtime
+          args: ["sleep", "infinity"]
+          envFrom:
+            - configMapRef:
+                name: aid-operator
+            - secretRef:
+                name: aid-operator
+          resources:
+            requests:
+              cpu: 10m
+              memory: 128Mi
+            limits:
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: database-ca
+              mountPath: /etc/aid/database-ca
+              readOnly: true
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+        - name: database-ca
+          configMap:
+            name: aid-database-ca

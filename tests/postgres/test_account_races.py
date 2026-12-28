@@ -10,6 +10,7 @@ from collections.abc import AsyncGenerator
 from collections.abc import Sequence
 from datetime import UTC
 from datetime import datetime
+from datetime import timedelta
 from typing import Any
 
 import httpx
@@ -19,12 +20,15 @@ from app import settings
 from app.adapters.postgres import PostgresDatabase
 from app.models import FeedbackSignal
 from app.repositories.outbox_queue import OutboxQueueRepository
+from app.repositories.suppressions import SuppressionReason
 from app.web import access
 from app.web import account
 from app.web import account_mail
+from app.web import lifting
 from app.web import preferences
 from app.web.account_mail import KnownBrowser
 from app.web.account_mail import MailReason
+from app.web.lifting import Lifted
 from app.web.preferences import PreferenceError
 from tests.fakes import stores
 from tests.web.site import ANN
@@ -34,6 +38,7 @@ from tests.web.site import ORIGIN
 from tests.web.site import Site
 from tests.web.site import open_site
 from tests.web.site import set_cookie
+from tests.web.site import suppress
 
 pytestmark = pytest.mark.postgres
 
@@ -430,14 +435,14 @@ class TestRole:
         name = postgres_url.rpartition("/")[2]
 
         limited = PostgresDatabase(
-            stores.address_of(postgres_url, name, role="aid_app")
+            stores.address_of(postgres_url, name, role="aid_api")
         )
 
         async with open_site(database) as owner:
             await owner.add_source()
             await owner.add_story()
 
-        async with open_site(limited) as site:
+        async with open_site(database, served=limited) as site:
             browser = await site.member()
             user_id = await site.user_id()
 
@@ -475,3 +480,50 @@ class TestRole:
         await limited.close()
         assert codes == [200] * 6
         assert flag.status_code == 200
+
+
+class TestLifting:
+    async def test_a_reader_who_leaves_at_that_moment_is_not_brought_back(
+        self, sites: list[Site]
+    ) -> None:
+        """The lift has read the log before the reader's own wish is in it."""
+
+        reader, operator, other = sites[0], sites[1], sites[2]
+        await reader.member()
+        user_id = await reader.user_id()
+        await suppress(reader, user_id)
+        now = await reader.ctx.database.now()
+        has_left = asyncio.Event()
+        may_commit = asyncio.Event()
+
+        async def leave() -> None:
+            async with reader.ctx.database.atomic():
+                await account.unsubscribe(reader.ctx, user_id)
+                has_left.set()
+                await may_commit.wait()
+
+        leaving = asyncio.create_task(leave())
+        await has_left.wait()
+
+        lift = asyncio.create_task(
+            lifting.lift_suppressions(
+                operator.ctx,
+                SuppressionReason.HARD_BOUNCE,
+                since=now - timedelta(hours=1),
+                until=now + timedelta(hours=1),
+                actor="operator",
+            )
+        )
+
+        async with asyncio.timeout(10):
+            while not await other.value(  # noqa: ASYNC110  # The server has no event.
+                "SELECT count(*) FROM pg_stat_activity "
+                "WHERE datname = current_database() AND wait_event_type = 'Lock'"
+            ):
+                await asyncio.sleep(0)
+
+        may_commit.set()
+        await leaving
+
+        assert await lift == Lifted(addresses=1, readers=0)
+        assert await other.value("SELECT status FROM users") == "unsubscribed"

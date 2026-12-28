@@ -30,6 +30,12 @@ Limits that follow from the design and are not on the list above:
 - One deployment serves one company. 50,000 readers is the target and was reached in a
   [load test](operations/capacity.md); 100,000 is not tested for.
 
+Found in the [load test](operations/capacity.md#what-was-found):
+
+- A decision on the least hold in `edition_rules` for an edition that is late. At 30 minutes, one
+  that is published more than about 11 minutes after the hour misses the objective for 50,000
+  readers. At 10 minutes the canary readers have less time to report a fault.
+
 Found while preparing the operation:
 
 - A command that exports the whole list of departures for a restore
@@ -37,13 +43,3 @@ Found while preparing the operation:
   accounts only; the rest is SQL by hand.
 - An alert for a failed migration, which needs kube-state-metrics. A maintenance that keeps
   failing has one, from the database.
-
-Found in the [load test](operations/capacity.md#what-was-found), which met its targets without
-them:
-
-- Claiming digests in the order of their due time. Those the provider puts off now go behind the
-  backlog.
-- A breaker that opens after several failures in a row and does not count requests from before it
-  opened. A single error now costs a worker 5 to 60 seconds.
-- A shorter `CANARY_HOLD_MINUTES` for an edition that is late. One that is published more than
-  about 11 minutes after the hour now misses the objective for 50,000 readers.

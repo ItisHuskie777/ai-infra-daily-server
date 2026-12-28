@@ -299,10 +299,10 @@ class TestEffect:
         ("first", "then", "stays"),
         [
             ("complaint", "hard_bounce", "complaint"),
-            ("complaint", "manual", "complaint"),
+            ("complaint", "invalid_address", "complaint"),
             ("complaint", "hold", "complaint"),
             ("hard_bounce", "hold", "hard_bounce"),
-            ("hard_bounce", "manual", "hard_bounce"),
+            ("hard_bounce", "invalid_address", "hard_bounce"),
             ("hard_bounce", "complaint", "complaint"),
         ],
     )

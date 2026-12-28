@@ -188,7 +188,7 @@ async def _late(morning: Morning) -> None:
         morning.failures.append(f"{len(early)} digests came from an old edition")
 
     await skip_to(morning, morning.top + _LATE)
-    database = PostgresDatabase(stage.server.url_of("app"))
+    database = PostgresDatabase(stage.server.url_of("content"))
 
     was_published = await EditionRepository(database).publish(
         morning.edition.id, hold=hold
@@ -247,7 +247,7 @@ async def _hold(morning: Morning) -> None:
     await until_canaries_are_done(morning)
     await skip_to(morning, morning.top - timedelta(seconds=2))
     await until_share(morning, _HOLD_AT)
-    environment = {"DATABASE_URL": stage.server.url_of("app")}
+    environment = {"DATABASE_URL": stage.server.url_of("operator")}
 
     async def change(action: str) -> None:
         code = await morning.processes.run(

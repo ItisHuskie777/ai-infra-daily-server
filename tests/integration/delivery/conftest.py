@@ -16,6 +16,7 @@ def quick_settings(monkeypatch: pytest.MonkeyPatch) -> None:
     """A rate that no test waits for, and no canaries by chance."""
 
     monkeypatch.setattr(settings, "EMAIL_SENDS_PER_SECOND", 10_000.0)
+    monkeypatch.setattr(settings, "EMAIL_REQUESTS_PER_SECOND", 10_000.0)
     monkeypatch.setattr(settings, "DELIVERY_WORKERS", 1)
     monkeypatch.setattr(settings, "CANARY_PERCENT", 0.0)
 
@@ -37,10 +38,12 @@ async def world(world_address: str) -> AsyncGenerator[DeliveryWorld]:
 
     if world_address.startswith("postgresql://"):
         built = await delivery.create_world(delivery.postgres(world_address))
+        built.served = delivery.postgres(f"{world_address}?role=aid_app")()
     else:
         built = await delivery.create_world(None, path=world_address)
 
     yield built
 
     await built.close()
+    await built.served.close()
     await built.database.close()

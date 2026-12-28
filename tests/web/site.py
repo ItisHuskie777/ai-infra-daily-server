@@ -28,7 +28,9 @@ from app.models import FeedbackSignal
 from app.models import QuizQuestion
 from app.models import ReaderLanguage
 from app.outbox_payload import OutboxPayload
+from app.repositories.suppressions import SuppressionReason
 from app.web import context
+from app.web import webhook
 from app.web.app import create_internal_app
 from app.web.app import create_public_app
 from app.web.context import WebContext
@@ -76,10 +78,18 @@ def keyrings() -> Keyrings:
 @dataclass
 class Site:
     ctx: WebContext
+    # For the test itself, which may look at and change everything.
     store: ImplementsDatabase
+    # What an operator command is given: on PostgreSQL, the role it has.
+    operated: ImplementsDatabase
     # Everything that must not be found in a log: tokens, cookies, addresses.
     private: set[str] = field(default_factory=set)
     _open: list[httpx.AsyncClient] = field(default_factory=list)
+
+    def operator(self, keyrings: Keyrings) -> WebContext:
+        return context.create_context(
+            self.operated, clock=self.ctx.clock, ids=self.ctx.ids, keyrings=keyrings
+        )
 
     def browser(self, *, peer: str = "203.0.113.7") -> httpx.AsyncClient:
         return self._client(create_public_app(self.ctx), peer)
@@ -330,17 +340,37 @@ class Site:
 
 
 @asynccontextmanager
-async def open_site(store: ImplementsDatabase) -> AsyncGenerator[Site]:
+async def open_site(
+    store: ImplementsDatabase,
+    *,
+    served: ImplementsDatabase | None = None,
+    operated: ImplementsDatabase | None = None,
+) -> AsyncGenerator[Site]:
     site = Site(
         ctx=context.create_context(
-            store,
+            served or store,
             clock=clock.default(),
             ids=TimeOrderedIds(),
             keyrings=keyrings(),
         ),
         store=store,
+        operated=operated or store,
     )
 
     yield site
 
     await site.close()
+
+
+async def suppress(
+    site: Site,
+    user_id: str,
+    reason: SuppressionReason = SuppressionReason.HARD_BOUNCE,
+) -> None:
+    """What the webhook does about a dead address or a complaint."""
+
+    async with site.ctx.database.atomic():
+        user = await site.ctx.users.lock(user_id)
+        assert user is not None
+        assert user.email is not None
+        await webhook._suppress(site.ctx, user.email, user, reason)

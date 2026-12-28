@@ -4,12 +4,13 @@ from datetime import datetime
 from app.adapters.database import ImplementsDatabase
 from app.adapters.database import Row
 from app.models import Model
+from app.timestamps import from_iso
 from app.timestamps import to_iso
 
 _COLUMNS = (
     "send_batches.id, send_batches.state, send_batches.attempts, "
     "send_batches.claimed_by, send_batches.claim_epoch, "
-    "send_batches.payload_sha256, send_batches.payload"
+    "send_batches.payload_sha256, send_batches.payload, send_batches.created_at"
 )
 # The operator hides the state from the planner, for the reason `state_in` gives.
 _HELD = "id = ? AND claimed_by = ? AND claim_epoch = ? AND state || '' = ?"
@@ -34,6 +35,7 @@ class SendBatch(Model):
     epoch: int
     payload_sha256: str | None
     payload: bytes | None
+    created_at: datetime
 
 
 def _batch(row: Row) -> SendBatch:
@@ -49,6 +51,7 @@ def _batch(row: Row) -> SendBatch:
             None if row["payload_sha256"] is None else str(row["payload_sha256"])
         ),
         payload=payload if isinstance(payload, bytes) else None,
+        created_at=from_iso(row["created_at"]),
     )
 
 
@@ -66,28 +69,33 @@ class SendBatchRepository:
     ) -> SendBatch:
         """Held by the worker, which asks the provider as soon as this is stored."""
 
-        await self._db.execute(
-            "INSERT INTO send_batches (id, state, attempts, claim_epoch, claimed_by, "
+        (row,) = await self._db.execute_returning(
+            "INSERT INTO send_batches (id, state, attempts, claim_epoch, claimed_by, "  # nosec B608
             "available_at, payload_sha256, created_at) "
-            "VALUES (?, 'sending', 1, 1, ?, app_now_plus(?), ?, app_now())",
+            "VALUES (?, 'sending', 1, 1, ?, app_now_plus(?), ?, app_now()) "
+            f"RETURNING {_COLUMNS}",
             (batch_id, worker, seconds, payload_sha256),
         )
 
-        return SendBatch(
-            id=batch_id,
-            state="sending",
-            attempts=1,
-            claimed_by=worker,
-            epoch=1,
-            payload_sha256=payload_sha256,
-            payload=None,
-        )
+        return _batch(row)
 
     async def create_pending(self, batch_ids: Sequence[str]) -> None:
         await self._db.execute_many(
             "INSERT INTO send_batches (id, state, available_at, created_at) "
             "VALUES (?, 'pending', app_now(), app_now())",
             [(batch_id,) for batch_id in batch_ids],
+        )
+
+    async def create_again(
+        self, batch: SendBatch, batch_id: str, *, delay_seconds: float
+    ) -> None:
+        """A new key for a message that was refused under the key of `batch`. It is as
+        old as that, and has its attempts."""
+
+        await self._db.execute(
+            "INSERT INTO send_batches (id, state, attempts, available_at, created_at) "
+            "VALUES (?, 'pending', ?, app_now_plus(?), ?)",
+            (batch_id, batch.attempts, delay_seconds, to_iso(batch.created_at)),
         )
 
     async def find(self, batch_id: str) -> SendBatch | None:
@@ -177,14 +185,28 @@ class SendBatchRepository:
             (state, error),
         )
 
-    async def any_sent_since(self, moment: datetime) -> bool:
+    async def waits_for_a_hold(self, batch: SendBatch) -> bool:
+        """Whether an operator holds the edition of the batch, and may release it."""
+
         row = await self._db.fetch_one(
-            "SELECT 1 AS found FROM send_batches "
-            "WHERE state = 'sent' AND finished_at > ? LIMIT 1",
-            (to_iso(moment),),
+            "SELECT 1 AS found FROM deliveries d "
+            "JOIN editions e ON e.id = d.edition_id "
+            "WHERE d.batch_id = ? AND e.state = 'held' LIMIT 1",
+            (batch.id,),
         )
 
         return row is not None
+
+    async def forget_deleted_readers(self) -> int:
+        """Drops the stored messages of batches with a reader whose account is deleted.
+        The others are rendered again from what their deliveries say."""
+
+        return await self._db.execute(
+            "UPDATE send_batches SET payload = NULL "
+            "WHERE state IN ('pending', 'sending') AND payload IS NOT NULL "
+            "AND EXISTS (SELECT 1 FROM deliveries d JOIN users u ON u.id = d.user_id "
+            "WHERE d.batch_id = send_batches.id AND u.email IS NULL)"
+        )
 
     async def messages_since(self, moment: datetime) -> int:
         """Digests handed to the provider in batches made since the moment, the ones on

@@ -12,6 +12,7 @@ from app.adapters.database import Dialect
 from app.adapters.database import ImplementsDatabase
 from app.adapters.database import Params
 from app.adapters.database import Row
+from app.adapters.database import ServerState
 from app.result import OnSuccess
 
 
@@ -202,6 +203,10 @@ class FaultyDatabase(ImplementsDatabase):
     @override
     async def attempt[T](self, work: Callable[[], Awaitable[T]]) -> OnSuccess[T]:
         return await self._inner.attempt(work)
+
+    @override
+    async def server_state(self) -> ServerState:
+        return await self._inner.server_state()
 
     @override
     async def migrate(self, directory: Path) -> OnSuccess[list[str]]:

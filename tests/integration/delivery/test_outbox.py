@@ -216,22 +216,61 @@ class TestFailures:
 
         assert logged == {"error": EmailError.NOT_AUTHORISED, "wait_seconds": 300.0}
 
-    async def test_a_refused_address_is_suppressed_while_other_mail_goes_out(
+    async def test_a_refused_mail_ends_only_after_another_was_accepted(
         self, world: DeliveryWorld
     ) -> None:
-        await world.add_user("reader")
-        await world.add_edition()
-        await world.morning()
         world.email = PickyEmail("ann")
-        await world.add_mail("ann")
+        await world.add_mail("ann", minutes=60)
+        loop = OutboxLoop(world.context(), asyncio.Event())
+        states: list[str | None] = []
+
+        for name in ("", "", "ben", ""):
+            if name:
+                await world.add_mail(name)
+
+            while await loop.step():
+                pass
+
+            states.append((await _rows(world)).get("ann"))
+            await world.advance(minutes=5)
+
+        assert states[:2] == ["queued", "queued"]
+        assert states[-1] == "failed"
+        assert world.recipients == ["ben"]
+        assert await world.database.fetch_all("SELECT reason FROM suppressions") == []
+
+    async def test_many_refused_mails_in_a_row_are_the_fault_of_the_account(
+        self, world: DeliveryWorld, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        names = [f"reader-{index:02}" for index in range(20)]
+        world.email = PickyEmail(*names)
+
+        for name in names:
+            await world.add_mail(name)
 
         await _send(world)
 
-        assert await _rows(world) == {"ann": "failed"}
+        assert set((await _rows(world)).values()) == {"queued"}
 
-        assert await world.database.fetch_all("SELECT reason FROM suppressions") == [
-            {"reason": "invalid_address"}
-        ]
+        logs.interface_record(
+            caplog, "The provider refuses every account mail; they wait."
+        )
+
+    async def test_a_mail_that_was_refused_by_mistake_arrives(
+        self, world: DeliveryWorld
+    ) -> None:
+        await world.add_mail("ann")
+
+        world.email.batches.script(
+            BatchFailure(error=EmailError.PERMANENT_BATCH, status=422)
+        )
+
+        await _send(world)
+        await world.advance(minutes=2)
+
+        await _send(world)
+
+        assert world.recipients == ["ann"]
 
     async def test_a_row_that_cannot_be_read_does_not_stop_the_others(
         self, world: DeliveryWorld, caplog: pytest.LogCaptureFixture

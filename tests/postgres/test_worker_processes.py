@@ -116,6 +116,7 @@ class Site:
             "DATABASE_POOL_MAX": "4",
             "EMAIL_PROVIDER_BASE_URL": f"http://127.0.0.1:{self._provider_port}",
             "EMAIL_SENDS_PER_SECOND": "1000",
+            "EMAIL_REQUESTS_PER_SECOND": "1000",
             "INTERNAL_PORT": str(port),
             "PUBLIC_BASE_URL": "https://digest.example.org",
             "CANARY_PERCENT": "0",

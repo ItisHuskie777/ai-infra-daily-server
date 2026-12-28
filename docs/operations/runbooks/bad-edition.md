@@ -7,7 +7,7 @@ Speed matters more than precision here. Stop first and look afterwards. What is 
 the provider cannot be called back.
 
 ```bash
-aid() { kubectl -n ai-infra-daily exec deploy/aid-api -- aid "$@"; }
+aid() { kubectl -n ai-infra-daily exec deploy/aid-operator -- aid "$@"; }
 ```
 
 ## Stop it
@@ -63,9 +63,9 @@ often has the same story.** The next run, in at most an hour, makes a new editio
 same news too. So unpublish the event first if the story is the problem. Holding or revoking
 alone is right when the edition as a whole is wrong.
 
-Digests that were built and not sent yet go back to the queue and are built again. A batch
-that the provider has, or may have, stays as it is: after a lost reply it is repeated with
-the same bytes, since a changed one could reach a reader twice.
+Digests that were built and not sent yet go back to the queue and are built again. A batch whose
+request got no answer is not repeated: its digests end as `unknown`, since a changed one could
+reach a reader twice. While its edition is only held, it waits, and is repeated after the release.
 
 What `event unpublish` does not cover: later reports join the withdrawn event and stay out,
 but reports that the clustering takes for a new event make an entry of their own. Look at the
@@ -86,8 +86,9 @@ From the next content run on, none of its stored items is used, and a story that
 report too is written again without it. A run that is under way can still use them, and
 editions that are already published keep them: unpublish those events, or hold the edition.
 
-For a harmful domain, add it to `LINK_DOMAIN_BLOCKLIST` of the content job. It works from the
-next edition on.
+For a harmful domain, add it to `LINK_DOMAIN_BLOCKLIST` of the content job and of the workers,
+and apply. The content run leaves it out of the next edition, and the workers out of every digest
+that they build from then on.
 
 Then let digests go again:
 

@@ -108,6 +108,8 @@ class DeliveryWorld:
         connect: Callable[[], ImplementsDatabase] | None = None,
     ) -> None:
         self.database = database
+        # What the workers use: on PostgreSQL, with the rights of their role.
+        self.served = database
         self.email = RecordingEmail()
         self._clock = clock
         self._connect = connect
@@ -146,7 +148,7 @@ class DeliveryWorld:
     ) -> DeliveryContext:
         return create_context(
             worker=worker,
-            database=database or self.database,
+            database=database or self.served,
             email=email or self.email,
             ids=TimeOrderedIds(),
             keyrings=keyrings(),
