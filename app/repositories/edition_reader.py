@@ -22,11 +22,8 @@ class StoredEntry(Model):
     topics_json: str
     item_ids_json: str
     signals_json: str
-    html_fragment: str
-    text_fragment: str
+    view_json: str
     title_key: str
-    # None when the summary is no longer stored.
-    headline: str | None
 
 
 class StoredEdition(Model):
@@ -83,12 +80,9 @@ class EditionReader:
             return None
 
         rows = await self._db.fetch_all(
-            "SELECT e.event_id, e.summary_signature, e.section, e.topics_json, "
-            "e.item_ids_json, e.signals_json, e.html_fragment, e.text_fragment, "
-            "e.title_key, s.headline FROM edition_entries e "
-            "LEFT JOIN event_summaries s "
-            "ON s.event_id = e.event_id AND s.signature = e.summary_signature "
-            "WHERE e.edition_id = ? ORDER BY e.rank, e.event_id",
+            "SELECT event_id, summary_signature, section, topics_json, item_ids_json, "
+            "signals_json, view_json, title_key FROM edition_entries "
+            "WHERE edition_id = ? ORDER BY rank, event_id",
             (edition_id,),
         )
 

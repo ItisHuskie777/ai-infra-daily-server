@@ -7,6 +7,7 @@ from typing import override
 from app.adapters.database import ImplementsDatabase
 from app.edition_signals import EntrySignals
 from app.models import DigestSection
+from app.models import EntryView
 from app.models import Model
 from app.models import Topic
 from app.repositories import withdrawals
@@ -27,8 +28,7 @@ class EditionEntry(Model):
     topics: tuple[Topic, ...]
     item_ids: tuple[str, ...]
     signals: EntrySignals
-    html_fragment: str
-    text_fragment: str
+    view: EntryView
     title_key: str
 
 
@@ -84,8 +84,7 @@ class EditionRepository(ImplementsEditionRepository):
         await self._db.execute_many(
             "INSERT INTO edition_entries (edition_id, event_id, signature, "
             "summary_signature, section, rank, score, topics_json, item_ids_json, "
-            "signals_json, html_fragment, text_fragment, title_key) "
-            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "signals_json, view_json, title_key) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
             [_values(draft.id, entry) for entry in draft.entries],
         )
 
@@ -146,7 +145,6 @@ def _values(edition_id: str, entry: EditionEntry) -> tuple[object, ...]:
         to_json(entry.topics),
         to_json(entry.item_ids),
         entry.signals.model_dump_json(),
-        entry.html_fragment,
-        entry.text_fragment,
+        entry.view.model_dump_json(),
         entry.title_key,
     )

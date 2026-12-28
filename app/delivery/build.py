@@ -70,6 +70,7 @@ def _placements_json(choice: Choice) -> str:
                 placement.entry.summary_signature,
                 placement.entry.section.value,
                 placement.position,
+                placement.tier.value,
             ]
             for placement in choice.placements
         ],

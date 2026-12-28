@@ -7,6 +7,7 @@ from typing import NamedTuple
 from app import settings
 from app.models import DigestSection
 from app.models import DigestStyle
+from app.models import StoryTier
 from app.models import Topic
 from app.pipeline import recommend
 
@@ -64,6 +65,7 @@ class History:
 class Placement(NamedTuple):
     entry: Entry
     position: int
+    tier: StoryTier
 
 
 @dataclass(frozen=True, slots=True)
@@ -239,7 +241,7 @@ def choose(
     limit = settings.DIGEST_EVENTS_PER_CATEGORY[taste.style]
 
     placements = [
-        Placement(entry, position)
+        Placement(entry, position, StoryTier.TOP)
         for section in DigestSection
         if section in queues
         for position, entry in enumerate(
