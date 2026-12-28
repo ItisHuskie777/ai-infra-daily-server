@@ -68,7 +68,8 @@ jobs:
           done
 
           kubeconform -strict -summary -kubernetes-version "$KUBERNETES_VERSION" \
-            deploy/k8s/secrets.example.yaml deploy/k8s/sql/pod.yaml
+            deploy/k8s/secrets.example.yaml deploy/k8s/sql/pod.yaml \
+            deploy/k8s/components/single-sign-on/networkpolicy.yaml
 
       # The variables have no default, so each gets a value that means nothing.
       - name: Compose file
