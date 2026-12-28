@@ -58,14 +58,15 @@ async def _send(world: DeliveryWorld, count: int, *, name: str = "mail") -> None
     )
 
 
-async def _queue_account_mail(world: DeliveryWorld, count: int) -> None:
+async def _queue_account_mail(
+    world: DeliveryWorld, count: int, *, is_before_rotation: bool = False
+) -> None:
     hour = (await world.database.now()).replace(minute=0, second=0, microsecond=0)
     ring = world.context().keyrings.rate_limit
     name = mail_budgets.bucket(*mail_budgets.of_all_mail(MailBudget.SIGN_UP))
 
     await RateLimitRepository(world.database).add(
-        # Under the older key: the last rotation was this morning.
-        keys.mac(ring[1], name),
+        keys.mac(ring[int(is_before_rotation)], name),
         window=hour,
         amount=count,
     )
@@ -173,6 +174,23 @@ class TestAutoPause:
 
         assert not await watch.pause_if_unwelcome(world.context())
 
+    @pytest.mark.parametrize("is_reply_first", [False, True])
+    async def test_automatic_replies_to_mails_that_arrived_pause_nothing(
+        self, world: DeliveryWorld, *, is_reply_first: bool
+    ) -> None:
+        await _send(world, 100)
+        order = (EmailEventType.SOFT_BOUNCE, EmailEventType.DELIVERED)
+
+        for type_ in order if is_reply_first else order[::-1]:
+            await _report(world, type_, 40)
+
+        replies = await watch.pause_if_unwelcome(world.context())
+        await _report(world, EmailEventType.HARD_BOUNCE, 5)
+
+        assert not replies
+        # A server can take a mail and find out later that nobody is there.
+        assert await watch.pause_if_unwelcome(world.context())
+
     async def test_late_events_of_an_old_mailing_do_not_count_against_nothing(
         self, world: DeliveryWorld
     ) -> None:
@@ -250,6 +268,41 @@ class TestAutoPause:
         await _report(world, EmailEventType.HARD_BOUNCE, 2, sender=_ACCOUNT, first=9)
 
         assert not few
+        assert await watch.pause_if_unwelcome(world.context())
+
+    async def test_a_few_complaints_pause_no_large_service(
+        self, world: DeliveryWorld
+    ) -> None:
+        await _send(world, 100)
+        await _queue_account_mail(world, 30_000)
+        await _report(world, EmailEventType.COMPLAINT, 3)
+        few = await watch.pause_if_unwelcome(world.context())
+        await _report(world, EmailEventType.COMPLAINT, 1, first=3)
+
+        assert not few
+        assert await watch.pause_if_unwelcome(world.context())
+
+    async def test_the_account_mails_before_a_rotation_of_the_keys_count_as_sent(
+        self, world: DeliveryWorld
+    ) -> None:
+        await _queue_account_mail(world, 100, is_before_rotation=True)
+        await _queue_account_mail(world, 100)
+        await _report(world, EmailEventType.HARD_BOUNCE, 5, sender=_ACCOUNT)
+
+        assert not await watch.pause_if_unwelcome(world.context())
+
+    async def test_an_account_mail_that_waits_does_not_count_as_sent(
+        self, world: DeliveryWorld
+    ) -> None:
+        """A flood is queued faster than it is sent, and would hide its own bounces."""
+
+        await _queue_account_mail(world, 200)
+
+        for number in range(50):
+            await world.add_mail(f"waiting-{number}")
+
+        await _report(world, EmailEventType.HARD_BOUNCE, 5, sender=_ACCOUNT)
+
         assert await watch.pause_if_unwelcome(world.context())
 
     async def test_an_event_without_a_sender_counts_against_the_digests(

@@ -13,6 +13,11 @@ class PastDelivery(Model):
     finished_at: datetime | None
 
 
+class SentDelivery(Model):
+    id: str
+    user_id: str
+
+
 class DeliveryHistoryRepository:
     """What an account needs of the deliveries, which the delivery workers own."""
 
@@ -49,12 +54,14 @@ class DeliveryHistoryRepository:
 
         return row is not None
 
-    async def find_by_message(self, message_id: str, *, user_id: str) -> str | None:
-        """Goes through the user, since the message id has no index."""
-
+    async def find_by_message(self, message_id: str) -> SentDelivery | None:
         row = await self._db.fetch_one(
-            "SELECT id FROM deliveries WHERE user_id = ? AND provider_message_id = ?",
-            (user_id, message_id),
+            "SELECT id, user_id FROM deliveries WHERE provider_message_id = ?",
+            (message_id,),
         )
 
-        return None if row is None else str(row["id"])
+        return (
+            None
+            if row is None
+            else SentDelivery(id=str(row["id"]), user_id=str(row["user_id"]))
+        )

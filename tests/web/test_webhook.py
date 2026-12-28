@@ -18,6 +18,7 @@ from tests.web.site import ANN
 from tests.web.site import Site
 
 _KEY = b"the first test key of the hook"
+_LATER = "ann.later@example.org"
 _OLD_KEY = b"the older test key of the hook"
 
 
@@ -215,7 +216,14 @@ class TestEffect:
         kinds = ["soft", "soft", "delivered", "soft", "soft"]
 
         for number, kind in enumerate(kinds):
-            body = _event("email.delivered") if kind == "delivered" else _event(**_SOFT)
+            mail = {"email_id": f"mail-{number}"}
+
+            body = (
+                _event("email.delivered", **mail)
+                if kind == "delivered"
+                else _event(**_SOFT, **mail)
+            )
+
             await _send(site, body, event_id=f"msg_{number}")
 
         below = await site.value("SELECT count(*) FROM suppressions")
@@ -250,6 +258,24 @@ class TestEffect:
 
         assert (held, mails) == ({macs[0]}, 1)
         assert await recipients.suppressed(macs) == set()
+
+    @pytest.mark.parametrize("is_reply_first", [False, True])
+    async def test_an_automatic_reply_to_a_mail_that_arrived_holds_nobody(
+        self, site: Site, *, is_reply_first: bool
+    ) -> None:
+        await _reader(site)
+        order = ("email.bounced", "email.delivered")
+
+        for type_ in order if is_reply_first else order[::-1]:
+            for number in range(settings.SOFT_BOUNCE_LIMIT + 1):
+                await _send(
+                    site,
+                    _event(type_, **_SOFT, email_id=f"holiday-{number}"),
+                    event_id=f"{type_}-{number}",
+                )
+
+        assert await site.value("SELECT soft_bounces FROM users") == 0
+        assert await site.value("SELECT count(*) FROM suppressions") == 0
 
     async def test_a_mail_that_arrives_ends_the_hold(self, site: Site) -> None:
         await _reader(site)
@@ -324,14 +350,6 @@ class TestEffect:
             "SELECT reason, expires_at FROM suppressions"
         ) == [{"reason": stays, "expires_at": None}]
 
-    async def test_a_new_hold_removes_those_that_are_over(self, site: Site) -> None:
-        await site.ctx.suppressions.hold("old", days=3)
-        await site.store.execute("UPDATE suppressions SET expires_at = app_now()")
-        await site.ctx.suppressions.hold("new", days=3)
-
-        assert await site.value("SELECT email_hmac FROM suppressions") == "new"
-        assert await site.value("SELECT count(*) FROM suppressions") == 1
-
     @pytest.mark.parametrize(
         ("created_at", "stored"),
         [
@@ -403,3 +421,79 @@ class TestEffect:
     ) -> None:
         assert (await _send(site, body)).status_code == 200
         assert await site.value("SELECT count(*) FROM email_events") == 0
+
+
+async def _reasons(site: Site) -> dict[str, object]:
+    """The reason for each of the addresses below that is suppressed."""
+
+    macs = {
+        keys.mac(site.ctx.keys.email[0], address): address for address in (ANN, _LATER)
+    }
+
+    return {
+        macs[str(row["email_hmac"])]: row["reason"]
+        for row in await site.store.fetch_all("SELECT * FROM suppressions")
+    }
+
+
+class TestChangedAddress:
+    """The company renamed the reader after the mail was sent."""
+
+    @pytest.mark.parametrize("is_digest", [True, False])
+    async def test_a_complaint_stops_the_mail_to_the_new_address(
+        self, site: Site, *, is_digest: bool
+    ) -> None:
+        user_id = await _reader(site)
+        # Of a login mail, an earlier event is all that is left.
+        mail = {"email_id": "message-1" if is_digest else "login-1"}
+        await _send(site, _event("email.sent", **mail))
+        await site.ctx.users.change_email(user_id, _LATER)
+
+        await _send(site, _event("email.complained", **mail), event_id="msg_2")
+
+        assert await _reasons(site) == {ANN: "complaint", _LATER: "complaint"}
+        assert await site.value("SELECT status FROM users") == "unsubscribed"
+
+        assert await site.value(
+            "SELECT count(*) FROM deliveries WHERE state = 'cancelled'"
+        ) == (1)
+
+        assert await site.value(
+            "SELECT count(*) FROM email_events WHERE user_id = ?", user_id
+        ) == (2)
+
+    async def test_a_bounce_of_the_old_address_leaves_the_new_one_alone(
+        self, site: Site
+    ) -> None:
+        user_id = await _reader(site)
+        await site.ctx.users.change_email(user_id, _LATER)
+
+        for number in range(settings.SOFT_BOUNCE_LIMIT):
+            await _send(site, _event(**_SOFT), event_id=f"soft-{number}")
+
+        soft = await _reasons(site)
+        await _send(site, _event(**_HARD))
+
+        assert (soft, await _reasons(site)) == ({}, {ANN: "hard_bounce"})
+        assert await site.value("SELECT status FROM users") == "active"
+        assert await site.value("SELECT soft_bounces FROM users") == 0
+
+    async def test_a_complaint_ends_both_when_somebody_else_has_the_old_address(
+        self, site: Site
+    ) -> None:
+        """The provider blocks the address for everybody, so the colleague would get
+        nothing and not know it."""
+
+        user_id = await _reader(site)
+        await site.ctx.users.change_email(user_id, _LATER)
+        await site.member(ANN)
+
+        await _send(site, _event("email.complained"))
+
+        assert await _reasons(site) == {ANN: "complaint", _LATER: "complaint"}
+
+        assert await site.value(
+            "SELECT count(*) FROM users WHERE status = 'unsubscribed'"
+        ) == (2)
+
+        assert await site.value("SELECT user_id FROM email_events") == user_id

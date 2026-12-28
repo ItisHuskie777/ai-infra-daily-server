@@ -554,13 +554,13 @@ class TestOperatorRole:
 
 
 class TestMaintainRole:
-    async def test_it_purges_the_audit_log_and_leaves_suppressions(
+    async def test_it_purges_the_audit_log_and_changes_none_of_it(
         self, database: PostgresDatabase
     ) -> None:
         deletes = await _tables(database, "aid_maintain", "DELETE")
 
         assert "audit_log" in deletes
-        assert not {"suppressions", "sources", "system_flags", "leases"} & deletes
+        assert not {"sources", "system_flags", "leases"} & deletes
         assert "audit_log" not in await _tables(database, "aid_maintain", "UPDATE")
 
     @pytest.mark.parametrize(
@@ -571,6 +571,8 @@ class TestMaintainRole:
             "SELECT payload_json FROM outbox",
             "UPDATE deliveries SET state = 'queued'",
             "SELECT email_hmac FROM suppressions",
+            "UPDATE suppressions SET expires_at = app_now()",
+            "UPDATE send_batches SET state = 'sent'",
         ],
     )
     async def test_it_sees_no_address_and_changes_no_state(

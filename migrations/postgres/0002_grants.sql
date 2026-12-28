@@ -213,6 +213,8 @@ GRANT SELECT ON edition_entries TO aid_maintain;
 GRANT SELECT (id, status, interests_json, created_at, updated_at, deleted_at), DELETE
   ON users TO aid_maintain;
 GRANT SELECT (expires_at, created_at), DELETE ON outbox TO aid_maintain;
+GRANT SELECT (expires_at), DELETE ON suppressions TO aid_maintain;
+GRANT UPDATE (payload) ON send_batches TO aid_maintain;
 -- It changes no column of a user; PostgreSQL asks for this right to lock a row.
 GRANT UPDATE (updated_at) ON users TO aid_maintain;
 GRANT UPDATE (placements_json) ON deliveries TO aid_maintain;

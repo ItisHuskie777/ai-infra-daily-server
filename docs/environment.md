@@ -112,7 +112,7 @@ how to set it up, and when `OIDC_TRUST_EMAIL` may be used.
 | `DELIVERY_CUTOFF_HOURS` | Hours after its due time at which a digest is given up | `6` | deliver |
 | `MIN_DELIVERY_GAP_HOURS` | Least time between two digests of a reader. At most 24 - `DELIVERY_CUTOFF_HOURS` - 1 | `12` | deliver |
 | `MAX_DELIVERY_ATTEMPTS` | Attempts to hand over a digest | `5` | deliver |
-| `BOUNCE_PAUSE_RATIO` | Part of the digests of the last 20 hours that bounce, softly too, at which they pause themselves; the same for account mail and sign-up. At most `0.04`, the limit of the provider | `0.03` | deliver |
+| `BOUNCE_PAUSE_RATIO` | Part of the digests of the last 20 hours that bounce, softly too unless the mail arrived, at which they pause themselves; the same for account mail and sign-up. At most `0.04`, the limit of the provider | `0.03` | deliver |
 | `COMPLAINT_PAUSE_RATIO` | The same for complaints. At most `0.0008` | `0.0006` | deliver |
 | `CANARY_PERCENT` | Percentage of readers who get an edition first | `1.0` | deliver |
 | `CANARY_LEAD_MINUTES` | How much earlier those readers are due | `30` | deliver |

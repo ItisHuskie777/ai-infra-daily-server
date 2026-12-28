@@ -7,7 +7,6 @@ from app.repositories._common import placeholders
 from app.timestamps import to_iso
 
 _DAY_SECONDS = 86_400.0
-_ENDED_HOLDS_AT_ONCE = 100
 
 
 class SuppressionReason(StrEnum):
@@ -51,15 +50,7 @@ class SuppressionRepository:
         )
 
     async def hold(self, email_hmac: str, *, days: int) -> None:
-        """No digest for some days. What is suppressed for good stays so. Takes the
-        chance to remove holds that are over."""
-
-        await self._db.execute(
-            "DELETE FROM suppressions WHERE email_hmac IN "  # nosec B608
-            "(SELECT email_hmac FROM suppressions WHERE expires_at <= app_now() "
-            f"ORDER BY email_hmac LIMIT ? {self._db.dialect.skip_locked})",
-            (_ENDED_HOLDS_AT_ONCE,),
-        )
+        """No digest for some days. What is suppressed for good stays so."""
 
         await self._db.execute(
             "INSERT INTO suppressions (email_hmac, reason, created_at, expires_at) "

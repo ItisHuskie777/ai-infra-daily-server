@@ -331,6 +331,8 @@ CREATE INDEX deliveries_open ON deliveries (due_at, id)
 CREATE INDEX deliveries_suspect ON deliveries (due_at, id)
   WHERE state IN ('queued', 'claimed', 'built') AND lost_claims >= 1;
 CREATE INDEX deliveries_batch ON deliveries (batch_id);
+CREATE INDEX deliveries_message ON deliveries (provider_message_id)
+  WHERE provider_message_id IS NOT NULL;
 
 CREATE TABLE send_batches (
   id TEXT NOT NULL PRIMARY KEY,
@@ -414,6 +416,7 @@ CREATE TABLE email_events (
 CREATE INDEX email_events_user ON email_events (user_id);
 -- For the daily purge: three months hold some millions of events.
 CREATE INDEX email_events_created ON email_events (created_at);
+CREATE INDEX email_events_message ON email_events (provider_message_id);
 CREATE INDEX email_events_unwelcome ON email_events (mail_sent_at)
   WHERE type IN ('hard_bounce', 'soft_bounce', 'complaint');
 

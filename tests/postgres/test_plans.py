@@ -326,7 +326,9 @@ FROM generate_series(1, 2000) n, generate_series(0, 29) day;
 
 INSERT INTO email_events (id, provider_event_id, provider_message_id, type,
   created_at, mail_sent_at, sender_domain)
-SELECT 'event-' || day || '-' || n, 'event-' || day || '-' || n, 'mail-' || n,
+SELECT 'event-' || day || '-' || n, 'event-' || day || '-' || n,
+  -- Every other bounce is of a mail that arrived.
+  'mail-' || day || '-' || CASE WHEN n % 100 = 1 THEN n - 1 ELSE n END,
   CASE WHEN n % 50 = 0 THEN 'soft_bounce' ELSE 'delivered' END, '',
   app_now_plus(-86400 * day), 'news.example.org'
 FROM generate_series(1, 4000) n, generate_series(0, 29) day;
@@ -379,7 +381,7 @@ async def test_the_watch_reads_no_table_from_end_to_end(postgres_url: str) -> No
     await database.close()
 
     text = json.dumps(plans)
-    assert (reported.bounces, digests, len(plans)) == (80, 2_000, 4)
+    assert (reported.bounces, digests, len(plans)) == (41, 2_000, 4)
     assert "email_events_unwelcome" in text
     assert "send_batches_sent" in text
 

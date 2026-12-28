@@ -93,6 +93,7 @@ _TIMES: dict[str, tuple[str, ...]] = {
     "runs": ("started_at", "finished_at"),
     "source_runs": ("started_at", "finished_at"),
     "audit_log": ("created_at",),
+    "suppressions": ("created_at",),
 }
 
 
