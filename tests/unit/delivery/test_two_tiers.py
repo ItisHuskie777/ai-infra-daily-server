@@ -142,12 +142,15 @@ def test_the_email_has_the_stories_in_the_order_they_were_placed() -> None:
 
 
 @pytest.mark.parametrize("language", ReaderLanguage)
-@pytest.mark.parametrize("limit", [40_000, 95_000])
+# Too long by some of the brief stories, or by all of these and some of the top ones.
+@pytest.mark.parametrize(
+    ("limit", "length"), [(35_000, 100), (95_000, 1_250), (40_000, 1_250)]
+)
 def test_too_long_a_digest_leaves_out_the_stories_that_matter_least(
-    monkeypatch: pytest.MonkeyPatch, language: ReaderLanguage, limit: int
+    monkeypatch: pytest.MonkeyPatch, language: ReaderLanguage, limit: int, length: int
 ) -> None:
     monkeypatch.setattr(render, "MAX_HTML_BYTES", limit)
-    edition = _edition(50, summary="'" * 1_250)
+    edition = _edition(50, summary="'" * length)
 
     pins, choice = _build(edition, language)
     html = _html(pins, edition)
