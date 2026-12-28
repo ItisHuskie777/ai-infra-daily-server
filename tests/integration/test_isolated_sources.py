@@ -16,24 +16,32 @@ from collections.abc import Sequence
 from contextlib import asynccontextmanager
 from datetime import timedelta
 from pathlib import Path
+from typing import override
 from xml.sax.saxutils import escape
 
 import pytest
 
 from app import settings
 from app.content import source_policy
+from app.context import StageContext
 from app.models import ItemKind
 from app.models import RssConfig
 from app.models import Source
 from app.models import SourceCategory
+from app.models import SourceItem
+from app.models import SourceKind
+from app.models import XConfig
+from app.result import OnSuccess
 from app.sources import fetch_all
 from app.sources import normalise
 from app.sources._common import FetchError
 from app.sources.isolated import IsolatedAdapter
 from tests.fakes import source_worker
+from tests.fakes.adapters import ScriptedAdapter
 from tests.fakes.adapters import make_item
 from tests.fakes.world import World
 from tests.instrumentation import logs
+from tests.unit.sources.conftest import make_source
 
 pytestmark = [pytest.mark.requirement("FR1.5"), pytest.mark.requirement("QA2")]
 
@@ -167,6 +175,61 @@ class TestLimits:
                 await asyncio.sleep(0.01)  # smell: the system ends a killed process
 
 
+class _CountingAdapter(ScriptedAdapter):
+    """Holds every fetch until no other can start, and notes how many ran at once."""
+
+    def __init__(self, kind: SourceKind) -> None:
+        super().__init__(kind)
+        self._running = 0
+        self.most = 0
+
+    @override
+    async def fetch(
+        self, ctx: StageContext, source: Source
+    ) -> OnSuccess[list[SourceItem]]:
+        self._running += 1
+        self.most = max(self.most, self._running)
+
+        for _ in range(100):
+            await asyncio.sleep(0)
+
+        self._running -= 1
+
+        return []
+
+
+class TestPlaces:
+    async def test_few_browsers_run_at_once_and_do_not_hold_up_the_rest(
+        self, world: World
+    ) -> None:
+        """Two of them at their limits take more memory than all other sources."""
+
+        browsers, others = _CountingAdapter("x"), _CountingAdapter("rss")
+
+        with_browser = [
+            make_source(XConfig(mode="user", handle="a")).model_copy(
+                update={"id": f"x{number}"}
+            )
+            for number in range(10)
+        ]
+
+        await world.ctx.sources.seed(with_browser, now=world.clock.now())
+        without = [await world.add_source(f"rss{number}") for number in range(10)]
+
+        await fetch_all.fetch_all(
+            world.ctx,
+            [*with_browser, *without],
+            adapters={"x": browsers, "rss": others},
+        )
+
+        assert browsers.most == settings.BROWSER_CONCURRENCY == 2
+
+        assert (
+            others.most
+            == settings.SOURCE_FETCH_CONCURRENCY - settings.BROWSER_CONCURRENCY
+        )
+
+
 class TestQuarantine:
     async def test_a_source_that_broke_a_limit_rests_and_is_then_tried_again(
         self, world: World
@@ -280,6 +343,33 @@ class TestClaims:
 
 
 class TestOrphans:
+    async def test_a_child_ends_with_a_parent_that_was_killed(self) -> None:
+        """Nothing in the parent runs any more when the system takes it for memory."""
+
+        parent = await asyncio.create_subprocess_exec(
+            sys.executable,
+            "-m",
+            "tests.fakes.doomed_parent",
+            env=_ENVIRONMENT,
+            stderr=asyncio.subprocess.PIPE,
+        )
+
+        assert parent.stderr is not None
+
+        try:
+            async with asyncio.timeout(30):
+                said = await parent.stderr.readuntil(b"reading in ")
+                group = int(await parent.stderr.readline())
+        finally:
+            parent.kill()
+
+        assert said.endswith(b"reading in ")
+        await parent.wait()
+
+        async with asyncio.timeout(10):
+            while _is_alive(group):  # noqa: ASYNC110  # As above.
+                await asyncio.sleep(0.01)  # smell: the system ends the child
+
     def test_a_process_that_left_its_group_ends_with_the_fetch(self) -> None:
         """In a process of its own, since it becomes the parent of all orphans."""
 

@@ -44,6 +44,13 @@ def _block_without_work() -> str:
     return ""
 
 
+def _say_where_it_is() -> str:
+    sys.stderr.write(f"reading in {os.getpid()}\n")
+    sys.stderr.flush()
+
+    return _block_without_work()
+
+
 def _take_memory() -> str:
     held: list[bytearray] = []
 
@@ -83,6 +90,7 @@ def _read_environment_of_parent() -> str:
 MISDEEDS = {
     "blocks-the-loop": _block_the_loop,
     "blocks-without-work": _block_without_work,
+    "says-where-it-is": _say_where_it_is,
     "takes-memory": _take_memory,
     "floods": _flood,
     "crashes": _crash,
