@@ -347,6 +347,32 @@ class TestEqualAnswers:
         assert [answer.status_code for answer in answers] == [303, 303, 303]
         assert len({answer.text for answer in answers}) == 1
 
+    async def test_a_login_that_the_spent_budget_of_sign_ups_stops_leaves_no_trace(
+        self, site: Site, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The link that the address got before still works, and the automatic pause
+        takes the count for mails that were sent."""
+
+        monkeypatch.setattr(settings, "SIGNUP_MAILS_PER_HOUR", 1)
+        await site.ask(site.browser(), "/signup", ANN)
+        links = await site.store.fetch_all("SELECT token_hash FROM login_tokens")
+
+        await site.ask(site.browser(), "/login", ANN)
+
+        budgets = mail_budgets.buckets_of_all_mail(site.ctx.keys.rate_limit)
+        hour = datetime.now(UTC).replace(minute=0, second=0, microsecond=0)
+
+        counts = [
+            await site.ctx.rate_limits.find(name, window=hour) for name in budgets
+        ]
+
+        assert await _mails_of(site, "confirm") == 1
+        assert sum(counts) == 1
+
+        assert (
+            await site.store.fetch_all("SELECT token_hash FROM login_tokens") == links
+        )
+
     async def test_the_page_tells_everybody_why_a_mail_may_not_come(
         self, site: Site
     ) -> None:
