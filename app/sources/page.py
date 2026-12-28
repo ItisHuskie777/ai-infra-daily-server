@@ -26,6 +26,9 @@ _META_KEYS = frozenset(
 # An address written out in Chinese text ends at the first character outside ASCII.
 _PLAIN_URL = re.compile(r"https?://[^\s<>\"')\]\u0080-\U0010ffff]+")
 _SPACE = re.compile(r"\s+")
+# The pages of large sites are about a million characters, nearly all of them scripts.
+_MAX_MARKUP = 3_000_000
+_MAX_LINKS = 1_000
 _NOT_A_PAGE = (
     ".png",
     ".jpg",
@@ -196,7 +199,7 @@ def _outbound_links(
     written_out = [(match.rstrip(".,;:"), "") for match in _PLAIN_URL.findall(text)]
     links: dict[str, PageLink] = {}
 
-    for href, label in [*found, *written_out]:
+    for href, label in [*found, *written_out][:_MAX_LINKS]:
         try:
             url = urljoin(base_url, href.strip())
         except ValueError:
@@ -221,7 +224,7 @@ def read_page(markup: str, *, base_url: str) -> Page:
     footers and advertisements are left out."""
 
     parser = _PageParser()
-    parser.feed(markup)
+    parser.feed(markup[:_MAX_MARKUP])
     parser.close()
     text = _lines(parser.article_text_parts)
     links = parser.article_links

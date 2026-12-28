@@ -24,6 +24,7 @@ from app.models import Source
 from app.models import SourceCategory
 from app.sources import fetch_all
 from app.sources import normalise
+from app.sources._common import FetchError
 from app.sources.isolated import IsolatedAdapter
 from tests.fakes import source_worker
 from tests.fakes.adapters import make_item
@@ -198,6 +199,19 @@ class TestWhatTheProcessCanReach:
         assert item.id == normalise.item_id_for(
             "https://vendor.example.org/a", origin="reads-environment-of-parent"
         )
+
+    async def test_the_command_of_the_service_starts_and_keeps_the_address_rule(
+        self, world: World
+    ) -> None:
+        """The other tests start a worker of their own."""
+
+        source = (await world.add_source("inside")).model_copy(
+            update={"config": RssConfig(url="http://127.0.0.1/feed")}
+        )
+
+        adapter = IsolatedAdapter("rss", credentials={})
+
+        assert await adapter.fetch(world.ctx, source) is FetchError.FETCH_FAILED
 
     def test_only_the_process_of_a_site_gets_the_credentials_for_it(self) -> None:
         given = {
