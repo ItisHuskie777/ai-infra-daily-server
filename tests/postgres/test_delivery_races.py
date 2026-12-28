@@ -405,6 +405,7 @@ async def test_a_batch_waits_for_a_reader_who_is_being_changed(
         await other.database.execute(
             "UPDATE users SET canary = canary WHERE id = 'ann'"
         )
+
         await delivery.drain(loop)
         during = await world.delivery("ann")
 
