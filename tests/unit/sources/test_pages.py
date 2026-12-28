@@ -143,3 +143,15 @@ class TestPoliteness:
         assert logs.interface_record(
             caplog, "Reading the pages of a source took too long."
         ) == {"read": 1}
+
+
+async def test_a_page_knows_where_it_was_in_the_end() -> None:
+    """A shortened link leads to the original and is no address of it."""
+
+    short, final = "https://t.example.net/x", "https://lab.example.org/model"
+    http = TableHttp()
+    http.serve(short, _page(final))
+
+    read = await pages.read_linked(http, [short])
+
+    assert read[short].url == final

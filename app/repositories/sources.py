@@ -14,7 +14,6 @@ from app.models import Source
 from app.models import SourceConfig
 from app.repositories._common import StoreError
 from app.repositories._common import from_iso
-from app.repositories._common import placeholders
 from app.repositories._common import to_iso
 from app.result import OnSuccess
 
@@ -29,6 +28,14 @@ class SourceRun(Model):
     error: str | None
     detail: str | None
     item_count: int
+
+
+class SourceRead(Model):
+    """What became of one time a source was asked."""
+
+    source_id: str
+    started_at: datetime
+    error: str | None
 
 
 class ImplementsSourceRepository(ABC):
@@ -70,10 +77,13 @@ class ImplementsSourceRepository(ABC):
     async def record_run(self, run: SourceRun) -> None: ...
 
     @abstractmethod
-    async def last_failures(
-        self, errors: Collection[str], *, since: datetime
-    ) -> dict[str, datetime]:
-        """When each source last ended a run with one of the errors."""
+    async def last_reads(self, *, not_asked: str, since: datetime) -> list[SourceRead]:
+        """The last two of each source, newest first. A run that ended with the error
+        `not_asked` is none, and what was forgiven is left out."""
+
+    @abstractmethod
+    async def forgive(self, source_ids: Collection[str], *, now: datetime) -> None:
+        """What the sources broke until now does not count against them any more."""
 
 
 class SourceRepository(ImplementsSourceRepository):
@@ -210,19 +220,33 @@ class SourceRepository(ImplementsSourceRepository):
         )
 
     @override
-    async def last_failures(
-        self, errors: Collection[str], *, since: datetime
-    ) -> dict[str, datetime]:
-        named = sorted(errors)
-
+    async def last_reads(self, *, not_asked: str, since: datetime) -> list[SourceRead]:
         rows = await self._db.fetch_all(
-            "SELECT source_id, max(started_at) AS failed_at FROM source_runs "  # nosec B608
-            f"WHERE started_at >= ? AND error IN ({placeholders(len(named))}) "
-            "GROUP BY source_id",
-            (to_iso(since), *named),
+            "SELECT source_id, started_at, error FROM ("
+            "SELECT r.source_id, r.started_at, r.error, row_number() OVER ("
+            "PARTITION BY r.source_id ORDER BY r.started_at DESC, r.id DESC) AS place "
+            "FROM source_runs r JOIN sources s ON s.id = r.source_id "
+            "WHERE r.started_at >= ? AND r.error IS DISTINCT FROM ? "
+            "AND (s.forgiven_at IS NULL OR r.started_at > s.forgiven_at)"
+            ") AS read WHERE place <= 2 ORDER BY source_id, place",
+            (to_iso(since), not_asked),
         )
 
-        return {str(row["source_id"]): from_iso(row["failed_at"]) for row in rows}
+        return [
+            SourceRead(
+                source_id=str(row["source_id"]),
+                started_at=from_iso(row["started_at"]),
+                error=None if row["error"] is None else str(row["error"]),
+            )
+            for row in rows
+        ]
+
+    @override
+    async def forgive(self, source_ids: Collection[str], *, now: datetime) -> None:
+        await self._db.execute_many(
+            "UPDATE sources SET forgiven_at = ? WHERE id = ?",
+            [(to_iso(now), source_id) for source_id in sorted(source_ids)],
+        )
 
 
 def _to_source(row: Row) -> Source:

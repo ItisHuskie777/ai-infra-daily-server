@@ -153,15 +153,17 @@ services:
       context: .
       dockerfile: deploy/Dockerfile
       target: content
-    command: ["sh", "/srv/aid/every.sh", "3600", "aid", "content", "--once"]
+    # It is the first process and waits for the next hour itself. An init or a shell
+    # before it would keep the variables below where a process that reads a hostile
+    # page can find them, in /proc.
+    init: false
+    command: ["aid", "content"]
     environment:
       DATABASE_URL: postgresql://aid_content:${AID_CONTENT_PASSWORD}@postgres:5432/aid
       LLM_API_KEY: ${LLM_API_KEY:?set it in .env}
       LLM_BASE_URL: ${LLM_BASE_URL:?set it in .env}
       LLM_MODEL: ${LLM_MODEL:?set it in .env}
       LINK_DOMAIN_BLOCKLIST: ${LINK_DOMAIN_BLOCKLIST:-}
-    volumes:
-      - ./deploy/every.sh:/srv/aid/every.sh:ro
     depends_on: *after-migrate
     # The embedding model peaks near 3 GB.
     mem_limit: 6g

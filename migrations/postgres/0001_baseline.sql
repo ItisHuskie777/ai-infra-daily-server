@@ -33,6 +33,8 @@ CREATE TABLE sources (
   config_json TEXT COLLATE "C" NOT NULL,
   -- Where the permission to read the source is written down.
   terms_reference TEXT COLLATE "C",
+  -- What the source broke until then does not count against it any more.
+  forgiven_at TEXT COLLATE "C",
   created_at TEXT COLLATE "C" NOT NULL,
   updated_at TEXT COLLATE "C" NOT NULL
 );

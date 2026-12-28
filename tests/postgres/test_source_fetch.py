@@ -67,9 +67,12 @@ async def test_the_content_role_can_fetch_store_and_let_a_source_rest(
 
         outcomes = [
             await fetch_all.fetch_all(ctx, sources, adapters={"rss": adapter})
-            for _ in range(2)
+            for _ in range(3)
         ]
 
+        # What a run does when most of its sources broke.
+        await ctx.sources.forgive(["hostile"], now=START)
+        forgiven = await fetch_all.fetch_all(ctx, sources, adapters={"rss": adapter})
         addresses = await ctx.items.list_addresses("healthy", limit=5)
         said = await ctx.items.list_by_addresses([item.canonical_url])
     finally:
@@ -77,8 +80,10 @@ async def test_the_content_role_can_fetch_store_and_let_a_source_rest(
 
     assert [[health.error for health in outcome.health] for outcome in outcomes] == [
         [None, "out_of_memory"],
+        [None, "out_of_memory"],
         [None, "quarantined"],
     ]
 
+    assert forgiven.health[1].error == "out_of_memory"
     assert addresses == [item.canonical_url]
     assert [stored.id for stored in said] == [item.id]

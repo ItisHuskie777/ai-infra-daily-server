@@ -16,8 +16,9 @@ from app.models import Source
 from app.models import SourceHealth
 from app.models import SourceItem
 from app.repositories import SourceRun
+from app.result import OnSuccess
 from app.result import is_error
-from app.sources._common import BREACHES
+from app.sources import quarantine
 from app.sources._common import FetchError
 from app.sources.worker import BROWSER_KINDS
 
@@ -88,6 +89,15 @@ def _age_note(items: Sequence[SourceItem], *, now: datetime) -> str | None:
     return f"newest item of {newest.date().isoformat()}"
 
 
+def _settled(fetched: OnSuccess[list[SourceItem]], *, now: datetime) -> _Settled:
+    if is_error(fetched):
+        return _Settled(error=str(fetched))
+
+    items = _kept(fetched, now=now)
+
+    return _Settled(items=items, detail=_age_note(items, now=now))
+
+
 async def _fetch_one(
     ctx: StageContext,
     source: Source,
@@ -108,6 +118,10 @@ async def _fetch_one(
             try:
                 async with asyncio.timeout(settings.SOURCE_DEADLINE_SECONDS):
                     fetched = await adapter.fetch(ctx, source)
+
+                # NOTE: Inside, since what an adapter returns can be as odd as what it
+                # raises: a time without a zone cannot be compared with one that has it.
+                return _settled(fetched, now=ctx.clock.now())
             except asyncio.CancelledError:
                 raise
             except TimeoutError:
@@ -125,14 +139,6 @@ async def _fetch_one(
                     error=str(FetchError.FETCH_FAILED),
                     detail=redaction.redact(str(cause)),
                 )
-
-    if is_error(fetched):
-        return _Settled(error=str(fetched))
-
-    now = ctx.clock.now()
-    items = _kept(fetched, now=now)
-
-    return _Settled(items=items, detail=_age_note(items, now=now))
 
 
 async def _store(
@@ -180,16 +186,16 @@ async def _fetch_and_store(
     adapters: Mapping[str, ImplementsSourceAdapter],
     slots: _Slots,
     *,
-    broke_out_at: datetime | None,
+    rests_since: datetime | None,
 ) -> _Settled:
     started_at = ctx.clock.now()
 
     settled = (
         await _fetch_one(ctx, source, adapters, slots)
-        if broke_out_at is None
+        if rests_since is None
         else _Settled(
             error=str(FetchError.QUARANTINED),
-            detail=f"since {broke_out_at.isoformat(timespec='seconds')}",
+            detail=f"since {rests_since.isoformat(timespec='seconds')}",
         )
     )
 
@@ -206,25 +212,43 @@ async def fetch_all(
 ) -> FetchOutcome:
     """Fetches every enabled source and stores what each gives as soon as it ends, so a
     run that is stopped keeps what it has. A failure is recorded and reported in source
-    order, never propagated (FR1.5). A source that broke the limits of its process is
-    left alone for some hours. Items are deduplicated by id across sources."""
+    order, never propagated (FR1.5). A source that keeps breaking the limits of its
+    process is left alone for some hours. Items are deduplicated by id across
+    sources."""
 
     enabled = [source for source in sources if source.enabled]
     slots = _Slots()
+    now = ctx.clock.now()
 
-    broken = await ctx.sources.last_failures(
-        BREACHES,
-        since=ctx.clock.now() - timedelta(hours=settings.SOURCE_QUARANTINE_HOURS),
+    reads = await ctx.sources.last_reads(
+        not_asked=str(FetchError.QUARANTINED),
+        since=now - timedelta(hours=settings.SOURCE_READS_HOURS),
     )
+
+    resting = quarantine.resting(reads, now=now)
 
     settled = await asyncio.gather(
         *(
             _fetch_and_store(
-                ctx, source, adapters, slots, broke_out_at=broken.get(source.id)
+                ctx, source, adapters, slots, rests_since=resting.get(source.id)
             )
             for source in enabled
         )
     )
+
+    read = {
+        source.id: result.error
+        for source, result in zip(enabled, settled, strict=True)
+        if source.id not in resting
+    }
+
+    if quarantine.is_our_fault(list(read.values())):
+        logger.error(
+            "Most sources broke their limits in one run; none of them rests for it.",
+            extra={"read": len(read)},
+        )
+
+        await ctx.sources.forgive(read, now=ctx.clock.now())
 
     items = {
         item.id: item for result in reversed(settled) for item in reversed(result.items)

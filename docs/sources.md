@@ -48,11 +48,13 @@ a source gave is stored as soon as it ends.
 | `parse_failed` | The answer was no feed |
 | `adapter_raised` | A fault of the service; the log has the traceback |
 | `out_of_memory`, `out_of_processor_time`, `too_much_output`, `crashed` | The process broke a limit or died |
-| `quarantined` | One of the four above happened in the last 6 hours, so the source was not asked |
+| `quarantined` | One of the four above ended the last two reads, so the source rests and was not asked |
 
 A source that rests counts as failed for `EDITION_MAX_SOURCE_FAILURE_RATIO`: its news is missing
-from the edition like that of any source that failed. If a fault of the service itself made many
-sources rest, they are read again 6 hours after the last failure.
+from the edition like that of any source that failed. A source rests for 6 hours after two reads in
+a row that broke a limit. When more than half of the sources that were read break one in the same
+run, and at least three, the cause is the machine or the service: the log has an error, and it counts
+against none of them. After a repair, `aid admin source retry <id> --actor <name>` ends a rest.
 
 A source that answers and whose newest item is more than 60 days old stays healthy. Its
 `detail` names the day of that item, and the log has a warning, since a feed that moved often
@@ -65,6 +67,8 @@ another.
 The identity of an item is its address together with who names it. An announcement and a
 discussion of it at Hacker News are therefore two items at one address, whichever was seen
 first. The lists of Hacker News count as one, and so do the feeds of one archive of papers.
+HTTP and HTTPS, an address with and without `www.`, and the abstract, the file and every version of
+a paper on arXiv are the same address.
 
 ## Reddit
 

@@ -1,8 +1,11 @@
 from collections.abc import Mapping
 from collections.abc import Sequence
+from datetime import UTC
+from datetime import datetime
 from typing import override
 
 import pydantic
+from pydantic import Field
 
 from app import logging
 from app import settings
@@ -10,6 +13,8 @@ from app.adapters import child
 from app.adapters.child import ChildError
 from app.context import ImplementsSourceAdapter
 from app.context import StageContext
+from app.models import Comment
+from app.models import Model
 from app.models import Source
 from app.models import SourceItem
 from app.models import SourceKind
@@ -18,7 +23,6 @@ from app.result import is_error
 from app.sources import identity
 from app.sources import normalise
 from app.sources._common import FetchError
-from app.sources.worker import Answer
 from app.sources.worker import Request
 
 logger = logging.get_logger(__name__)
@@ -57,6 +61,38 @@ def _admitted(source: Source, claimed: SourceItem) -> OnSuccess[SourceItem]:
         comments=claimed.comments,
         tags=claimed.tags,
     )
+
+
+class _ClaimedItem(SourceItem):
+    """Bounded while it is read, since a few megabytes of small lists become hundreds
+    of megabytes of objects."""
+
+    comments: tuple[Comment, ...] = Field(default=(), max_length=normalise.MAX_COMMENTS)
+    tags: tuple[str, ...] = Field(default=(), max_length=normalise.MAX_TAGS)
+
+
+class _Claims(Model):
+    """An `Answer` from a process that may not be the worker any more."""
+
+    items: tuple[_ClaimedItem, ...] = Field(
+        default=(), max_length=settings.MAX_ITEMS_PER_SOURCE
+    )
+    error: FetchError | None = None
+
+
+def _is_a_moment(claimed: datetime) -> bool:
+    """False for a time without a zone and for one that UTC has no day for. Neither can
+    be compared or stored, and the worker writes neither."""
+
+    if claimed.tzinfo is None:
+        return False
+
+    try:
+        claimed.astimezone(UTC)
+    except OverflowError:
+        return False
+
+    return True
 
 
 class IsolatedAdapter(ImplementsSourceAdapter):
@@ -115,16 +151,16 @@ class IsolatedAdapter(ImplementsSourceAdapter):
             return FetchError.CRASHED
 
         try:
-            answer = Answer.model_validate_json(output)
+            answer = _Claims.model_validate_json(output)
         except pydantic.ValidationError:
             return FetchError.CRASHED
 
         if answer.error is not None:
             return answer.error
 
-        admitted = (
-            _admitted(source, claimed)
-            for claimed in answer.items[: settings.MAX_ITEMS_PER_SOURCE]
-        )
+        if not all(_is_a_moment(claimed.published_at) for claimed in answer.items):
+            return FetchError.CRASHED
+
+        admitted = (_admitted(source, claimed) for claimed in answer.items)
 
         return [item for item in admitted if not is_error(item)]

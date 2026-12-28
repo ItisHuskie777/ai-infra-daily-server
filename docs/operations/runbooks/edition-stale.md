@@ -63,9 +63,12 @@ GROUP BY source_id ORDER BY failed DESC LIMIT 20;
 One failing source is normal. If all fail, the pod cannot reach the internet: compare the
 network policies with the last change. `out_of_memory`, `out_of_processor_time`,
 `too_much_output` and `crashed` mean that what a source sent broke the limits of the process
-that reads it. It is then left alone for 6 hours, with the error `quarantined`. If it does so
-again, look at what it sends, and switch it off with
-`aid admin source disable <id> --actor <name>`.
+that reads it. After the second time in a row it is left alone for 6 hours, with the error
+`quarantined`. Look at what it sends, and switch it off with
+`aid admin source disable <id> --actor <name>`. If the fault was ours and is mended,
+`aid admin source retry <id> --actor <name>` has it read in the next run. When most sources break a
+limit in one run, none of them rests: look at the memory and the CPU of the node, then at the last
+release.
 
 Do not lower the gate to get an edition out in the morning. A thin edition reaches everybody,
 while the previous one is only older.
@@ -80,7 +83,7 @@ previous edition was better: `aid admin edition hold <edition> --actor <name>` g
 ## A source rests or is silent
 
 Alerts `AidSourceQuarantined` and `AidSourceSilent`. The first means that a source broke the limits of
-its process, rested for 6 hours and broke them again; the second that a source answers and its newest
+its process at least twice in a row and is still resting; the second that a source answers and its newest
 item is over 60 days old, often because the feed has moved. Which ones:
 
 ```sql

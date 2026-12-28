@@ -39,6 +39,7 @@ ADMIN_COMMANDS = [
     "source add s1 --name S --category media --language en --config {}",
     "source enable s1",
     "source disable s1",
+    "source retry s1",
 ]
 
 
@@ -252,7 +253,7 @@ class TestAdmin:
             for path in found
         )
 
-        assert len(found) == 23
+        assert len(found) == 24
         assert all("--actor" in leaf.format_usage() for leaf in found.values())
 
     @pytest.mark.parametrize("actor", ["", "  ", "ops\nforged line"])
