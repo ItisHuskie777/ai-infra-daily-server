@@ -37,11 +37,10 @@ from app.edition_signals import EntrySignals
 from app.keys import KeyPurpose
 from app.models import DigestSection
 from app.models import DigestStyle
-from app.models import FeedbackSignal
+from app.models import EntryView
 from app.models import ItemKind
 from app.models import Language
 from app.models import Topic
-from app.pipeline import render
 from app.pipeline.select import title_key
 from app.timestamps import to_iso
 
@@ -258,14 +257,12 @@ def _entry_row(
 ) -> Row:
     story = edition.stories[rank]
 
-    fragment = render.render_entry_fragment(
-        render.EntryContent(
-            headline=story.headline,
-            summary=_words(chance, story.language, 80).capitalize() + ".",
-            language=story.language,
-            url=f"https://news.example.org/{story.event_id}",
-            feedback=(FeedbackSignal.MORE_LIKE_THIS, FeedbackSignal.LESS_LIKE_THIS),
-        )
+    view = EntryView(
+        title=story.headline,
+        summary=_words(chance, story.language, 80).capitalize() + ".",
+        language=story.language,
+        url=f"https://news.example.org/{story.event_id}",
+        domain="news.example.org",
     )
 
     signals = EntrySignals(
@@ -293,8 +290,7 @@ def _entry_row(
         json.dumps([topic.value for topic in story.topics]),
         json.dumps(list(story.kinds)),
         signals.model_dump_json(),
-        fragment.html,
-        fragment.text,
+        view.model_dump_json(),
         title_key(story.headline),
     )
 
@@ -362,7 +358,7 @@ async def write_edition(
         connection,
         "edition_entries",
         "edition_id event_id signature summary_signature section rank score "
-        "topics_json item_ids_json signals_json html_fragment text_fragment title_key",
+        "topics_json item_ids_json signals_json view_json title_key",
         [
             _entry_row(chance, edition, rank, published_at=published_at)
             for rank in range(len(edition.stories))

@@ -32,11 +32,10 @@ from app.delivery.enqueue import Enqueuer
 from app.delivery.sending import Sender
 from app.edition_signals import EntrySignals
 from app.models import DigestSection
-from app.models import FeedbackSignal
+from app.models import EntryView
 from app.models import ItemKind
 from app.models import Language
 from app.outbox_payload import OutboxPayload
-from app.pipeline import render
 from app.repositories.system_flags import SystemFlag
 from app.timestamps import to_iso
 from tests.fakes.clock import SteppingClock
@@ -211,7 +210,7 @@ class DeliveryWorld:
         state: str = "published",
         custom: Sequence[EntrySignals] | None = None,
         pairs: Sequence[tuple[str, str]] = (),
-        html: str | None = None,
+        view_json: str | None = None,
     ) -> str:
         """`first` is the number of the first story, so two editions can share some."""
 
@@ -239,7 +238,7 @@ class DeliveryWorld:
             ]
 
             for rank, entry in enumerate(chosen):
-                await self._add_entry(id, first + rank, entry, html=html)
+                await self._add_entry(id, first + rank, entry, view_json=view_json)
 
             await self.database.execute_many(
                 "INSERT INTO edition_pairs (edition_id, event_a, event_b) "
@@ -250,20 +249,18 @@ class DeliveryWorld:
         return id
 
     async def _add_entry(
-        self, edition_id: str, index: int, entry: EntrySignals, *, html: str | None
+        self, edition_id: str, index: int, entry: EntrySignals, *, view_json: str | None
     ) -> None:
         headline = f"Story {index}"
         event_id = f"event-{index}"
         now = to_iso(await self.database.now())
 
-        fragment = render.render_entry_fragment(
-            render.EntryContent(
-                headline=headline,
-                summary=f"What happened in story {index}.",
-                language=Language.EN,
-                url=f"https://example.org/stories/{index}",
-                feedback=(FeedbackSignal.MORE_LIKE_THIS, FeedbackSignal.LESS_LIKE_THIS),
-            )
+        view = EntryView(
+            title=headline,
+            summary=f"What happened in story {index}.",
+            language=Language.EN,
+            url=f"https://example.org/stories/{index}",
+            domain="example.org",
         )
 
         item_ids = sorted(entry.item_kinds)
@@ -286,8 +283,8 @@ class DeliveryWorld:
         await self.database.execute(
             "INSERT INTO edition_entries (edition_id, event_id, signature, "
             "summary_signature, section, rank, score, topics_json, item_ids_json, "
-            "signals_json, html_fragment, text_fragment, title_key) "
-            "VALUES (?, ?, ?, ?, ?, ?, 0.5, ?, ?, ?, ?, ?, ?)",
+            "signals_json, view_json, title_key) "
+            "VALUES (?, ?, ?, ?, ?, ?, 0.5, ?, ?, ?, ?, ?)",
             (
                 edition_id,
                 event_id,
@@ -298,8 +295,7 @@ class DeliveryWorld:
                 json.dumps(["models" if index % 2 else "agents"]),
                 json.dumps(item_ids),
                 entry.model_dump_json(),
-                fragment.html if html is None else html,
-                fragment.text,
+                view.model_dump_json() if view_json is None else view_json,
                 f"story{index}",
             ),
         )
