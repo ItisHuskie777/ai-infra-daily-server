@@ -1,8 +1,8 @@
-from app.content import link_policy
-from app.content.clean_text import clean_text
 from app.models import EntryView
 from app.models import TakeView
+from app.pipeline import link_policy
 from app.pipeline import render
+from app.pipeline.clean_text import clean_text
 
 # Far above what the content run writes. They bound what one story can take of an email.
 _MAX_TITLE = 300

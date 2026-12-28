@@ -160,7 +160,7 @@ CREATE TABLE edition_rules (
   id TEXT NOT NULL PRIMARY KEY CHECK (id = 'current'),
   min_hold_seconds INTEGER NOT NULL CHECK (min_hold_seconds >= 0)
 );
-INSERT INTO edition_rules (id, min_hold_seconds) VALUES ('current', 1800);
+INSERT INTO edition_rules (id, min_hold_seconds) VALUES ('current', 600);
 
 CREATE TABLE runs (
   id TEXT NOT NULL PRIMARY KEY,

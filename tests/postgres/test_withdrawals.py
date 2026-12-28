@@ -17,10 +17,12 @@ from app.content_figures import ContentOutcome
 from app.repositories import EditionControl
 from app.repositories.deliveries import ClaimedDelivery
 from app.repositories.deliveries import DeliveryRepository
+from app.repositories.edition_reader import EditionReader
 from app.repositories.editions import EditionRepository
 from app.repositories.editions import EditionSize
 from app.repositories.retention import RetentionRepository
 from app.result import OnSuccess
+from app.result import is_error
 from tests.fakes import delivery
 from tests.fakes import stores
 from tests.fakes.content_world import FULL_EDITION
@@ -393,3 +395,90 @@ def _claimed(id: str) -> ClaimedDelivery:
         expires_at=MORNING,
         pins=None,
     )
+
+
+async def _look(database: PostgresDatabase) -> frozenset[str] | None:
+    """What a worker asks right before it stores a batch: which events are out of the
+    edition, or None when the edition may not be sent."""
+
+    editions = EditionReader(database)
+
+    async with database.atomic():
+        if not await editions.lock_published("edition"):
+            return None
+
+        return frozenset(await editions.unpublished_events("edition"))
+
+
+async def _act(operator: PostgresDatabase, action: str) -> object:
+    control = EditionControl(operator)
+
+    async with operator.atomic():
+        match action:
+            case "hold":
+                return await control.hold("edition")
+            case "revoke":
+                return await control.revoke("edition")
+            case _:
+                return await control.unpublish_event("event-3")
+
+
+@pytest.fixture
+async def edition(postgres_url: str) -> AsyncGenerator[PostgresDatabase]:
+    """Is published, and this looks at it with every right."""
+
+    world = await delivery.create_world(delivery.postgres(postgres_url))
+    await world.add_edition()
+    database = PostgresDatabase(postgres_url)
+
+    yield database
+
+    await database.close()
+    await world.close()
+    await world.database.close()
+
+
+@pytest.mark.parametrize("action", ["hold", "revoke", "unpublish_event"])
+class TestOrder:
+    """The lock of a worker, which has no right on the state of an edition."""
+
+    async def test_an_operator_waits_for_the_batch_that_is_being_stored(
+        self,
+        action: str,
+        edition: PostgresDatabase,
+        operator: PostgresDatabase,
+        as_role: Connect,
+    ) -> None:
+        worker = as_role("aid_app")
+
+        async with worker.atomic():
+            is_published = await EditionReader(worker).lock_published("edition")
+            acting = asyncio.create_task(_act(operator, action))
+            await _until_one_waits(edition)
+            unpublished = await EditionReader(worker).unpublished_events("edition")
+            has_acted = acting.done()
+
+        result = await acting
+
+        assert is_published
+        assert unpublished == frozenset()
+        assert not has_acted
+        assert not is_error(result)
+
+    async def test_a_batch_waits_for_an_operator_and_sees_the_change(
+        self,
+        action: str,
+        edition: PostgresDatabase,
+        operator: PostgresDatabase,
+        as_role: Connect,
+    ) -> None:
+        async with operator.atomic():
+            await _act(operator, action)
+            looking = asyncio.create_task(_look(as_role("aid_app")))
+            await _until_one_waits(edition)
+            has_looked = looking.done()
+
+        seen = await looking
+
+        assert not has_looked
+        assert seen == (frozenset({"event-3"}) if action == "unpublish_event" else None)

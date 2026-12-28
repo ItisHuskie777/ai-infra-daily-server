@@ -22,6 +22,7 @@ from app.repositories import EditionControl
 from app.repositories.deliveries import ClaimedDelivery
 from app.repositories.deliveries import DeliveryPins
 from app.repositories.deliveries import DeliveryRepository
+from app.timestamps import to_iso
 from tests.fakes import delivery
 from tests.fakes.delivery import DeliveryWorld
 from tests.fakes.delivery import PickyEmail
@@ -318,6 +319,31 @@ class TestUnclear:
         # It says that somebody left, not that this service renders badly.
         assert counted("aid_email_conflicts_total") == before
 
+    async def test_a_reader_with_another_digest_since_stays_in_the_repeat(
+        self, world: DeliveryWorld
+    ) -> None:
+        """Without this one the bytes would differ, and the key would be refused."""
+
+        await _ready(world, "ann", "ben")
+        world.email.batches.lose_reply()
+        await world.deliver()
+        now = to_iso(await world.database.now())
+
+        await world.database.execute(
+            "INSERT INTO deliveries (id, user_id, local_date, state, due_at, "
+            "expires_at, available_at, created_at, finished_at) "
+            "VALUES ('other', 'ann', '2026-12-08', 'sent', ?, ?, ?, ?, ?)",
+            (now, now, now, now, now),
+        )
+
+        await world.advance(minutes=6)
+
+        await world.deliver()
+
+        first, second = world.email.batches.attempts
+        assert first == second
+        assert (await world.delivery("ann"))["state"] == "sent"
+
     async def test_a_batch_whose_readers_all_left_is_not_repeated(
         self, world: DeliveryWorld
     ) -> None:
@@ -387,6 +413,24 @@ class TestUnclear:
 
         first, second = world.email.batches.attempts
         assert first == second
+
+    async def test_a_new_language_between_two_attempts_changes_no_byte(
+        self, world: DeliveryWorld
+    ) -> None:
+        await _ready(world, "ann")
+        await world.database.execute("UPDATE users SET language = 'zh'")
+        world.email.batches.script(EmailError.TRANSIENT)
+        await world.deliver()
+        await world.database.execute("UPDATE send_batches SET payload = NULL")
+        await world.database.execute("UPDATE users SET language = 'en'")
+        await world.advance(minutes=6)
+
+        await world.deliver()
+
+        first, second = world.email.batches.attempts
+        assert first == second
+        assert 'lang="zh' in first.messages[0].html
+        assert (await world.delivery("ann"))["language"] == "zh"
 
     async def test_a_batch_that_may_be_accepted_is_not_dissolved_by_a_throttle(
         self, world: DeliveryWorld

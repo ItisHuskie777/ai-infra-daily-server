@@ -116,7 +116,7 @@ how to set it up, and when `OIDC_TRUST_EMAIL` may be used.
 | `COMPLAINT_PAUSE_RATIO` | The same for complaints. At most `0.0008` | `0.0006` | deliver |
 | `CANARY_PERCENT` | Percentage of readers who get an edition first | `1.0` | deliver |
 | `CANARY_LEAD_MINUTES` | How much earlier those readers are due | `30` | deliver |
-| `CANARY_HOLD_MINUTES` | How long a new edition is held for all other readers. The database has a minimum of its own (`edition_rules`, 30 minutes at first), which `aid admin editions min-hold` sets. The longer one counts, and `aid config check --database` reports a difference | `30` | content |
+| `CANARY_HOLD_MINUTES` | How long a new edition is held for all other readers. The database has a minimum of its own (`edition_rules`, 10 minutes at first), which `aid admin editions min-hold` sets. The longer one counts, but an edition that is late is held for the minimum only. `aid config check --database` reports a setting below the minimum | `30` | content |
 | `EDITION_MAX_AGE_HOURS` | Age above which a digest waits for a newer edition | `6` | deliver |
 | `EDITION_DEFER_MINUTES` | Longest such wait | `60` | deliver |
 | `EDITION_FALLBACK_MAX_AGE_HOURS` | Age above which an edition is not sent, even after the wait | `24` | deliver |

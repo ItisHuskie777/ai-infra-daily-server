@@ -30,8 +30,9 @@ whether it reaches the inbox, is not covered.
 
 An edition that is late uses up the 45 minutes, since most readers get it only
 `CANARY_HOLD_MINUTES` (30) after its publication. With 50,000 readers in one hour, one that is
-published ten minutes after the hour just meets the objective (99 % within 44.1 minutes in the load
-test), and by calculation one from about 11 minutes on misses it.
+published ten minutes after the hour just met the objective (99 % within 44.1 minutes in the load
+test of 2026-12-25). Since then such an edition is held for the least of `edition_rules`, 10 minutes,
+when the one before it is stale, which leaves more room; this has not been measured yet.
 
 A digest that has not ended yet is in neither figure. `AidDigestsWaiting` watches those: it
 is raised when one has waited 20 minutes, which leaves time to act.

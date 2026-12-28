@@ -7,8 +7,8 @@ import pytest
 from app import settings
 from app.content import assemble
 from app.content import editorial
-from app.content import link_policy
 from app.models import Topic
+from app.pipeline import link_policy
 from app.pipeline import recommend
 from app.repositories.editions import EditionPair
 from app.repositories.events import ToldEvent

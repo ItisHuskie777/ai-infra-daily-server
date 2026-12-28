@@ -31,12 +31,6 @@ Limits that follow from the design and are not on the list above:
 - One deployment serves one company. 50,000 readers is the target and was reached in a
   [load test](operations/capacity.md); 100,000 is not tested for.
 
-Found in the [load test](operations/capacity.md#what-was-found):
-
-- A decision on the least hold in `edition_rules` for an edition that is late. At 30 minutes, one
-  that is published more than about 11 minutes after the hour misses the objective for 50,000
-  readers. At 10 minutes the canary readers have less time to report a fault.
-
 Found while preparing the operation:
 
 - A command that exports the whole list of departures for a restore

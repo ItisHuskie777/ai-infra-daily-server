@@ -8,7 +8,6 @@ import numpy
 
 from app import settings
 from app.content import editorial
-from app.content import link_policy
 from app.content import pool
 from app.content import summaries
 from app.edition_signals import EntrySignals
@@ -21,6 +20,7 @@ from app.models import TakeView
 from app.models import Thread
 from app.pipeline import _items
 from app.pipeline import addresses
+from app.pipeline import link_policy
 from app.pipeline import recommend
 from app.pipeline import render
 from app.pipeline.render import WebLink

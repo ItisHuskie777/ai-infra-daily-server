@@ -279,7 +279,7 @@ class TestPublishing:
         return content
 
     @pytest.mark.parametrize(
-        ("asked", "held"), [(0, 1800), (-9e9, 1800), (1800, 1800), (7200, 7200)]
+        ("asked", "held"), [(0, 600), (-9e9, 600), (1800, 1800), (7200, 7200)]
     )
     async def test_the_hold_is_never_shorter_than_the_rule(
         self, asked: float, held: int, content: PostgresDatabase
@@ -455,6 +455,7 @@ class TestWorkerRole:
             "DELETE FROM suppressions",
             "SELECT token_hash FROM sessions",
             "SELECT token_hash FROM login_tokens",
+            "UPDATE editions SET state = 'published'",
             "UPDATE editions SET released_at = app_now()",
             "UPDATE edition_entries SET unpublished = 0",
             "UPDATE sources SET enabled = 1",

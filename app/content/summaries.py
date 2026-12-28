@@ -5,7 +5,6 @@ from collections.abc import Sequence
 
 from app import logging
 from app import settings
-from app.content.clean_text import clean_text
 from app.content.context import ContentContext
 from app.models import DigestEventPlacement
 from app.models import EventWithItems
@@ -15,6 +14,7 @@ from app.pipeline import _items
 from app.pipeline import render
 from app.pipeline import select
 from app.pipeline import summarise
+from app.pipeline.clean_text import clean_text
 from app.pipeline.summarise import EventSummary
 from app.repositories.event_summaries import StoredSummary
 from app.repositories.event_summaries import SummaryPayload
