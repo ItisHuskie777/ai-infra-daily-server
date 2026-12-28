@@ -144,7 +144,8 @@ class TestJourney:
 
         stored = repr(await company.site.dump())
         assert await company.site.value("SELECT count(*) FROM outbox") == 0
-        assert "never-read" not in stored
+        assert fake.ACCESS not in stored
+        assert fake.REFRESH not in stored
         assert all(token not in stored for token in company.provider.issued)
 
     async def test_the_session_ends_with_the_working_day(

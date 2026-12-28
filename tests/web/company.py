@@ -97,7 +97,7 @@ async def company_of(
     site.private.update(
         provider.issued,
         *(exchange.values() for exchange in provider.exchanges),
-        {"access-token-that-is-never-read", "a text that nobody should repeat"},
+        {fake.ACCESS, fake.REFRESH, "a text that nobody should repeat"},
     )
 
     site.private.discard("authorization_code")

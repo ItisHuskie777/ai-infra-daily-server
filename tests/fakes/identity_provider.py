@@ -39,6 +39,8 @@ DISCOVERY = "/.well-known/openid-configuration"
 AUTHORIZE = "/authorize"
 TOKEN = "/token"
 KEYS = "/keys"
+# Handed out, and never to be read, stored or logged.
+ACCESS, REFRESH = "never-read-1", "never-read-2"
 _PSS = padding.PSS(padding.MGF1(hashes.SHA256()), padding.PSS.DIGEST_LENGTH)
 
 type Claims = dict[str, object]
@@ -264,8 +266,8 @@ class FakeIdentityProvider:
         self.issued.append(token)
 
         return 200, {
-            "access_token": "never-read-1",
-            "refresh_token": "never-read-2",
+            "access_token": ACCESS,
+            "refresh_token": REFRESH,
             "token_type": "Bearer",
             "id_token": token,
         }
