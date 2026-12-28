@@ -71,6 +71,12 @@ class ExportedSession(Model):
     last_seen_at: str
 
 
+class ExportedIdentity(Model):
+    issuer: str
+    subject: str
+    created_at: str
+
+
 class ExportedSourceChoice(Model):
     source_id: str
     weight: float
@@ -107,6 +113,7 @@ class AccountExport(Model):
     consents: tuple[ExportedConsent, ...]
     deliveries: tuple[ExportedDelivery, ...]
     email_events: tuple[ExportedEmailEvent, ...]
+    identities: tuple[ExportedIdentity, ...]
     login_tokens: tuple[ExportedLoginToken, ...]
     outbox: tuple[ExportedMail, ...]
     reactions: tuple[ExportedReaction, ...]
@@ -142,6 +149,7 @@ class AccountDataRepository:
             consents=await self._rows("consents", ExportedConsent, user_id),
             deliveries=await self._rows("deliveries", ExportedDelivery, user_id),
             email_events=await self._rows("email_events", ExportedEmailEvent, user_id),
+            identities=await self._rows("identities", ExportedIdentity, user_id),
             login_tokens=await self._rows("login_tokens", ExportedLoginToken, user_id),
             outbox=await self._rows("outbox", ExportedMail, user_id),
             reactions=await self._rows("reactions", ExportedReaction, user_id),

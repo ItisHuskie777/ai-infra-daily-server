@@ -190,6 +190,17 @@ class UserRepository:
 
         return changed == 1
 
+    async def change_email(self, user_id: str, email: str) -> bool:
+        """False when somebody has the address."""
+
+        changed = await self._db.execute(
+            "UPDATE users SET email = ?, soft_bounces = 0, updated_at = app_now() "
+            "WHERE id = ? AND NOT EXISTS (SELECT 1 FROM users WHERE email = ?)",
+            (email, user_id, email),
+        )
+
+        return changed == 1
+
     async def set_canary(self, user_id: str, *, canary: bool) -> None:
         await self._db.execute(
             "UPDATE users SET canary = ?, updated_at = app_now() WHERE id = ?",

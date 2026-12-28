@@ -47,6 +47,8 @@ router = APIRouter()
 _SEE_OTHER = 303
 _DELIVERIES_SHOWN = 14
 _LOGIN_FOR_ACCOUNT = "/login?to=account"
+_PROVIDER = "/oidc/start"
+_PROVIDER_FOR_DIGEST = "/oidc/start?to=digest"
 
 
 class _DeliveryRow(NamedTuple):
@@ -77,6 +79,7 @@ def _sign_up_page(frame: Frame, *, error: str = "", email: str = "") -> HTMLResp
         title=said.landing_title,
         is_wide=True,
         wording=texts.texts_in(frame.language),
+        provider_url=_PROVIDER_FOR_DIGEST if settings.uses_oidc() else "",
         error=error,
         email=email,
         status=400 if error else 200,
@@ -102,6 +105,25 @@ def _login_page(frame: Frame, *, error: str = "", email: str = "") -> HTMLRespon
     )
 
 
+def _provider_login_page(frame: Frame, *, refused: str) -> HTMLResponse:
+    """`refused` comes from the address of the page, where anybody can write, so only a
+    reason with a text of its own is said. Not an error status: the page is in order,
+    and a provider that is away must not set off the alert for this service."""
+
+    said = pages.said_in(frame)
+    refusal = said.refusals.get(refused, "")
+
+    return pages.render(
+        frame,
+        "login",
+        title=said.refused_title if refusal else said.log_in,
+        current="/login",
+        paragraphs=(refusal or said.provider_lead,),
+        provider_url=_PROVIDER,
+        label=said.log_in_again if refusal else said.provider_button,
+    )
+
+
 def _sent_page(frame: Frame, *, has_nonce: bool, error: str = "") -> HTMLResponse:
     """The code is asked for whether a mail was sent or not."""
 
@@ -113,12 +135,6 @@ def _sent_page(frame: Frame, *, has_nonce: bool, error: str = "") -> HTMLRespons
         error=error,
         status=400 if error else 200,
     )
-
-
-def _is_allowed(email: str) -> bool:
-    allowed = settings.SIGNUP_ALLOWED_DOMAINS
-
-    return allowed == ("*",) or email.rpartition("@")[2] in allowed
 
 
 def _nonce_of(request: Request) -> str:
@@ -171,6 +187,15 @@ async def _subscribe_page(
 
 def _broken_link_page(frame: Frame) -> HTMLResponse:
     said = pages.said_in(frame)
+
+    if settings.uses_oidc():
+        return pages.message(
+            frame,
+            said.link_broken_title,
+            said.provider_link_invalid,
+            next=Next("/login", said.log_in),
+            status=400,
+        )
 
     return pages.message(
         frame,
@@ -261,7 +286,10 @@ async def _send_link(
 
 
 def _turned_away(request: Request, limiter: Limiter, frame: Frame) -> Response | None:
-    """For the forms that anybody can send."""
+    """For the forms that anybody can send, all of which are about login by mail."""
+
+    if settings.uses_oidc():
+        return _redirect("/login")
 
     if not access.is_own_origin(request):
         return pages.cross_site(frame)
@@ -275,7 +303,11 @@ def _turned_away(request: Request, limiter: Limiter, frame: Frame) -> Response |
 def _enter(request: Request, ctx: Ctx, opened: SignedIn) -> Response:
     response = _redirect(access.path_after_login(request))
     access.set_session(response, opened.session_token)
-    access.set_known_browser(response, ctx, user_id=opened.user_id, email=opened.email)
+
+    if not settings.uses_oidc():
+        access.set_known_browser(
+            response, ctx, user_id=opened.user_id, email=opened.email
+        )
 
     return response
 
@@ -302,7 +334,7 @@ async def sign_up(
     if is_error(address):
         return _sign_up_page(frame, error=said.address_invalid, email=email)
 
-    if not _is_allowed(address):
+    if not sign_in.is_allowed(address):
         domains = said.address_joiner.join(
             f"@{domain}" for domain in settings.SIGNUP_ALLOWED_DOMAINS
         )
@@ -321,8 +353,11 @@ async def sign_up(
     )
 
 
-@router.get("/signup/sent", response_class=HTMLResponse)
-async def link_sent(request: Request) -> HTMLResponse:
+@router.get("/signup/sent")
+async def link_sent(request: Request) -> Response:
+    if settings.uses_oidc():
+        return _redirect("/login")
+
     return _sent_page(
         reader_language.frame_of(request), has_nonce=_nonce_of(request) != ""
     )
@@ -371,8 +406,14 @@ async def use_code(
 
 
 @router.get("/login", response_class=HTMLResponse)
-async def login(request: Request, to: str = "") -> HTMLResponse:
-    page = _login_page(reader_language.frame_of(request))
+async def login(request: Request, to: str = "", refused: str = "") -> HTMLResponse:
+    frame = reader_language.frame_of(request)
+
+    page = (
+        _provider_login_page(frame, refused=refused)
+        if settings.uses_oidc()
+        else _login_page(frame)
+    )
 
     if to == "account":
         access.set_return_to_account(page)

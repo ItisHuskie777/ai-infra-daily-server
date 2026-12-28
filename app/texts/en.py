@@ -114,6 +114,43 @@ _PAGES = PageTexts(
     ),
     new_link="Send me a new link",
     login_confirm="You are about to log in as {email}.",
+    provider_lead="You log in with your company account. There is no other password.",
+    provider_button="Log in with your company account",
+    provider_sign_up_hint="You choose the hour and subscribe on the next page. Without "
+    "that, no email follows.",
+    provider_link_invalid="It is from an old email, or the page was open for too long. "
+    "Log in with your company account instead.",
+    refused_title="You are not logged in",
+    refusals={
+        "cancelled": "The login was cancelled, or your company account may not use "
+        "this service. If you did not cancel it, ask your IT department for access.",
+        "start_again": "The login took too long, or it was started in another window. "
+        "Please start again.",
+        "unavailable": "The login service of your company does not answer. Please try "
+        "again in a few minutes. The daily email arrives as usual.",
+        "busy": "Many people are logging in at this moment. Please try again in a "
+        "minute.",
+        "misconfigured": "This service and the login service of your company do not "
+        "understand each other. Trying again will hardly help. Please write to the "
+        "address below.",
+        "address_missing": "Your company account has no email address that we can use. "
+        "Ask your IT department to add one, then log in again.",
+        "address_unverified": "The login service of your company does not confirm that "
+        "the email address of your account is yours. Please write to the address "
+        "below.",
+        "domain": "This service is for company addresses, and the account you chose "
+        "has another one. Log in with your company account.",
+        "address_taken": "The email address of your account belongs to an older "
+        "subscription, perhaps of a colleague who had it before. Please write to the "
+        "address below, and we will sort it out.",
+        "closed": "Your account here is closed. If you think that is a mistake, "
+        "please write to the address below.",
+        "suppressed": "Your address refused our mail before or reported it as spam, so "
+        "we cannot send you the daily email. To change that, write to the address "
+        "below.",
+        "paused": "We are not taking new readers at the moment. Please try again "
+        "later.",
+    },
     subscribe_title="Subscribe",
     subscribe_address="The daily email will go to {email}.",
     subscribe_button="Subscribe",

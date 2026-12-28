@@ -119,17 +119,25 @@ class ImplementsFormPost(ABC):
 
 
 class HttpxClient(ImplementsHttp, ImplementsFormPost):
-    __slots__ = ("_client", "_post_origins")
+    __slots__ = ("_client", "_post_origins", "_private_origins")
 
     def __init__(
-        self, client: httpx.AsyncClient, *, post_origins: Collection[str] = ()
+        self,
+        client: httpx.AsyncClient,
+        *,
+        post_origins: Collection[str] = (),
+        private_origins: Collection[str] = (),
     ) -> None:
         """`post_origins` are the providers of the configuration, the only addresses
         that may be private, and only for a POST: what is read with GET comes from
-        feeds and pages, which could otherwise name a provider's address."""
+        feeds and pages, which could otherwise name a provider's address.
+
+        `private_origins` may be inside the network for every request. They are for a
+        client that is given no address by a stranger."""
 
         self._client = client
         self._post_origins = frozenset(filter(None, map(_origin, post_origins)))
+        self._private_origins = frozenset(filter(None, map(_origin, private_origins)))
 
     @override
     async def get(
@@ -146,7 +154,7 @@ class HttpxClient(ImplementsHttp, ImplementsFormPost):
         current = url
 
         for _ in range(_MAX_REDIRECTS + 1):
-            addresses = await _checked_addresses(current)
+            addresses = await self._checked_addresses(current)
 
             if is_error(addresses):
                 return addresses
@@ -175,6 +183,24 @@ class HttpxClient(ImplementsHttp, ImplementsFormPost):
         logger.warning("HTTP redirects did not end.", extra={"url": url})
 
         return HttpError.TOO_MANY_REDIRECTS
+
+    async def _checked_addresses(self, url: str) -> OnSuccess[tuple[str, ...]]:
+        is_private_allowed = _origin(url) in self._private_origins
+
+        addresses = await (
+            _configured_addresses(url) if is_private_allowed else _public_addresses(url)
+        )
+
+        if addresses:
+            return addresses
+
+        # NOTE: No address is also what a URL that is not a web link and a host that
+        # does not resolve give, so the message names none of the three as the cause.
+        logger.warning(
+            "Refused a request to a URL with no public address.", extra={"url": url}
+        )
+
+        return HttpError.FORBIDDEN_ADDRESS
 
     async def _send_pinned(
         self,
@@ -354,7 +380,7 @@ class HttpxClient(ImplementsHttp, ImplementsFormPost):
         """Like `get`, without following a redirect: the body and the headers of a POST
         belong to the address they were written for."""
 
-        addresses = await _checked_addresses(url)
+        addresses = await self._checked_addresses(url)
 
         if is_error(addresses):
             return addresses
@@ -446,25 +472,33 @@ def _origin(url: str) -> str | None:
     return f"{parts.scheme}://{parts.hostname}:{port or _DEFAULT_PORTS[parts.scheme]}"
 
 
-async def _checked_addresses(url: str) -> OnSuccess[tuple[str, ...]]:
-    addresses = await _public_addresses(url)
-
-    if addresses:
-        return addresses
-
-    # NOTE: No address is also what a URL that is not a web link and a host that does
-    # not resolve give, so the message names none of the three causes as the one.
-    logger.warning(
-        "Refused a request to a URL with no public address.", extra={"url": url}
-    )
-
-    return HttpError.FORBIDDEN_ADDRESS
-
-
 async def _public_addresses(url: str) -> tuple[str, ...]:
     """The addresses the host resolves to, or none when the URL is not a web link, does
     not resolve, or resolves to any address that is not on the public internet."""
 
+    addresses = await _resolved(url)
+
+    return addresses if all(map(_is_public, addresses)) else ()
+
+
+async def _configured_addresses(url: str) -> tuple[str, ...]:
+    """As above, for a host that the operator lets be inside the network. The addresses
+    at which a machine finds itself or the services of its own cloud stay refused,
+    except that a URL may name this machine."""
+
+    addresses = await _resolved(url)
+    is_loopback_allowed = urlsplit(url).hostname in settings.LOOPBACK_HOSTS
+
+    if all(
+        _is_host(address, is_loopback_allowed=is_loopback_allowed)
+        for address in addresses
+    ):
+        return addresses
+
+    return ()
+
+
+async def _resolved(url: str) -> tuple[str, ...]:
     try:
         parts = urlsplit(url)
         port = parts.port
@@ -486,12 +520,44 @@ async def _public_addresses(url: str) -> tuple[str, ...]:
         # NOTE: getaddrinfo has no non-raising form; an unresolvable host is refused.
         return ()
 
-    addresses = tuple(dict.fromkeys(str(entry[4][0]) for entry in found))
+    return tuple(dict.fromkeys(str(entry[4][0]) for entry in found))
 
-    if not all(_is_public(address) for address in addresses):
-        return ()
 
-    return addresses
+def _plain(address: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address:
+    """The IPv4 address where an IPv6 one only carries it."""
+
+    parsed = ipaddress.ip_address(address)
+
+    if isinstance(parsed, ipaddress.IPv6Address) and (
+        parsed in _NAT64 or parsed.ipv4_mapped is not None
+    ):
+        return ipaddress.IPv4Address(int(parsed) & 0xFFFFFFFF)
+
+    return parsed
+
+
+def _is_never_connected(
+    parsed: ipaddress.IPv4Address | ipaddress.IPv6Address,
+) -> bool:
+    return any(
+        parsed.version == network.version and parsed in network
+        for network in _NEVER_CONNECTED
+    )
+
+
+def _is_host(address: str, *, is_loopback_allowed: bool) -> bool:
+    parsed = _plain(address)
+
+    if parsed.is_loopback:
+        return is_loopback_allowed
+
+    return not (
+        _is_never_connected(parsed)
+        or parsed.is_link_local
+        or parsed.is_multicast
+        or parsed.is_unspecified
+        or parsed.is_reserved
+    )
 
 
 def _is_public(address: str) -> bool:
@@ -499,17 +565,9 @@ def _is_public(address: str) -> bool:
     multicast groups, the retired site-local addresses and several forms that reach
     whatever IPv4 address their last bytes name, which can be a private one."""
 
-    parsed = ipaddress.ip_address(address)
+    parsed = _plain(address)
 
-    if isinstance(parsed, ipaddress.IPv6Address) and (
-        parsed in _NAT64 or parsed.ipv4_mapped is not None
-    ):
-        parsed = ipaddress.IPv4Address(int(parsed) & 0xFFFFFFFF)
-
-    if any(
-        parsed.version == network.version and parsed in network
-        for network in _NEVER_CONNECTED
-    ):
+    if _is_never_connected(parsed):
         return False
 
     if isinstance(parsed, ipaddress.IPv6Address):
@@ -518,18 +576,34 @@ def _is_public(address: str) -> bool:
     return parsed.is_global and not parsed.is_multicast
 
 
-def create(*, user_agent: str, post_origins: Collection[str]) -> HttpxClient:
+def create(
+    *,
+    user_agent: str,
+    post_origins: Collection[str] = (),
+    private_origins: Collection[str] = (),
+    ca_file: str = "",
+) -> HttpxClient:
+    """`ca_file` has certificates that are believed besides the public ones."""
+
+    context = httpx.create_ssl_context(trust_env=False)
+
+    if ca_file != "":
+        context.load_verify_locations(cafile=ca_file)
+
     # NOTE: `get` follows redirects itself, hop by hop; a POST carries an API key and
     # is never redirected. A proxy named in the environment would resolve the names
     # again and so undo the check of the addresses.
     client = httpx.AsyncClient(
         follow_redirects=False,
         trust_env=False,
+        verify=context,
         headers={"user-agent": user_agent},
         limits=httpx.Limits(max_connections=settings.SOURCE_FETCH_CONCURRENCY * 2),
     )
 
-    return HttpxClient(client, post_origins=post_origins)
+    return HttpxClient(
+        client, post_origins=post_origins, private_origins=private_origins
+    )
 
 
 def default() -> ImplementsHttp:

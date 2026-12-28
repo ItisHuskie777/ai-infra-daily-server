@@ -3,7 +3,7 @@
 .columns { display: grid; gap: 3rem 4rem; }
 .columns > * { min-width: 0; }
 .ask form { margin-top: 1.5rem; }
-.ask button { width: 100%; margin-top: 0.75rem; }
+.ask button, .ask .button { width: 100%; margin-top: 0.75rem; }
 .lead { font-size: 1.125rem; }
 .facts { margin: 1.75rem 0 0; padding: 0; list-style: none; color: var(--soft); font-size: 0.9375rem; }
 .facts li { padding: 0.4rem 0; border-top: 1px solid var(--rule); }
@@ -26,9 +26,14 @@
 <div class="ask">
 <h1>{{ title }}</h1>
 <p class="lead">{{ said.landing_lead }}</p>
+{% if provider_url %}
+<p><a class="button" href="{{ provider_url }}">{{ said.provider_button }}</a></p>
+<p class="hint">{{ said.provider_sign_up_hint }}</p>
+{% else %}
 <form method="post" action="/signup">
 {% include "_address_field.html.j2" %}
 </form>
+{% endif %}
 <ul class="facts">
 {% for fact in said.landing_facts %}
 <li>{{ fact }}</li>

@@ -1,4 +1,5 @@
 import hashlib
+import hmac
 import secrets
 
 _BYTES = 32
@@ -10,6 +11,10 @@ def new() -> str:
     """256 random bits. Only the digest of it is ever stored."""
 
     return secrets.token_urlsafe(_BYTES)
+
+
+def is_equal(one: str, other: str) -> bool:
+    return hmac.compare_digest(one.encode(), other.encode())
 
 
 def digest(token: str) -> str:

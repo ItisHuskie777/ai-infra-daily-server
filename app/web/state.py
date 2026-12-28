@@ -9,7 +9,8 @@ from app.web.context import WebContext
 
 
 class RequestLimiter:
-    """The limit of one address over every route that can send a mail."""
+    """The limit of one address over every route that can send a mail, or over the
+    logins that ask the identity provider."""
 
     __slots__ = ("_ctx", "_limiter")
 
@@ -37,5 +38,12 @@ def _limiter(request: Request) -> RequestLimiter:
     return limiter
 
 
+def _login_limiter(request: Request) -> RequestLimiter:
+    limiter: RequestLimiter = request.app.state.login_limiter
+
+    return limiter
+
+
 type Ctx = Annotated[WebContext, Depends(_context)]
 type Limiter = Annotated[RequestLimiter, Depends(_limiter)]
+type LoginLimiter = Annotated[RequestLimiter, Depends(_login_limiter)]

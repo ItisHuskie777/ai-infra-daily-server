@@ -30,7 +30,8 @@ GRANT SELECT ON schema_migrations TO aid_app, aid_content, aid_maintain;
 GRANT SELECT, INSERT, UPDATE, DELETE ON
   sources, source_runs, items, events, threads, event_summaries, editions,
   edition_entries, edition_pairs, runs, leases, llm_usage, pool_keywords,
-  system_flags, users, consents, login_tokens, sessions, rate_limits, suppressions,
+  system_flags, users, consents, identities, login_tokens, sessions, rate_limits,
+  suppressions,
   user_sources, deliveries, send_batches, outbox, reactions, email_events,
   withdrawn_events
 TO aid_app;

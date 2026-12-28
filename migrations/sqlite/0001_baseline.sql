@@ -235,6 +235,16 @@ CREATE TABLE consents (
 );
 CREATE INDEX consents_user ON consents (user_id);
 
+-- Accounts at the identity provider. A login finds its user here and not by the address,
+-- which can change hands. Each user has one, so a second needs an operator.
+CREATE TABLE identities (
+  issuer TEXT NOT NULL,
+  subject TEXT NOT NULL,
+  user_id TEXT NOT NULL UNIQUE REFERENCES users (id) ON DELETE CASCADE,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (issuer, subject)
+);
+
 CREATE TABLE login_tokens (
   token_hash TEXT NOT NULL PRIMARY KEY,
   user_id TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
