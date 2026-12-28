@@ -343,7 +343,8 @@ class TestEqualAnswers:
             for state in ("unknown", "pending", "active")
         ]
 
-        assert len({(answer.status_code, answer.text) for answer in answers}) == 1
+        assert [answer.status_code for answer in answers] == [303, 303, 303]
+        assert len({answer.text for answer in answers}) == 1
 
     async def test_the_page_tells_everybody_why_a_mail_may_not_come(
         self, site: Site
