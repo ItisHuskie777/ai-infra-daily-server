@@ -41,6 +41,7 @@ async def _make_database(pair: Pair) -> tuple[str, str]:
     await stores.create(pair.primary_url, "aid", options="TEMPLATE template0")
     primary = stores.address_of(pair.primary_url, "aid")
     await stores.migrate(PostgresDatabase(primary))
+    await pair.catch_up()
 
     return primary, stores.address_of(pair.standby_url, "aid")
 

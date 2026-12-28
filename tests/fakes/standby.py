@@ -45,6 +45,24 @@ class Pair:
         finally:
             await connection.close()
 
+    async def catch_up(self) -> None:
+        """Returns once the standby shows all that the primary has now."""
+
+        primary = await asyncpg.connect(self.primary_url)
+        other = await asyncpg.connect(self.standby_url)
+
+        try:
+            written = await primary.fetchval("SELECT pg_current_wal_lsn()::text")
+
+            while not await other.fetchval(  # noqa: ASYNC110  # As above.
+                "SELECT pg_last_wal_replay_lsn() >= $1::text::pg_lsn", written
+            ):
+                # smell: as above.
+                await asyncio.sleep(0.05)
+        finally:
+            await other.close()
+            await primary.close()
+
     async def stop_replicating(self) -> None:
         """The standby falls behind from now on, as over a slow network."""
 
