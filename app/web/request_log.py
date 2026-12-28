@@ -10,7 +10,6 @@ from starlette.types import Send
 from app import logging
 from app import metrics
 from app.web import pages
-from app.web import privacy
 
 logger = logging.get_logger(__name__)
 
@@ -63,7 +62,7 @@ class RequestLog:
         except Exception as error:
             logger.error(
                 "Request failed.",
-                extra={"error": type(error).__name__, "frames": privacy.frames(error)},
+                extra={"error": type(error).__name__, "frames": logging.frames(error)},
             )
 
             if status == 0:

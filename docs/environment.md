@@ -3,7 +3,10 @@
 Every setting is an environment variable, read once at the start of a command by
 `app/settings.py`. A process is given only what its command uses. `aid config check` lists
 what is missing or malformed for each command and prints no value; `--command NAME` checks
-one. A command that lacks something ends with exit code 3.
+one. A command that lacks something ends with exit code 3. The check also reports names that are
+nearly a setting and values from the examples here, which do not stop a command from starting; with
+`--database` it asks the database for the version of the schema and, for `deliver`, for a synchronous
+standby.
 
 A setting without a default is empty until it is set. **Required** marks the ones a command
 in the last column does not start without. A list is separated by commas. In a list of keys
@@ -22,6 +25,18 @@ takes a shorter list, in [operations/compose.md](operations/compose.md).
 | `DATABASE_URL` | PostgreSQL address with the role of the command. Must start with `postgresql://` | **Required** | migrate, serve, deliver, content, maintain, admin, import-legacy |
 | `DATABASE_POOL_MIN` | Connections kept open | `1` | serve, deliver, content, maintain, admin, import-legacy |
 | `DATABASE_POOL_MAX` | Most connections of one process. Four fifths of `max_connections` is the most all processes should add up to | `10` | serve, deliver, content, maintain, admin, import-legacy |
+
+`DATABASE_URL` for a server on a network ends in
+`?sslmode=verify-full&sslrootcert=/path/to/ca.crt`. The file has the certificate of the authority
+that signed the server's. It has to be named: no command looks into the system's list, and
+`sslrootcert=system` is not known here. Name one host, which follows the writable server. A
+connection to a standby is refused, whatever `target_session_attrs` says. A pooler in front has to
+keep a session together: PgBouncer in the mode `transaction` or `statement` is not supported, since
+the service sets limits for a session and `aid migrate` holds a lock in it.
+
+| Setting | What it does | Default | Read by |
+| --- | --- | --- | --- |
+| `DATABASE_REPLICATION` | What keeps a commit when the database server is lost. `synchronous`: a standby has it, which the workers check. `storage`: the volume of a managed service keeps a second copy, which nothing here can check. `none`: there is one server and no failover | `synchronous` | deliver |
 
 ## Keys
 

@@ -5,12 +5,14 @@ from datetime import UTC
 from datetime import date
 from datetime import datetime
 from pathlib import Path
+from typing import assert_never
 
 from app import keys
 from app import logging
 from app import metrics
 from app.adapters import http
 from app.commands import _common
+from app.commands import _status
 from app.models import BlueskyConfig
 from app.models import Language
 from app.models import RssConfig
@@ -25,7 +27,6 @@ from app.result import OnSuccess
 from app.result import is_error
 from app.web import account
 from app.web import context
-from app.web import privacy
 from app.web.context import WebContext
 
 type _Actions = argparse._SubParsersAction[argparse.ArgumentParser]
@@ -44,7 +45,8 @@ def _actor(text: str) -> str:
 
 
 def _add(actions: _Actions, name: str, text: str) -> argparse.ArgumentParser:
-    """Every leaf command goes through here, so none can leave out who ran it."""
+    """Every command that changes something or names a reader goes through here, so none
+    can leave out who ran it."""
 
     parser = actions.add_parser(name, help=text)
 
@@ -82,6 +84,7 @@ def _configure_editions(areas: _Actions) -> None:
 
 def _configure_users(areas: _Actions) -> None:
     user = _group(areas, "user", "act on one user")
+    _add(user, "status", "print the last digests of the user").add_argument("email")
     _add(user, "suspend", "stop every digest to the user").add_argument("email")
     _add(user, "unsuspend", "let the user sign in again").add_argument("email")
     _add(user, "unsuppress", "send mail to the address again").add_argument("email")
@@ -133,6 +136,7 @@ def _configure_sources(areas: _Actions) -> None:
 
 def configure(parser: argparse.ArgumentParser) -> None:
     areas = parser.add_subparsers(dest="area", required=True)
+    areas.add_parser("status", help="print the state of the service; changes nothing")
 
     for name, text in (
         ("pause", "set a system flag"),
@@ -181,8 +185,10 @@ async def _apply_to_edition(
             return await control.hold(args.edition)
         case "release":
             return await control.release(args.edition)
-        case _:
+        case "revoke":
             return await control.revoke(args.edition)
+        case _:
+            assert_never(args.action)
 
 
 async def _change_edition(ctx: WebContext, args: argparse.Namespace) -> int:
@@ -272,6 +278,9 @@ async def _suspend(ctx: WebContext, user: User, actor: str) -> int:
                 ctx.ids.new(), actor=actor, action="user.suspend", target=user.id
             )
 
+    if not changed and user.status is not UserStatus.SUSPENDED:
+        return _failed(f"user {user.id} was not suspended: the account is deleted")
+
     return _done(f"user {user.id} is suspended")
 
 
@@ -295,6 +304,37 @@ async def _unsuspend(ctx: WebContext, user: User, actor: str) -> int:
     return _done(
         f"user {user.id} may sign in; the digests start when they sign up again"
     )
+
+
+def _what_is_next(user: User | None) -> str:
+    """The suppression is one thing and the subscription another: a hard bounce and a
+    complaint end both, and only the reader can start the second again."""
+
+    if user is None:
+        return "it has no account, so digests start when the reader signs up"
+
+    match user.status:
+        case UserStatus.ACTIVE:
+            return f"user {user.id} is active and gets the next digest"
+        case UserStatus.UNSUBSCRIBED:
+            return (
+                f"user {user.id} stays unsubscribed and gets no digest until they sign "
+                "up again and confirm"
+            )
+        case UserStatus.PENDING:
+            return (
+                f"user {user.id} has not confirmed; digests start when they sign up "
+                "again and open the link"
+            )
+        case UserStatus.SUSPENDED:
+            return (
+                f"user {user.id} is suspended and gets nothing; "
+                "`aid admin user unsuspend` ends that"
+            )
+        case UserStatus.DELETED:
+            return f"the account of user {user.id} is deleted"
+        case _:
+            assert_never(user.status)
 
 
 async def _unsuppress(ctx: WebContext, args: argparse.Namespace) -> int:
@@ -323,7 +363,7 @@ async def _unsuppress(ctx: WebContext, args: argparse.Namespace) -> int:
     if not removed:
         return _failed("the address is not suppressed")
 
-    return _done("the address may get mail again")
+    return _done(f"the address may get mail again; {_what_is_next(user)}")
 
 
 async def _set_canary(ctx: WebContext, user: User, actor: str, *, canary: bool) -> int:
@@ -339,6 +379,16 @@ async def _set_canary(ctx: WebContext, user: User, actor: str, *, canary: bool) 
         )
 
     return _done(f"user {user.id} canary: {'on' if canary else 'off'}")
+
+
+async def _show_reader(ctx: WebContext, user: User, actor: str) -> int:
+    await ctx.audit_log.add(
+        ctx.ids.new(), actor=actor, action="user.status", target=user.id
+    )
+
+    await _status.show_reader(ctx, user)
+
+    return _common.OK
 
 
 async def _export(ctx: WebContext, user: User, actor: str) -> int:
@@ -360,11 +410,17 @@ async def _change_user(ctx: WebContext, args: argparse.Namespace) -> int:
     if user is None:
         return _failed("no such user")
 
+    # Only by its id: a deleted account has no address.
+    if user.status is UserStatus.DELETED:
+        return _failed(f"the account of user {user.id} is deleted")
+
     return await _change_found(ctx, user, args)
 
 
 async def _change_found(ctx: WebContext, user: User, args: argparse.Namespace) -> int:
     match args.action:
+        case "status":
+            return await _show_reader(ctx, user, args.actor)
         case "suspend":
             return await _suspend(ctx, user, args.actor)
         case "unsuspend":
@@ -373,10 +429,12 @@ async def _change_found(ctx: WebContext, user: User, args: argparse.Namespace) -
             return await _set_canary(ctx, user, args.actor, canary=not args.off)
         case "export":
             return await _export(ctx, user, args.actor)
-        case _:
+        case "delete":
             await account.delete(ctx, user.id, actor=args.actor)
 
             return _done(f"user {user.id} is deleted")
+        case _:
+            assert_never(args.action)
 
 
 async def _deprovision(ctx: WebContext, args: argparse.Namespace) -> int:
@@ -426,10 +484,13 @@ async def _list_deleted(ctx: WebContext, args: argparse.Namespace) -> int:
 
 
 async def _change_users(ctx: WebContext, args: argparse.Namespace) -> int:
-    if args.action == "deleted":
-        return await _list_deleted(ctx, args)
-
-    return await _deprovision(ctx, args)
+    match args.action:
+        case "deleted":
+            return await _list_deleted(ctx, args)
+        case "deprovision":
+            return await _deprovision(ctx, args)
+        case _:
+            assert_never(args.action)
 
 
 def _source(args: argparse.Namespace) -> Source | None:
@@ -512,6 +573,10 @@ async def execute(ctx: WebContext, args: argparse.Namespace) -> int:
     match args.area:
         case "pause" | "resume":
             return await _change_flag(ctx, args)
+        case "status":
+            await _status.show(ctx)
+
+            return _common.OK
         case "edition" | "event":
             change = _change_edition if args.area == "edition" else _change_event
 
@@ -520,10 +585,12 @@ async def execute(ctx: WebContext, args: argparse.Namespace) -> int:
             return await _change_user(ctx, args)
         case "users":
             return await _change_users(ctx, args)
-        case _ if args.action == "add":
-            return await _add_source(ctx, args)
+        case "source":
+            change = _add_source if args.action == "add" else _switch_source
+
+            return await change(ctx, args)
         case _:
-            return await _switch_source(ctx, args)
+            assert_never(args.area)
 
 
 async def run(args: argparse.Namespace) -> int:
@@ -536,7 +603,7 @@ async def run(args: argparse.Namespace) -> int:
         # a database can quote an address.
         logger.error(
             "Operator command failed.",
-            extra={"error": type(error).__name__, "frames": privacy.frames(error)},
+            extra={"error": type(error).__name__, "frames": logging.frames(error)},
         )
 
         return _failed("the command failed; see the log")

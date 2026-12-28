@@ -1,8 +1,15 @@
 import argparse
 
+from app import config_review
+from app import failover
 from app import settings
+from app.adapters.database import DatabaseError
+from app.adapters.database import ImplementsDatabase
 from app.commands import _common
+from app.repositories.schema_version import SchemaVersionRepository
+from app.result import is_error
 from app.settings import Command
+from app.web import readiness
 
 _COMMANDS: tuple[Command, ...] = tuple(settings.REQUIRED)
 
@@ -11,7 +18,9 @@ def configure(parser: argparse.ArgumentParser) -> None:
     actions = parser.add_subparsers(dest="action", required=True)
 
     check = actions.add_parser(
-        "check", help="print what each command is missing; exits 3 if anything is"
+        "check",
+        help="print what is missing, malformed, misspelt or still an example; "
+        "exits 3 if anything is",
     )
 
     check.add_argument(
@@ -22,22 +31,90 @@ def configure(parser: argparse.ArgumentParser) -> None:
         help="check this command only; may be repeated",
     )
 
+    check.add_argument(
+        "--database",
+        action="store_true",
+        help="also ask the database whether it is what the service needs",
+    )
+
+    check.add_argument(
+        "--allow-examples",
+        action="store_true",
+        help="accept addresses such as example.org, for a test or a trial",
+    )
+
+
+async def _look_at(database: ImplementsDatabase, checked: list[Command]) -> list[str]:
+    state = await database.server_state()
+    problems: list[str] = []
+
+    if "deliver" in checked and failover.loses_commits(state):
+        problems.append(
+            "no standby is synchronous (synchronous_standby_names is empty), so a "
+            "failover would mail digests twice; see DATABASE_REPLICATION"
+        )
+
+    # The migration is what brings the schema to its version.
+    if checked == ["migrate"]:
+        return problems
+
+    version = await SchemaVersionRepository(database).current()
+
+    if not readiness.SCHEMA_MIN <= version <= readiness.SCHEMA_MAX:
+        problems.append(
+            f"the schema has version {version}, and this release needs "
+            f"{readiness.SCHEMA_MIN} to {readiness.SCHEMA_MAX}"
+        )
+
+    return problems
+
+
+async def _database_problems(checked: list[Command]) -> list[str]:
+    database = _common.open_database()
+
+    try:
+        found = await database.attempt(lambda: _look_at(database, checked))
+    finally:
+        await database.close()
+
+    if is_error(found):
+        assert found is DatabaseError.FAILED
+
+        return ["it cannot be asked; the log has the reason"]
+
+    return found
+
+
+def _print(subject: str, problems: list[str]) -> bool:
+    print(f"{subject}: {'ok' if problems == [] else 'not ready'}")
+
+    for problem in problems:
+        print(f"  {problem}")
+
+    return problems == []
+
 
 async def run(args: argparse.Namespace) -> int:
     """Without `--command` it checks all of them, which only a shell that has every
     secret can pass; a container checks the command it runs."""
 
     checked: list[Command] = args.checked or list(_COMMANDS)
-    code = _common.OK
+    is_ready = True
 
     for command in checked:
-        problems = settings.require(command)
-        print(f"{command}: {'ok' if problems == () else 'not ready'}")
+        problems = list(settings.require(command))
 
-        for problem in problems:
-            print(f"  {problem}")
+        if not args.allow_examples:
+            problems.extend(config_review.examples(command))
 
-        if problems:
-            code = _common.CONFIGURATION
+        is_ready &= _print(command, problems)
 
-    return code
+    misspelt = config_review.misspelt()
+
+    if misspelt:
+        is_ready &= _print("environment", misspelt)
+
+    if args.database:
+        is_ready &= _print("database", await _database_problems(checked))
+
+    return _common.OK if is_ready else _common.CONFIGURATION

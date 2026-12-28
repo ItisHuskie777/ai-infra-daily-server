@@ -95,8 +95,8 @@ markers = [
 ]
 
 [tool.bandit]
-# The scanner reads the service. B101 is `assert`, which the service uses in one place
-# to narrow a type and nowhere to check input.
+# The scanner reads the service. B101 is `assert`, which the service uses to narrow a
+# type that the lines above it have settled, and nowhere to check input.
 skips = ["B101"]
 
 [tool.coverage.run]

@@ -2,7 +2,6 @@ import asyncio
 
 from app import logging
 from app import metrics
-from app.web import privacy
 from app.web.context import WebContext
 
 logger = logging.get_logger(__name__)
@@ -34,7 +33,7 @@ async def _is_usable(ctx: WebContext) -> bool:
     except Exception as error:
         logger.warning(
             "Not ready: the database cannot be read.",
-            extra={"error": type(error).__name__, "frames": privacy.frames(error)},
+            extra={"error": type(error).__name__, "frames": logging.frames(error)},
         )
 
         return False

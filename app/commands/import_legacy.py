@@ -29,7 +29,6 @@ from app.result import is_error
 from app.web import account_mail
 from app.web import context
 from app.web import preferences
-from app.web import privacy
 from app.web.context import WebContext
 from app.web.preferences import SourceChange
 
@@ -288,7 +287,7 @@ async def run(args: argparse.Namespace) -> int:
         # a database can quote an address.
         logger.error(
             "Import failed.",
-            extra={"error": type(error).__name__, "frames": privacy.frames(error)},
+            extra={"error": type(error).__name__, "frames": logging.frames(error)},
         )
 
         print("aid import-legacy: the import failed; see the log")

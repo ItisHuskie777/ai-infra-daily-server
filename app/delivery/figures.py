@@ -4,6 +4,7 @@ from datetime import datetime
 
 import pydantic
 
+from app import failover
 from app import logging
 from app import metrics
 from app.content_figures import ContentFigures
@@ -85,6 +86,8 @@ class FiguresLoop:
         await self._read_queues(now)
         await self._read_content(now)
         await self._read_maintenance(now)
+        server = await self._ctx.database.server_state()
+        metrics.DB_FAILOVER_UNSAFE.set(int(failover.loses_commits(server)))
 
         for state in await self._ctx.flags.list_all():
             metrics.FLAG.set(int(state.is_set), name=state.flag.value)

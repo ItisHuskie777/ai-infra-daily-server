@@ -1,4 +1,4 @@
-"""A primary and its streaming standby on this machine, for tests that lose the first."""
+"""A primary and its streaming standby here, for tests that lose the first."""
 
 import asyncio
 import os

@@ -80,6 +80,14 @@ class TestImports:
 
         assert len(check_style._imports(tree, "repositories/runs.py")) >= 1
 
+    @pytest.mark.parametrize("program", ["delivery", "content", "maintenance"])
+    def test_the_programs_do_not_import_each_other(self, program: str) -> None:
+        tree = _tree("from app.web import privacy\n")
+
+        assert check_style._imports(tree, f"{program}/run.py") == [
+            f"{program}/run.py:1: {program} imports app.web"
+        ]
+
     def test_the_api_may_import_the_pipeline(self) -> None:
         tree = _tree("from app.pipeline import run\n")
 
@@ -91,6 +99,18 @@ class TestShape:
         tree = _tree("match a:\n    case 1:\n        pass\n")
 
         assert check_style._shape(tree, "a.py") == ["a.py:1: match without a `case _:`"]
+
+    def test_a_default_of_a_command_that_does_the_work_of_an_action_is_reported(
+        self,
+    ) -> None:
+        text = "async def f():\n match a:\n  case 'x':\n   pass\n  case _:\n   {}\n"
+        works = _tree(text.format("return await delete()"))
+        refuses = _tree(text.format("assert_never(a)"))
+        found = ["commands/a.py:5: `case _:` does the work of an action"]
+
+        assert check_style._shape(works, "commands/a.py") == found
+        assert check_style._shape(refuses, "commands/a.py") == []
+        assert check_style._shape(works, "delivery/a.py") == []
 
     def test_a_module_docstring_is_reported(self) -> None:
         tree = _tree('"""Text."""\n')

@@ -37,7 +37,7 @@ _POLL_SECONDS = 0.2
 _SAMPLE_SECONDS = 2.0
 PASSWORDS = {
     f"AID_{role.upper()}_PASSWORD": f"load-test-{role}"
-    for role in ("migrator", "app", "content", "maintain")
+    for role in ("migrator", "api", "app", "content", "maintain", "readonly")
 }
 
 
@@ -172,7 +172,8 @@ class Server:
             ("log_statement_sample_rate", str(share)),
             ("log_parameter_max_length", "0"),
         ):
-            await connection.execute(f"ALTER ROLE aid_app SET {name} = '{value}'")
+            for role in ("aid_api", "aid_app"):
+                await connection.execute(f"ALTER ROLE {role} SET {name} = '{value}'")
 
         await connection.close()
 
@@ -538,7 +539,7 @@ class Sampler:
             row = await self._connection.fetchrow(
                 "SELECT count(*) AS open, "
                 "count(*) FILTER (WHERE state <> 'idle') AS busy "
-                "FROM pg_stat_activity WHERE usename = 'aid_app'"
+                "FROM pg_stat_activity WHERE usename IN ('aid_api', 'aid_app')"
             )
         except asyncpg.PostgresError, asyncpg.InterfaceError, OSError:
             # NOTE: The test restarts the server, and the driver has no other way to

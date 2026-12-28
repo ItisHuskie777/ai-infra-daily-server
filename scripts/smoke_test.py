@@ -1,6 +1,7 @@
 """Runs the real commands against PostgreSQL and the fake mail provider.
 
-    uv run python -m scripts.smoke_test --migrator-url URL --app-url URL
+    uv run python -m scripts.smoke_test --migrator-url URL \\
+        --api-url URL --app-url URL
 
 The database `aid` and its roles must exist and be empty (`deploy/postgres/roles.sh`).
 The script migrates it, writes one edition and two readers, one of whom has
@@ -212,14 +213,15 @@ def _free_port() -> int:
         return int(probe.getsockname()[1])
 
 
-def environments(app_url: str, *, provider_url: str) -> dict[str, dict[str, str]]:
+def environments(
+    *, api_url: str, app_url: str, provider_url: str
+) -> dict[str, dict[str, str]]:
     """What `serve` and `deliver` are given: the settings they require and, of the
     others, only what the test has to change."""
 
     webhook_key = b64encode(secrets.token_bytes(32)).decode()
 
     shared = {
-        "DATABASE_URL": app_url,
         "SECRET_KEYS": secrets.token_hex(32),
         "EMAIL_HMAC_KEYS": secrets.token_hex(32),
         "PUBLIC_BASE_URL": "https://digest.example.org",
@@ -228,6 +230,7 @@ def environments(app_url: str, *, provider_url: str) -> dict[str, dict[str, str]
     return {
         "serve": shared
         | {
+            "DATABASE_URL": api_url,
             "RESEND_WEBHOOK_SECRETS": f"whsec_{webhook_key}",
             "SIGNUP_ALLOWED_DOMAINS": "example.org",
             "SUPPORT_EMAIL": "support@example.org",
@@ -235,6 +238,7 @@ def environments(app_url: str, *, provider_url: str) -> dict[str, dict[str, str]
         },
         "deliver": shared
         | {
+            "DATABASE_URL": app_url,
             "RESEND_API_KEY": secrets.token_hex(32),
             "EMAIL_PROVIDER_BASE_URL": provider_url,
             "EMAIL_FROM_DIGEST": "AI Infra Daily <digest@news.example.org>",
@@ -282,10 +286,16 @@ async def _answers(client: httpx.AsyncClient, url: str) -> bool:
 
 @asynccontextmanager
 async def _running(
-    app_url: str, *, record: Path, api_port: int
+    *, api_url: str, app_url: str, record: Path, api_port: int
 ) -> AsyncGenerator[list[Service]]:
     provider_port = _free_port()
-    provided = environments(app_url, provider_url=f"http://127.0.0.1:{provider_port}")
+
+    provided = environments(
+        api_url=api_url,
+        app_url=app_url,
+        provider_url=f"http://127.0.0.1:{provider_port}",
+    )
+
     aid = str(_BINARIES / "aid")
     services: list[Service] = []
 
@@ -434,7 +444,7 @@ async def _stop(services: list[Service]) -> list[str]:
     return failures
 
 
-async def smoke_test(migrator_url: str, app_url: str) -> list[str]:
+async def smoke_test(migrator_url: str, *, api_url: str, app_url: str) -> list[str]:
     for attempt in ("first", "second"):
         if (code := await _migrate(migrator_url)) != 0:
             return [f"the {attempt} migration ended with {code}"]
@@ -447,7 +457,9 @@ async def smoke_test(migrator_url: str, app_url: str) -> list[str]:
 
         async with (
             httpx.AsyncClient(trust_env=False, timeout=5) as client,
-            _running(app_url, record=record, api_port=api_port) as services,
+            _running(
+                api_url=api_url, app_url=app_url, record=record, api_port=api_port
+            ) as services,
         ):
 
             async def is_ready() -> bool:
@@ -467,9 +479,13 @@ async def smoke_test(migrator_url: str, app_url: str) -> list[str]:
 def main() -> None:
     parser = argparse.ArgumentParser(prog="smoke_test")
     parser.add_argument("--migrator-url", required=True, metavar="URL")
+    parser.add_argument("--api-url", required=True, metavar="URL")
     parser.add_argument("--app-url", required=True, metavar="URL")
     args = parser.parse_args()
-    failures = asyncio.run(smoke_test(args.migrator_url, args.app_url))
+
+    failures = asyncio.run(
+        smoke_test(args.migrator_url, api_url=args.api_url, app_url=args.app_url)
+    )
 
     for failure in failures:
         print(f"smoke test: {failure}")  # noqa: T201

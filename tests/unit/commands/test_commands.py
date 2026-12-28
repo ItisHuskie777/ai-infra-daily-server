@@ -3,6 +3,7 @@ the rule that every operator command names who runs it."""
 
 import argparse
 import asyncio
+import ipaddress
 from collections.abc import Iterator
 from collections.abc import Sequence
 
@@ -21,6 +22,7 @@ ADMIN_COMMANDS = [
     "edition revoke e1",
     "event unpublish v1",
     "event republish v1",
+    "user status a@example.org",
     "user suspend a@example.org",
     "user unsuspend a@example.org",
     "user unsuppress a@example.org",
@@ -110,7 +112,7 @@ class TestConfigCheck:
     def test_a_complete_configuration_exits_with_0(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        assert exit_code(monkeypatch, ["config", "check"]) == 0
+        assert exit_code(monkeypatch, ["config", "check", "--allow-examples"]) == 0
 
         assert capsys.readouterr().out.splitlines() == [
             f"{command}: ok" for command in settings.REQUIRED
@@ -122,7 +124,15 @@ class TestConfigCheck:
         monkeypatch.setattr(settings, "DATABASE_URL", "")
         monkeypatch.setattr(settings, "COMPANY_ADDRESS", "")
 
-        words = ["config", "check", "--command", "deliver", "--command", "migrate"]
+        words = [
+            "config",
+            "check",
+            "--allow-examples",
+            "--command",
+            "deliver",
+            "--command",
+            "migrate",
+        ]
 
         assert exit_code(monkeypatch, words) == 3
 
@@ -140,8 +150,74 @@ class TestConfigCheck:
         monkeypatch.setattr(settings, "LLM_API_KEY", "")
         monkeypatch.setattr(settings, "RESEND_API_KEY", "")
 
-        assert exit_code(monkeypatch, ["config", "check", "--command", "serve"]) == 0
-        assert exit_code(monkeypatch, ["config", "check"]) == 3
+        assert (
+            exit_code(
+                monkeypatch,
+                ["config", "check", "--allow-examples", "--command", "serve"],
+            )
+            == 0
+        )
+
+        assert exit_code(monkeypatch, ["config", "check", "--allow-examples"]) == 3
+
+    def test_values_of_the_examples_are_reported_and_not_quoted(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        for name, value in (
+            ("DATABASE_URL", "postgresql://aid_api@db.internal/aid"),
+            ("PUBLIC_BASE_URL", "https://digest.example.org"),
+            ("PRIVACY_URL", "https://intranet.company/privacy"),
+            ("SUPPORT_EMAIL", "help@company.invalid"),
+            ("SIGNUP_ALLOWED_DOMAINS", ("company.com",)),
+            ("TRUSTED_PROXIES", (ipaddress.ip_network("192.0.2.0/24"),)),
+        ):
+            monkeypatch.setattr(settings, name, value)
+
+        assert exit_code(monkeypatch, ["config", "check", "--command", "serve"]) == 3
+
+        assert capsys.readouterr().out.splitlines() == [
+            "serve: not ready",
+            "  PUBLIC_BASE_URL still holds an example",
+            "  SUPPORT_EMAIL still holds an example",
+            "  TRUSTED_PROXIES still holds an example",
+        ]
+
+    @pytest.mark.parametrize(
+        ("name", "said"),
+        [
+            ("DELIVERY_DAILY_CPA", "is not a setting; DELIVERY_DAILY_CAP is"),
+            ("SECRET_KEY", "is not a setting; SECRET_KEYS is"),
+            ("EMAIL_COLOUR", "is not a setting"),
+        ],
+    )
+    def test_a_name_that_nothing_reads_is_reported(
+        self,
+        name: str,
+        said: str,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        monkeypatch.setattr(
+            settings, "ENVIRONMENT_NAMES", frozenset({name, "PATH", "KUBERNETES_PORT"})
+        )
+
+        words = ["config", "check", "--allow-examples", "--command", "deliver"]
+
+        assert exit_code(monkeypatch, words) == 3
+
+        assert capsys.readouterr().out.splitlines() == [
+            "deliver: ok",
+            "environment: not ready",
+            f"  {name} {said}",
+        ]
+
+    @pytest.mark.parametrize("name", ["AID_API_PORT_9090_TCP", "LANG", "HTTP_PROXY"])
+    def test_the_other_variables_of_a_container_are_left_alone(
+        self, name: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(settings, "ENVIRONMENT_NAMES", frozenset({name}))
+
+        assert exit_code(monkeypatch, ["config", "check", "--allow-examples"]) == 0
 
 
 class TestAdmin:
@@ -164,13 +240,15 @@ class TestAdmin:
         parser = argparse.ArgumentParser()
         admin.configure(parser)
         found = dict(leaves(parser))
+        # It changes nothing and names no reader.
+        del found["admin status"]
 
         assert all(
             any(f"admin {line}".startswith(path) for line in ADMIN_COMMANDS)
             for path in found
         )
 
-        assert len(found) == 18
+        assert len(found) == 19
         assert all("--actor" in leaf.format_usage() for leaf in found.values())
 
     @pytest.mark.parametrize("actor", ["", "  ", "ops\nforged line"])

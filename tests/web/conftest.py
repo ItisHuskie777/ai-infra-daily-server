@@ -4,6 +4,7 @@ import pytest
 
 from app import settings
 from app.adapters.database import ImplementsDatabase
+from app.adapters.postgres import PostgresDatabase
 from tests.web import watch
 from tests.web.site import BASE_URL
 from tests.web.site import Site
@@ -19,8 +20,22 @@ def own_address(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture
 async def site(store: ImplementsDatabase, log: Lines) -> AsyncGenerator[Site]:
-    async with open_site(store) as opened:
+    """On PostgreSQL each side has the rights of its role and no others, so a statement
+    that needs another right fails in the test of its page."""
+
+    served, operated = (
+        PostgresDatabase(f"{store._url}?role={role}")
+        if isinstance(store, PostgresDatabase)
+        else store
+        for role in ("aid_api", "aid_app")
+    )
+
+    async with open_site(store, served=served, operated=operated) as opened:
         yield opened
+
+    if served is not store:
+        await served.close()
+        await operated.close()
 
     assert watch.leaks(log.lines, opened.private) == []
 

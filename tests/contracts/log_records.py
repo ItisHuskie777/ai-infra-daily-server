@@ -113,8 +113,8 @@ RECORDS: tuple[Record, ...] = (
             "migration": "file name of the migration",
             "delay_seconds": "the wait before the next attempt",
         },
-        "A long transaction holds a table that the migration changes. The service goes on "
-        "in between.",
+        "A long transaction holds a table that the migration changes. The service goes "
+        "on in between.",
         "anomaly",
     ),
     Record(

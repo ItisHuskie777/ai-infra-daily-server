@@ -101,6 +101,115 @@ class TestContentRole:
         assert stored == 1
 
 
+# What the statements of `aid serve` do. `tests/web` runs every page as this role, so a
+# right that is missing here is noticed there.
+_API_RIGHTS = {
+    "SELECT": {
+        "consents",
+        "deliveries",
+        "email_events",
+        "event_summaries",
+        "login_tokens",
+        "rate_limits",
+        "reactions",
+        "schema_migrations",
+        "sessions",
+        "suppressions",
+        "system_flags",
+        "user_sources",
+        "users",
+    },
+    "INSERT": {
+        "audit_log",
+        "consents",
+        "email_events",
+        "login_tokens",
+        "outbox",
+        "rate_limits",
+        "reactions",
+        "sessions",
+        "suppressions",
+        "system_flags",
+        "user_sources",
+        "users",
+    },
+    "UPDATE": {
+        "login_tokens",
+        "rate_limits",
+        "sessions",
+        "suppressions",
+        "system_flags",
+        "user_sources",
+        "users",
+    },
+    "DELETE": {
+        "consents",
+        "deliveries",
+        "email_events",
+        "login_tokens",
+        "outbox",
+        "reactions",
+        "sessions",
+        "user_sources",
+    },
+}
+
+
+class TestApiRole:
+    async def test_its_rights_are_those_of_its_statements_and_no_more(
+        self, database: PostgresDatabase
+    ) -> None:
+        for right, tables in _API_RIGHTS.items():
+            assert await _tables(database, "aid_api", right) == tables, right
+
+    @pytest.mark.parametrize(
+        "sql",
+        [
+            "SELECT payload_json FROM outbox",
+            "SELECT config_json FROM sources",
+            "UPDATE sources SET enabled = 1",
+            "UPDATE deliveries SET placements_json = '[]'",
+            "SELECT id FROM editions",
+            "UPDATE editions SET state = 'published'",
+            "UPDATE edition_entries SET unpublished = 0",
+            "DELETE FROM users",
+            "SELECT id FROM audit_log",
+            "CREATE TABLE mine (v TEXT)",
+        ],
+    )
+    async def test_what_a_stranger_who_took_it_over_cannot_do(
+        self, sql: str, as_role: As
+    ) -> None:
+        with pytest.raises(asyncpg.InsufficientPrivilegeError):
+            await as_role("aid_api").execute(sql)
+
+
+class TestReadonlyRole:
+    async def test_it_changes_nothing(self, database: PostgresDatabase) -> None:
+        for right in ("INSERT", "UPDATE", "DELETE"):
+            assert await _tables(database, "aid_readonly", right) == set()
+
+    @pytest.mark.parametrize(
+        "sql",
+        [
+            "SELECT email FROM users",
+            "SELECT interests_json FROM users",
+            "SELECT email FROM outbox",
+            "SELECT payload FROM send_batches",
+            "SELECT email_hmac FROM suppressions",
+            "SELECT token_hash FROM sessions",
+            "SELECT ip FROM consents",
+            "SELECT config_json FROM sources",
+            "SELECT detail_json FROM audit_log",
+        ],
+    )
+    async def test_it_sees_no_address_and_no_secret(
+        self, sql: str, as_role: As
+    ) -> None:
+        with pytest.raises(asyncpg.InsufficientPrivilegeError):
+            await as_role("aid_readonly").fetch_all(sql)
+
+
 class TestAppRole:
     async def test_it_adds_to_the_audit_log_and_cannot_change_it(
         self, as_role: As

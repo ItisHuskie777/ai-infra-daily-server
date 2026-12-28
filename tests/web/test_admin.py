@@ -5,22 +5,24 @@ import pytest
 
 from app import cli
 from app import keys
+from app import settings
 from app.adapters import http
 from app.commands import _common
 from app.commands import admin
 from app.keys import Keyrings
 from app.repositories.audit_log import AuditLogRepository
 from app.repositories.suppressions import SuppressionReason
-from app.web import context
 from tests.fakes import rows
 from tests.fakes.database import FaultyDatabase
 from tests.fakes.database import InjectedFault
 from tests.instrumentation import logs
+from tests.web import test_webhook
 from tests.web.site import ANN
 from tests.web.site import BOB
 from tests.web.site import Site
 
 _NO_KEYS = Keyrings()
+_SECRET = test_webhook._secret(test_webhook._KEY)
 
 
 async def _run(site: Site, line: str, *, keyrings: Keyrings = _NO_KEYS) -> int:
@@ -28,14 +30,10 @@ async def _run(site: Site, line: str, *, keyrings: Keyrings = _NO_KEYS) -> int:
     but for `unsuppress`, needs no keys."""
 
     arguments = cli._build_parser().parse_args(
-        ["admin", *line.split(), "--actor", "ops"]
+        ["admin", *line.split(), *([] if line == "status" else ["--actor", "ops"])]
     )
 
-    ctx = context.create_context(
-        site.store, clock=site.ctx.clock, ids=site.ctx.ids, keyrings=keyrings
-    )
-
-    return await admin.execute(ctx, arguments)
+    return await admin.execute(site.operator(keyrings), arguments)
 
 
 async def _audit(site: Site) -> list[tuple[object, ...]]:
@@ -151,6 +149,82 @@ class TestUsers:
         assert await _run(site, f"user unsuppress {address}") == 1
         assert text in capsys.readouterr().out
 
+    async def test_lifting_a_suppression_says_that_the_reader_has_to_sign_up_again(
+        self,
+        site: Site,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        monkeypatch.setattr(settings, "RESEND_WEBHOOK_SECRETS", (_SECRET,))
+        await site.member()
+        user_id = await site.user_id()
+        await test_webhook._send(site, test_webhook._event(**test_webhook._HARD))
+
+        await _run(site, f"user unsuppress {ANN}", keyrings=site.ctx.keys)
+
+        said = capsys.readouterr().out
+        assert await site.value("SELECT status FROM users") == "unsubscribed"
+        assert f"user {user_id} stays unsubscribed" in said
+        assert "sign up again" in said
+
+        await site.member()
+
+        assert await site.value("SELECT status FROM users") == "active"
+
+    @pytest.mark.parametrize(
+        ("status", "said"),
+        [
+            ("active", "gets the next digest"),
+            ("pending", "has not confirmed"),
+            ("suspended", "is suspended and gets nothing"),
+        ],
+    )
+    async def test_lifting_a_suppression_names_what_else_stands_in_the_way(
+        self,
+        site: Site,
+        status: str,
+        said: str,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        await site.member()
+        await site.store.execute("UPDATE users SET status = ?", (status,))
+        mac = keys.mac(site.ctx.keys.email[0], ANN)
+        await site.ctx.suppressions.add(mac, SuppressionReason.SOFT_BOUNCE)
+
+        await _run(site, f"user unsuppress {ANN}", keyrings=site.ctx.keys)
+
+        assert said in capsys.readouterr().out
+
+    @pytest.mark.parametrize(
+        "action", ["suspend", "unsuspend", "canary", "delete", "status"]
+    )
+    async def test_a_deleted_account_is_a_failure_and_no_success(
+        self, site: Site, action: str
+    ) -> None:
+        await site.member()
+        user_id = await site.user_id()
+        await _run(site, f"user delete {user_id}")
+
+        assert await _run(site, f"user {action} {user_id}") == 1
+        assert await site.value("SELECT status FROM users") == "deleted"
+        assert await _audit(site) == [("ops", "user.delete", user_id)]
+
+    async def test_the_status_of_a_reader_names_the_reason_and_no_address(
+        self, site: Site, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        await site.member()
+        user_id = await site.user_id()
+        await site.add_delivery(user_id, state="failed", message_id="m-1")
+        await site.store.execute("UPDATE deliveries SET error = 'render_failed'")
+
+        assert await _run(site, f"user status {ANN}") == 0
+
+        said = capsys.readouterr().out
+        assert f"Reader {user_id}: active" in said
+        assert "2026-12-24  failed (render_failed)" in said
+        assert ANN not in said
+        assert await _audit(site) == [("ops", "user.status", user_id)]
+
     async def test_a_canary_is_switched_on_and_off(self, site: Site) -> None:
         await site.member()
 
@@ -209,6 +283,61 @@ class TestFailure:
         record = logs.interface_record(caplog, "Operator command failed.")
         assert record["error"] == "InjectedFault"
         assert "write 1 failed" not in capsys.readouterr().out
+
+
+class TestStatus:
+    async def test_a_new_installation_has_one(
+        self, site: Site, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        assert await _run(site, "status") == 0
+
+        said = capsys.readouterr().out
+        assert "schema: 2" in said
+        assert "delivery_paused: clear" in said
+        assert "Newest editions\n  none" in said
+
+    async def test_it_shows_what_is_wrong_and_names_no_reader(
+        self, site: Site, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        await site.member()
+        user_id = await site.user_id()
+        now = await site.store.now()
+        await site.add_delivery(user_id, date=now.date().isoformat(), state="failed")
+        await site.store.execute("UPDATE deliveries SET error = 'lost_claims'")
+        await site.add_edition("e-1", event_id="v-1")
+        await _run(site, "pause delivery_paused")
+
+        for source, fails_at_last in (("alpha", True), ("beta", False)):
+            await site.add_source(source, source)
+
+            for number, ok in enumerate((fails_at_last, not fails_at_last)):
+                await site.store.execute(
+                    "INSERT INTO source_runs (source_id, started_at, finished_at, ok, "
+                    "error) VALUES (?, app_now_plus(?), app_now(), ?, 'http_error')",
+                    (source, number - 10, int(ok)),
+                )
+
+        await site.store.execute(
+            "INSERT INTO send_batches (id, state, available_at, created_at) "
+            "VALUES ('b-1', 'pending', app_now(), app_now())"
+        )
+
+        before = await site.dump()
+        capsys.readouterr()
+
+        assert await _run(site, "status") == 0
+
+        said = capsys.readouterr().out
+        assert "delivery_paused: SET, by ops at" in said
+        assert "e-1  published, 1 entries" in said
+        assert "failed: 1 (lost_claims)" in said
+        assert "alpha: http_error" in said
+        assert "beta" not in said
+        assert "pending: 1, the oldest from" in said
+        assert "queued: 1" in said
+        assert user_id not in said
+        assert ANN not in said
+        assert await site.dump() == before
 
 
 class TestLeavers:

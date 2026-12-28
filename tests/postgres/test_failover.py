@@ -87,12 +87,13 @@ class TestReadOnlyServer:
         self, moving: tuple[SilentProxy, str, str]
     ) -> None:
         _, _, other = moving
+
         database = PostgresDatabase(
             f"{other}?target_session_attrs=any", reconnect_patience_seconds=0.2
         )
 
         with pytest.raises(asyncpg.TargetServerAttributeNotMatched):
-            await database.fetch_one("SELECT 1")
+            await database.connect()
 
         await database.close()
 
