@@ -1,0 +1,9 @@
+{% if error %}
+<p class="error" id="problem" role="alert">{{ error }}</p>
+{% endif %}
+<label for="email">{{ email_label }}</label>
+<input type="email" id="email" name="email" value="{{ email }}" required maxlength="254" autocomplete="email"{% if error %} aria-invalid="true" aria-describedby="problem"{% elif hint %} aria-describedby="hint"{% endif %}>
+<button type="submit">{{ label }}</button>
+{% if hint %}
+<p class="hint" id="hint">{{ hint }}</p>
+{% endif %}

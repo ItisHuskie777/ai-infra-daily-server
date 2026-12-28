@@ -14,6 +14,14 @@ class Language(StrEnum):
     OTHER = "other"
 
 
+class ReaderLanguage(StrEnum):
+    """What the service itself can say to a reader. Stories keep the language they were
+    written in."""
+
+    EN = "en"
+    ZH = "zh"
+
+
 class SourceCategory(StrEnum):
     MEDIA = "media"
     VENDOR = "vendor"

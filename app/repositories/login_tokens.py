@@ -17,6 +17,14 @@ class OpenToken(Model):
     requested_at: str
 
 
+class WaitingCode(Model):
+    """A mail that a waiting browser asked for and has not used."""
+
+    token_hash: str
+    code_mac: str
+    purpose: LoginPurpose
+
+
 class LoginTokenRepository:
     """Holds hashes only: of the token in the mail and of the nonce in the cookie of the
     browser that asked for it."""
@@ -32,6 +40,7 @@ class LoginTokenRepository:
         *,
         token_hash: str,
         nonce_hash: str,
+        code_mac: str | None,
         email_hmac: str,
         purpose: LoginPurpose,
         lifetime: timedelta,
@@ -48,14 +57,15 @@ class LoginTokenRepository:
 
         await self._db.execute(
             "INSERT INTO login_tokens (token_hash, user_id, email_hmac, purpose, "
-            "nonce_hash, created_at, expires_at) "
-            "SELECT ?, u.id, ?, ?, ?, app_now(), app_now_plus(?) "
+            "nonce_hash, code_mac, created_at, expires_at) "
+            "SELECT ?, u.id, ?, ?, ?, ?, app_now(), app_now_plus(?) "
             "FROM users u WHERE u.id = ?",
             (
                 token_hash,
                 email_hmac,
                 purpose,
                 nonce_hash,
+                code_mac,
                 lifetime.total_seconds(),
                 user_id,
             ),
@@ -81,6 +91,31 @@ class LoginTokenRepository:
             purpose=LoginPurpose(str(row["purpose"])),
             requested_at=str(row["created_at"]),
         )
+
+    async def waiting(self, nonce_hash: str) -> list[WaitingCode]:
+        """Those of one browser, which can have asked for more than one address."""
+
+        rows = await self._db.fetch_all(
+            "SELECT token_hash, code_mac, purpose FROM login_tokens "
+            "WHERE nonce_hash = ? AND code_mac IS NOT NULL AND used_at IS NULL "
+            "AND expires_at > app_now()",
+            (nonce_hash,),
+        )
+
+        return [WaitingCode.model_validate(dict(row)) for row in rows]
+
+    async def exchange(self, token_hash: str, *, for_hash: str) -> bool:
+        """Puts another token in the place of the one in the mail and uses up its code.
+        One statement, so of several requests with one code one gets it."""
+
+        changed = await self._db.execute(
+            "UPDATE login_tokens SET token_hash = ?, code_mac = NULL "
+            "WHERE token_hash = ? AND code_mac IS NOT NULL AND used_at IS NULL "
+            "AND expires_at > app_now()",
+            (for_hash, token_hash),
+        )
+
+        return changed == 1
 
     async def use(self, token_hash: str, *, nonce_hash: str) -> bool:
         """One statement, so of several requests with one token one gets it."""

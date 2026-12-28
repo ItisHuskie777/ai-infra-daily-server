@@ -13,6 +13,7 @@ from app import reader_groups
 from app import settings
 from app.mail_budgets import MailBudget
 from app.models import Model
+from app.models import ReaderLanguage
 from app.outbox_payload import OutboxPayload
 from app.repositories.login_tokens import LoginPurpose
 from app.repositories.outbox_queue import OutboxKind
@@ -21,6 +22,7 @@ from app.repositories.users import User
 from app.repositories.users import UserStatus
 from app.result import OnSuccess
 from app.result import ServiceError
+from app.web import login_code
 from app.web import privacy
 from app.web import tokens
 from app.web.client_address import network_of
@@ -67,6 +69,8 @@ class _Request(Model):
     mailbox: str
     network: str
     browser: KnownBrowser | None
+    # Of the page. Who has an account gets the mail in their own.
+    language: ReaderLanguage
 
 
 class _Claim(Model):
@@ -80,6 +84,7 @@ class _Mail(Model):
     user_id: str
     kind: OutboxKind
     paying: MailBudget
+    language: ReaderLanguage
 
 
 class _Outcome(Model):
@@ -257,14 +262,17 @@ async def _add_login_mail(
     email: str,
     kind: OutboxKind,
     nonce: str,
+    language: ReaderLanguage,
 ) -> None:
     token = tokens.new()
+    code = login_code.new()
     purpose = LoginPurpose.CONFIRM if kind is OutboxKind.CONFIRM else LoginPurpose.LOGIN
 
     await ctx.login_tokens.replace(
         user_id,
         token_hash=tokens.digest(token),
         nonce_hash=tokens.digest(nonce),
+        code_mac=None if nonce == "" else login_code.mac(ctx.keys, code, nonce),
         email_hmac=keys.mac(ctx.keys.email[0], email),
         purpose=purpose,
         lifetime=TOKEN_LIFETIME,
@@ -277,12 +285,20 @@ async def _add_login_mail(
         payload=OutboxPayload(
             url=f"{settings.PUBLIC_BASE_URL}/confirm?token={token}",
             expires_at=ctx.clock.now() + TOKEN_LIFETIME,
+            language=language,
+            code="" if nonce == "" else login_code.shown(code),
         ),
         lifetime=TOKEN_LIFETIME,
     )
 
 
-async def add_confirmation(ctx: WebContext, user_id: str, *, email: str) -> None:
+async def add_confirmation(
+    ctx: WebContext,
+    user_id: str,
+    *,
+    email: str,
+    language: ReaderLanguage = ReaderLanguage.EN,
+) -> None:
     """For an account that an operator made. Nobody asked for the link in a browser, so
     there is no nonce, and the link works in any browser that has not just asked for one
     of its own. MUST be called in an `atomic` block that has locked the user."""
@@ -294,11 +310,12 @@ async def add_confirmation(ctx: WebContext, user_id: str, *, email: str) -> None
         email=email,
         kind=OutboxKind.CONFIRM,
         nonce="",
+        language=language,
     )
 
 
 async def _add_unsubscribe_mail(
-    ctx: WebContext, user_id: str, *, outbox_id: str
+    ctx: WebContext, user_id: str, *, outbox_id: str, language: ReaderLanguage
 ) -> None:
     token = links.sign_unsubscribe(ctx.keys.link[0], user_id)
 
@@ -309,6 +326,7 @@ async def _add_unsubscribe_mail(
         payload=OutboxPayload(
             url=f"{settings.PUBLIC_BASE_URL}/unsubscribe?token={token}",
             expires_at=ctx.clock.now() + _UNSUBSCRIBE_MAIL_LIFETIME,
+            language=language,
         ),
         lifetime=_UNSUBSCRIBE_MAIL_LIFETIME,
     )
@@ -379,6 +397,7 @@ async def _lock_user(
             timezone=settings.DEFAULT_TIMEZONE,
             delivery_hour=settings.DEFAULT_DELIVERY_HOUR,
             jitter_slot=reader_groups.jitter_slot(user_id),
+            language=asked.language,
         )
 
         found = await ctx.users.find_by_email(asked.email)
@@ -426,7 +445,12 @@ async def _choose_mail(
     if paying in full:
         return None
 
-    return _Mail(user_id=user.id, kind=kind, paying=paying)
+    return _Mail(
+        user_id=user.id,
+        kind=kind,
+        paying=paying,
+        language=asked.language if user.status is UserStatus.PENDING else user.language,
+    )
 
 
 async def _write_mail(
@@ -435,9 +459,12 @@ async def _write_mail(
     """Without a mail the same statements run for nobody."""
 
     user_id = _NOBODY if mail is None else mail.user_id
+    language = asked.language if mail is None else mail.language
 
     if asked.reason is MailReason.UNSUBSCRIBE:
-        await _add_unsubscribe_mail(ctx, user_id, outbox_id=outbox_id)
+        await _add_unsubscribe_mail(
+            ctx, user_id, outbox_id=outbox_id, language=language
+        )
 
         return
 
@@ -448,6 +475,7 @@ async def _write_mail(
         email=asked.email,
         kind=OutboxKind.LOGIN if mail is None else mail.kind,
         nonce=nonce,
+        language=language,
     )
 
 
@@ -493,9 +521,10 @@ async def request(
     ip: str,
     nonce: str,
     browser: KnownBrowser | None = None,
+    language: ReaderLanguage = ReaderLanguage.EN,
 ) -> OnSuccess[None]:
     """Queues the mail an address asked for. `email` MUST be normalised, and `browser`
-    MUST come from a proof for that address.
+    MUST come from a proof for that address. `language` is that of the page.
 
     The caller learns nothing of the address, and neither does whoever measures the
     time: for one reason the same statements run in the same order for every address, in
@@ -515,6 +544,7 @@ async def request(
         mailbox=_mailbox(email),
         network=network_of(ip),
         browser=browser,
+        language=language,
     )
 
     outbox_id = ctx.ids.new()

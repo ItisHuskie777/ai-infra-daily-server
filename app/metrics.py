@@ -15,6 +15,7 @@ ROUTES = (
     "/",
     "/signup",
     "/signup/sent",
+    "/code",
     "/confirm",
     "/login",
     "/logout",

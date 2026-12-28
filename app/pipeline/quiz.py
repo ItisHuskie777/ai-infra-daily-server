@@ -32,32 +32,17 @@ class QuizError(ServiceError):
         return "quiz"
 
 
-class QuizOption(Model):
-    answer: str
-    label: str
-
-
 class Quiz(Model):
     question: QuizQuestion
-    prompt: str
-    options: tuple[QuizOption, ...]
+    answers: tuple[str, ...]
 
 
 class QuizOutcome(Model):
     digest_style: DigestStyle
     interests: Interests
-    message: str
 
 
-_LENGTH_QUIZ = Quiz(
-    question=QuizQuestion.LENGTH,
-    prompt="How was the length of today's digest?",
-    options=(
-        QuizOption(answer=_LESS, label="Too long"),
-        QuizOption(answer=_SAME, label="About right"),
-        QuizOption(answer=_MORE, label="Too short"),
-    ),
-)
+_LENGTH_QUIZ = Quiz(question=QuizQuestion.LENGTH, answers=(_LESS, _SAME, _MORE))
 
 
 def _topic_quiz(stories: Sequence[Sequence[Topic]], *, fewer: bool) -> Quiz | None:
@@ -70,12 +55,8 @@ def _topic_quiz(stories: Sequence[Sequence[Topic]], *, fewer: bool) -> Quiz | No
 
     return Quiz(
         question=QuizQuestion.FEWER_TOPICS if fewer else QuizQuestion.TOPICS,
-        prompt="Which of today's topics do you want less of?"
-        if fewer
-        else "Which of today's topics do you want more of?",
-        options=tuple(
-            QuizOption(answer=topic.value, label=recommend.TOPIC_LABELS[topic])
-            for topic, _ in counts.most_common(_TOPIC_OPTION_LIMIT)
+        answers=tuple(
+            topic.value for topic, _ in counts.most_common(_TOPIC_OPTION_LIMIT)
         ),
     )
 
@@ -118,7 +99,6 @@ def resolve_answer(
             topic = Topic(answer)
             fewer = question is QuizQuestion.FEWER_TOPICS
             step = settings.TOPIC_WEIGHT_QUIZ_STEP
-            label = recommend.TOPIC_LABELS[topic].lower()
 
             return QuizOutcome(
                 digest_style=digest_style,
@@ -129,7 +109,6 @@ def resolve_answer(
                         )
                     }
                 ),
-                message=f"{'Less' if fewer else 'More'} on {label} from now on.",
             )
         case QuizQuestion.LENGTH:
             if answer not in _STEPS:
@@ -137,10 +116,6 @@ def resolve_answer(
 
             style = _stepped(_STYLES, digest_style, _STEPS[answer])
 
-            return QuizOutcome(
-                digest_style=style,
-                interests=interests,
-                message=f"The digest edition is now {style.value}.",
-            )
+            return QuizOutcome(digest_style=style, interests=interests)
         case _:
             assert_never(question)

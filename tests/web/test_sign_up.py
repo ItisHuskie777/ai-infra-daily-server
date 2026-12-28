@@ -22,11 +22,12 @@ from app.web import access
 from app.web import account
 from app.web import account_mail
 from app.web import privacy
-from app.web import sign_in
 from tests.fakes.database import FaultyDatabase
 from tests.instrumentation import logs
 from tests.web.site import ANN
 from tests.web.site import BOB
+from tests.web.site import CONSENT
+from tests.web.site import CONSENT_VERSION
 from tests.web.site import ORIGIN
 from tests.web.site import Site
 from tests.web.site import open_site
@@ -112,21 +113,21 @@ class TestSignUp:
         assert (asked.status_code, asked.headers["location"]) == (303, "/signup/sent")
         assert pending == "pending"
         assert ANN in opened.text
-        assert sign_in.CONSENT_TEXT in unescape(opened.text)
+        assert CONSENT in unescape(opened.text)
         assert ">Subscribe</button>" in opened.text
         assert entered.headers["location"] == "/preferences"
         assert await site.value("SELECT status FROM users") == "active"
         assert consent is not None
-        assert consent["text_version"] == sign_in.CONSENT_TEXT_VERSION
+        assert consent["text_version"] == CONSENT_VERSION
         assert consent["ip"] == "203.0.113.7"
         assert consent["confirmed_at"] is not None
 
     async def test_the_consent_text_has_the_version_it_is_stored_with(self) -> None:
         """A changed text needs a new version; then change both values here."""
 
-        digest = hashlib.sha256(sign_in.CONSENT_TEXT.encode()).hexdigest()
+        digest = hashlib.sha256(CONSENT.encode()).hexdigest()
 
-        assert (sign_in.CONSENT_TEXT_VERSION, digest[:12]) == (
+        assert (CONSENT_VERSION, digest[:12]) == (
             "2026-12-25",
             "dd844393e640",
         )
@@ -140,7 +141,7 @@ class TestSignUp:
         bob = site.browser(peer="192.0.2.44")
         await site.ask(bob, "/login", BOB)
         link = await site.mail(BOB)
-        assert sign_in.CONSENT_TEXT in unescape((await bob.get(link)).text)
+        assert CONSENT in unescape((await bob.get(link)).text)
         await site.follow(bob, link)
 
         assert await site.value("SELECT ip FROM consents") == "192.0.2.44"
@@ -159,7 +160,7 @@ class TestSignUp:
             headers=ORIGIN,
         )
 
-        assert sign_in.CONSENT_TEXT in unescape(answer.text)
+        assert CONSENT in unescape(answer.text)
         assert await site.value("SELECT status FROM users") == "pending"
         assert await site.value("SELECT count(*) FROM sessions") == 0
         assert (await site.follow(browser, link)).status_code == 303
@@ -356,7 +357,7 @@ class TestEqualAnswers:
         page = await browser.get("/signup/sent")
 
         assert await site.value("SELECT count(*) FROM outbox") == 0
-        assert "reported it as spam, gets none" in page.text
+        assert "reported it as spam" in page.text
         assert f"mailto:{settings.SUPPORT_EMAIL}" in page.text
 
     @pytest.mark.parametrize(

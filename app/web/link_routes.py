@@ -9,8 +9,13 @@ from starlette.responses import Response
 
 from app import keys
 from app import links
-from app.links import ActionPurpose
+from app import texts
+from app.links import FeedbackClaims
+from app.links import QuizClaims
+from app.models import DigestStyle
 from app.models import FeedbackSignal
+from app.models import QuizQuestion
+from app.pipeline import render
 from app.result import ServiceError
 from app.result import is_error
 from app.web import access
@@ -18,109 +23,188 @@ from app.web import account
 from app.web import account_mail
 from app.web import pages
 from app.web import reactions
+from app.web import reader_language
 from app.web import tokens
 from app.web import webhook
 from app.web.account_mail import MailReason
 from app.web.pages import Button
+from app.web.pages import Next
 from app.web.reactions import ReactionError
+from app.web.reader_language import Frame
 from app.web.state import Ctx
 from app.web.state import Limiter
 
 # None of these routes has a session, and none gives one: an email can be passed on.
 router = APIRouter()
 
-_SIGNALS = {
-    FeedbackSignal.MORE_LIKE_THIS.value: "Show more stories like this one.",
-    FeedbackSignal.LESS_LIKE_THIS.value: "Show fewer stories like this one.",
-    FeedbackSignal.MUTE_SOURCE.value: "Stop using the source of this story.",
-}
-_NOT_VALID = ("Invalid link", "This link is not valid.", 400)
-_REFUSED: dict[ServiceError, tuple[str, str, int]] = {
-    ReactionError.EXPIRED: ("Link expired", "This link has expired.", 400),
-    ReactionError.GONE: (
-        "Story not found",
-        "This story is too old to learn from. Nothing was changed.",
-        400,
-    ),
-    ReactionError.ALREADY_APPLIED: (
-        "Already done",
-        "This link was used before; nothing changed.",
-        200,
-    ),
-}
+
+async def _frame(request: Request, ctx: Ctx, user_id: str) -> Frame:
+    """In the language of the email that the link was in. It is all that these pages
+    say of the reader."""
+
+    user = await ctx.users.find_by_id(user_id)
+
+    return reader_language.frame_of(
+        request, stored=None if user is None else user.language
+    )
 
 
-def _refusal(error: ServiceError) -> HTMLResponse:
-    title, text, status = _REFUSED.get(error, _NOT_VALID)
+def _refusal(frame: Frame, error: ServiceError) -> HTMLResponse:
+    said = pages.said_in(frame)
 
-    return pages.message(title, text, status=status)
+    match error:
+        case ReactionError.EXPIRED:
+            title, text, status = said.expired_title, said.expired, 400
+        case ReactionError.GONE:
+            title, text, status = said.gone_title, said.gone, 400
+        case ReactionError.ALREADY_APPLIED:
+            title, text, status = said.repeated_title, said.repeated, 200
+        case _:
+            title, text, status = said.link_broken_title, said.link_broken, 400
+
+    return pages.message(
+        frame,
+        title,
+        text,
+        next=Next("/preferences", said.see_preferences),
+        status=status,
+    )
 
 
-async def _apply(ctx: Ctx, token: str, purpose: ActionPurpose) -> HTMLResponse:
-    claims = reactions.verify(ctx, token, purpose=purpose)
+def _answer(frame: Frame, claims: QuizClaims) -> str:
+    """Empty for an answer that the question does not have."""
+
+    wording = texts.texts_in(frame.language)
+
+    if claims.question is QuizQuestion.LENGTH:
+        return wording.lengths.get(claims.answer, "")
+
+    return next(
+        (label for topic, label in wording.topics.items() if topic == claims.answer),
+        "",
+    )
+
+
+def _effect(
+    frame: Frame, claims: FeedbackClaims | QuizClaims, style: DigestStyle
+) -> str:
+    said = pages.said_in(frame)
+
+    if isinstance(claims, FeedbackClaims):
+        return said.noted_feedback
+
+    match claims.question:
+        case QuizQuestion.LENGTH:
+            return said.noted_length.format(style=said.styles[style])
+        case QuizQuestion.TOPICS:
+            return said.noted_more.format(topic=_answer(frame, claims))
+        case _:
+            return said.noted_less.format(topic=_answer(frame, claims))
+
+
+async def _apply[C: (FeedbackClaims, QuizClaims)](
+    request: Request, ctx: Ctx, token: str, kind: type[C]
+) -> HTMLResponse:
+    claims = reactions.verify(ctx, token, kind=kind)
 
     if is_error(claims):
-        return _refusal(claims)
+        return _refusal(reader_language.frame_of(request), claims)
 
+    frame = await _frame(request, ctx, claims.user_id)
     outcome = await reactions.apply(ctx, claims)
 
-    return (
-        _refusal(outcome)
-        if is_error(outcome)
-        else pages.message("Thanks, noted", outcome)
+    if is_error(outcome):
+        return _refusal(frame, outcome)
+
+    said = pages.said_in(frame)
+
+    return pages.message(
+        frame,
+        said.noted_title,
+        _effect(frame, claims, outcome),
+        next=Next("/preferences", said.see_preferences),
     )
 
 
 @router.get("/feedback", response_class=HTMLResponse)
-async def show_feedback(ctx: Ctx, token: str = "") -> HTMLResponse:
-    claims = reactions.verify(ctx, token, purpose="feedback")
+async def show_feedback(request: Request, ctx: Ctx, token: str = "") -> HTMLResponse:
+    claims = reactions.verify(ctx, token, kind=FeedbackClaims)
 
     if is_error(claims):
-        return _refusal(claims)
+        return _refusal(reader_language.frame_of(request), claims)
 
-    signal = links.split_scope(claims.scope)[0]
+    frame = await _frame(request, ctx, claims.user_id)
+    said = pages.said_in(frame)
+    story = await ctx.reactions.event_taste(claims.event_id)
+
+    # There is nothing left to learn from, which a button would only say later.
+    if story is None and claims.signal is not FeedbackSignal.MUTE_SOURCE:
+        return _refusal(frame, ReactionError.GONE)
 
     return pages.message(
-        "Confirm",
-        _SIGNALS.get(signal, "Apply this feedback."),
-        button=Button("/feedback", "Confirm", {"token": token}),
+        frame,
+        said.signal_titles[claims.signal],
+        said.signal_effects[claims.signal],
+        button=Button(
+            "/feedback", said.signal_buttons[claims.signal], {"token": token}
+        ),
+        story="" if story is None else render.clean_line(story.headline),
+        story_language="" if story is None else story.language,
     )
 
 
 @router.post("/feedback", response_class=HTMLResponse)
-async def apply_feedback(ctx: Ctx, token: Annotated[str, Form()] = "") -> HTMLResponse:
-    return await _apply(ctx, token, "feedback")
+async def apply_feedback(
+    request: Request, ctx: Ctx, token: Annotated[str, Form()] = ""
+) -> HTMLResponse:
+    return await _apply(request, ctx, token, FeedbackClaims)
 
 
 @router.get("/quiz", response_class=HTMLResponse)
-async def show_quiz(ctx: Ctx, token: str = "") -> HTMLResponse:
-    claims = reactions.verify(ctx, token, purpose="quiz")
+async def show_quiz(request: Request, ctx: Ctx, token: str = "") -> HTMLResponse:
+    claims = reactions.verify(ctx, token, kind=QuizClaims)
 
     if is_error(claims):
-        return _refusal(claims)
+        return _refusal(reader_language.frame_of(request), claims)
+
+    frame = await _frame(request, ctx, claims.user_id)
+    said = pages.said_in(frame)
+    answer = _answer(frame, claims)
+
+    if answer == "":
+        return _refusal(frame, ReactionError.INVALID)
 
     return pages.message(
-        "Confirm",
-        "Save this answer for tomorrow's digest.",
-        button=Button("/quiz", "Confirm", {"token": token}),
+        frame,
+        said.your_answer.format(answer=answer),
+        texts.texts_in(frame.language).questions[claims.question],
+        button=Button("/quiz", said.save_answer, {"token": token}),
     )
 
 
 @router.post("/quiz", response_class=HTMLResponse)
-async def apply_quiz(ctx: Ctx, token: Annotated[str, Form()] = "") -> HTMLResponse:
-    return await _apply(ctx, token, "quiz")
+async def apply_quiz(
+    request: Request, ctx: Ctx, token: Annotated[str, Form()] = ""
+) -> HTMLResponse:
+    return await _apply(request, ctx, token, QuizClaims)
 
 
-def _ask_for_address(*, error: str = "", email: str = "") -> HTMLResponse:
+def _ask_for_address(
+    frame: Frame, *, error: str = "", email: str = "", is_gone: bool = False
+) -> HTMLResponse:
+    """`is_gone` is for the link of an account that is no more. Nothing was refused
+    then, and a mail program that posts by itself needs a success."""
+
+    said = pages.said_in(frame)
+
     return pages.render(
+        frame,
         "address",
-        title="Unsubscribe",
-        paragraphs=(
-            "The link at the foot of every email unsubscribes you at once. Without it, "
-            "enter your address and we send you such a link.",
-        ),
+        title=said.older_link_title if is_gone else said.unsubscribe_title,
+        paragraphs=(said.older_link if is_gone else said.unsubscribe_ask,),
         action="/unsubscribe",
-        label="Send me the link",
+        email_label=said.email,
+        label=said.send_link,
         hint="",
         error=error,
         email=email,
@@ -129,51 +213,58 @@ def _ask_for_address(*, error: str = "", email: str = "") -> HTMLResponse:
 
 
 @router.get("/unsubscribe", response_class=HTMLResponse)
-async def show_unsubscribe(ctx: Ctx, token: str = "") -> HTMLResponse:
+async def show_unsubscribe(request: Request, ctx: Ctx, token: str = "") -> HTMLResponse:
     if token == "":  # nosec B105
-        return _ask_for_address()
+        return _ask_for_address(reader_language.frame_of(request))
 
-    if is_error(links.verify_unsubscribe(ctx.keys.link, token)):
-        return _refusal(ReactionError.INVALID)
+    user_id = links.verify_unsubscribe(ctx.keys.link, token)
+
+    if is_error(user_id):
+        return _refusal(reader_language.frame_of(request), ReactionError.INVALID)
+
+    frame = await _frame(request, ctx, user_id)
+    said = pages.said_in(frame)
 
     return pages.message(
-        "Unsubscribe",
-        "You will not receive the daily email any more. Your account stays; you can "
-        "delete it after you log in.",
-        button=Button("/unsubscribe", "Unsubscribe", {"token": token}),
+        frame,
+        said.unsubscribe_title,
+        said.unsubscribe_lead,
+        button=Button("/unsubscribe", said.unsubscribe_button, {"token": token}),
     )
 
 
 async def _mail_the_link(
     request: Request, ctx: Ctx, limiter: Limiter, email: str
 ) -> Response:
+    frame = reader_language.frame_of(request)
+    said = pages.said_in(frame)
+
     if not access.is_own_origin(request):
-        return pages.cross_site()
+        return pages.cross_site(frame)
 
     ip = access.address_of(request)
 
     if not limiter.admits(ip):
-        return pages.too_many_requests()
+        return pages.too_many_requests(frame)
 
     address = keys.normalise_email(email)
 
     if is_error(address):
-        return _ask_for_address(
-            error="Please enter a valid email address.", email=email
-        )
+        return _ask_for_address(frame, error=said.address_invalid, email=email)
 
     asked = await account_mail.request(
-        ctx, reason=MailReason.UNSUBSCRIBE, email=address, ip=ip, nonce=tokens.new()
+        ctx,
+        reason=MailReason.UNSUBSCRIBE,
+        email=address,
+        ip=ip,
+        nonce=tokens.new(),
+        language=frame.language,
     )
 
     if is_error(asked):
-        return pages.too_many_requests()
+        return pages.not_asked(frame, asked)
 
-    return pages.message(
-        "Check your inbox",
-        "If this address receives the daily email, a mail with a link to stop it is on "
-        "its way.",
-    )
+    return pages.message(frame, said.sent_title, said.unsubscribe_sent)
 
 
 @router.post("/unsubscribe")
@@ -196,14 +287,19 @@ async def unsubscribe(
     user_id = links.verify_unsubscribe(ctx.keys.link, given)
 
     if is_error(user_id):
-        return _refusal(ReactionError.INVALID)
+        return _refusal(reader_language.frame_of(request), ReactionError.INVALID)
 
-    await account.unsubscribe(ctx, user_id)
+    frame = await _frame(request, ctx, user_id)
+    said = pages.said_in(frame)
+
+    if not await account.unsubscribe(ctx, user_id):
+        return _ask_for_address(frame, is_gone=True)
 
     return pages.message(
-        "Unsubscribed",
-        "You will not receive the daily email any more. One that is already on its way "
-        "may still arrive.",
+        frame,
+        said.unsubscribed_title,
+        *said.unsubscribed,
+        next=Next("/", said.sign_up_again),
     )
 
 

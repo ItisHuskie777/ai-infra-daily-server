@@ -5,6 +5,7 @@ from datetime import UTC
 
 from app import logging
 from app import settings
+from app import texts
 from app.adapters.email import BatchFailure
 from app.adapters.email import EmailError
 from app.adapters.email import EmailMessage
@@ -12,10 +13,10 @@ from app.delivery import pace
 from app.delivery import sending
 from app.delivery._common import DeliveryContext
 from app.delivery._common import pause
-from app.models import Model
 from app.outbox_payload import OutboxPayload
 from app.pipeline import render
 from app.repositories.outbox_sending import OutboxMail
+from app.texts import WordedMail
 
 logger = logging.get_logger(__name__)
 
@@ -24,59 +25,44 @@ _KEEP_SECONDS = 3_600.0
 _PURGE_SECONDS = 60.0
 
 
-class _Wording(Model):
-    subject: str
-    request: str
-    action: str
-    limits: str
-
-
-_SAME_BROWSER = (
-    "The link works once, until {time} UTC, in the browser you asked for it with."
-)
-_WORDING = {
-    "confirm": _Wording(
-        subject=f"Confirm your subscription to {render.DIGEST_NAME}",
-        request=f"Somebody asked to send {render.DIGEST_NAME} to this address. "
-        "Confirm it with this link:",
-        action="Confirm the subscription",
-        limits=_SAME_BROWSER,
-    ),
-    "login": _Wording(
-        subject=f"Log in to {render.DIGEST_NAME}",
-        request=f"Somebody asked to log in to {render.DIGEST_NAME} with this address. "
-        "Log in with this link:",
-        action="Log in",
-        limits=_SAME_BROWSER,
-    ),
-    "unsubscribe": _Wording(
-        subject=f"Unsubscribe from {render.DIGEST_NAME}",
-        request=f"Somebody asked to stop {render.DIGEST_NAME} to this address. "
-        "Stop it with this link:",
-        action="Unsubscribe",
-        limits="The link works until {time} UTC.",
-    ),
-}
+def _filled(wording: WordedMail) -> WordedMail:
+    return WordedMail(
+        subject=wording.subject.format(name=render.DIGEST_NAME),
+        request=wording.request.format(name=render.DIGEST_NAME),
+        action=wording.action,
+    )
 
 
 def message_for(mail: OutboxMail) -> EmailMessage:
     """Equal mails give equal bytes, since a mail can be asked for twice."""
 
     payload = OutboxPayload.model_validate_json(mail.payload_json)
-    wording = _WORDING[mail.kind]
+    said = texts.texts_in(payload.language).account_mail
 
-    limits = wording.limits.format(
-        time=f"{payload.expires_at.astimezone(UTC):%H:%M on %Y-%m-%d}"
-    )
+    match mail.kind:
+        case "confirm":
+            wording, limits = _filled(said.confirm), said.limits
+        case "login":
+            wording, limits = _filled(said.login), said.limits
+        case _:
+            wording, limits = _filled(said.unsubscribe), said.unsubscribe_limits
 
+    if payload.code != "":
+        limits = said.code_limits
+
+    until = payload.expires_at.astimezone(UTC)
+    limits = limits.format(time=f"{until:%H:%M}", date=f"{until:%Y-%m-%d}")
     address = render.clean_line(settings.COMPANY_ADDRESS)
+    code = [f"{said.code}\n{payload.code}\n{said.code_warning}"] if payload.code else []
 
     html = render.ENVIRONMENT.get_template("account_mail.html.j2").render(
-        subject=wording.subject,
-        request=wording.request,
-        action=wording.action,
+        digest_name=render.DIGEST_NAME,
+        language=payload.language.value,
+        wording=wording,
+        said=said,
         limits=limits,
         url=payload.url,
+        code=payload.code,
         company_address=address,
     )
 
@@ -88,9 +74,9 @@ def message_for(mail: OutboxMail) -> EmailMessage:
         text="\n\n".join(
             [
                 f"{wording.request}\n{payload.url}",
+                *code,
                 limits,
-                "If you did not ask for this, ignore this email. Nothing changes "
-                "without the link.",
+                said.not_you,
                 address,
             ]
         )

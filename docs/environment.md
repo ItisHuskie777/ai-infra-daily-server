@@ -28,7 +28,7 @@ takes a shorter list, in [operations/compose.md](operations/compose.md).
 | Setting | What it does | Default | Read by |
 | --- | --- | --- | --- |
 | `SECRET_KEYS` | Keys that sign the links in emails and seal queued login mail. List, first entry signs | **Required** | serve, deliver |
-| `EMAIL_HMAC_KEYS` | Keys that hash addresses for the suppression list and the rate limits. List, must share no entry with `SECRET_KEYS` | **Required** by `serve`, `deliver`, `import-legacy` | serve, deliver, admin, import-legacy |
+| `EMAIL_HMAC_KEYS` | Keys that hash addresses for the suppression list, the rate limits and the codes in login mails. List, must share no entry with `SECRET_KEYS` | **Required** by `serve`, `deliver`, `import-legacy` | serve, deliver, admin, import-legacy |
 | `RESEND_WEBHOOK_SECRETS` | Secrets the provider signs its webhook calls with. List | **Required** | serve |
 | `OPERATOR_TOKENS` | Bearer tokens for `POST /internal/flags`, at most two. Without one the route does not exist | | serve |
 
@@ -105,7 +105,7 @@ takes a shorter list, in [operations/compose.md](operations/compose.md).
 | `EDITORIAL_BRIEF` | What each event is scored against. It describes the publication and never a reader | in `app/settings.py` | content |
 | `RESEARCH_FIELD` | Field a paper must belong to, for example `software testing`. Empty takes any paper | | content |
 | `TAKES_ENABLED` | `true` quotes readers' and authors' comments word for word | `false` | content |
-| `LINK_DOMAIN_BLOCKLIST` | Domains that no link in an edition may point to. List | | content |
+| `LINK_DOMAIN_BLOCKLIST` | Domains that no link in an edition or an email may point to. List | | content, deliver |
 | `COOKIE_SOURCES_APPROVED` | Reference of the approval to read X and Xiaohongshu with a person's cookie. Required when a cookie is set | | content |
 | `XIAOHONGSHU_COOKIE` | Cookie header of a logged-in account; see [xiaohongshu.md](xiaohongshu.md) | | content |
 | `X_COOKIE` | Cookie header of a logged-in account; see [x.md](x.md) | | content |

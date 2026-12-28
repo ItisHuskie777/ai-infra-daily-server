@@ -2,6 +2,8 @@ from fastapi import FastAPI
 from fastapi import Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException
+from starlette.responses import Response
 
 from app import settings
 from app.http_guard import BodyLimit
@@ -9,6 +11,8 @@ from app.http_guard import SecurityHeaders
 from app.web import account_routes
 from app.web import internal_routes
 from app.web import link_routes
+from app.web import pages
+from app.web import reader_language
 from app.web import readiness
 from app.web import user_api
 from app.web.context import WebContext
@@ -30,6 +34,26 @@ async def _invalid(request: Request, error: Exception) -> JSONResponse:
         },
         status_code=422,
     )
+
+
+async def _not_there(request: Request, error: Exception) -> Response:
+    """No such path or method: a page for somebody with a browser, JSON for the rest."""
+
+    status = error.status_code if isinstance(error, HTTPException) else 500
+    headers = error.headers if isinstance(error, HTTPException) else None
+    wants_page = "text/html" in request.headers.get("accept", "")
+
+    if not wants_page or request.url.path.startswith("/api/"):
+        return JSONResponse(
+            {"error": "not_found" if status == 404 else "refused"},
+            status_code=status,
+            headers=headers,
+        )
+
+    page = pages.not_found(reader_language.frame_of(request), status=status)
+    page.headers.update(headers or {})
+
+    return page
 
 
 def _create(ctx: WebContext) -> FastAPI:
@@ -66,6 +90,7 @@ async def _readyz(ctx: Ctx) -> JSONResponse:
 
 def create_public_app(ctx: WebContext) -> FastAPI:
     app = _create(ctx)
+    app.add_exception_handler(HTTPException, _not_there)
     app.include_router(account_routes.router)
     app.include_router(link_routes.router)
     app.include_router(user_api.router)

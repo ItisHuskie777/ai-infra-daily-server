@@ -26,7 +26,9 @@ Items, digests, feedback and secrets are not taken along.
 
 ### Added
 
-- Accounts: sign-up for chosen domains, sign-in by a link, preferences, export, deletion.
+- Accounts: sign-up for chosen domains, sign-in by a link or a typed code, preferences, export,
+  deletion.
+- Pages and emails in English and Chinese, and in dark colours where the reader uses them.
 - An hourly edition for all readers, behind a gate, and a digest chosen for each from it.
 - Delivery workers with claims, one shared send rate, idempotent batches, and a pause on
   bounces and complaints.
@@ -43,6 +45,8 @@ Items, digests, feedback and secrets are not taken along.
 
 - Events are scored against an editorial brief instead of one person's profile.
 - `RESEARCH_FIELD` is empty by default, so any paper can be taken.
+- The digest has a few stories with a summary and the others as one line, at most 95 kB of HTML,
+  and its subject is the first headline. A source is muted on the page of the preferences.
 - The text part of the digest has its section headings as written, with a line under them, and a
   heading over the questions. Upper case is read letter by letter by some screen readers.
 - The review of the pool is asked for only when the pool has changed.

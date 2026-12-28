@@ -1,17 +1,13 @@
 {% extends "base.html.j2" %}
+{% block style %}
+form { max-width: 28rem; margin-top: 1.5rem; }
+form button { margin-top: 0.75rem; }
+{% endblock %}
 {% block content %}
-{% if error %}
-<p class="error" id="problem" role="alert">{{ error }}</p>
-{% endif %}
 {% for paragraph in paragraphs %}
 <p>{{ paragraph }}</p>
 {% endfor %}
 <form method="post" action="{{ action }}">
-<label for="email">Email address</label>
-<input type="email" id="email" name="email" value="{{ email }}" required maxlength="254" autocomplete="email"{% if error %} aria-invalid="true" aria-describedby="problem"{% endif %}>
-{% if hint %}
-<p class="hint">{{ hint }} Read the <a href="{{ privacy_url }}">privacy notice</a>.</p>
-{% endif %}
-<div><button type="submit">{{ label }}</button></div>
+{% include "_address_field.html.j2" %}
 </form>
 {% endblock %}
