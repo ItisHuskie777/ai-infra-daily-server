@@ -11,6 +11,7 @@ from app import texts
 from app.models import FeedbackSignal
 from app.models import QuizQuestion
 from app.models import ReaderLanguage
+from app.pipeline import render
 from app.web import access
 from tests.instrumentation import accessibility
 from tests.web.site import ANN
@@ -201,6 +202,175 @@ class TestRefusedForms:
         assert not any(name == "on:alpha" for name, _ in shown)
 
         assert await site.value("SELECT delivery_hour FROM users") != 21
+
+    @pytest.mark.parametrize("language", ReaderLanguage)
+    @pytest.mark.parametrize(
+        ("change", "id", "label"),
+        [
+            ({"keywords_include": "7" * 101}, "keywords_include", "words_more"),
+            (
+                {"keywords_exclude": "a\n" * 3 + "\u200e"},
+                "keywords_exclude",
+                "words_less",
+            ),
+            ({"timezone": "Mars"}, "timezone", "timezone"),
+            ({"delivery_hour": "24"}, "delivery_hour", "hour"),
+        ],
+    )
+    async def test_the_message_leads_to_the_field_at_fault(
+        self,
+        site: Site,
+        change: dict[str, str],
+        id: str,
+        label: str,
+        language: ReaderLanguage,
+    ) -> None:
+        browser = await site.member()
+        await site.store.execute("UPDATE users SET language = ?", (language.value,))
+        form = await site.form(browser, **change)
+
+        answer = await browser.post("/preferences", data=form, headers=ORIGIN)
+
+        alert = answer.text.partition('role="alert"')[2].partition("</p>")[0]
+        name = getattr(texts.texts_in(language).pages, label)
+        assert re.findall(r'<a href="#(\w+)">([^<]+)</a>', alert) == [(id, name)]
+        assert f' id="{id}"' in answer.text
+        assert accessibility.problems(answer.text) == []
+
+    async def test_a_wide_space_or_a_tab_between_words_is_a_plain_one(
+        self, site: Site
+    ) -> None:
+        browser = await site.member()
+        form = await site.form(browser, keywords_include="open\u3000weights\nKV\tcache")
+
+        await browser.post("/preferences", data=form, headers=ORIGIN)
+        user = await site.ctx.users.find_by_id(await site.user_id())
+
+        assert user is not None
+        assert user.interests.keywords_include == ("open weights", "KV cache")
+
+    async def test_a_conflict_keeps_the_typed_words_and_shows_the_stored_ones(
+        self, site: Site
+    ) -> None:
+        browser = await site.member()
+        first = await site.form(browser, keywords_exclude="crypto", delivery_hour="6")
+
+        second = await site.form(
+            browser, keywords_include="kernel fusion", delivery_hour="9"
+        )
+
+        await browser.post("/preferences", data=first, headers=ORIGIN)
+
+        answer = await browser.post("/preferences", data=second, headers=ORIGIN)
+
+        assert answer.status_code == 409
+        assert ">\nkernel fusion</textarea>" in answer.text
+        assert "Stored now: crypto<" in answer.text
+        assert answer.text.count("Stored now:") == 1
+        assert ("delivery_hour", "6") in await answer_form(answer)
+        assert accessibility.problems(answer.text) == []
+
+    async def test_a_refused_form_still_notices_what_changed_in_the_meantime(
+        self, site: Site
+    ) -> None:
+        browser = await site.member()
+        first = await site.form(browser, delivery_hour="6")
+        wrong = await site.form(browser, keywords_include="x" * 101)
+        await browser.post("/preferences", data=first, headers=ORIGIN)
+
+        refused = await browser.post("/preferences", data=wrong, headers=ORIGIN)
+        version = re.search(r'name="version" value="(\d+)"', refused.text)
+        assert version is not None
+        mended = {**wrong, "keywords_include": "x", "version": version[1]}
+        answer = await browser.post("/preferences", data=mended, headers=ORIGIN)
+
+        assert answer.status_code == 409
+        assert await site.value("SELECT delivery_hour FROM users") == 6
+
+    @pytest.mark.parametrize("language", ReaderLanguage)
+    async def test_a_browser_gets_a_page_for_a_form_that_cannot_be_read(
+        self, site: Site, language: ReaderLanguage
+    ) -> None:
+        browser = site.browser()
+        browser.headers.update({**_BROWSER, "accept-language": language.value})
+        long = {"email": "x" * settings.MAX_REQUEST_BYTES}
+
+        too_long = await browser.post("/signup", data=long, headers=ORIGIN)
+
+        a_file = await browser.post(
+            "/signup", files={"email": ("a.txt", b"x")}, headers=ORIGIN
+        )
+
+        said = texts.texts_in(language).pages
+        assert (too_long.status_code, a_file.status_code) == (413, 422)
+        assert too_long.headers["connection"] == "close"
+
+        for page in (too_long, a_file):
+            assert f"<h1>{said.unreadable_title}</h1>" in page.text
+            assert "default-src 'none'" in page.headers["content-security-policy"]
+            assert accessibility.problems(page.text) == []
+
+    async def test_a_script_still_gets_json_for_such_a_form(self, site: Site) -> None:
+        browser = site.browser()
+        long = {"email": "x" * settings.MAX_REQUEST_BYTES}
+
+        answers = [
+            await browser.post("/signup", data=long),
+            await browser.post("/signup", files={"email": ("a.txt", b"x")}),
+            await browser.put("/api/me", data=long, headers=_BROWSER),
+        ]
+
+        assert [answer.status_code for answer in answers] == [413, 422, 413]
+        assert all("error" in answer.json() for answer in answers)
+
+
+class TestSignedIn:
+    async def test_the_start_page_knows_who_is_logged_in(self, site: Site) -> None:
+        browser = await site.member()
+        page = (await browser.get("/")).text
+        stranger = (await site.browser().get("/")).text
+
+        menu = page.partition("<nav")[2].partition("</nav>")[0]
+        assert re.findall(r'href="(/\w+)"', menu) == ["/preferences", "/account"]
+        # The language can still be switched here.
+        assert "lang=zh" in menu
+        assert 'href="/login"' in stranger
+        assert accessibility.problems(page) == []
+
+    @pytest.mark.parametrize(
+        ("zone", "language", "expected"),
+        [
+            ("America/New_York", ReaderLanguage.EN, "(New York)"),
+            ("America/New_York", ReaderLanguage.ZH, "\u7ebd\u7ea6"),
+            ("America/Argentina/Salta", ReaderLanguage.EN, "(Argentina, Salta)"),
+            ("UTC", ReaderLanguage.EN, "(UTC)"),
+        ],
+    )
+    async def test_the_account_names_the_place_of_the_timezone(
+        self, site: Site, zone: str, language: ReaderLanguage, expected: str
+    ) -> None:
+        browser = await site.member()
+
+        await site.store.execute(
+            "UPDATE users SET timezone = ?, language = ?", (zone, language.value)
+        )
+
+        page = (await browser.get("/account")).text
+
+        assert expected in page
+        assert "/New_York" not in page
+
+    async def test_the_list_of_emails_does_not_repeat_the_name_of_the_digest(
+        self, site: Site
+    ) -> None:
+        browser = await site.member()
+        await site.add_delivery(await site.user_id())
+        subject = render.subject_for("2026-12-24", "A lab released a model")
+        await site.store.execute("UPDATE deliveries SET subject = ?", (subject,))
+
+        page = (await browser.get("/account")).text
+
+        assert "<li>A lab released a model<" in page
 
 
 async def answer_form(answer: httpx.Response) -> set[tuple[str, str]]:

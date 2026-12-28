@@ -36,19 +36,19 @@ class TestMails:
             (
                 "confirm",
                 "Confirm your subscription to AI Infra Daily",
-                "The link works once, until 08:15 on 2026-12-07 UTC, in the browser "
-                "in which you asked for it.",
+                "The link works once, within 15 minutes of asking, in the browser in "
+                "which you asked for it.",
             ),
             (
                 "login",
                 "Log in to AI Infra Daily",
-                "The link works once, until 08:15 on 2026-12-07 UTC, in the browser "
-                "in which you asked for it.",
+                "The link works once, within 15 minutes of asking, in the browser in "
+                "which you asked for it.",
             ),
             (
                 "unsubscribe",
                 "Unsubscribe from AI Infra Daily",
-                "The link works until 08:15 on 2026-12-07 UTC.",
+                "The link works within an hour of asking.",
             ),
         ],
     )

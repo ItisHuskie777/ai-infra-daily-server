@@ -1,18 +1,23 @@
+from collections.abc import Mapping
+from collections.abc import Sequence
 from datetime import timedelta
 from urllib.parse import quote
 
 import pytest
 
 from app import keys
+from app import links
 from app import settings
 from app.models import SOURCE_WEIGHT_MAX
 from app.models import SOURCE_WEIGHT_MIN
 from app.models import FeedbackSignal
 from app.models import QuizQuestion
+from app.models import ReaderLanguage
 from app.repositories.system_flags import SystemFlag
 from app.web import access
 from app.web import context
 from app.web import preferences
+from app.web import story_names
 from tests.web.site import ANN
 from tests.web.site import BOB
 from tests.web.site import ORIGIN
@@ -408,6 +413,89 @@ class TestFeedback:
 
         assert f"Your answer: {shown}" in asked.text
         assert noted in saved.text
+
+    async def test_a_scanner_that_opens_every_link_costs_one_look_at_each_story(
+        self, site: Site, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Some thirty links in every email, and mail gateways open them all."""
+
+        user_id, _ = await _reader(site)
+        await site.add_story()
+
+        given = [
+            (
+                "/feedback",
+                site.feedback_token(FeedbackSignal.MORE_LIKE_THIS, user_id=user_id),
+            ),
+            (
+                "/feedback",
+                site.feedback_token(FeedbackSignal.LESS_LIKE_THIS, user_id=user_id),
+            ),
+            ("/quiz", site.quiz_token(QuizQuestion.LENGTH, "less", user_id=user_id)),
+            ("/unsubscribe", site.unsubscribe_token(user_id)),
+        ]
+
+        browser = site.browser()
+        asked: list[str] = []
+        fetch_one = site.ctx.database.fetch_one
+
+        async def counted(
+            sql: str, params: Sequence[object] = ()
+        ) -> Mapping[str, object] | None:
+            asked.append(sql)
+
+            return await fetch_one(sql, params)
+
+        monkeypatch.setattr(site.ctx.database, "fetch_one", counted)
+
+        pages = [
+            await browser.get(
+                path,
+                params={"token": links.with_language(token, ReaderLanguage.ZH)},
+            )
+            for path, token in given
+        ]
+
+        assert [page.status_code for page in pages] == [200] * 4
+        assert all('<html lang="zh">' in page.text for page in pages)
+        assert len(asked) == 1
+        assert "event_summaries" in asked[0]
+
+    async def test_a_headline_is_kept_for_a_minute_and_no_longer(
+        self, site: Site, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        now = 1_000.0
+        monkeypatch.setattr(story_names.time, "monotonic", lambda: now)
+        monkeypatch.setattr(story_names, "_MAX_KEPT", 2)
+        await site.add_story()
+        names = story_names.StoryNames(site.ctx)
+
+        first = await names.find("event-1")
+        await site.store.execute("DELETE FROM event_summaries")
+        kept = await names.find("event-1")
+        now += 61
+        gone = await names.find("event-1")
+
+        for event_id in ("event-2", "event-3", "event-4"):
+            assert await names.find(event_id) is None
+
+        assert first == kept == ("Quantised inference arrives", "en")
+        assert gone is None
+        assert set(names._kept) == {"event-3", "event-4"}
+
+    async def test_the_button_works_with_the_link_as_it_is_in_the_email(
+        self, site: Site
+    ) -> None:
+        user_id, _ = await _reader(site)
+        token = links.with_language(site.unsubscribe_token(user_id), ReaderLanguage.ZH)
+        browser = site.browser()
+
+        page = await browser.get("/unsubscribe", params={"token": token})
+        assert f'value="{token}"' in page.text
+        done = await browser.post("/unsubscribe", data={"token": token})
+
+        assert '<html lang="zh">' in done.text
+        assert await site.value("SELECT status FROM users") == "unsubscribed"
 
     async def test_a_link_opens_in_the_language_of_the_reader(self, site: Site) -> None:
         user_id, _ = await _reader(site)

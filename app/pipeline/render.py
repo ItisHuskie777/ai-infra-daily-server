@@ -35,11 +35,12 @@ from app.models import Model
 from app.models import QuizQuestion
 from app.models import ReaderLanguage
 from app.models import StoryTier
+from app.models import TakeView
 from app.models import Topic
 from app.pipeline.quiz import Quiz
 from app.texts import Texts
 
-RENDER_VERSION = 3
+RENDER_VERSION = 4
 DIGEST_NAME = "AI Infra Daily"
 ENVIRONMENT = Environment(
     loader=FileSystemLoader(Path(__file__).resolve().parents[2] / "templates"),
@@ -56,6 +57,7 @@ MAX_HTML_BYTES = 95_000
 _ENVELOPE_BYTES = 12_000
 _LINKS_IN_ENVELOPE = 12
 _MAX_SUBJECT_LENGTH = 150
+SUBJECT_PREFIX = f"{DIGEST_NAME}: "
 _PREHEADER_STORIES = 2
 _WEB_SCHEMES = frozenset({"http", "https"})
 _HOST = re.compile(r"[a-z0-9]([a-z0-9._-]*[a-z0-9])?")
@@ -204,11 +206,14 @@ def subject_for(
     lead_headline: str | None,
     language: ReaderLanguage = ReaderLanguage.EN,
 ) -> str:
-    """The headline of the first story alone: the sender already names the digest, and
-    a phone shows some forty characters."""
+    """The headline of the first story, after the name of the digest. Anybody can have
+    a headline published, and one alone in an inbox ("Your password expires today")
+    reads like a warning to the reader."""
 
     line = clean_line(
-        lead_headline or f"{DIGEST_NAME}, {texts.long_date(local_date, language)}"
+        f"{DIGEST_NAME}, {texts.long_date(local_date, language)}"
+        if not lead_headline
+        else SUBJECT_PREFIX + lead_headline
     )
 
     if len(line) <= _MAX_SUBJECT_LENGTH:
@@ -229,6 +234,16 @@ def _day_badge(view: EntryView, wording: Texts) -> str:
         return ""
 
     return wording.digest.day_badge.format(day=view.day_number)
+
+
+def _stance(take: TakeView, wording: Texts) -> str:
+    """A model labels each take with a word or two of English. In another language a
+    label without a translation is left out."""
+
+    if wording.language is ReaderLanguage.EN:
+        return take.stance
+
+    return wording.digest.stances.get(take.stance.lower(), "")
 
 
 def _part_text(view: EntryView, place: _Place, wording: Texts) -> str:
@@ -253,7 +268,8 @@ def _part_text(view: EntryView, place: _Place, wording: Texts) -> str:
 
     for take in view.takes:
         author = take.author or said.unattributed
-        source = f"{author}: {take.stance}" if take.stance else author
+        stance = _stance(take, wording)
+        source = f"{author}: {stance}" if stance else author
         lines.extend([f"\u201c{take.quote}\u201d", source, take.url])
 
     lines.extend([f"{said.more}: {_MORE_PLACE}", f"{said.less}: {_LESS_PLACE}"])
@@ -270,6 +286,7 @@ def _part(view: EntryView, place: _Place, wording: Texts) -> _Part:
             story=view,
             is_lead=place is _Place.LEAD,
             day_badge=_day_badge(view, wording),
+            stance_of=lambda take: _stance(take, wording),
             said=wording.digest,
             more_url=_MORE_PLACE,
             less_url=_LESS_PLACE,
@@ -327,7 +344,14 @@ def envelope_bytes(*, public_base_url: str, company_address: str) -> int:
 class _Links:
     """Signs the links of one email."""
 
-    __slots__ = ("_base_url", "_expires_at", "_key", "_local_date", "_user_id")
+    __slots__ = (
+        "_base_url",
+        "_expires_at",
+        "_key",
+        "_language",
+        "_local_date",
+        "_user_id",
+    )
 
     def __init__(
         self,
@@ -339,6 +363,7 @@ class _Links:
     ) -> None:
         self._user_id = content.user_id
         self._local_date = date_type.fromisoformat(content.local_date)
+        self._language = content.language
         self._key = key
         self._expires_at = expires_at
         self._base_url = base_url
@@ -356,7 +381,7 @@ class _Links:
             ),
         )
 
-        return f"{self._base_url}/feedback?token={token}"
+        return self._url("feedback", token)
 
     def quiz(self, question: QuizQuestion, answer: str) -> str:
         token = links.sign_action(
@@ -370,19 +395,26 @@ class _Links:
             ),
         )
 
-        return f"{self._base_url}/quiz?token={token}"
+        return self._url("quiz", token)
 
     def unsubscribe(self) -> str:
         token = links.sign_unsubscribe(self._key, self._user_id)
 
-        return f"{self._base_url}/unsubscribe?token={token}"
+        return self._url("unsubscribe", token)
 
     def preferences(self) -> str:
         return f"{self._base_url}/preferences"
 
+    def _url(self, page: str, token: str) -> str:
+        return (
+            f"{self._base_url}/{page}?token="
+            f"{links.with_language(token, self._language)}"
+        )
+
 
 def _filled(pieces: Sequence[str], reader_links: Sequence[str]) -> str:
-    """Such a link has no character that HTML escapes: a token is base64url."""
+    """Such a link has no character that HTML escapes: a token is base64url,
+    and after it come a dot and a language."""
 
     if len(pieces) == 1:
         return pieces[0]

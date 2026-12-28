@@ -32,6 +32,8 @@ _LANGUAGES = {language.value: language for language in ReaderLanguage}
 # In the order of `PageTexts.topic_scale`.
 _TOPIC_STEPS = (0.4, 0.7, 1.0, 1.3, 1.6)
 _SOURCE_STEPS = (0.2, 0.6, 1.0, 1.5, 2.0)
+_INCLUDE = "keywords_include"
+_EXCLUDE = "keywords_exclude"
 
 
 class ParsedForm(Model):
@@ -89,7 +91,9 @@ def fields_of(form: FormData) -> dict[str, str]:
 
 
 def _lines(text: str) -> tuple[str, ...]:
-    entries = (line.strip() for line in text.splitlines())
+    # Every kind of space becomes a plain one. A tab or the wide space of a Chinese
+    # keyboard is no fault of the reader, and does not print.
+    entries = (" ".join(line.split()) for line in text.splitlines())
 
     return tuple(dict.fromkeys(entry for entry in entries if entry != ""))
 
@@ -167,8 +171,8 @@ async def parse(
             language=_LANGUAGES.get(language),
             interests=user.interests.model_copy(
                 update={
-                    "keywords_include": _lines(form.get("keywords_include", "")),
-                    "keywords_exclude": _lines(form.get("keywords_exclude", "")),
+                    _INCLUDE: _lines(form.get(_INCLUDE, "")),
+                    _EXCLUDE: _lines(form.get(_EXCLUDE, "")),
                     "topic_weights": _topic_weights(user, form),
                 }
             ),
@@ -209,12 +213,8 @@ def _shown(user: User, typed: Mapping[str, str]) -> _Shown:
         timezone=zone if zone in preferences.TIMEZONES else user.timezone,
         language=_LANGUAGES.get(typed.get("language", ""), user.language),
         digest_style=_STYLES.get(typed.get("digest_style", ""), user.digest_style),
-        include=typed.get(
-            "keywords_include", "\n".join(user.interests.keywords_include)
-        ),
-        exclude=typed.get(
-            "keywords_exclude", "\n".join(user.interests.keywords_exclude)
-        ),
+        include=typed.get(_INCLUDE, "\n".join(user.interests.keywords_include)),
+        exclude=typed.get(_EXCLUDE, "\n".join(user.interests.keywords_exclude)),
         topic_weights=weights,
     )
 
@@ -222,9 +222,34 @@ def _shown(user: User, typed: Mapping[str, str]) -> _Shown:
 def _is_wrong(text: str) -> bool:
     lines = _lines(text)
 
-    return len(lines) > preferences.MAX_ENTRIES or any(
-        len(line) > preferences.MAX_ENTRY_LENGTH for line in lines
+    return len(lines) > preferences.MAX_ENTRIES or not all(
+        preferences.is_entry(line) for line in lines
     )
+
+
+def _stored_words(stored: Sequence[str], typed: str) -> str:
+    """What saving the page would replace, or nothing when it is the same."""
+
+    return "" if _lines(typed) == tuple(stored) else ", ".join(stored)
+
+
+def _faults(
+    error: ServiceError | None, shown: _Shown, said: PageTexts
+) -> list[tuple[str, str]]:
+    """The fields at fault, each with its id on the page and its label."""
+
+    match error:
+        case PreferenceError.UNKNOWN_TIMEZONE:
+            return [("timezone", said.timezone)]
+        case PreferenceError.INVALID_HOUR:
+            return [("delivery_hour", said.hour)]
+        case _:
+            boxes = (
+                (_INCLUDE, said.words_more, shown.include),
+                (_EXCLUDE, said.words_less, shown.exclude),
+            )
+
+            return [(name, label) for name, label, text in boxes if _is_wrong(text)]
 
 
 def _source_choice(
@@ -279,11 +304,17 @@ async def page(
     typed: Mapping[str, str] | None = None,
 ) -> HTMLResponse:
     """`typed` is a refused form, which the reader gets back. After a conflict they get
-    what is stored now, and the message says so."""
+    what is stored now and the words they typed, which are the most work to type again,
+    with the stored words beside them."""
 
     is_conflict = error is PreferenceError.VERSION_CONFLICT
-    kept = {} if typed is None or is_conflict else typed
+    kept = typed or {}
+
+    if is_conflict:
+        kept = {name: kept[name] for name in (_INCLUDE, _EXCLUDE) if name in kept}
+
     shown = _shown(user, kept)
+    interests = user.interests
     frame = reader_language.account_frame(user.language)
     wording = texts.texts_in(user.language)
     said = wording.pages
@@ -307,7 +338,11 @@ async def page(
         is_signed_in=True,
         is_wide=True,
         csrf=csrf,
-        version=user.interests_version,
+        # A form that was refused for another reason keeps the version it was opened
+        # with, so that the next try still notices what changed in the meantime.
+        version=user.interests_version
+        if is_conflict or typed is None
+        else _whole(typed.get("version", "")),
         shown=shown,
         styles=[
             (style.value, said.styles[style], said.style_hints[style])
@@ -324,11 +359,14 @@ async def page(
         source_groups=_source_groups(
             await ctx.user_sources.list_for(user.id), kept, said
         ),
-        wrong=[
-            name
-            for name, text in (("include", shown.include), ("exclude", shown.exclude))
-            if _is_wrong(text)
-        ],
+        faults=_faults(error, shown, said),
+        stored={
+            name: _stored_words(words, text) if is_conflict else ""
+            for name, words, text in (
+                (_INCLUDE, interests.keywords_include, shown.include),
+                (_EXCLUDE, interests.keywords_exclude, shown.exclude),
+            )
+        },
         max_entries=preferences.MAX_ENTRIES,
         is_saved=is_saved,
         error="" if error is None else _error_text(error, said),

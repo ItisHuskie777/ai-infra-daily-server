@@ -5,6 +5,7 @@ import dataclasses
 import re
 from collections.abc import Iterator
 from collections.abc import Mapping
+from datetime import timedelta
 
 import pytest
 
@@ -16,6 +17,7 @@ from app.models import ReaderLanguage
 from app.models import SourceCategory
 from app.models import Topic
 from app.texts import Texts
+from app.web import account_mail
 
 _NAMES = re.compile(r"\{(\w*)\}")
 
@@ -42,8 +44,11 @@ def test_every_text_is_there_in_both_languages_with_the_same_names_to_fill() -> 
     english, chinese = (_texts(language) for language in ReaderLanguage)
 
     # Only Chinese needs names of its own for some cities.
+    # The labels of takes are English as they come.
     chinese = {
-        path: text for path, text in chinese.items() if ".zone_names." not in path
+        path: text
+        for path, text in chinese.items()
+        if ".zone_names." not in path and ".stances." not in path
     }
 
     assert english.keys() == chinese.keys()
@@ -93,6 +98,30 @@ def test_everything_that_can_be_shown_has_a_word(language: ReaderLanguage) -> No
     assert set(wording.pages.styles) == set(DigestStyle)
     assert set(wording.pages.style_hints) == set(DigestStyle)
     assert set(wording.pages.source_groups) == set(SourceCategory)
+
+
+@pytest.mark.parametrize("language", ReaderLanguage)
+def test_a_mail_says_how_long_its_link_works_and_no_hour(
+    language: ReaderLanguage,
+) -> None:
+    """An hour in UTC looked like one that had passed. The words are not made from the
+    constants, so a change of these has to change the words."""
+
+    said = texts.texts_in(language).account_mail
+
+    assert timedelta(minutes=15) == account_mail.TOKEN_LIFETIME
+    assert timedelta(hours=1) == account_mail._UNSUBSCRIBE_MAIL_LIFETIME
+    assert "15" in said.limits
+    assert "15" in said.code_limits
+    assert "UTC" not in said.limits + said.code_limits + said.unsubscribe_limits
+
+
+def test_english_has_one_word_for_an_email() -> None:
+    english = _texts(ReaderLanguage.EN)
+
+    assert {
+        path for path, text in english.items() if re.search(r"\b[Mm]ails?\b", text)
+    } == set()
 
 
 def test_a_date_is_written_as_the_language_writes_it() -> None:

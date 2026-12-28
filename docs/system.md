@@ -133,11 +133,14 @@ time it was sent, however late the provider reports on it.
   identity provider; see [below](#login-through-the-identity-provider).
 - A session is a cookie, or the same token as `Authorization: Bearer` for `/api/me`.
 - Links in a digest are signed and carry the reader, the date and the purpose in a few bytes, about
-  90 characters in all. `app/links.py` describes the layout. Opening one
-  shows a page; only the button on it changes something, because mail scanners open links.
+  90 characters in all. `app/links.py` describes the layout. Opening one shows a page; only the
+  button on it changes something, because mail scanners open links, some with `HEAD`. A link names
+  the language of its email after the token, and the headlines on these pages are kept in memory
+  for a minute, so most of the pages need no query.
 - Every text is in `app/texts`, once in English and once in Chinese. A page is in the language
-  chosen in this browser, else that of the account, else that of the browser. The digest is in
-  that of the account. The text of the consent has a version for each language.
+  chosen in this browser, else that of the account or of the email that led to it, else that of
+  the browser. The digest is in that of the account. The text of the consent has a version for
+  each language.
 - Addresses that bounced or complained are kept as a keyed hash and get no more mail, also
   after the account is deleted. `aid admin user unsuppress` lifts that.
 - After a fault that suppressed many addresses, `lift_suppressions` lifts those of one reason and

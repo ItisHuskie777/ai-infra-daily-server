@@ -9,12 +9,14 @@ from starlette.responses import Response
 
 from app import keys
 from app import links
+from app import settings
 from app import texts
 from app.links import FeedbackClaims
 from app.links import QuizClaims
 from app.models import DigestStyle
 from app.models import FeedbackSignal
 from app.models import QuizQuestion
+from app.models import ReaderLanguage
 from app.pipeline import render
 from app.result import ServiceError
 from app.result import is_error
@@ -33,20 +35,28 @@ from app.web.reactions import ReactionError
 from app.web.reader_language import Frame
 from app.web.state import Ctx
 from app.web.state import Limiter
+from app.web.state import Stories
 
 # None of these routes has a session, and none gives one: an email can be passed on.
+#
+# Mail scanners open every link of every email, some with HEAD, so a page that only
+# shows a button reads nothing from the database that it can know without.
 router = APIRouter()
 
+_READ = ["GET", "HEAD"]
 
-async def _frame(request: Request, ctx: Ctx, user_id: str) -> Frame:
-    """In the language of the email that the link was in. It is all that these pages
-    say of the reader."""
 
-    user = await ctx.users.find_by_id(user_id)
+async def _frame(
+    request: Request, ctx: Ctx, user_id: str, language: ReaderLanguage | None
+) -> Frame:
+    """In the language of the email that the link was in, which the link names. It is
+    all that these pages say of the reader."""
 
-    return reader_language.frame_of(
-        request, stored=None if user is None else user.language
-    )
+    if language is None:
+        user = await ctx.users.find_by_id(user_id)
+        language = None if user is None else user.language
+
+    return reader_language.frame_of(request, stored=language)
 
 
 def _refusal(frame: Frame, error: ServiceError) -> HTMLResponse:
@@ -103,14 +113,15 @@ def _effect(
 
 
 async def _apply[C: (FeedbackClaims, QuizClaims)](
-    request: Request, ctx: Ctx, token: str, kind: type[C]
+    request: Request, ctx: Ctx, given: str, kind: type[C]
 ) -> HTMLResponse:
+    token, language = links.split_language(given)
     claims = reactions.verify(ctx, token, kind=kind)
 
     if is_error(claims):
         return _refusal(reader_language.frame_of(request), claims)
 
-    frame = await _frame(request, ctx, claims.user_id)
+    frame = await _frame(request, ctx, claims.user_id, language)
     outcome = await reactions.apply(ctx, claims)
 
     if is_error(outcome):
@@ -126,16 +137,19 @@ async def _apply[C: (FeedbackClaims, QuizClaims)](
     )
 
 
-@router.get("/feedback", response_class=HTMLResponse)
-async def show_feedback(request: Request, ctx: Ctx, token: str = "") -> HTMLResponse:
-    claims = reactions.verify(ctx, token, kind=FeedbackClaims)
+@router.api_route("/feedback", methods=_READ, response_class=HTMLResponse)
+async def show_feedback(
+    request: Request, ctx: Ctx, stories: Stories, token: str = ""
+) -> HTMLResponse:
+    signed, language = links.split_language(token)
+    claims = reactions.verify(ctx, signed, kind=FeedbackClaims)
 
     if is_error(claims):
         return _refusal(reader_language.frame_of(request), claims)
 
-    frame = await _frame(request, ctx, claims.user_id)
+    frame = await _frame(request, ctx, claims.user_id, language)
     said = pages.said_in(frame)
-    story = await ctx.reactions.event_taste(claims.event_id)
+    story = await stories.find(claims.event_id)
 
     # There is nothing left to learn from, which a button would only say later.
     if story is None and claims.signal is not FeedbackSignal.MUTE_SOURCE:
@@ -160,14 +174,15 @@ async def apply_feedback(
     return await _apply(request, ctx, token, FeedbackClaims)
 
 
-@router.get("/quiz", response_class=HTMLResponse)
+@router.api_route("/quiz", methods=_READ, response_class=HTMLResponse)
 async def show_quiz(request: Request, ctx: Ctx, token: str = "") -> HTMLResponse:
-    claims = reactions.verify(ctx, token, kind=QuizClaims)
+    signed, language = links.split_language(token)
+    claims = reactions.verify(ctx, signed, kind=QuizClaims)
 
     if is_error(claims):
         return _refusal(reader_language.frame_of(request), claims)
 
-    frame = await _frame(request, ctx, claims.user_id)
+    frame = await _frame(request, ctx, claims.user_id, language)
     said = pages.said_in(frame)
     answer = _answer(frame, claims)
 
@@ -212,17 +227,18 @@ def _ask_for_address(
     )
 
 
-@router.get("/unsubscribe", response_class=HTMLResponse)
+@router.api_route("/unsubscribe", methods=_READ, response_class=HTMLResponse)
 async def show_unsubscribe(request: Request, ctx: Ctx, token: str = "") -> HTMLResponse:
     if token == "":  # nosec B105
         return _ask_for_address(reader_language.frame_of(request))
 
-    user_id = links.verify_unsubscribe(ctx.keys.link, token)
+    signed, language = links.split_language(token)
+    user_id = links.verify_unsubscribe(ctx.keys.link, signed)
 
     if is_error(user_id):
         return _refusal(reader_language.frame_of(request), ReactionError.INVALID)
 
-    frame = await _frame(request, ctx, user_id)
+    frame = await _frame(request, ctx, user_id, language)
     said = pages.said_in(frame)
 
     return pages.message(
@@ -284,16 +300,25 @@ async def unsubscribe(
     if given == "":  # nosec B105
         return await _mail_the_link(request, ctx, limiter, email)
 
-    user_id = links.verify_unsubscribe(ctx.keys.link, given)
+    signed, language = links.split_language(given)
+    user_id = links.verify_unsubscribe(ctx.keys.link, signed)
 
     if is_error(user_id):
         return _refusal(reader_language.frame_of(request), ReactionError.INVALID)
 
-    frame = await _frame(request, ctx, user_id)
+    frame = await _frame(request, ctx, user_id, language)
     said = pages.said_in(frame)
 
     if not await account.unsubscribe(ctx, user_id):
         return _ask_for_address(frame, is_gone=True)
+
+    if settings.uses_oidc():
+        return pages.message(
+            frame,
+            said.unsubscribed_title,
+            *said.provider_unsubscribed,
+            next=Next(pages.PROVIDER_FOR_DIGEST, said.provider_start_again),
+        )
 
     return pages.message(
         frame,

@@ -23,14 +23,23 @@ _OFTEN = (
 _KEPT_DAYS = 4
 
 
-def _label(name: str, at: datetime, names: Mapping[str, str]) -> str:
-    offset = at.astimezone(zoneinfo.ZoneInfo(name)).strftime("%z")
+def _place(name: str, names: Mapping[str, str]) -> str:
     place = name.partition("/")[2].replace("_", " ").replace("/", ", ")
 
-    if place == "":
-        return name
+    return names.get(name, place) or name
 
-    return f"{names.get(name, place)} (UTC{offset[:3]}:{offset[3:5]})"
+
+def place_of(name: str, language: ReaderLanguage) -> str:
+    """A timezone as a sentence names it: "New York" for `America/New_York`."""
+
+    return _place(name, texts.texts_in(language).pages.zone_names)
+
+
+def _label(name: str, at: datetime, names: Mapping[str, str]) -> str:
+    offset = at.astimezone(zoneinfo.ZoneInfo(name)).strftime("%z")
+    place = _place(name, names)
+
+    return place if place == name else f"{place} (UTC{offset[:3]}:{offset[3:5]})"
 
 
 @functools.lru_cache(maxsize=_KEPT_DAYS)

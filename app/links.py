@@ -18,6 +18,10 @@
 # is what the service makes. A digest has some thirty links, and mail programs cut a
 # long message, so their size counts.
 #
+# In a link the token is followed by a dot and the language of the email, so that the
+# page needs no look at the account, which counts when a mail scanner opens every link
+# of every email. The language is not signed: it chooses between two texts.
+#
 # An unsubscribe link has no expiry and names no delivery: it has to work for as long as
 # somebody keeps the email. A token proves only that this service wrote the link.
 # Whether the user is active and owns the delivery is for the caller to check.
@@ -42,6 +46,7 @@ from app.keys import Keyring
 from app.models import FeedbackSignal
 from app.models import Model
 from app.models import QuizQuestion
+from app.models import ReaderLanguage
 from app.result import OnSuccess
 from app.result import ServiceError
 from app.result import is_error
@@ -64,7 +69,8 @@ _BASE64URL = re.compile(r"[A-Za-z0-9_-]+")
 # Far above any token written here; longer input is refused before it is decoded.
 _MAX_TOKEN_LENGTH = 1_024
 # Of the path and the token of a link in a story, when the ids are UUIDs.
-MAX_FEEDBACK_LINK_LENGTH = 110
+MAX_FEEDBACK_LINK_LENGTH = 113
+_LANGUAGES = {language.value: language for language in ReaderLanguage}
 _KEY_LENGTH = 4
 _TAG_LENGTH = 16
 _SOURCE_TAG_LENGTH = 4
@@ -303,6 +309,20 @@ def sign_action(key: DerivedKey, claims: ActionClaims) -> str:
 
 def sign_unsubscribe(key: DerivedKey, user_id: str) -> str:
     return _signed(key, _head(_UNSUBSCRIBE, key, user_id))
+
+
+def with_language(token: str, language: ReaderLanguage) -> str:
+    return f"{token}.{language.value}"
+
+
+def split_language(given: str) -> tuple[str, ReaderLanguage | None]:
+    """All of `given` is the token when no known language follows it, so that a link
+    with something else at its end is refused."""
+
+    token, _, name = given.partition(".")
+    language = _LANGUAGES.get(name)
+
+    return (given, None) if language is None else (token, language)
 
 
 def verify_action[C: (FeedbackClaims, QuizClaims)](

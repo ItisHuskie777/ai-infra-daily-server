@@ -21,6 +21,28 @@ _DIGEST = DigestTexts(
     minutes="约 {count} 分钟",
     day_badge="第 {day} 天",
     takes="不同看法",
+    stances={
+        "supportive": "支持",
+        "positive": "肯定",
+        "optimistic": "乐观",
+        "enthusiastic": "热情",
+        "impressed": "赞赏",
+        "sceptical": "怀疑",
+        "skeptical": "怀疑",
+        "critical": "批评",
+        "negative": "否定",
+        "opposed": "反对",
+        "dismissive": "不以为然",
+        "cautious": "谨慎",
+        "concerned": "担忧",
+        "worried": "担忧",
+        "neutral": "中立",
+        "balanced": "中立",
+        "mixed": "褒贬参半",
+        "curious": "好奇",
+        "practical": "务实",
+        "pragmatic": "务实",
+    },
     unattributed="未署名",
     more="多看这类",
     less="少看这类",
@@ -36,7 +58,7 @@ _ACCOUNT_MAIL = AccountMailTexts(
         subject="确认订阅 {name}",
         request="有人用这个邮箱申请订阅 {name}。如果是你本人，"
         "请打开下面的链接完成订阅：",
-        action="去订阅",
+        action="确认订阅",
     ),
     login=WordedMail(
         subject="登录 {name}",
@@ -50,23 +72,22 @@ _ACCOUNT_MAIL = AccountMailTexts(
     ),
     code="当时用的是另一个浏览器或另一台设备？回到那边还开着的页面，输入这个验证码：",
     code_warning="不要在别处输入，也不要告诉任何人。我们不会向你索要验证码。",
-    limits="链接只能用一次，{date} {time}（UTC）前有效，"
-    "并且要在当时申请的浏览器里打开。",
-    code_limits="链接和验证码只能用一次，{date} {time}（UTC）前有效。链接要在当时申请的"
+    limits="链接只能用一次，申请后 15 分钟内有效，并且要在当时申请的浏览器里打开。",
+    code_limits="链接和验证码只能用一次，申请后 15 分钟内有效。链接要在当时申请的"
     "浏览器里打开。",
-    unsubscribe_limits="链接在 {date} {time}（UTC）前有效。",
+    unsubscribe_limits="链接在申请后一小时内有效。",
     not_you="如果不是你本人操作，不用理会这封邮件，什么都不会改变。",
 )
 
 _PAGES = PageTexts(
     navigation="主导航",
-    preferences="偏好",
+    preferences="偏好设置",
     account="账号",
     log_in="登录",
     questions="有问题请写信到",
     privacy="隐私说明",
     error_prefix="出错了：",
-    landing_title="每天一封邮件，看完和你工作有关的 AI 新闻",
+    landing_title="每天一封邮件，读懂与你工作相关的 AI 动态",
     landing_lead="模型、基础设施、研究和智能体，来自约五十个信息源。同一件事只出现一次，"
     "几行讲清楚，并附上原文链接。",
     landing_facts=(
@@ -79,7 +100,7 @@ _PAGES = PageTexts(
     work_email="工作邮箱",
     email="邮箱地址",
     send_link="给我发链接",
-    sign_up_hint="打开链接后，在那个页面上完成订阅。不订阅就不会再收到别的邮件。",
+    sign_up_hint="打开链接后，在那个页面上完成订阅。未完成订阅前，我们不会再发邮件。",
     address_invalid="邮箱地址不完整，应该类似 name@example.org。",
     address_foreign="请使用公司邮箱，以 {domains} 结尾。",
     address_joiner=" 或 ",
@@ -87,7 +108,7 @@ _PAGES = PageTexts(
     sign_up_paused="目前不接受新订阅，请过些时候再来。",
     login_lead="不需要密码。我们把登录链接发到你的邮箱。",
     sent_title="请查收邮件",
-    sent_lead="如果这个邮箱可以使用，邮件已经在路上了。请在 15 分钟内用这个浏览器打开"
+    sent_lead="如果该邮箱符合条件，邮件很快就到。请在 15 分钟内用这个浏览器打开"
     "里面的链接。",
     sent_nothing="等了几分钟还没收到？先看看垃圾邮件，再重新申请一次。如果这个邮箱退回过"
     "我们的邮件，或者把它举报为垃圾邮件，我们就不会再发信，请写信到页面底部的地址。",
@@ -108,9 +129,9 @@ _PAGES = PageTexts(
     login_confirm="即将以 {email} 登录。",
     provider_lead="用公司账号登录，不需要另外的密码。",
     provider_button="用公司账号登录",
-    provider_sign_up_hint="在下一个页面选择时间并完成订阅。不订阅就不会收到邮件。",
+    provider_sign_up_hint="在下一个页面选择时间并完成订阅。未完成订阅前，我们不会发邮件。",
     provider_link_invalid="链接来自旧邮件，或者页面打开太久了。请改用公司账号登录。",
-    refused_title="没有登录成功",
+    refused_title="登录失败",
     refusals={
         "cancelled": "登录被取消了，或者你的公司账号没有使用本服务的权限。"
         "如果不是你取消的，请向公司 IT 部门申请权限。",
@@ -118,7 +139,7 @@ _PAGES = PageTexts(
         "请重新登录。",
         "unavailable": "公司的登录系统没有响应，请过几分钟再试。每日邮件照常发送。",
         "busy": "现在登录的人很多，请过一分钟再试。",
-        "misconfigured": "本服务和公司的登录系统对接出了问题，再试一次多半也没有用。"
+        "misconfigured": "本服务和公司的登录系统对接出了问题，重试通常无法解决。"
         "请写信到页面底部的地址。",
         "address_missing": "你的公司账号没有可用的邮箱地址。"
         "请让公司 IT 部门补上，然后重新登录。",
@@ -133,6 +154,7 @@ _PAGES = PageTexts(
         "所以不能再发送每日邮件。如果想恢复，请写信到页面底部的地址。",
         "paused": "目前不接受新订阅，请过些时候再来。",
     },
+    write_to_us="写信到 {address}",
     subscribe_title="订阅",
     subscribe_address="每日邮件会发送到 {email}。",
     subscribe_button="订阅",
@@ -143,7 +165,7 @@ _PAGES = PageTexts(
     schedule_invalid="请从列表中选择时间和时区。",
     saved="已保存，从下一封邮件开始生效。",
     when="发送时间",
-    hour="几点",
+    hour="发送时刻",
     timezone="时区",
     zones_often="常用",
     zones_other="其他",
@@ -187,6 +209,7 @@ _PAGES = PageTexts(
     words_hint="每行一个词或短语，最多 {count} 行，中英文都可以。",
     words_more="多看",
     words_less="少看",
+    words_stored="现在保存的是：{words}",
     sources="信息源",
     sources_hint="取消勾选，就不再看到这个来源。",
     source_groups={
@@ -205,8 +228,9 @@ _PAGES = PageTexts(
     error_too_long="没有保存。每行最多 {count} 个字符。",
     error_conflict="没有保存。打开这个页面之后，你的偏好在别的窗口"
     "或通过邮件里的链接改动过。"
-    "下面是现在的设置。",
+    "下面是现在的设置，关键词仍是你刚才填写的。请核对后再保存。",
     error_other="没有保存。有一项不在可选范围内。",
+    error_where="请检查：",
     logged_in_as="当前登录：",
     daily_email="每日邮件",
     is_on="已开启，每天 {hour} 发送（{zone}）。",
@@ -214,6 +238,8 @@ _PAGES = PageTexts(
     change_hour="修改时间",
     stop="停止每日邮件",
     start_again="重新订阅",
+    provider_is_off="已关闭，偏好都还在。想重新开始，请用公司账号登录并订阅。",
+    provider_start_again="重新开始",
     last_emails="最近的邮件",
     no_emails="还没有。",
     first_email="还没有。第一封会在 {hour} 送达（{zone}）。",
@@ -263,19 +289,19 @@ _PAGES = PageTexts(
     noted_length="以后的邮件篇幅：{style}。",
     see_preferences="查看或修改偏好",
     expired_title="链接已过期",
-    expired="这个链接来自较早的邮件，没有做任何改动。最新一封邮件里的链接可以用。",
+    expired="这个链接来自较早的邮件，你的设置没有变化。最新一封邮件里的链接可以用。",
     gone_title="找不到这条内容",
-    gone="这条内容太旧，已经不能用来调整偏好。没有做任何改动。",
+    gone="这条内容已过期，无法再用来调整推荐。你的设置没有变化。",
     repeated_title="已经处理过",
-    repeated="你之前回答过，只计一次。",
+    repeated="你已经回答过了，不会重复计算。",
     link_broken_title="链接无效",
-    link_broken="链接可能不完整，或者对应的账号已经不再接收每日邮件。没有做任何改动。",
+    link_broken="链接可能不完整，或者对应的账号已经不再接收每日邮件。你的设置没有变化。",
     unsubscribe_title="退订",
     unsubscribe_lead="每日邮件会停止。偏好会保留，方便你以后回来。",
     unsubscribe_button="停止每日邮件",
     unsubscribe_ask="每封邮件里都有退订链接，不用登录就能退订。如果手边没有邮件，请填写邮箱，"
     "我们把退订链接发给你。",
-    unsubscribe_sent="如果这个邮箱正在接收每日邮件，退订链接已经在路上了。",
+    unsubscribe_sent="如果这个邮箱正在接收每日邮件，退订链接很快就到。",
     older_link_title="这个链接属于以前的订阅",
     older_link="那份订阅已经删除，所以没有什么可以退订的。如果你还在收到每日邮件，"
     "请填写邮箱，我们给你发一个新的退订链接。",
@@ -284,9 +310,13 @@ _PAGES = PageTexts(
         "每日邮件已关闭。已经发出的邮件可能还会送达。",
         "点错了？用同一个邮箱重新订阅就行，偏好都还在。想删除账号，请先登录。",
     ),
+    provider_unsubscribed=(
+        "每日邮件已关闭。已经发出的邮件可能还会送达。",
+        "点错了？用公司账号登录后重新订阅就行，偏好都还在。删除账号也在登录之后操作。",
+    ),
     sign_up_again="重新订阅",
     cross_site_title="请求被拒绝",
-    cross_site="这个请求不是从本站页面发出的，或者页面打开太久了。没有做任何改动，请重新打开"
+    cross_site="这个请求不是从本站页面发出的，或者页面打开太久了。你的设置没有变化。请重新打开"
     "页面再试一次。",
     try_later_title="暂时发不了邮件",
     try_later="现在申请邮件的人太多，这一小时内发不出更多了。请一小时后再试。",
@@ -294,6 +324,8 @@ _PAGES = PageTexts(
     too_many="你所在的网络这一小时内请求太多，请稍后再试。",
     failed_title="出了点问题",
     failed="这是我们的问题，已经记录下来。请过几分钟再试。",
+    unreadable_title="无法读取表单",
+    unreadable="内容太长，或者缺了一部分。没有保存或发送任何内容。请返回上一页，缩短后再试。",
     not_found_title="找不到页面",
     not_found="这个地址没有内容。",
     to_start="回到首页",
