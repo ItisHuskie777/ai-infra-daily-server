@@ -104,7 +104,7 @@ async def _prepare(plan: Plan, server: Server) -> Stage | None:
     if not await server.make_database():
         return None
 
-    provider_port = load_processes.free_port()
+    provider_port = local_postgres.free_port()
 
     environments = smoke_test.environments(
         api_url=server.url_of("api"),

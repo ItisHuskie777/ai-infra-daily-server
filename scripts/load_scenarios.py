@@ -11,10 +11,12 @@ from datetime import timedelta
 
 from app import settings
 from app.adapters.postgres import PostgresDatabase
+from app.delivery import editions
 from app.repositories.editions import EditionRepository
 from app.timestamps import to_iso
 from scripts import load_checks
 from scripts import load_processes
+from scripts import local_postgres
 from scripts.load_morning import Due
 from scripts.load_morning import Morning
 from scripts.load_morning import Stage
@@ -50,12 +52,6 @@ _HOLD_AT = 0.3
 
 
 _LATE = timedelta(minutes=10)
-
-
-# The one before it is stale, so everybody gets the late edition this long after the
-# canary readers and not after `CANARY_HOLD_MINUTES`.
-_LATE_HOLD = timedelta(minutes=10)
-_RELEASE_MARGIN = timedelta(minutes=1)
 
 
 _LEFT_EARLY_SHARE = 0.01
@@ -200,7 +196,7 @@ async def _late(morning: Morning) -> None:
     )
 
     await database.close()
-    released_at = stage.clock.now() + _LATE_HOLD
+    released_at = stage.clock.now() + editions.SHORTEST_HOLD
     say(f"{morning.name}: the edition is published")
 
     if not was_published:
@@ -220,13 +216,7 @@ async def _late(morning: Morning) -> None:
         if not morning.due[line.to].is_canary
     ]
 
-    before = sum(at < released_at - timedelta(seconds=1) for at in regular)
-
-    if before:
-        morning.failures.append(f"{before} readers got the edition before its release")
-
-    if not regular or min(regular) > released_at + _RELEASE_MARGIN:
-        morning.failures.append("the late edition was held for longer than it should")
+    morning.failures.extend(load_checks.judge_release(regular, released_at=released_at))
 
     others = await morning.connection.fetchval(
         "SELECT count(*) FROM deliveries WHERE created_at >= $1 AND edition_id <> $2",
@@ -316,23 +306,15 @@ async def _judge_leavers(morning: Morning, left: Mapping[str, Due]) -> None:
         to_iso(morning.top - timedelta(hours=1)),
     )
 
-    times = {row["email"]: row for row in rows}
     got = {line.to for line in morning.record.digests()} & left.keys()
 
-    wrong = {
-        email
-        for email in got
-        if email not in times or times[email]["batch_at"] > times[email]["left_at"]
-    }
-
-    if unknown := left.keys() - times.keys():
-        morning.failures.append(f"{len(unknown)} unsubscribes are not stored")
-
-    if wrong:
-        morning.failures.append(
-            f"{len(wrong)} got a digest that was put together after they left: "
-            f"{load_checks.shown(wrong)}"
+    morning.failures.extend(
+        load_checks.judge_leavers(
+            left.keys(),
+            got=got,
+            times={row["email"]: (row["left_at"], row["batch_at"]) for row in rows},
         )
+    )
 
     morning.figures["unsubscribed"] = {
         "readers": len(left),
@@ -353,7 +335,7 @@ async def _web(morning: Morning) -> None:
     rest = regular[len(early) :]
     staying = rest[: min(SESSIONS, len(rest) // 2)]
     await write_sessions(morning.connection, staying)
-    port = load_processes.free_port()
+    port = local_postgres.free_port()
 
     traffic = Traffic(
         f"http://127.0.0.1:{port}",

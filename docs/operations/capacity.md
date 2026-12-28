@@ -69,7 +69,8 @@ the API requests within 200 ms.
 - **Faults**: `kill -9` of a worker four times, a crash of PostgreSQL in the middle, 5 % of the
   requests answered with 500 (half of them after the batch was accepted), 2 % with 429, and 1 %
   accepted and never answered in time. 897 deliveries were claimed a second time and 38 batches
-  were asked for again, and the provider's record has nobody twice.
+  were asked for again, and the provider's record has nobody twice. The time of a build is that of
+  16,363 builds, since the counters of a killed worker are lost.
 - **Late edition**: everybody but the canary readers got it 10 minutes after its publication. The
   488 digests that were more than 30 minutes late are those of the canary readers, who are due half
   an hour before the others.
@@ -137,7 +138,7 @@ so the default rate needs about one request in two seconds.
 | Their processor | 500m requested, no limit | 0.1 of a core at the default rate, 0.9 at full speed |
 | Their memory | 512Mi requested, limit 1Gi | 195 MB in a clean morning, 240 MB with the faults |
 | `EMAIL_SENDS_PER_SECOND` | 50 | With less than about 16 the objective is missed for 50,000 readers |
-| Connections | see [kubernetes.md](kubernetes.md#scaling) | Not measured this time; a worker used 3 to 5 of its 10 on 2026-12-25 |
+| Connections | see [kubernetes.md](kubernetes.md#scaling) | A worker had 3 of its 10 open, with 2, 4 and 8 of them |
 
 The database had 7.5 GB, of which 6.8 GB were the 1.5 million deliveries: 4.5 KB each, most of it
 the stories a digest had. For 50,000 readers that is 225 MB a day. The daily maintenance removes the
@@ -167,10 +168,11 @@ so a part of the difference comes from the shorter mail and not from faster code
 | Statements for each digest | 4.5 | 0.7 |
 
 - **Late edition.** It is held for the canary readers for 10 minutes and not 30 when the one before
-  it is stale. By calculation, all but the canary readers are in time if it is published up to about
-  30 minutes after the hour. The canary readers are due half an hour earlier and miss the objective
-  from 15 minutes on. They are the 1 % that the objective allows, so from then on it has no room
-  for anybody else.
+  it is stale. How late it may be published depends on the send rate. By calculation, all but the
+  canary readers are in time up to about 30 minutes after the hour at 50 messages per second, 13
+  minutes at 25, and 4 at 20. One worker that is away halves the rate, with the same effect. The
+  canary readers are due half an hour earlier and miss the objective from 15 minutes on. They are the
+  1 % that the objective allows, so from then on it has no room for anybody else.
 - **Errors of the provider.** A worker stops for a while only after three failures in a row, and not
   after each. A digest that was put off keeps its place, since they are claimed by due time.
 - **Requests** are spread over the second. The clean morning had no 429; before, each had three to

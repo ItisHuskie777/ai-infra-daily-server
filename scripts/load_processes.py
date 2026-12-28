@@ -5,7 +5,6 @@ import asyncio
 import json
 import os
 import signal
-import socket
 import sys
 from asyncio.subprocess import Process
 from collections import Counter
@@ -23,6 +22,8 @@ from urllib.parse import urlsplit
 import asyncpg  # type: ignore[import-untyped]
 import httpx
 from prometheus_client import parser
+
+from scripts import local_postgres
 
 type Connection = asyncpg.Connection[asyncpg.Record]
 
@@ -47,13 +48,6 @@ PASSWORDS = {
         "readonly",
     )
 }
-
-
-def free_port() -> int:
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-
-        return int(probe.getsockname()[1])
 
 
 @dataclass(slots=True)
@@ -308,7 +302,7 @@ class Processes:
         `port` is the public one of `serve`."""
 
         command = name.split("-", maxsplit=1)[0]
-        internal_port = free_port()
+        internal_port = local_postgres.free_port()
         environment = {**self._environments[command]}
         environment["INTERNAL_PORT"] = str(internal_port)
 

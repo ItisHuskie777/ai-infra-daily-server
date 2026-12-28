@@ -38,6 +38,7 @@ _TESTS = {
         "tests/integration",
         "tests/web",
     ),
+    "app/web": ("tests/web",),
 }
 _TEST_MINUTES = 15
 _WORDS = {

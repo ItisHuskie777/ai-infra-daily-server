@@ -24,7 +24,6 @@ import json
 import os
 import secrets
 import signal
-import socket
 import sys
 import tempfile
 import uuid
@@ -50,6 +49,7 @@ from app.models import DigestSection
 from app.models import EntryView
 from app.models import ItemKind
 from app.models import Language
+from scripts import local_postgres
 
 _ROOT = Path(__file__).resolve().parent.parent
 _BINARIES = Path(sys.executable).parent
@@ -206,13 +206,6 @@ async def _deliveries(app_url: str) -> list[tuple[str, str, str | None]]:
     return [(row[0], row[1], row[2]) for row in rows]
 
 
-def _free_port() -> int:
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-
-        return int(probe.getsockname()[1])
-
-
 def environments(
     *, api_url: str, app_url: str, provider_url: str
 ) -> dict[str, dict[str, str]]:
@@ -288,7 +281,7 @@ async def _answers(client: httpx.AsyncClient, url: str) -> bool:
 async def _running(
     *, api_url: str, app_url: str, record: Path, api_port: int
 ) -> AsyncGenerator[list[Service]]:
-    provider_port = _free_port()
+    provider_port = local_postgres.free_port()
 
     provided = environments(
         api_url=api_url,
@@ -318,7 +311,7 @@ async def _running(
             ("deliver 1", "deliver"),
             ("deliver 2", "deliver"),
         ):
-            port = _free_port()
+            port = local_postgres.free_port()
             environment = provided[command] | {"INTERNAL_PORT": str(port)}
 
             if command == "serve":
@@ -450,7 +443,7 @@ async def smoke_test(migrator_url: str, *, api_url: str, app_url: str) -> list[s
             return [f"the {attempt} migration ended with {code}"]
 
     await write_fixture(migrator_url)
-    api_port = _free_port()
+    api_port = local_postgres.free_port()
 
     with tempfile.TemporaryDirectory() as folder:
         record = Path(folder) / "sent.jsonl"

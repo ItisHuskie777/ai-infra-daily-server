@@ -31,7 +31,6 @@ async def _judge_database(
         to_iso(morning.top - timedelta(hours=1)),
     )
 
-    stored = {row["email"]: row for row in rows}
     states: dict[str, int] = {}
 
     for row in rows:
@@ -40,31 +39,13 @@ async def _judge_database(
 
     morning.figures["deliveries_by_state"] = states
 
-    wrong = {
-        line.to
-        for line in digests
-        if line.to not in stored
-        or stored[line.to]["state"] != "sent"
-        or stored[line.to]["provider_message_id"] != line.id
-    }
-
-    if wrong:
-        morning.failures.append(
-            f"{len(wrong)} accepted digests are not stored as sent: "
-            f"{load_checks.shown(wrong)}"
+    morning.failures.extend(
+        load_checks.judge_stored(
+            {line.to: line.id for line in digests},
+            {row["email"]: (row["state"], row["provider_message_id"]) for row in rows},
+            owed=owed,
         )
-
-    unsent = {
-        email
-        for email in owed
-        if email not in stored or stored[email]["state"] != "sent"
-    }
-
-    if unsent:
-        morning.failures.append(
-            f"{len(unsent)} readers have no digest that is stored as sent: "
-            f"{load_checks.shown(unsent)}"
-        )
+    )
 
 
 async def _judge_repeats(morning: Morning) -> None:

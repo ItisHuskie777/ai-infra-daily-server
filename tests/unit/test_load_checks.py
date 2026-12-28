@@ -39,6 +39,85 @@ class TestReceipts:
         ) == ["1 got more than one digest: b"]
 
 
+class TestStored:
+    @pytest.mark.parametrize(
+        ("stored", "failures"),
+        [
+            ({"a": ("sent", "m-1")}, []),
+            (
+                {"a": ("sent", "m-2")},
+                ["1 accepted digests are not stored as sent: a"],
+            ),
+            (
+                {"a": ("unknown", "m-1")},
+                [
+                    "1 accepted digests are not stored as sent: a",
+                    "1 readers have no digest that is stored as sent: a",
+                ],
+            ),
+            (
+                {},
+                [
+                    "1 accepted digests are not stored as sent: a",
+                    "1 readers have no digest that is stored as sent: a",
+                ],
+            ),
+        ],
+    )
+    def test_the_service_has_to_know_what_it_sent(
+        self, stored: dict[str, tuple[str, str | None]], failures: list[str]
+    ) -> None:
+        assert load_checks.judge_stored({"a": "m-1"}, stored, owed={"a"}) == failures
+
+
+class TestRelease:
+    def test_the_first_digest_right_after_the_release_is_right(self) -> None:
+        moments = [_NOW + timedelta(seconds=5), _NOW + timedelta(minutes=20)]
+
+        assert load_checks.judge_release(moments, released_at=_NOW) == []
+
+    def test_a_digest_before_the_release_is_named(self) -> None:
+        moments = [_NOW - timedelta(seconds=2), _NOW + timedelta(seconds=5)]
+
+        assert load_checks.judge_release(moments, released_at=_NOW) == [
+            "1 readers got the edition before its release"
+        ]
+
+    @pytest.mark.parametrize("moments", [[], [_NOW + timedelta(seconds=61)]])
+    def test_a_hold_that_goes_on_is_named(self, moments: list[datetime]) -> None:
+        assert load_checks.judge_release(moments, released_at=_NOW) == [
+            "the edition was held for longer than it should"
+        ]
+
+
+class TestLeavers:
+    @pytest.mark.parametrize(
+        ("got", "times", "failures"),
+        [
+            (set(), {"a": ("T2", None)}, []),
+            ({"a"}, {"a": ("T2", "T1")}, []),
+            (
+                {"a"},
+                {"a": ("T2", "T3")},
+                ["1 got a digest that was put together after they left: a"],
+            ),
+            (
+                {"a"},
+                {"a": ("T2", None)},
+                ["1 got a digest that was put together after they left: a"],
+            ),
+            (set(), {}, ["1 unsubscribes are not stored"]),
+        ],
+    )
+    def test_nothing_is_put_together_for_who_has_left(
+        self,
+        got: set[str],
+        times: dict[str, tuple[str, str | None]],
+        failures: list[str],
+    ) -> None:
+        assert load_checks.judge_leavers({"a"}, got=got, times=times) == failures
+
+
 class TestLateness:
     def test_a_digest_that_never_came_is_late(self) -> None:
         assert load_checks.on_time_share([1.0, 2_700.0], owed=4) == 0.5
