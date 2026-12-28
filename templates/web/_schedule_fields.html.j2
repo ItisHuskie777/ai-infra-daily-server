@@ -14,7 +14,7 @@
 {% for label, zones in zone_groups %}
 <optgroup label="{{ label }}">
 {% for name, place in zones %}
-<option value="{{ name }}"{% if name == zone and not marked.is_done %} selected{% set marked.is_done = true %}{% endif %}>{{ place }}</option>
+<option value="{{ name }}"{% if name == zone and not marked.is_done %} selected{% set marked.is_done = true %}{% endif %}{% if language != "en" and place.isascii() %} lang="en"{% endif %}>{{ place }}</option>
 {% endfor %}
 </optgroup>
 {% endfor %}

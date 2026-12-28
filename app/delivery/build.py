@@ -14,7 +14,6 @@ from app.adapters.email import EmailMessage
 from app.delivery.editions import PreparedEdition
 from app.delivery.select import Choice
 from app.delivery.select import History
-from app.delivery.select import Placement
 from app.delivery.select import Taste
 from app.delivery.select import choose
 from app.delivery.select import score
@@ -167,17 +166,6 @@ def pins_for(
     )
 
 
-def _html_bytes(
-    placements: Sequence[Placement], edition: PreparedEdition, language: ReaderLanguage
-) -> int:
-    return render.html_bytes(
-        [(edition.emails[one.entry.event_id], one.tier) for one in placements],
-        language=language,
-        public_base_url=settings.PUBLIC_BASE_URL,
-        company_address=settings.COMPANY_ADDRESS,
-    )
-
-
 def _in_one_email(
     choice: Choice, edition: PreparedEdition, *, taste: Taste, language: ReaderLanguage
 ) -> Choice:
@@ -185,18 +173,35 @@ def _in_one_email(
     lowest score first, whatever their section, then the last of the top ones. What is
     left out here is not stored as received, so it can come tomorrow."""
 
-    kept = list(choice.placements)
-
-    dropped = sorted(
-        kept[1:],
+    # The first has the lowest score. The lead is never left out.
+    candidates = sorted(
+        choice.placements[1:],
         key=lambda one: (one.tier is StoryTier.TOP, score(one.entry, taste)),
-        reverse=True,
     )
 
-    while len(dropped) > 0 and (
-        _html_bytes(kept, edition, language) > render.MAX_HTML_BYTES
-    ):
-        kept.remove(dropped.pop())
+    sizes = {
+        placement.entry.event_id: render.story_bytes(
+            edition.emails[placement.entry.event_id],
+            placement.tier,
+            is_lead=index == 0,
+            language=language,
+            public_base_url=settings.PUBLIC_BASE_URL,
+        )
+        for index, placement in enumerate(choice.placements)
+    }
+
+    room = render.MAX_HTML_BYTES - render.envelope_bytes(
+        public_base_url=settings.PUBLIC_BASE_URL,
+        company_address=settings.COMPANY_ADDRESS,
+    )
+
+    for placement in candidates:
+        if sum(sizes.values()) <= room:
+            break
+
+        del sizes[placement.entry.event_id]
+
+    kept = [one for one in choice.placements if one.entry.event_id in sizes]
 
     return dataclasses.replace(
         choice,

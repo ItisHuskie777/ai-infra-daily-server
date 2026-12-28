@@ -97,7 +97,7 @@ summary span { color: var(--soft); font-weight: 400; }
 <summary>{{ group.label }} <span>{{ group.sources|length }}{% if group.off %} ({{ said.sources_off.format(count=group.off) }}){% endif %}</span></summary>
 {% for source in group.sources %}
 <div class="source">
-<label><input type="checkbox" name="on:{{ source.id }}" value="yes"{% if not source.muted %} checked{% endif %}> {{ source.name }}</label>
+<label><input type="checkbox" name="on:{{ source.id }}" value="yes"{% if not source.muted %} checked{% endif %}> <span{% if language != "en" and source.name.isascii() %} lang="en"{% endif %}>{{ source.name }}</span></label>
 <select name="weight:{{ source.id }}" aria-label="{{ said.source_weight.format(source=source.name) }}">
 {% for value, name in source.choices %}
 <option value="{{ value }}"{% if value == source.weight %} selected{% endif %}>{{ name }}</option>

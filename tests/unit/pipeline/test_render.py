@@ -357,6 +357,21 @@ def _usual(index: int) -> EmailEntry:
     )
 
 
+def _known_before(
+    entries: list[tuple[EmailEntry, StoryTier]], language: ReaderLanguage
+) -> int:
+    stories = sum(
+        render.story_bytes(
+            one, tier, is_lead=index == 0, language=language, public_base_url=BASE
+        )
+        for index, (one, tier) in enumerate(entries)
+    )
+
+    return stories + render.envelope_bytes(
+        public_base_url=BASE, company_address=COMPANY
+    )
+
+
 class TestLength:
     @pytest.mark.parametrize("language", ReaderLanguage)
     @pytest.mark.parametrize("make", [_long, _usual])
@@ -381,9 +396,7 @@ class TestLength:
             language=language,
         )
 
-        assert len(email.html.encode()) <= render.html_bytes(
-            entries, language=language, public_base_url=BASE, company_address=COMPANY
-        )
+        assert len(email.html.encode()) <= _known_before(entries, language)
 
     @pytest.mark.parametrize("language", ReaderLanguage)
     @pytest.mark.parametrize(("make", "count"), [(_long, 1), (_usual, 70)])
@@ -392,14 +405,12 @@ class TestLength:
     ) -> None:
         assert callable(make)
 
-        size = render.html_bytes(
+        size = _known_before(
             [
                 (make(index), StoryTier.TOP if index < 12 else StoryTier.BRIEF)
                 for index in range(count)
             ],
-            language=language,
-            public_base_url=BASE,
-            company_address=COMPANY,
+            language,
         )
 
         assert size <= render.MAX_HTML_BYTES

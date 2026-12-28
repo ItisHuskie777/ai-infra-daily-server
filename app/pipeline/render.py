@@ -294,29 +294,33 @@ def _place(index: int, tier: StoryTier) -> _Place:
     return _Place.LEAD if index == 0 else _Place.TOP
 
 
-def html_bytes(
-    entries: Sequence[tuple[EmailEntry, StoryTier]],
+def _link_bytes(public_base_url: str) -> int:
+    return len(public_base_url.encode()) + links.MAX_FEEDBACK_LINK_LENGTH
+
+
+def story_bytes(
+    entry: EmailEntry,
+    tier: StoryTier,
     *,
+    is_lead: bool,
     language: ReaderLanguage,
     public_base_url: str,
-    company_address: str,
 ) -> int:
-    """The most the HTML of an email with these entries can take. It is added up from
-    the parts, so that the length is known before anything is signed."""
+    """The most one story can take of the HTML, known before its links are signed."""
 
-    link_bytes = len(public_base_url.encode()) + links.MAX_FEEDBACK_LINK_LENGTH
+    part = entry.part(_place(0 if is_lead else 1, tier), language)
 
-    parts = [
-        entry.part(_place(index, tier), language)
-        for index, (entry, tier) in enumerate(entries)
-    ]
+    return part.html_bytes + (len(part.html) - 1) * _link_bytes(public_base_url) + 1
+
+
+def envelope_bytes(*, public_base_url: str, company_address: str) -> int:
+    """The most everything but the stories can take of the HTML."""
 
     # NOTE: An escaped character takes up to five, and an address is shown as text.
     return (
         _ENVELOPE_BYTES
-        + _LINKS_IN_ENVELOPE * link_bytes
+        + _LINKS_IN_ENVELOPE * _link_bytes(public_base_url)
         + 5 * len(company_address.encode())
-        + sum(part.html_bytes + (len(part.html) - 1) * link_bytes + 1 for part in parts)
     )
 
 
