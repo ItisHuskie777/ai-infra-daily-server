@@ -25,8 +25,8 @@ again without a question. On a shared computer, readers log out of the company a
 
 1. Register an application at the provider, of the kind that keeps a secret ("web",
    "confidential client"), for the authorization code flow. The only redirect address is
-   `https://<PUBLIC_BASE_URL>/oidc/callback`. Refresh tokens, implicit flow and API permissions
-   are not needed. PKCE with S256 is always sent, and can be made obligatory.
+   `<PUBLIC_BASE_URL>/oidc/callback`, with the `https://` that the setting has. Refresh tokens,
+   implicit flow and API permissions are not needed. PKCE with S256 is always sent, and can be made obligatory.
 2. Let only the people who may use the service have the application, where the provider can say so.
 3. Set the issuer exactly as the provider writes it, with or without the slash at the end:
 

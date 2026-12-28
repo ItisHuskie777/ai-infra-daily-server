@@ -357,7 +357,7 @@ groups:
           summary: Readers cannot log in through the identity provider.
           runbook: docs/operations/single-sign-on.md#when-login-does-not-work
 
-      # Readers with an account of old do not count here, so a claim that is missing shows only
+      # Readers who are linked already are not refused, so a claim that is missing shows only
       # in those who come for the first time. One guest who tries a few times is below it.
       - alert: AidCompanyAddressRefused
         expr: sum(increase(aid_oidc_logins_total{outcome=~"address_missing|address_unverified"}[1h])) > 5

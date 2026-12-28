@@ -365,6 +365,25 @@ class TestFirstLink:
             == user_id
         )
 
+    async def test_a_login_link_from_before_does_not_open_the_linked_account(
+        self, company: Company, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Whoever had the address before may still have the mail."""
+
+        old = await _by_mail(company, monkeypatch, ANN)
+        monkeypatch.setattr(settings, "OIDC_ISSUER", "")
+        await company.site.ask(old, "/login", ANN)
+        url = await company.site.mail(ANN)
+        monkeypatch.setattr(settings, "OIDC_ISSUER", company.provider.issuer)
+        await company.log_in(company.site.browser(), ANNS)
+
+        entered = await company.site.follow(old, url)
+
+        assert entered.status_code == 400
+        assert access.SESSION_COOKIE not in entered.cookies
+        assert await company.site.value("SELECT count(*) FROM login_tokens") == 0
+        assert await company.site.value("SELECT count(*) FROM sessions") == 1
+
     async def test_after_that_the_address_opens_it_no_more(
         self, company: Company
     ) -> None:
