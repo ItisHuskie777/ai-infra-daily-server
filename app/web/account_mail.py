@@ -49,6 +49,8 @@ class AccountMailError(ServiceError):
     # An hourly budget of the whole service is spent. No mail was sent, whatever the
     # address, so it says nothing about the address either.
     TRY_LATER = "try_later"
+    # Readers log in at the identity provider.
+    SWITCHED_OFF = "switched_off"
 
     @override
     def service(self) -> str:
@@ -301,7 +303,11 @@ async def add_confirmation(
 ) -> None:
     """For an account that an operator made. Nobody asked for the link in a browser, so
     there is no nonce, and the link works in any browser that has not just asked for one
-    of its own. MUST be called in an `atomic` block that has locked the user."""
+    of its own. With an identity provider there is no mail, since the first login finds
+    the account. MUST be called in an `atomic` block that has locked the user."""
+
+    if settings.uses_oidc():
+        return
 
     await _add_login_mail(
         ctx,
@@ -537,6 +543,9 @@ async def request(
     they come after the mail is written, and a request that hangs before them holds up
     nobody else.
     """
+
+    if settings.uses_oidc() and reason is not MailReason.UNSUBSCRIBE:
+        return AccountMailError.SWITCHED_OFF
 
     asked = _Request(
         reason=reason,

@@ -38,6 +38,8 @@ What has been checked, and where. A line moves only when the check has been run.
 | The SQL of the runbooks works for the role `aid_readonly` | Locally, CI |
 | Failover of the real database service, and its address; drained nodes | Unverified, needs staging |
 | The Job `aid-check`, the pods `aid-operator` and `aid-sql`, and the mounted certificate | Unverified, needs staging |
+| Login through an identity provider, and the attacks on it | Locally, CI (a fake provider that speaks HTTP and signs with keys of its own) |
+| The same with Entra ID, Okta, Google Workspace or Keycloak, by whose documentation it was written | Unverified, needs staging |
 | The release workflow: scan, signature, SBOM | Unverified, has not run |
 | The probe from outside the cluster | Unverified, needs staging |
 | The real mail provider: rate, idempotency, webhook signature, bounces | Unverified, needs staging |

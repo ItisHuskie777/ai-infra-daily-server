@@ -6,6 +6,7 @@ import pytest
 from app import keys
 from app.adapters.database import ImplementsDatabase
 from app.repositories import account_data
+from app.repositories.identities import Identity
 from app.repositories.suppressions import SuppressionReason
 from app.web import account
 from tests.web.site import ANN
@@ -71,6 +72,10 @@ async def _fill(site: Site) -> str:
     await site.add_delivery(user_id, date="2026-12-25", state="queued")
     await site.add_source()
     await site.ctx.user_sources.set_muted(user_id, "alpha", muted=True)
+
+    await site.ctx.identities.add(
+        Identity(issuer="https://login.example.org", subject=user_id), user_id=user_id
+    )
 
     await site.store.execute(
         "INSERT INTO reactions (id, user_id, delivery_id, kind, question, answer, "

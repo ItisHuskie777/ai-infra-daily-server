@@ -30,7 +30,16 @@ _EXAMPLE_NETWORKS = tuple(
 # Two names this alike differ by a letter or two.
 _ALIKE = 0.85
 # What begins like this in the environment of a command was meant for it.
-_FAMILIES = ("CANARY_", "DELIVERY_", "EDITION_", "EMAIL_", "LLM_", "RESEND_", "SIGNUP_")
+_FAMILIES = (
+    "CANARY_",
+    "DELIVERY_",
+    "EDITION_",
+    "EMAIL_",
+    "LLM_",
+    "OIDC_",
+    "RESEND_",
+    "SIGNUP_",
+)
 
 
 def _is_example(value: object) -> bool:

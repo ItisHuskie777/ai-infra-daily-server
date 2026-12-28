@@ -51,6 +51,44 @@ RECORDS: tuple[Record, ...] = (
         traceback=True,
     ),
     Record(
+        "app.adapters.identity_provider",
+        "warning",
+        "The identity provider cannot be used.",
+        {"reason": "what was missing or wrong, from a fixed list"},
+        "The provider did not answer, or not with what OpenID Connect says. Nobody "
+        "can log in meanwhile; what was read last is used for a day.",
+        "anomaly",
+    ),
+    Record(
+        "app.adapters.identity_provider",
+        "warning",
+        "The identity provider refuses this service.",
+        {
+            "status": "of the answer",
+            "error": "the code of RFC 6749, or `other`",
+        },
+        "The token endpoint refuses the client: a wrong or expired secret, or a "
+        "registration that does not fit.",
+        "anomaly",
+    ),
+    Record(
+        "app.adapters.identity_provider",
+        "warning",
+        "ID token refused.",
+        {"reason": "the check that failed, from a fixed list"},
+        "A token of the provider did not pass a check. Nobody was logged in.",
+        "anomaly",
+    ),
+    Record(
+        "app.web.oidc",
+        "warning",
+        "The identity provider refused a login request.",
+        {},
+        "The provider sent a browser back with an error that no reader causes, such "
+        "as a scope or an address that is not registered.",
+        "anomaly",
+    ),
+    Record(
         "app.adapters.database",
         "error",
         "Database migration has an unterminated statement.",

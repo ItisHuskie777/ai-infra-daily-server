@@ -107,6 +107,11 @@ def _configure_users(areas: _Actions) -> None:
     _add(user, "suspend", "stop every digest to the user").add_argument("email")
     _add(user, "unsuspend", "let the user sign in again").add_argument("email")
     _add(user, "unsuppress", "send mail to the address again").add_argument("email")
+
+    _add(
+        user, "unlink", "let the next login with the address have the account"
+    ).add_argument("email")
+
     canary = _add(user, "canary", "give the user each edition first")
     canary.add_argument("email")
     canary.add_argument("--off", action="store_true", help="take the user out again")
@@ -466,6 +471,26 @@ async def _unsuppress(ctx: WebContext, args: argparse.Namespace) -> int:
     return _common.OK
 
 
+async def _unlink(ctx: WebContext, user: User, actor: str) -> int:
+    """For a person who has a new account at the identity provider."""
+
+    async with ctx.database.atomic():
+        await ctx.users.lock(user.id)
+        is_linked = await ctx.identities.delete_of(user.id)
+
+        if is_linked:
+            await ctx.sessions.delete_all_of(user.id)
+
+            await ctx.audit_log.add(
+                ctx.ids.new(), actor=actor, action="user.unlink", target=user.id
+            )
+
+    if not is_linked:
+        return _failed(f"user {user.id} is not linked to an identity")
+
+    return _done(f"user {user.id} goes to whoever logs in with the address next")
+
+
 async def _set_canary(ctx: WebContext, user: User, actor: str, *, canary: bool) -> int:
     async with ctx.database.atomic():
         await ctx.users.set_canary(user.id, canary=canary)
@@ -513,6 +538,9 @@ async def _change_user(ctx: WebContext, args: argparse.Namespace) -> int:
     # Only by its id: a deleted account has no address.
     if user.status is UserStatus.DELETED:
         return _failed(f"the account of user {user.id} is deleted")
+
+    if args.action == "unlink":
+        return await _unlink(ctx, user, args.actor)
 
     return await _change_found(ctx, user, args)
 

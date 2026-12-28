@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from app import keys
+from app import settings
 from app.adapters.database import SqliteDatabase
 from app.commands import _common
 from app.commands import import_legacy
@@ -167,6 +168,22 @@ class TestImport:
 
         assert chosen[0]["weight"] == 0.5
         assert _state(old) == before
+
+    async def test_with_an_identity_provider_no_mail_is_sent(
+        self,
+        site: Site,
+        old: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        monkeypatch.setattr(settings, "OIDC_ISSUER", "https://login.example.org")
+
+        assert await _execute(site, old, email=ANN) == 0
+
+        assert await site.value("SELECT status FROM users") == "pending"
+        assert await site.value("SELECT count(*) FROM outbox") == 0
+        assert await site.value("SELECT count(*) FROM login_tokens") == 0
+        assert "No mail is sent" in capsys.readouterr().out
 
     async def test_nothing_private_of_the_old_service_is_copied(
         self, site: Site, old: Path, capsys: pytest.CaptureFixture[str]

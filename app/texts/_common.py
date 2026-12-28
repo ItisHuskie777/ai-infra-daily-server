@@ -99,6 +99,14 @@ class PageTexts:
     link_invalid: tuple[str, ...]
     new_link: str
     login_confirm: str
+    # Login at the identity provider of the company.
+    provider_lead: str
+    provider_button: str
+    provider_sign_up_hint: str
+    provider_link_invalid: str
+    refused_title: str
+    # By the value of `OidcError`.
+    refusals: Mapping[str, str]
     # The page on which a reader subscribes.
     subscribe_title: str
     subscribe_address: str

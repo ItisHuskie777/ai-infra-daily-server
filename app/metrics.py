@@ -22,6 +22,8 @@ ROUTES = (
     "/logout-all",
     "/preferences",
     "/account",
+    "/oidc/start",
+    "/oidc/callback",
     "/unsubscribe",
     "/feedback",
     "/quiz",
@@ -64,6 +66,23 @@ CONTENT_OUTCOMES = (
     "cancelled",
     "crashed",
     "abandoned",
+)
+# How a login at the identity provider ended. All but the first two are refusals.
+OIDC_OUTCOMES = (
+    "session",
+    "consent",
+    "cancelled",
+    "start_again",
+    "unavailable",
+    "busy",
+    "misconfigured",
+    "address_missing",
+    "address_unverified",
+    "domain",
+    "address_taken",
+    "closed",
+    "suppressed",
+    "paused",
 )
 LLM_OUTCOMES = ("ok", "failed", "budget_spent")
 TOKEN_KINDS = ("prompt", "completion")
@@ -242,6 +261,11 @@ HTTP_REQUEST_SECONDS = Histogram(
 # its figures with the run record, and the delivery workers export those of each newly
 # finished run here. Every worker exports the same runs, so a query takes the maximum
 # over the workers and not the sum.
+OIDC_LOGINS = Counter(
+    "aid_oidc_logins_total",
+    "Logins at the identity provider that ended.",
+    outcome=OIDC_OUTCOMES,
+)
 CONTENT_RUNS = Counter(
     "aid_content_runs_total", "Finished content runs.", outcome=CONTENT_OUTCOMES
 )

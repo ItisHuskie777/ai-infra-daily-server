@@ -20,6 +20,10 @@ configMapGenerator:
       # The pods of the ingress controller. Empty: `X-Forwarded-For` is not believed and
       # every request counts against the address of the controller.
       - TRUSTED_PROXIES=
+      # Login through the identity provider; empty is login by mail. It needs a secret and a
+      # network policy too: docs/operations/single-sign-on.md.
+      - OIDC_ISSUER=
+      - OIDC_CLIENT_ID=
   - name: aid-deliver
     literals:
       - LOG_LEVEL=INFO
@@ -45,6 +49,8 @@ configMapGenerator:
       - DATABASE_POOL_MAX=2
       - PUBLIC_BASE_URL=https://digest.example.org
       - DEFAULT_TIMEZONE=UTC
+      # The same as in aid-serve.
+      - OIDC_ISSUER=
   - name: aid-content
     literals:
       - LOG_LEVEL=INFO

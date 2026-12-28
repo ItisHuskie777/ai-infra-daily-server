@@ -20,6 +20,7 @@ def make(folder: Path) -> tuple[Path, Path, Path]:
     _openssl(
         *new,
         *("-subj", "/CN=test authority"),
+        *("-addext", "keyUsage=critical,keyCertSign,cRLSign"),
         *("-keyout", str(authority_key), "-out", str(authority)),
     )
 

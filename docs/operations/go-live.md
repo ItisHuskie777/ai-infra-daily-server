@@ -53,7 +53,8 @@ Write the date and a name beside it, in a copy.
 
       Without `--tail=-1`, `kubectl logs` with a selector shows the last ten lines only.
 
-- [ ] The network policies are enforced. From a pod of the API, both of these time out:
+- [ ] The network policies are enforced. From a pod of the API, both of these time out; with a
+      [login through the company](single-sign-on.md) the first one connects:
 
       ```bash
       kubectl -n ai-infra-daily exec deploy/aid-api -- python -c \
@@ -69,6 +70,8 @@ Write the date and a name beside it, in a copy.
       claim any address.
 - [ ] The address in the consent record of a test sign-up is that of the client and not of
       the proxy, and a forged `X-Forwarded-For` does not change it.
+- [ ] With a [login through the company](single-sign-on.md): a guest, a private account and an account
+      without a verified address were refused, and the access log has no `/oidc/callback?` with a code.
 - [ ] A drained node and a killed delivery worker cost no digest and sent none twice.
 
 ## Monitoring

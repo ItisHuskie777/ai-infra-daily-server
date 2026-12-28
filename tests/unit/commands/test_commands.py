@@ -26,6 +26,7 @@ ADMIN_COMMANDS = [
     "user suspend a@example.org",
     "user unsuspend a@example.org",
     "user unsuppress a@example.org",
+    "user unlink a@example.org",
     "user canary a@example.org",
     "user canary a@example.org --off",
     "user delete a@example.org",
@@ -251,7 +252,7 @@ class TestAdmin:
             for path in found
         )
 
-        assert len(found) == 22
+        assert len(found) == 23
         assert all("--actor" in leaf.format_usage() for leaf in found.values())
 
     @pytest.mark.parametrize("actor", ["", "  ", "ops\nforged line"])

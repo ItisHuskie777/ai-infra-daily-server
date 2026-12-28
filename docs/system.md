@@ -129,6 +129,8 @@ time it was sent, however late the provider reports on it.
   elsewhere there is a code of eight letters. Its keyed hash covers that value too, so it counts
   only in the browser that waits, and after five attempts in one or two hours it is refused.
 - The page behind the link of a sign-up asks for the consent, the hour and the timezone.
+- With `OIDC_ISSUER` set, all of the above but the page with the consent gives way to a login at the
+  identity provider; see [below](#login-through-the-identity-provider).
 - A session is a cookie, or the same token as `Authorization: Bearer` for `/api/me`.
 - Links in a digest are signed and carry the reader, the date and the purpose in a few bytes, about
   90 characters in all. `app/links.py` describes the layout. Opening one
@@ -146,17 +148,49 @@ time it was sent, however late the provider reports on it.
 | Path | For |
 | --- | --- |
 | `/`, `/login`, `/code`, `/confirm`, `/preferences`, `/account` | The reader's pages |
+| `/oidc/start`, `/oidc/callback` | To the identity provider and back, only with `OIDC_ISSUER` |
 | `/feedback`, `/quiz`, `/unsubscribe` | Links in a digest |
 | `/api/me`, `/api/me/sources`, `/api/me/deliveries`, `/api/me/export` | The same as JSON |
 | `/webhooks/resend` | The mail provider |
 | `/healthz`, `/readyz` | The process is alive; the database can be written and its schema fits |
 | `/metrics`, `/internal/flags` | The internal port only |
 
+### Login through the identity provider
+
+OpenID Connect with the authorization code flow, PKCE and a client secret, in this order:
+
+1. `/oidc/start` puts a state, a nonce and the PKCE verifier into the cookie `__Host-oidc`, signed and
+   good for ten minutes, and sends the browser to the provider. It is a link and not a form, because
+   the content security policy lets a form lead to no other site.
+2. `/oidc/callback` compares the state with the cookie before anything else, so a callback that this
+   browser did not begin reaches neither the database nor the provider. The state is then marked as
+   used by one statement, so of two callbacks one goes on.
+3. `app/adapters/identity_provider.py` exchanges the code, at most 12 at a time per process, and
+   `app/adapters/id_token.py` checks the token: the signature by RS256, PS256 or ES256 with a key of
+   the provider, then `iss`, `aud`, `azp`, `exp`, `iat`, `nbf` and `nonce`. No token of the provider is
+   stored or logged.
+4. `app/web/oidc.py` finds the user by issuer and subject in `identities`. Only an identity that is
+   not there yet is linked by its address, once, and only by one the provider vouches for.
+5. Whoever has not agreed to the digest gets a login token and the page that asks. The others get a
+   session of ten hours.
+
+Every callback is answered with a redirect, so the code does not stay in the address bar; a refusal
+is one of the fixed words of `OidcError`, which `/login` turns into a text.
+
+The addresses and keys of the provider are read at the first login and again after an hour. A key
+that is not known makes the service ask at once, but no more than one request in 30 seconds leaves a
+process, whoever causes it. If the provider is away, what was read last is used for a day. Nothing
+else depends on the provider: not the start, not `/readyz`, not the digests.
+
+The signature is checked by `joserfc`, on `cryptography`. It was taken for its explicit list of
+algorithms and because it makes no requests itself; the claims are compared here.
+
 ## Safety of requests
 
 Every page the service fetches goes through `app/http_guard.py` and `app/adapters/http.py`.
 Only public addresses are reached, at the first request and at each redirect. Proxy variables of
-the environment are not used, which would go around that check. A body over 10 MB is refused, and
+the environment are not used, which would go around that check. The one exception is the host of
+`OIDC_ISSUER`, if `OIDC_ALLOW_PRIVATE_ADDRESS` allows it, in a client that asks nobody else. A body over 10 MB is refused, and
 the limit counts what a compressed one unpacks to.
 
 ## Packages

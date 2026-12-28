@@ -163,6 +163,12 @@ class FaultyDatabase(ImplementsDatabase):
         return await self._inner.execute(sql, params)
 
     @override
+    async def execute_if_free(self, sql: str, params: Params = ()) -> int:
+        self._before_write(sql)
+
+        return await self._inner.execute_if_free(sql, params)
+
+    @override
     async def execute_many(self, sql: str, rows: Iterable[Params]) -> None:
         self._before_write(sql)
         await self._inner.execute_many(sql, rows)

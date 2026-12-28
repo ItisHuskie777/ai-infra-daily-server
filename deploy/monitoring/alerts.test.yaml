@@ -76,6 +76,10 @@ tests:
         values: "0x600"
       - series: aid_account_mail_limited_total{job="aid-api",instance="b",budget="sign_up"}
         values: "0x600"
+      - series: aid_oidc_logins_total{job="aid-deliver",instance="a",outcome="unavailable"}
+        values: "0x600"
+      - series: aid_oidc_logins_total{job="aid-api",instance="b",outcome="unavailable"}
+        values: "0x60 1x539"
       - series: aid_outbox_oldest_seconds{job="aid-deliver",instance="a"}
         values: "0 60x599"
       - series: aid_outbox_oldest_seconds{job="aid-api",instance="b"}
@@ -1345,3 +1349,27 @@ tests:
               summary: The newest edition has less than half as many entries as usual.
               description: "It has 20."
               runbook: docs/operations/runbooks/edition-stale.md#the-edition-is-thin
+
+  - name: the identity provider is away, after a reader who cancelled often
+    interval: 1m
+    input_series:
+      - series: aid_oidc_logins_total{job="aid-api",instance="a",outcome="cancelled"}
+        values: "0+5x90"
+      - series: aid_oidc_logins_total{job="aid-deliver",instance="b",outcome="cancelled"}
+        values: "0x90"
+      - series: aid_oidc_logins_total{job="aid-api",instance="a",outcome="unavailable"}
+        values: "0x40 0+2x50"
+      - series: aid_oidc_logins_total{job="aid-deliver",instance="b",outcome="unavailable"}
+        values: "0x90"
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: AidCompanyLoginFailing
+        exp_alerts: []
+      - eval_time: 65m
+        alertname: AidCompanyLoginFailing
+        exp_alerts:
+          - exp_labels:
+              severity: ticket
+            exp_annotations:
+              summary: Readers cannot log in through the identity provider.
+              runbook: docs/operations/single-sign-on.md#when-login-does-not-work

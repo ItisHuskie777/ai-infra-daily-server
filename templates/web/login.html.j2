@@ -1,0 +1,7 @@
+{% extends "base.html.j2" %}
+{% block content %}
+{% for paragraph in paragraphs %}
+<p>{{ paragraph }}</p>
+{% endfor %}
+<p><a class="button" href="{{ provider_url }}">{{ label }}</a></p>
+{% endblock %}

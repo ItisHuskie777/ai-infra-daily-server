@@ -551,6 +551,13 @@ class GatedDatabase(ImplementsDatabase):
             return await self._inner.execute(sql, params)
 
     @override
+    async def execute_if_free(self, sql: str, params: Params = ()) -> int:
+        await self._gate.passage(_statement(sql), lane=DATABASE_LANE)
+
+        with self._gate.working():
+            return await self._inner.execute_if_free(sql, params)
+
+    @override
     async def execute_many(self, sql: str, rows: Iterable[Params]) -> None:
         await self._gate.passage(_statement(sql), lane=DATABASE_LANE)
 

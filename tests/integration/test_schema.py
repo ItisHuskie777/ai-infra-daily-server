@@ -39,6 +39,7 @@ _TABLES = {
     "items",
     "leases",
     "llm_usage",
+    "identities",
     "login_tokens",
     "outbox",
     "pool_keywords",
@@ -58,6 +59,7 @@ _TABLES = {
     "withdrawn_events",
 }
 _USER_OWNED = {
+    "identities",
     "login_tokens",
     "outbox",
     "consents",

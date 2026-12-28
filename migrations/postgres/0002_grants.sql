@@ -35,7 +35,7 @@ GRANT SELECT ON schema_migrations
 GRANT SELECT, INSERT, UPDATE ON users, rate_limits, system_flags TO aid_api;
 GRANT SELECT, INSERT, UPDATE, DELETE
   ON login_tokens, sessions, suppressions, user_sources TO aid_api;
-GRANT SELECT, INSERT, DELETE ON consents, email_events, reactions TO aid_api;
+GRANT SELECT, INSERT, DELETE ON consents, email_events, identities, reactions TO aid_api;
 GRANT SELECT, DELETE, UPDATE (state, finished_at) ON deliveries TO aid_api;
 GRANT SELECT (id, kind, user_id, email, state, created_at, expires_at), INSERT, DELETE
   ON outbox TO aid_api;
@@ -66,8 +66,9 @@ TO aid_operator;
 GRANT SELECT, INSERT, UPDATE ON users, user_sources, sources, system_flags, leases
   TO aid_operator;
 GRANT DELETE ON user_sources TO aid_operator;
-GRANT SELECT, DELETE ON consents, email_events, reactions, sessions, suppressions
-  TO aid_operator;
+GRANT SELECT, DELETE ON
+  consents, email_events, identities, reactions, sessions, suppressions
+TO aid_operator;
 GRANT SELECT, INSERT, DELETE ON login_tokens, outbox, withdrawn_events TO aid_operator;
 GRANT SELECT, UPDATE, DELETE ON deliveries TO aid_operator;
 GRANT SELECT, UPDATE (state) ON editions TO aid_operator;

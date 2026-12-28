@@ -15,7 +15,9 @@ notice for readers. Every decision marked **open** belongs to the company and ha
 | Which stories were sent, when, with what result | `deliveries` | To send nothing twice | 30 days; the list of stories 14 days |
 | Answers to feedback and quiz links | `reactions` | To choose the stories | With the account |
 | Bounces, complaints and delivery reports, with the time and the sending domain of the mail | `email_events` | To stop mail that is not wanted | 90 days, or with the account |
-| Sessions, login tokens (only as hashes) | `sessions`, `login_tokens` | To sign in | Until they expire: 30 days and 15 minutes at most |
+| Sessions, login tokens (only as hashes) | `sessions`, `login_tokens` | To sign in | Until they expire: 30 days and 15 minutes at most; 10 hours with a login through the company |
+| With a login through the company: the name of the provider and its own identifier for the person | `identities` | To find the account at the next login | With the account |
+| Of an attempt to log in there: three random numbers | Cookie `__Host-oidc`, in the browser only | To accept only an answer that this browser asked for | 10 minutes, or until the answer |
 | A random number for the browser, the user id, and a keyed hash of both with the address, as proof that this browser was logged in to the account | Cookie `__Host-known`, in the browser only | So that strangers cannot use up the login mails of a reader | One year, also after logout, or until the account is deleted there. Without the account it proves nothing |
 | Keyed hash of the code in a login mail, which covers the random number of the browser that waits | `login_tokens.code_mac` | To sign in with a mail that is read on another device | Until it is used; the row as above |
 | The language of the pages: `en` or `zh` | Cookie `__Host-language`, in the browser only | To show the pages in it, also without a login | One year |
@@ -53,6 +55,7 @@ The text of the consent and the privacy notice have to match that decision.
 | Recipient | What | Data processing agreement | Place of processing |
 | --- | --- | --- | --- |
 | Mail provider (Resend) | Address, content of each mail, results | **Open** | **Open** |
+| The identity provider of the company, if one is set | That somebody logs in to this service, and when. The service asks it for an address and an identifier, and stores no token of it | The company's own | The company's own |
 | Hosting: cluster, database, backups | Everything above | **Open** | **Open** |
 | Log and metrics systems | Logs without addresses; metrics have no personal data | **Open** | **Open** |
 | Model provider | Public articles and posts. No data of a reader is put into a request | Not needed for readers; **open** for the people named in articles | **Open** |
@@ -68,7 +71,7 @@ The service does not use it, and nothing in this repository can switch it off or
 | Right | How |
 | --- | --- |
 | To know and to take along | "Export" in the account, with every table above that names the reader, the block on their address and what operators did to the account included, or `aid admin user export <email> --actor <name>` |
-| To correct | The settings page. A changed address needs a new account |
+| To correct | The settings page. A changed address needs a new account; with a login through the company it follows the provider at the next login |
 | To erase | "Delete" in the account, or `aid admin user delete <email> --actor <name>` |
 | To object | The unsubscribe link in every digest, the button of the mail client, or the form |
 
@@ -155,4 +158,6 @@ This procedure has not been tried.
 - [ ] Who answers requests of readers, and within what time.
 - [ ] Who decides, and who is told, when data has leaked.
 - [ ] How accounts of people who leave the company are found and deleted
-      (`aid admin users deprovision` takes a list).
+      (`aid admin users deprovision` takes a list). A login through the company keeps them out of the
+      account but does not end the digest:
+      [operations/single-sign-on.md](operations/single-sign-on.md#when-somebody-leaves).

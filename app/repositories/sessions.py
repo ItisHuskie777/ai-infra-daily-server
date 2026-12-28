@@ -6,7 +6,7 @@ from app.repositories.users import User
 from app.repositories.users import to_user
 
 IDLE = timedelta(days=14)
-_LIFETIME = timedelta(days=30)
+LIFETIME = timedelta(days=30)
 # Export and deletion need a login no older than this.
 _RECENT = timedelta(minutes=15)
 _TOUCH_INTERVAL = timedelta(minutes=10)
@@ -27,15 +27,21 @@ class SessionRepository:
     def __init__(self, db: ImplementsDatabase) -> None:
         self._db = db
 
-    async def add(self, token_hash: str, *, user_id: str) -> None:
+    async def add(
+        self, token_hash: str, *, user_id: str, lifetime: timedelta = LIFETIME
+    ) -> None:
         await self._db.execute(
             "INSERT INTO sessions (token_hash, user_id, created_at, expires_at, "
             "last_seen_at) VALUES (?, ?, app_now(), app_now_plus(?), app_now())",
-            (token_hash, user_id, _LIFETIME.total_seconds()),
+            (token_hash, user_id, lifetime.total_seconds()),
         )
 
-    async def find(self, token_hash: str) -> Session | None:
-        """None too when the session has ended or its user may not sign in."""
+    async def find(
+        self, token_hash: str, *, max_age: timedelta = LIFETIME
+    ) -> Session | None:
+        """None too when the session has ended or its user may not sign in. `max_age`
+        also ends a session that was given a longer life before a change of the
+        configuration."""
 
         row = await self._db.fetch_one(
             "SELECT s.created_at > app_now_plus(?) AS is_recent, "
@@ -46,12 +52,14 @@ class SessionRepository:
             "FROM sessions s JOIN users u ON u.id = s.user_id "
             "WHERE s.token_hash = ? AND s.expires_at > app_now() "
             "AND s.last_seen_at > app_now_plus(?) "
+            "AND s.created_at > app_now_plus(?) "
             "AND u.status IN ('active', 'unsubscribed')",
             (
                 -_RECENT.total_seconds(),
                 -_TOUCH_INTERVAL.total_seconds(),
                 token_hash,
                 -IDLE.total_seconds(),
+                -max_age.total_seconds(),
             ),
         )
 

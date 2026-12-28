@@ -71,6 +71,9 @@ class LoginTokenRepository:
             ),
         )
 
+    async def delete_all_of(self, user_id: str) -> None:
+        await self._db.execute("DELETE FROM login_tokens WHERE user_id = ?", (user_id,))
+
     async def find_open(self, token_hash: str, *, nonce_hash: str) -> OpenToken | None:
         """A token that can still be used. It uses nothing up."""
 

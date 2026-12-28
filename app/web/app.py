@@ -11,6 +11,7 @@ from app.http_guard import SecurityHeaders
 from app.web import account_routes
 from app.web import internal_routes
 from app.web import link_routes
+from app.web import oidc_routes
 from app.web import pages
 from app.web import reader_language
 from app.web import readiness
@@ -63,6 +64,7 @@ def _create(ctx: WebContext) -> FastAPI:
 
     app.state.context = ctx
     app.state.limiter = RequestLimiter(ctx)
+    app.state.login_limiter = RequestLimiter(ctx)
     app.add_exception_handler(RequestValidationError, _invalid)
     # NOTE: The middleware added last runs first, so a refusal of the body limit is
     # counted, and it and the page of an unexpected error have the headers.
@@ -93,6 +95,10 @@ def create_public_app(ctx: WebContext) -> FastAPI:
     app.add_exception_handler(HTTPException, _not_there)
     app.include_router(account_routes.router)
     app.include_router(link_routes.router)
+
+    if settings.uses_oidc():
+        app.include_router(oidc_routes.router)
+
     app.include_router(user_api.router)
     app.add_api_route("/healthz", _healthz, methods=["GET"])
     app.add_api_route("/readyz", _readyz, methods=["GET"])

@@ -33,6 +33,11 @@ _DECIMAL = re.compile(r"[0-9]+(\.[0-9]+)?")
 _DOMAIN = re.compile(
     r"(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]"
 )
+_SHARED_TENANTS = (
+    "microsoftonline.com/common",
+    "microsoftonline.com/organizations",
+    "microsoftonline.com/consumers",
+)
 _LOG_LEVELS = frozenset({"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"})
 
 # For the check of the configuration, which looks for names that are misspelt.
@@ -296,6 +301,18 @@ SIGNUP_ADDRESSES_PER_IP_PER_HOUR = _integer(
 SIGNUP_REQUESTS_PER_IP_PER_HOUR = _integer(
     "SIGNUP_REQUESTS_PER_IP_PER_HOUR", 10_000, low=1, high=10_000_000
 )
+# Login through the identity provider of the company. Empty means that readers sign up
+# and log in by mail. The issuer is compared letter by letter, so nothing is cut off.
+OIDC_ISSUER = _text("OIDC_ISSUER")
+OIDC_CLIENT_ID = _text("OIDC_CLIENT_ID")
+OIDC_CLIENT_SECRET = _text("OIDC_CLIENT_SECRET")
+# The operator says that at the provider only administrators write addresses. Without it
+# the provider has to vouch for each address.
+OIDC_TRUST_EMAIL = _switch("OIDC_TRUST_EMAIL", default=False)
+# The host of OIDC_ISSUER, and no other, may have an address inside the network.
+OIDC_ALLOW_PRIVATE_ADDRESS = _switch("OIDC_ALLOW_PRIVATE_ADDRESS", default=False)
+# Certificates to believe besides the public ones. Empty means the public ones alone.
+OIDC_CA_FILE = _text("OIDC_CA_FILE")
 SUPPORT_EMAIL = _text("SUPPORT_EMAIL")
 PRIVACY_URL = _text("PRIVACY_URL")
 DEFAULT_TIMEZONE = _text("DEFAULT_TIMEZONE", "UTC")
@@ -473,6 +490,12 @@ OPTIONAL: dict[Command, tuple[str, ...]] = {
         "SOFT_BOUNCE_HOLD_DAYS",
         "DEFAULT_TIMEZONE",
         "DEFAULT_DELIVERY_HOUR",
+        "OIDC_ISSUER",
+        "OIDC_CLIENT_ID",
+        "OIDC_CLIENT_SECRET",
+        "OIDC_TRUST_EMAIL",
+        "OIDC_ALLOW_PRIVATE_ADDRESS",
+        "OIDC_CA_FILE",
     ),
     "deliver": (
         "LOG_LEVEL",
@@ -542,6 +565,7 @@ OPTIONAL: dict[Command, tuple[str, ...]] = {
         *_DATABASE_POOL,
         "DEFAULT_TIMEZONE",
         "DEFAULT_DELIVERY_HOUR",
+        "OIDC_ISSUER",
     ),
 }
 
@@ -669,6 +693,60 @@ def _signup_problems() -> list[str]:
     return ["SIGNUP_ALLOWED_DOMAINS must be a list of domains, or * alone"]
 
 
+def _is_certificate_file(path: str) -> bool:
+    try:
+        ssl.create_default_context(cafile=path)
+    except OSError:
+        # NOTE: The ssl module has no way to look at a file that does not raise.
+        return False
+
+    return True
+
+
+def uses_oidc() -> bool:
+    """Whether readers log in at the identity provider and not by mail."""
+
+    return OIDC_ISSUER != ""
+
+
+def _oidc_problems() -> list[str]:
+    if OIDC_ISSUER == "":
+        # NOTE: A secret alone is no sign of a mistake: it stays in its store while the
+        # login is switched off. A misspelt issuer must not open the login by mail.
+        return (
+            []
+            if OIDC_CLIENT_ID == ""
+            else ["OIDC_ISSUER must be set when OIDC_CLIENT_ID is"]
+        )
+
+    problems = [
+        *(
+            f"{name} must be set when OIDC_ISSUER is"
+            for name, value in (
+                ("OIDC_CLIENT_ID", OIDC_CLIENT_ID),
+                ("OIDC_CLIENT_SECRET", OIDC_CLIENT_SECRET),
+            )
+            if value == ""
+        ),
+        *_url_problems("OIDC_ISSUER", OIDC_ISSUER, loopback_allowed=True),
+    ]
+
+    if OIDC_CLIENT_SECRET != "":  # nosec B105
+        problems.extend(_secret_problems("OIDC_CLIENT_SECRET", (OIDC_CLIENT_SECRET,)))
+
+    if any(mark in OIDC_ISSUER for mark in "?#@"):
+        problems.append("OIDC_ISSUER must have no query, fragment or user name")
+
+    # NOTE: These addresses of Microsoft stand for every company that uses Entra ID.
+    if any(name in OIDC_ISSUER.lower() for name in _SHARED_TENANTS):
+        problems.append("OIDC_ISSUER must name one tenant by its id")
+
+    if OIDC_CA_FILE != "" and not _is_certificate_file(OIDC_CA_FILE):
+        problems.append("OIDC_CA_FILE is not a file with certificates")
+
+    return problems
+
+
 def _serve_problems() -> list[str]:
     problems = [
         *_key_problems(),
@@ -678,6 +756,7 @@ def _serve_problems() -> list[str]:
         *_url_problems("PRIVACY_URL", PRIVACY_URL, loopback_allowed=True),
         *_signup_problems(),
         *_default_problems(),
+        *_oidc_problems(),
     ]
 
     if len(OPERATOR_TOKENS) > 2:

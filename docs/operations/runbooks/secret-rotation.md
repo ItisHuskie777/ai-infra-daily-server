@@ -64,6 +64,16 @@ then.
 In `aid-serve`, at most two. Replace the one that is not in use, restart, move the callers to
 it, and then replace the other. `audit_log` has the number of the token for each call.
 
+## OIDC_CLIENT_SECRET
+
+In `aid-serve`, with a login through the identity provider. One value. Make a second secret for the
+application at the provider, replace it here, restart, log in once, and delete the old one there.
+Many providers let secrets expire: write the day into the calendar, since nobody can log in after it.
+Sessions that are open go on.
+
+After a leak, delete the old one at the provider first. Alone it opens no account: it needs a code
+that the provider sent to a browser, and the verifier of that browser.
+
 ## Passwords of the database roles
 
 Each role has one password, so there is a short gap in which new connections fail; open ones

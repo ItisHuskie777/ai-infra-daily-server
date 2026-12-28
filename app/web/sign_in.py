@@ -3,9 +3,11 @@ from typing import override
 
 from app import keys
 from app import logging
+from app import settings
 from app import texts
 from app.models import Model
 from app.models import ReaderLanguage
+from app.repositories import sessions
 from app.repositories.login_tokens import LoginPurpose
 from app.repositories.login_tokens import OpenToken
 from app.repositories.sessions import Session
@@ -28,6 +30,9 @@ _CONSENTS = {
     for language in ReaderLanguage
 }
 _CODE_ATTEMPTS = 5
+# A working day. The provider tells nobody that somebody has left, so the next login has
+# to show it.
+_OIDC_SESSION = timedelta(hours=10)
 _MAY_SIGN_IN = frozenset({UserStatus.ACTIVE, UserStatus.UNSUBSCRIBED})
 
 
@@ -69,6 +74,18 @@ def consent_language(version: str) -> ReaderLanguage | None:
     return _CONSENTS.get(version)
 
 
+def session_lifetime() -> timedelta:
+    return _OIDC_SESSION if settings.uses_oidc() else sessions.LIFETIME
+
+
+def is_allowed(email: str) -> bool:
+    """Whether the domain of the address is one of the company."""
+
+    allowed = settings.SIGNUP_ALLOWED_DOMAINS
+
+    return allowed == ("*",) or email.rpartition("@")[2] in allowed
+
+
 async def find_link(ctx: WebContext, *, token: str, nonce: str) -> OnSuccess[OpenToken]:
     """The account a link would open. It uses nothing up."""
 
@@ -76,7 +93,14 @@ async def find_link(ctx: WebContext, *, token: str, nonce: str) -> OnSuccess[Ope
         tokens.digest(token), nonce_hash=tokens.digest(nonce)
     )
 
-    return SignInError.INVALID_LINK if found is None else found
+    # NOTE: With an identity provider, only the page for the consent has a token. One in
+    # a mail belongs to an account that nobody has linked yet.
+    if found is None or (
+        settings.uses_oidc() and await ctx.identities.find_of(found.user_id) is None
+    ):
+        return SignInError.INVALID_LINK
+
+    return found
 
 
 async def redeem_code(
@@ -121,6 +145,20 @@ async def redeem_code(
 def _is_offered(schedule: Schedule) -> bool:
     return (
         schedule.timezone in preferences.TIMEZONES and 0 <= schedule.delivery_hour <= 23
+    )
+
+
+async def add_session(
+    ctx: WebContext, user_id: str, *, session_token: str, replaces: str | None
+) -> None:
+    """MUST be called in an `atomic` block that has locked the user. `replaces` is the
+    token of the session the browser has now, which ends here."""
+
+    if replaces is not None:
+        await ctx.sessions.delete(tokens.digest(replaces))
+
+    await ctx.sessions.add(
+        tokens.digest(session_token), user_id=user_id, lifetime=session_lifetime()
     )
 
 
@@ -191,10 +229,7 @@ async def open_session(
                 ip=ip,
             )
 
-        if replaces is not None:
-            await ctx.sessions.delete(tokens.digest(replaces))
-
-        await ctx.sessions.add(tokens.digest(session_token), user_id=user.id)
+        await add_session(ctx, user.id, session_token=session_token, replaces=replaces)
 
     logger.info(
         "Signed in.", extra={"user_id": link.user_id, "purpose": link.purpose.value}
@@ -204,7 +239,7 @@ async def open_session(
 
 
 async def find_session(ctx: WebContext, token: str) -> Session | None:
-    session = await ctx.sessions.find(tokens.digest(token))
+    session = await ctx.sessions.find(tokens.digest(token), max_age=session_lifetime())
 
     if session is not None and session.is_stale:
         await ctx.sessions.touch(session.token_hash)

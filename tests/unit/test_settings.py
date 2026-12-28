@@ -325,3 +325,71 @@ class TestValues:
         assert {name: getattr(written, name) for name in shown} == {
             name: getattr(defaults, name) for name in shown
         }
+
+
+_OIDC = {
+    "OIDC_ISSUER": "https://login.example.org/realm/",
+    "OIDC_CLIENT_ID": "digest",
+    "OIDC_CLIENT_SECRET": "test-oidc-secret-0123456789",
+}
+
+
+class TestIdentityProvider:
+    def test_it_is_off_by_default_and_on_with_three_settings(self) -> None:
+        loaded = load({**SERVE, **_OIDC})
+
+        assert not load(SERVE).uses_oidc()
+        assert loaded.uses_oidc()
+        assert loaded.require("serve") == ()
+        # It is compared letter by letter.
+        assert loaded.OIDC_ISSUER.endswith("/")
+
+    def test_a_secret_that_waits_for_the_switch_is_no_mistake(self) -> None:
+        secret = {"OIDC_CLIENT_SECRET": _OIDC["OIDC_CLIENT_SECRET"]}
+
+        assert problems("serve", secret) == ()
+
+    @pytest.mark.parametrize(
+        ("changes", "problem"),
+        [
+            ({"OIDC_ISSUER": ""}, "OIDC_ISSUER must be set when OIDC_CLIENT_ID is"),
+            ({"OIDC_CLIENT_ID": ""}, "OIDC_CLIENT_ID must be set when OIDC_ISSUER is"),
+            (
+                {"OIDC_CLIENT_SECRET": ""},
+                "OIDC_CLIENT_SECRET must be set when OIDC_ISSUER is",
+            ),
+            (
+                {"OIDC_ISSUER": "https://login.example.org/?tenant=1"},
+                "OIDC_ISSUER must have no query, fragment or user name",
+            ),
+            (
+                {"OIDC_ISSUER": "https://login.microsoftonline.com/Common/v2.0"},
+                "OIDC_ISSUER must name one tenant by its id",
+            ),
+            (
+                {"OIDC_CA_FILE": "/no/such/file"},
+                "OIDC_CA_FILE is not a file with certificates",
+            ),
+            (
+                {"OIDC_CA_FILE": __file__},
+                "OIDC_CA_FILE is not a file with certificates",
+            ),
+            ({"OIDC_TRUST_EMAIL": "yes"}, "OIDC_TRUST_EMAIL must be true or false"),
+        ],
+        ids=str,
+    )
+    def test_a_mistake_is_found_before_the_start(
+        self, changes: dict[str, str], problem: str
+    ) -> None:
+        assert problems("serve", {**_OIDC, **changes}) == (problem,)
+
+    @pytest.mark.parametrize(
+        "issuer", ["http://login.example.org", "login", "https://"]
+    )
+    def test_the_issuer_is_an_https_address(self, issuer: str) -> None:
+        found = problems("serve", {**_OIDC, "OIDC_ISSUER": issuer})
+
+        assert any(problem.startswith("OIDC_ISSUER must") for problem in found)
+
+    def test_a_short_secret_is_refused(self) -> None:
+        assert problems("serve", {**_OIDC, "OIDC_CLIENT_SECRET": "short"}) != ()

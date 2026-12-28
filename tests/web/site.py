@@ -46,6 +46,7 @@ BOB = "bob@example.org"
 WRITTEN = (
     "users",
     "consents",
+    "identities",
     "login_tokens",
     "sessions",
     "rate_limits",

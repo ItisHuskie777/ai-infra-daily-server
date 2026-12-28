@@ -19,6 +19,7 @@ FROZEN = {
     "aid_database_failover_unsafe": set(),
     "aid_http_requests_total": {"route", "method", "status"},
     "aid_http_request_seconds": {"route"},
+    "aid_oidc_logins_total": {"outcome"},
     "aid_content_runs_total": {"outcome"},
     "aid_content_stage_seconds": {"stage"},
     "aid_edition_age_seconds": set(),

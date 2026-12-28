@@ -264,6 +264,14 @@ async def execute(ctx: WebContext, path: Path, *, email: str) -> int:
             "service does not have them (the first content run adds the default ones)"
         )
 
+    if settings.uses_oidc():
+        print(
+            "No mail is sent. Whoever logs in with the address within 7 days finds the "
+            "preferences."
+        )
+
+        return _common.OK
+
     print(
         f"A mail with a link is on its way. The link works for {minutes} minutes; "
         "after that, signing up with the address within 7 days keeps the preferences."
