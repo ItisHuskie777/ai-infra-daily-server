@@ -97,8 +97,8 @@ class ReactionRepository:
         """From the newest summary of the event, which outlives the edition."""
 
         row = await self._db.fetch_one(
-            "SELECT headline, language, topics_json FROM event_summaries WHERE event_id = ? "
-            "ORDER BY created_at DESC, signature LIMIT 1",
+            "SELECT headline, language, topics_json FROM event_summaries "
+            "WHERE event_id = ? ORDER BY created_at DESC, signature LIMIT 1",
             (event_id,),
         )
 

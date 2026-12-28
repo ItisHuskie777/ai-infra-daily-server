@@ -181,6 +181,24 @@ def _broken_link_page(frame: Frame) -> HTMLResponse:
     )
 
 
+def _spent_page(frame: Frame) -> HTMLResponse:
+    """Without the cookie, the links of the mails so far are of no use either."""
+
+    said = pages.said_in(frame)
+
+    page = pages.message(
+        frame,
+        said.code_spent_title,
+        said.code_spent,
+        next=Next("/login", said.new_link),
+        status=400,
+    )
+
+    access.clear_login_nonce(page)
+
+    return page
+
+
 async def _link_page(
     request: Request, ctx: Ctx, token: str, link: OnSuccess[OpenToken]
 ) -> HTMLResponse:
@@ -242,6 +260,18 @@ async def _send_link(
     return response
 
 
+def _turned_away(request: Request, limiter: Limiter, frame: Frame) -> Response | None:
+    """For the forms that anybody can send."""
+
+    if not access.is_own_origin(request):
+        return pages.cross_site(frame)
+
+    if not limiter.admits(access.address_of(request)):
+        return pages.too_many_requests(frame)
+
+    return None
+
+
 def _enter(request: Request, ctx: Ctx, opened: SignedIn) -> Response:
     response = _redirect(access.path_after_login(request))
     access.set_session(response, opened.session_token)
@@ -262,13 +292,12 @@ async def sign_up(
     frame = reader_language.frame_of(request)
     said = pages.said_in(frame)
 
-    if not access.is_own_origin(request):
-        return pages.cross_site(frame)
+    refusal = _turned_away(request, limiter, frame)
+
+    if refusal is not None:
+        return refusal
 
     ip = access.address_of(request)
-
-    if not limiter.admits(ip):
-        return pages.too_many_requests(frame)
 
     address = keys.normalise_email(email)
 
@@ -309,34 +338,22 @@ async def use_code(
     counts only together with the cookie of this browser."""
 
     frame = reader_language.frame_of(request)
-    said = pages.said_in(frame)
 
-    if not access.is_own_origin(request):
-        return pages.cross_site(frame)
+    refusal = _turned_away(request, limiter, frame)
 
-    ip = access.address_of(request)
-
-    if not limiter.admits(ip):
-        return pages.too_many_requests(frame)
+    if refusal is not None:
+        return refusal
 
     nonce = _nonce_of(request)
     redeemed = await sign_in.redeem_code(ctx, typed=code, nonce=nonce)
 
     if redeemed is SignInError.CODE_SPENT:
-        spent = pages.message(
-            frame,
-            said.code_spent_title,
-            said.code_spent,
-            next=Next("/login", said.new_link),
-            status=400,
-        )
-
-        access.clear_login_nonce(spent)
-
-        return spent
+        return _spent_page(frame)
 
     if is_error(redeemed):
-        return _sent_page(frame, has_nonce=nonce != "", error=said.code_wrong)
+        return _sent_page(
+            frame, has_nonce=nonce != "", error=pages.said_in(frame).code_wrong
+        )
 
     # The page to subscribe asks for the consent, the hour and the timezone.
     if redeemed.purpose is LoginPurpose.CONFIRM:
@@ -348,13 +365,12 @@ async def use_code(
         nonce=nonce,
         replaces=request.cookies.get(access.SESSION_COOKIE),
         consent="",
-        ip=ip,
+        ip=access.address_of(request),
     )
 
-    if is_error(opened):
-        return _broken_link_page(frame)
-
-    return _enter(request, ctx, opened)
+    return (
+        _broken_link_page(frame) if is_error(opened) else _enter(request, ctx, opened)
+    )
 
 
 @router.get("/login", response_class=HTMLResponse)
@@ -373,13 +389,12 @@ async def ask_for_login(
 ) -> Response:
     frame = reader_language.frame_of(request)
 
-    if not access.is_own_origin(request):
-        return pages.cross_site(frame)
+    refusal = _turned_away(request, limiter, frame)
+
+    if refusal is not None:
+        return refusal
 
     ip = access.address_of(request)
-
-    if not limiter.admits(ip):
-        return pages.too_many_requests(frame)
 
     address = keys.normalise_email(email)
 

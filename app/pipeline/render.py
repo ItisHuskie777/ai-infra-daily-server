@@ -237,7 +237,7 @@ def _part_text(view: EntryView, place: _Place, wording: Texts) -> str:
         detail for detail in (view.domain, _day_badge(view, wording)) if detail
     )
 
-    lines = [f"{view.title} ({details})" if details else view.title]
+    lines = [view.title, *([details] if details else [])]
 
     if view.url is not None:
         lines.append(view.url)
@@ -248,7 +248,7 @@ def _part_text(view: EntryView, place: _Place, wording: Texts) -> str:
     lines.append(view.summary)
 
     if view.takes:
-        lines.append(f"{said.takes}:")
+        lines.append(said.takes)
 
     for take in view.takes:
         author = take.author or said.unattributed
@@ -514,7 +514,7 @@ def render_email(
         blocks.append(_text_heading(said.brief))
 
     for section in sections:
-        blocks.extend([f"{wording.sections[section]}:", *brief_text[section]])
+        blocks.extend([wording.sections[section], *brief_text[section]])
 
     if quizzes:
         blocks.append(_text_heading(said.quiz))

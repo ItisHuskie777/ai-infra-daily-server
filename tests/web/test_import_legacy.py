@@ -15,9 +15,10 @@ from app.adapters.database import SqliteDatabase
 from app.commands import _common
 from app.commands import import_legacy
 from app.models import DigestStyle
-from app.web import sign_in
 from tests.instrumentation import logs
 from tests.web.site import ANN
+from tests.web.site import CONSENT
+from tests.web.site import CONSENT_VERSION
 from tests.web.site import ORIGIN
 from tests.web.site import Site
 
@@ -201,15 +202,15 @@ class TestImport:
             "/confirm", data={"token": link.partition("token=")[2]}, headers=ORIGIN
         )
 
-        assert sign_in.CONSENT_TEXT in opened
+        assert CONSENT in opened
         assert ">Subscribe</button>" in opened
-        assert sign_in.CONSENT_TEXT in unescape(unread.text)
+        assert CONSENT in unescape(unread.text)
         assert await site.value("SELECT status FROM users") == "pending"
 
         entered = await site.follow(browser, link)
 
         assert await site.value("SELECT text_version FROM consents") == (
-            sign_in.CONSENT_TEXT_VERSION
+            CONSENT_VERSION
         )
 
         assert entered.headers["location"] == "/preferences"

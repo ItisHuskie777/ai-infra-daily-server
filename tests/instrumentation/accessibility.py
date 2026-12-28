@@ -11,9 +11,12 @@ Each check returns the problems it found as text, as the invariant checks do.
 
 Limits, stated so that a pass is not read as more than it is. Colours are the six-
 and three-digit hex forms, which is all the template uses; any other form is an
-error here and not a pass. A `<style>` block is read for rules on a bare tag name
-only. Images as backgrounds, opacity and what a client does in dark mode are not
-modelled. The language check knows Chinese from English and nothing else."""
+error here and not a pass. A `<style>` block is read for selectors made of tags,
+classes and attributes, for custom properties of `:root` and for the rules of the dark
+scheme, which are applied when a page is asked for in it. Rules with another
+pseudo-class or another media query are passed over. Images as backgrounds, opacity and
+colours a client changes by itself are not modelled. The language check knows Chinese
+from English and nothing else."""
 
 import itertools
 import re
@@ -31,7 +34,14 @@ DEFAULT_TEXT = "#000000"
 DEFAULT_BACKGROUND = "#ffffff"
 
 _HEX = re.compile(r"^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$")
-_RULE = re.compile(r"([a-zA-Z][a-zA-Z0-9]*)\s*\{([^}]*)\}")
+_RULE = re.compile(r"([^{}]+)\{([^{}]*)\}")
+_MEDIA = re.compile(r"@media([^{]*)\{((?:[^{}]*\{[^{}]*\})*)[^{}]*\}")
+_DARK = "prefers-color-scheme: dark"
+_VARIABLE = re.compile(r"var\((--[\w-]+)\)")
+_SIMPLE = re.compile(r"\.[\w-]+|\[[^\]]+\]|[a-zA-Z][a-zA-Z0-9]*")
+_IMPORTANT = "!important"
+# These leave the question to the element around.
+_PASSED_ON = frozenset({"inherit", "transparent", "currentcolor"})
 _VOID = frozenset({"meta", "br", "img", "hr", "link", "input"})
 _UNSEEN = frozenset({"head", "title", "style", "script"})
 _HEADINGS = ("h1", "h2", "h3", "h4", "h5", "h6")
@@ -161,35 +171,128 @@ class _TreeBuilder(HTMLParser):
         self._open.children.append(data)
 
 
-class Page:
-    """A parsed email with what its tags and its style block declare."""
+@dataclass(frozen=True)
+class Rule:
+    # From the outermost element to the one that the rule is for.
+    steps: tuple[tuple[str, ...], ...]
+    declared: dict[str, str]
 
-    def __init__(self, html: str) -> None:
+    @property
+    def weight(self) -> tuple[int, int]:
+        parts = [part for step in self.steps for part in step]
+        strong = sum(part[0] in ".[" for part in parts)
+
+        return strong, len(parts) - strong
+
+    def is_for(self, node: Node) -> bool:
+        if not _is_like(node, self.steps[-1]):
+            return False
+
+        around = iter(node.ancestors()[1:])
+
+        return all(
+            any(_is_like(ancestor, step) for ancestor in around)
+            for step in reversed(self.steps[:-1])
+        )
+
+
+def _is_like(node: Node, step: tuple[str, ...]) -> bool:
+    for part in step:
+        if part[0] == ".":
+            matches = part[1:] in node.attributes.get("class", "").split()
+        elif part[0] == "[":
+            name, separator, value = part[1:-1].partition("=")
+            given = node.attributes.get(name)
+            matches = given is not None and separator in {"", "="}
+            matches = matches and (separator == "" or given == value.strip("\"'"))
+        else:
+            matches = node.tag == part.lower()
+
+        if not matches:
+            return False
+
+    return True
+
+
+def _rules(css: str) -> list[Rule]:
+    """`a > b` is read as `a b`, which is enough for these templates."""
+
+    found: list[Rule] = []
+
+    for selectors, body in _RULE.findall(css):
+        for selector in selectors.split(","):
+            steps = selector.replace(">", " ").split()
+            parsed = [tuple(_SIMPLE.findall(step)) for step in steps]
+
+            if steps and all(
+                "".join(parts) == step
+                for parts, step in zip(parsed, steps, strict=True)
+            ):
+                found.append(Rule(tuple(parsed), declarations(body)))
+
+    return found
+
+
+class Page:
+    """A parsed page with what its tags and its style blocks declare, in the light or
+    in the dark scheme."""
+
+    def __init__(self, html: str, *, is_dark: bool = False) -> None:
         builder = _TreeBuilder()
         builder.feed(html)
         builder.close()
         self.root = builder.root
         self.nodes = self.root.walk()
-        self._rules: dict[str, dict[str, str]] = {}
+        css = " ".join(node.text for node in self.nodes if node.tag == "style")
+        self.has_dark = _DARK in css
 
-        for node in self.nodes:
-            if node.tag == "style":
-                for tag, body in _RULE.findall(node.text):
-                    self._rules.setdefault(tag.lower(), {}).update(declarations(body))
+        plain = _MEDIA.sub(
+            lambda media: media[2] if is_dark and _DARK in media[1] else "", css
+        )
+
+        self._rules = _rules(plain)
+        self._variables: dict[str, str] = {}
+
+        for selectors, body in _RULE.findall(plain):
+            if selectors.strip() == ":root":
+                self._variables.update(declarations(body))
 
     def declared(self, node: Node) -> dict[str, str]:
-        """The style block's rule for the tag, overridden by the inline style."""
+        """What the rules for the element say, the inline style after them, and what is
+        marked as important last."""
+
+        matching = sorted(
+            (rule for rule in self._rules if rule.is_for(node)),
+            key=lambda rule: rule.weight,
+        )
+
+        layers = [
+            *(rule.declared for rule in matching),
+            declarations(node.attributes.get("style", "")),
+        ]
+
+        plain: dict[str, str] = {}
+        important: dict[str, str] = {}
+
+        for layer in layers:
+            for name, value in layer.items():
+                if value.endswith(_IMPORTANT):
+                    important[name] = value.removesuffix(_IMPORTANT).strip()
+                else:
+                    plain[name] = value
 
         return {
-            **self._rules.get(node.tag, {}),
-            **declarations(node.attributes.get("style", "")),
+            name: _VARIABLE.sub(
+                lambda match: self._variables.get(match[1], match[0]), value
+            )
+            for name, value in {**plain, **important}.items()
         }
 
     def text_colour(self, node: Node) -> str:
         for ancestor in node.ancestors():
             colour = self.declared(ancestor).get("color")
 
-            if colour is not None:
+            if colour is not None and colour not in _PASSED_ON:
                 return colour
 
         return DEFAULT_TEXT
@@ -199,7 +302,7 @@ class Page:
             declared = self.declared(ancestor)
             colour = declared.get("background-color", declared.get("background"))
 
-            if colour is not None:
+            if colour is not None and colour not in _PASSED_ON:
                 return colour
 
         return DEFAULT_BACKGROUND
@@ -383,9 +486,11 @@ def problems(html: str) -> list[str]:
     """Every check that needs the HTML part alone."""
 
     page = Page(html)
+    dark = low_contrast(Page(html, is_dark=True)) if page.has_dark else []
 
     return [
         *low_contrast(page),
+        *(f"in the dark scheme: {problem}" for problem in dark),
         *images_without_alternative(page),
         *unclear_links(page),
         *heading_problems(page),
