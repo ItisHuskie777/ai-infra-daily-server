@@ -11,6 +11,7 @@ import hashlib
 import hmac
 import json
 import secrets
+import ssl
 import time
 from collections import Counter
 from collections.abc import AsyncGenerator
@@ -138,6 +139,7 @@ class _Code:
 @dataclass
 class FakeIdentityProvider:
     port: int = 0
+    scheme: str = "http"
     private: rsa.RSAPrivateKey = field(
         default_factory=lambda: rsa.generate_private_key(65_537, 2_048)
     )
@@ -161,7 +163,7 @@ class FakeIdentityProvider:
 
     @property
     def issuer(self) -> str:
-        return f"http://127.0.0.1:{self.port}/realm"
+        return f"{self.scheme}://127.0.0.1:{self.port}/realm"
 
     def rotate(self, key_id: str) -> None:
         self.private = rsa.generate_private_key(65_537, 2_048)
@@ -295,8 +297,10 @@ class FakeIdentityProvider:
 
 
 @asynccontextmanager
-async def running() -> AsyncGenerator[FakeIdentityProvider]:
-    provider = FakeIdentityProvider()
+async def running(
+    tls: ssl.SSLContext | None = None,
+) -> AsyncGenerator[FakeIdentityProvider]:
+    provider = FakeIdentityProvider(scheme="http" if tls is None else "https")
 
     async def serve(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         head = (await reader.readuntil(b"\r\n\r\n")).decode("latin-1").split("\r\n")
@@ -320,7 +324,7 @@ async def running() -> AsyncGenerator[FakeIdentityProvider]:
         await writer.drain()
         writer.close()
 
-    server = await asyncio.start_server(serve, "127.0.0.1", 0)
+    server = await asyncio.start_server(serve, "127.0.0.1", 0, ssl=tls)
     provider.port = server.sockets[0].getsockname()[1]
 
     yield provider

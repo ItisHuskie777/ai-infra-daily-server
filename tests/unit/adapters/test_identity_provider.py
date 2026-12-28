@@ -1,9 +1,11 @@
 import asyncio
 import json
+import ssl
 from collections.abc import AsyncGenerator
 from datetime import UTC
 from datetime import datetime
 from datetime import timedelta
+from pathlib import Path
 
 import pytest
 
@@ -16,6 +18,7 @@ from app.adapters.identity_provider import OidcProvider
 from app.adapters.identity_provider import ProviderError
 from app.result import OnSuccess
 from app.result import is_error
+from tests.fakes import certificates
 from tests.fakes import identity_provider as fake
 from tests.fakes.clock import SteppingClock
 from tests.fakes.identity_provider import FakeIdentityProvider
@@ -44,6 +47,7 @@ def _open(
     *,
     secret: str = fake.CLIENT_SECRET,
     is_private_allowed: bool = True,
+    ca_file: str = "",
 ) -> OidcProvider:
     return identity_provider.create(
         clock=clock,
@@ -52,6 +56,7 @@ def _open(
         client_secret=secret,
         redirect_uri=REDIRECT,
         is_private_allowed=is_private_allowed,
+        ca_file=ca_file,
     )
 
 
@@ -249,7 +254,8 @@ class TestExchange:
         claims = await _login(wrong, remote)
         await wrong.close()
 
-        record = logs.interface_record(caplog, message)
+        assert claims is ProviderError.CLIENT_REFUSED
+
         record = logs.interface_record(
             caplog, "The identity provider refuses this service."
         )
@@ -321,6 +327,27 @@ class TestExchange:
         assert at_once == 12
         assert answers.count(ProviderError.BUSY) == 200
         assert answers.count(ProviderError.CODE_REFUSED) == 100
+
+
+class TestCertificate:
+    async def test_the_authority_of_the_company_is_believed_only_when_named(
+        self, tmp_path: Path, clock: SteppingClock
+    ) -> None:
+        authority, certificate, key = certificates.make(tmp_path / "tls")
+        tls = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
+        tls.load_cert_chain(certificate, key)
+
+        async with fake.running(tls) as remote:
+            named = _open(remote, clock, ca_file=str(authority))
+            unnamed = _open(remote, clock)
+
+            claims = await _login(named, remote)
+            url = await _start(unnamed)
+            await named.close()
+            await unnamed.close()
+
+        assert not is_error(claims)
+        assert url is ProviderError.UNAVAILABLE
 
 
 class TestPrivateAddress:

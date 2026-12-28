@@ -18,7 +18,10 @@ from app.adapters.id_token import Claims
 from app.models import ReaderLanguage
 from app.repositories.system_flags import SystemFlag
 from app.web import access
+from app.web import account_mail
 from app.web import oidc
+from app.web.account_mail import AccountMailError
+from app.web.account_mail import MailReason
 from app.web.oidc import OidcError
 from tests.fakes import identity_provider as fake
 from tests.fakes.identity_provider import person
@@ -802,6 +805,19 @@ class TestWithoutMail:
         assert (answer.status_code, answer.headers["location"]) == (303, "/login")
         assert await company.site.value("SELECT count(*) FROM outbox") == 0
         assert await company.site.value("SELECT count(*) FROM users") == 0
+
+    @pytest.mark.parametrize("reason", [MailReason.SIGN_UP, MailReason.LOGIN])
+    async def test_whoever_asks_for_such_a_mail_gets_none(
+        self, company: Company, reason: MailReason
+    ) -> None:
+        """Also a route that somebody adds later."""
+
+        asked = await account_mail.request(
+            company.site.ctx, reason=reason, email=ANN, ip="192.0.2.1", nonce="n"
+        )
+
+        assert asked is AccountMailError.SWITCHED_OFF
+        assert await company.site.value("SELECT count(*) FROM outbox") == 0
 
     @pytest.mark.parametrize("path", ["/", "/login"])
     async def test_the_pages_have_one_button(self, company: Company, path: str) -> None:
