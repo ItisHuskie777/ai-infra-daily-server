@@ -40,7 +40,7 @@ from datetime import datetime
 from datetime import timedelta
 from pathlib import Path
 
-import asyncpg
+import asyncpg  # type: ignore[import-untyped]
 import httpx
 
 from app import metrics

@@ -99,7 +99,12 @@ def running(
     port = free_port()
     settings = _SETTINGS | ({} if durable else _FAST) | dict(changes or {})
     options = [f"-c {name}={value}" for name, value in settings.items()]
-    control = [programs / "pg_ctl", f"--pgdata={folder / 'data'}", "--silent", "-w"]
+    control = [
+        str(programs / "pg_ctl"),
+        f"--pgdata={folder / 'data'}",
+        "--silent",
+        "-w",
+    ]
 
     try:
         _create(programs, folder, password)

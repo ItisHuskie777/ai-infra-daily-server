@@ -51,7 +51,8 @@ build-backend = "hatchling.build"
 path = "app/version.py"
 
 [tool.hatch.build.targets.wheel]
-packages = ["app"]
+packages = ["app", "scripts"]
+explicit_package_bases = true
 
 [tool.ruff]
 line-length = 88
@@ -79,7 +80,8 @@ python_version = "3.14"
 strict = true
 implicit_reexport = true
 warn_unreachable = true
-packages = ["app"]
+packages = ["app", "scripts"]
+explicit_package_bases = true
 plugins = ["pydantic.mypy"]
 
 [[tool.mypy.overrides]]

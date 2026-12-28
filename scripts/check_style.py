@@ -194,7 +194,7 @@ def _shape(tree: ast.Module, name: str) -> list[str]:
 
 
 def _first_line(node: ast.stmt) -> int:
-    decorators = getattr(node, "decorator_list", [])
+    decorators: list[ast.expr] = getattr(node, "decorator_list", [])
 
     return min([node.lineno, *(entry.lineno for entry in decorators)])
 
