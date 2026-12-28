@@ -47,7 +47,7 @@ Alert `AidContentRunsFailing`; `lease_lost` has an alert of its own. By the outc
 
 | Outcome | Meaning | Action |
 | --- | --- | --- |
-| `gated` | The edition was too thin, or too much of it was made without the model | Read `detail`. Look at the model below, then at the sources |
+| `gated` | The edition was too thin, or too much of it was made without the model | Read `detail`. Look at the model below, then at the sources. `far_below_median` never means a quiet week: many sources failed, or few entries came of many items |
 | `deadline` | The run was not done after 45 minutes | Find the slow stage in `aid_content_stage_seconds`. Summaries that were finished are kept, so the next run has less to do |
 | `lease_lost` | Another run took over | See below |
 | `failed`, `crashed`, `abandoned` | An error, or the process was killed | The log has it. Exit code 3 is the configuration; `OOMKilled` is memory |

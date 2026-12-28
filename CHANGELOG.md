@@ -46,6 +46,11 @@ Items, digests, feedback and secrets are not taken along.
 - The text part of the digest has its section headings as written, with a line under them, and a
   heading over the questions. Upper case is read letter by letter by some screen readers.
 - The review of the pool is asked for only when the pool has changed.
+- The length of the digest is a number of stories and no longer one per section: the top
+  stories first, the rest in brief.
+- "More of this" and "less of this" move the weights of the source and the topics. They add no
+  words of the headline to the keywords.
+- A keyword is found at the beginning of a word: `rag` no longer finds `storage`.
 
 ### Removed
 

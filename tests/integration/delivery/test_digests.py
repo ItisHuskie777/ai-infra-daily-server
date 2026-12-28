@@ -48,9 +48,9 @@ class TestMorning:
         stored = json.loads(str((await world.delivery("ann"))["placements_json"]))
 
         assert stored[:3] == [
-            ["event-0", "item-0", "models", 0, "top"],
-            ["event-7", "item-7", "models", 1, "top"],
-            ["event-1", "item-1", "research", 2, "top"],
+            ["event-0", "item-0", "models", 0, "top", 0],
+            ["event-1", "item-1", "research", 1, "top", 1],
+            ["event-2", "item-2", "infrastructure", 2, "top", 2],
         ]
 
     async def test_no_batch_is_above_the_limits_of_the_provider(
@@ -92,6 +92,23 @@ class TestWhatWasReceived:
         skipped = await world.delivery("ann", "2026-12-08")
         assert (skipped["state"], skipped["error"]) == ("skipped", "nothing_new")
         assert world.recipients == ["ann", "new"]
+
+    async def test_a_story_told_by_another_event_yesterday_is_not_sent_again(
+        self, world: DeliveryWorld
+    ) -> None:
+        await world.add_user("ann")
+        await world.add_edition(entries=3)
+        await world.morning()
+        await world.advance(days=1)
+
+        await world.add_edition(
+            "next", first=10, entries=3, pairs=[("event-1", "event-11")]
+        )
+
+        await world.morning()
+
+        sent = await _placed(world, "ann", "2026-12-08")
+        assert sent == {"event-10", "event-12"}
 
     async def test_a_story_comes_back_only_with_enough_that_is_new(
         self, world: DeliveryWorld

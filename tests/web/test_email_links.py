@@ -190,7 +190,7 @@ class TestUnsubscribeWithoutToken:
 
 
 class TestFeedback:
-    async def test_more_of_a_story_teaches_topic_words_and_source(
+    async def test_more_of_a_story_teaches_its_topic_and_its_source(
         self, site: Site
     ) -> None:
         user_id, _ = await _reader(site)
@@ -204,7 +204,8 @@ class TestFeedback:
         user = await site.ctx.users.find_by_id(user_id)
         assert user is not None
         assert answer.status_code == 200
-        assert "quantised" in user.interests.keywords_include
+        # The lists of words are the reader's own.
+        assert user.interests.keywords_include == ()
 
         assert list(user.interests.topic_weights.values()) == [
             1 + settings.TOPIC_WEIGHT_STEP
@@ -307,8 +308,6 @@ class TestFeedback:
         user = await site.ctx.users.find_by_id(user_id)
         assert user is not None
         assert len(user.interests.keywords_include) == preferences.MAX_ENTRIES
-        assert "quantised" in user.interests.keywords_include
-        assert "word0" not in user.interests.keywords_include
 
     async def test_a_forged_and_a_foreign_and_an_unknown_link_look_the_same(
         self, site: Site

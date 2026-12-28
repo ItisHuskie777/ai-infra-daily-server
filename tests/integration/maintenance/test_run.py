@@ -9,6 +9,7 @@ from types import MappingProxyType
 import pytest
 
 from app import settings
+from app.maintenance import keywords
 from app.maintenance import run
 from app.maintenance.batches import Batches
 from app.maintenance.context import MaintenanceContext
@@ -238,6 +239,23 @@ class TestKeywords:
         await self._add_readers(ctx, words, words, words, '{"topics": ["tpu"]}')
 
         assert await self._recount(ctx) == [("tpu", 4), ("cuda", 3)]
+
+    async def test_a_count_that_was_interrupted_leaves_the_old_one(
+        self, ctx: MaintenanceContext, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(keywords, "_PAGE", 3)
+        await ctx.keywords.replace([("rdma", 9)])
+        cuda = '{"topics": ["cuda"]}'
+        rdma = '{"topics": ["rdma"]}'
+        await self._add_readers(ctx, cuda, cuda, cuda, rdma, rdma, rdma)
+        stops = iter([False, True])
+        batches = Batches(lambda: next(stops))
+
+        await keywords.recount(ctx, await ctx.database.now(), batches)
+
+        found = await ctx.database.fetch_all("SELECT keyword, users FROM pool_keywords")
+        assert found == [{"keyword": "rdma", "users": 9}]
+        assert batches.rows == 0
 
     @pytest.mark.parametrize("damaged", ["", "[]", '{"topics": 5}', "{"])
     async def test_a_damaged_row_costs_only_its_own_words(

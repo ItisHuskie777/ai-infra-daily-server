@@ -16,7 +16,6 @@ from app.delivery.select import Choice
 from app.delivery.select import History
 from app.delivery.select import Taste
 from app.delivery.select import choose
-from app.delivery.select import score
 from app.keys import DerivedKey
 from app.models import DigestSection
 from app.models import DigestStyle
@@ -54,7 +53,7 @@ def item_ids(item_ids_json: str) -> frozenset[str]:
 
 
 def sections_under_budget(choice: Choice, recipient: Recipient) -> int:
-    budget = settings.DIGEST_EVENTS_PER_CATEGORY[recipient.digest_style]
+    budget = settings.DIGEST_PER_SECTION[recipient.digest_style]
     counts = Counter(placement.entry.section for placement in choice.placements)
 
     return sum(counts[section] < budget for section in DigestSection)
@@ -71,6 +70,8 @@ def _placed_tiers(placements_json: str) -> list[tuple[str, StoryTier]]:
 
 
 def _placements_json(choice: Choice) -> str:
+    """The fields of `Placement` are explained there."""
+
     return json.dumps(
         [
             [
@@ -79,6 +80,7 @@ def _placements_json(choice: Choice) -> str:
                 placement.entry.section.value,
                 placement.position,
                 placement.tier.value,
+                placement.rank,
             ]
             for placement in choice.placements
         ],
@@ -140,6 +142,7 @@ def history_of(received: Collection[str], summarised: Summarised) -> History:
         item_ids=frozenset(id for entry in known for id in entry.item_ids),
         title_keys=frozenset(entry.title_key for entry in known if entry.title_key),
         event_ids=frozenset(key[0] for key in summaries if key not in summarised),
+        received=frozenset(event_id for event_id, _ in summaries),
     )
 
 
@@ -167,17 +170,13 @@ def pins_for(
 
 
 def _in_one_email(
-    choice: Choice, edition: PreparedEdition, *, taste: Taste, language: ReaderLanguage
+    choice: Choice, edition: PreparedEdition, language: ReaderLanguage
 ) -> Choice:
-    """Without the stories that would make the email too long: the brief ones with the
-    lowest score first, whatever their section, then the last of the top ones. What is
-    left out here is not stored as received, so it can come tomorrow."""
+    """Without the stories that would make the email too long, the highest rank first.
+    What is left out here is not stored as received, so it can come tomorrow."""
 
-    # The first has the lowest score. The lead is never left out.
-    candidates = sorted(
-        choice.placements[1:],
-        key=lambda one: (one.tier is StoryTier.TOP, score(one.entry, taste)),
-    )
+    # The lead has the rank 0 and is never left out.
+    candidates = sorted(choice.placements[1:], key=lambda one: one.rank, reverse=True)
 
     sizes = {
         placement.entry.event_id: render.story_bytes(
@@ -224,20 +223,18 @@ def build(
 ) -> tuple[DeliveryPins, Choice] | None:
     """None when the edition has nothing new for the reader. It uses no clock."""
 
-    taste = taste_of(recipient)
-
     choice = choose(
         edition.entries,
         similar=edition.similar,
         unpublished=unpublished,
-        taste=taste,
+        taste=taste_of(recipient),
         history=history,
     )
 
     if len(choice.placements) == 0:
         return None
 
-    choice = _in_one_email(choice, edition, taste=taste, language=recipient.language)
+    choice = _in_one_email(choice, edition, recipient.language)
 
     pins = pins_for(
         choice,

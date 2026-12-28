@@ -229,10 +229,8 @@ _PAGES = PageTexts(
         FeedbackSignal.MUTE_SOURCE: "Leave it out",
     },
     signal_effects={
-        FeedbackSignal.MORE_LIKE_THIS: "Its topics, its source and the words of its "
-        "headline will count for more.",
-        FeedbackSignal.LESS_LIKE_THIS: "Its topics, its source and the words of its "
-        "headline will count for less.",
+        FeedbackSignal.MORE_LIKE_THIS: "Its topics and its source will count for more.",
+        FeedbackSignal.LESS_LIKE_THIS: "Its topics and its source will count for less.",
         FeedbackSignal.MUTE_SOURCE: "Nothing more from the source of this story.",
     },
     your_answer="Your answer: {answer}",

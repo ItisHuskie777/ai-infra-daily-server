@@ -133,10 +133,11 @@ class ContentWorld:
 
         now = self.clock.now()
         defaults = source_policy.default_sources()
-        await self.ctx.sources.seed(defaults, now=now)
 
-        for source in defaults:
-            await self.ctx.sources.set_enabled(source.id, enabled=False, now=now)
+        await self.ctx.sources.seed(
+            [source.model_copy(update={"enabled": False}) for source in defaults],
+            now=now,
+        )
 
         await self.add_source("alpha")
 

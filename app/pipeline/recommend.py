@@ -5,8 +5,10 @@ from datetime import datetime
 from app import settings
 from app.models import EventWithItems
 from app.models import Interests
+from app.models import ItemKind
 from app.models import Model
 from app.models import Source
+from app.models import StoredItem
 from app.models import Topic
 
 _NEUTRAL_WEIGHT = 1.0
@@ -52,6 +54,11 @@ class EventSignals(Model):
     distinct_sources: int
     text_length: int
     age_hours: float
+    has_primary: bool = False
+
+
+def has_primary(items: Sequence[StoredItem]) -> bool:
+    return any(item.kind is ItemKind.PRIMARY for item in items)
 
 
 def signals_for(
@@ -76,6 +83,7 @@ def signals_for(
         distinct_sources=len({item.source_id for item in event.items}),
         text_length=sum(len(item.text) for item in event.items),
         age_hours=max(0.0, (now - newest).total_seconds() / _SECONDS_PER_HOUR),
+        has_primary=has_primary(event.items),
     )
 
 
@@ -102,10 +110,11 @@ def freshness(age_hours: float) -> float:
     return float(0.5 ** (max(age_hours, 0.0) / settings.FRESHNESS_HALF_LIFE_HOURS))
 
 
-def substance(text_length: int) -> float:
-    """Holds back events with next to no body text; there is nothing to summarise."""
+def substance(text_length: int, *, has_primary: bool) -> float:
+    """Holds back events with next to no body text; there is nothing to summarise. An
+    announcement at its source is news however short its feed tells it."""
 
-    if text_length < settings.THIN_CONTENT_CHARACTERS:
+    if text_length < settings.THIN_CONTENT_CHARACTERS and not has_primary:
         return settings.THIN_CONTENT_FACTOR
 
     return 1.0
@@ -118,7 +127,7 @@ def score(signals: EventSignals, interests: Interests) -> float:
         * topic_affinity(signals.topics, interests.topic_weights)
         * coverage_boost(signals.distinct_sources)
         * freshness(signals.age_hours)
-        * substance(signals.text_length)
+        * substance(signals.text_length, has_primary=signals.has_primary)
     )
 
 

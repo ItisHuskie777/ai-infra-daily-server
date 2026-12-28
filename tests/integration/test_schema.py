@@ -31,6 +31,7 @@ _TABLES = {
     "deliveries",
     "edition_entries",
     "edition_pairs",
+    "edition_rules",
     "editions",
     "email_events",
     "event_summaries",

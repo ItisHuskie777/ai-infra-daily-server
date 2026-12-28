@@ -223,10 +223,8 @@ _PAGES = PageTexts(
         FeedbackSignal.MUTE_SOURCE: "不再看",
     },
     signal_effects={
-        FeedbackSignal.MORE_LIKE_THIS: "这条内容的主题、来源和标题里的关键词，"
-        "以后会更受重视。",
-        FeedbackSignal.LESS_LIKE_THIS: "这条内容的主题、来源和标题里的关键词，"
-        "以后会排得更靠后。",
+        FeedbackSignal.MORE_LIKE_THIS: "以后会多选这个主题和这个来源的内容。",
+        FeedbackSignal.LESS_LIKE_THIS: "以后会少选这个主题和这个来源的内容。",
         FeedbackSignal.MUTE_SOURCE: "以后不会再出现这个来源的内容。",
     },
     your_answer="你的回答：{answer}",

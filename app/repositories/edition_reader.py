@@ -2,6 +2,7 @@ from collections.abc import Sequence
 from datetime import datetime
 
 from app.adapters.database import ImplementsDatabase
+from app.adapters.database import Row
 from app.models import Model
 from app.repositories import _common
 from app.timestamps import from_iso
@@ -29,7 +30,11 @@ class StoredEntry(Model):
 class StoredEdition(Model):
     head: EditionHead
     entries: tuple[StoredEntry, ...]
+    # The entries that are alike, of which one mail shows one.
     pairs: tuple[tuple[str, str], ...]
+    # Those of which a reader who had one has had the other. One of the two can be an
+    # event of an earlier edition.
+    repeats: tuple[tuple[str, str], ...] = ()
 
 
 class SummarisedItems(Model):
@@ -37,6 +42,10 @@ class SummarisedItems(Model):
     signature: str
     item_ids_json: str
     title_key: str
+
+
+def _pair(row: Row) -> tuple[str, str]:
+    return str(row["event_a"]), str(row["event_b"])
 
 
 class EditionReader:
@@ -87,7 +96,8 @@ class EditionReader:
         )
 
         pairs = await self._db.fetch_all(
-            "SELECT event_a, event_b FROM edition_pairs WHERE edition_id = ?",
+            "SELECT event_a, event_b, is_repeat FROM edition_pairs "
+            "WHERE edition_id = ?",
             (edition_id,),
         )
 
@@ -98,7 +108,8 @@ class EditionReader:
                 released_at=from_iso(head["released_at"]),
             ),
             entries=tuple(StoredEntry.model_validate(dict(row)) for row in rows),
-            pairs=tuple((str(row["event_a"]), str(row["event_b"])) for row in pairs),
+            pairs=tuple(_pair(row) for row in pairs),
+            repeats=tuple(_pair(row) for row in pairs if row["is_repeat"] == 1),
         )
 
     async def unpublished_events(self, edition_id: str) -> frozenset[str]:

@@ -118,3 +118,14 @@ class TestFence:
 
     def test_the_rule_names_the_tag(self) -> None:
         assert OPENING in _untrusted.RULE
+
+
+def test_a_text_of_a_megabyte_is_cut() -> None:
+    """Also when nothing but tags are in it."""
+
+    assert _untrusted.fence("a" * 1_000_000) == (
+        f"{OPENING}{'a' * _untrusted.TITLE_LIMIT}{CLOSING}"
+    )
+
+    assert _untrusted.fence("abc", limit=2) == f"{OPENING}ab{CLOSING}"
+    assert len(_untrusted.fence(OPENING * 100_000)) < 400

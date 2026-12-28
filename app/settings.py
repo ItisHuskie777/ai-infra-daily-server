@@ -163,6 +163,8 @@ REDDIT_CLIENT_SECRET = _text("REDDIT_CLIENT_SECRET")
 POOL_PER_SECTION = _integer("POOL_PER_SECTION", 100, low=1, high=10_000)
 POOL_PER_TOPIC = _integer("POOL_PER_TOPIC", 30, low=0, high=10_000)
 POOL_MAX_EVENTS = _integer("POOL_MAX_EVENTS", 600, low=1, high=10_000)
+# Events that one source alone reports. One that floods its feed takes no more places.
+POOL_EVENTS_PER_SOURCE = 60
 POOL_KEYWORDS_MAX = _integer("POOL_KEYWORDS_MAX", 200, low=0, high=10_000)
 POOL_KEYWORD_MIN_USERS = _integer("POOL_KEYWORD_MIN_USERS", 5, low=1, high=1_000_000)
 # Places inside POOL_MAX_EVENTS kept for keyword matches, and per topic after them.
@@ -174,8 +176,12 @@ EDITION_MIN_ENTRIES = _integer("EDITION_MIN_ENTRIES", 20, low=1, high=10_000)
 EDITION_MIN_SECTIONS_WITH_ENTRIES = _integer(
     "EDITION_MIN_SECTIONS_WITH_ENTRIES", 3, low=1, high=7
 )
-# Of the median entry count of the last seven days' editions.
+# Of the median entry count of the last two days' editions. An edition below it is
+# published when the news is few, and refused when the run is at fault.
 EDITION_MIN_MEDIAN_RATIO = _decimal("EDITION_MIN_MEDIAN_RATIO", 0.5, low=0, high=1)
+EDITION_MAX_SOURCE_FAILURE_RATIO = _decimal(
+    "EDITION_MAX_SOURCE_FAILURE_RATIO", 0.3, low=0, high=1
+)
 EDITION_MAX_SUMMARY_FAILURE_RATIO = _decimal(
     "EDITION_MAX_SUMMARY_FAILURE_RATIO", 0.2, low=0, high=1
 )
@@ -285,10 +291,15 @@ SAME_ORIGIN_SIMILARITY_THRESHOLD = 0.80
 THREAD_SIMILARITY_THRESHOLD = 0.72
 DUPLICATE_SIMILARITY_THRESHOLD = 0.95
 INDIVIDUAL_VOICE_MIN_SHARE = 0.3
-# Per category, forum-only events and events from one source beyond these counts only
-# fill places that nothing better takes.
-COMMUNITY_EVENTS_PER_CATEGORY = 3
-EVENTS_PER_SOURCE_PER_CATEGORY = 2
+# The part of a digest that one section, one leading source, and forums alone may take.
+# What is beyond it fills only places that nothing else takes. A section that the reader
+# asks for more of may take more.
+DIGEST_SECTION_SHARE = 0.3
+DIGEST_SOURCE_SHARE = 0.12
+DIGEST_COMMUNITY_SHARE = 0.2
+# What an entry has to matter to the reader: the judgement of the model, moved by the
+# reader's words and weights. The scale given to the model puts news above it.
+MIN_READER_RELEVANCE = 0.3
 # Tracing a Chinese article back to what it was translated from: the linked pages read
 # per article, the articles tried per event, and the steps followed along a chain (a
 # translation of a report of an announcement is two steps).
@@ -311,8 +322,18 @@ THIN_CONTENT_CHARACTERS = 200
 THIN_CONTENT_FACTOR = 0.4
 # Events this close to one already chosen repeat a story; they are held back.
 REDUNDANCY_SIMILARITY_THRESHOLD = 0.66
-# Events per category; a category with less news shows what it has.
-DIGEST_EVENTS_PER_CATEGORY = {"brief": 10, "balanced": 15, "deep": 20}
+# Stories with their summary, and all stories. In the long digest the rest is what
+# brings each section to its number, not what scores best.
+DIGEST_TOP_STORIES = {"brief": 5, "balanced": 8, "deep": 12}
+DIGEST_MAX_STORIES = {"brief": 15, "balanced": 28, "deep": 70}
+DIGEST_LONG_PER_SECTION = 10
+# What a section should at least hold in a digest of this length; the count of thin
+# sections compares with it.
+DIGEST_PER_SECTION = {"brief": 1, "balanced": 1, "deep": DIGEST_LONG_PER_SECTION}
+# A follow-up of a story counts as news to those who had the story when this many
+# sources carry it, all of them this long after the last report of the earlier one.
+FOLLOW_UP_MIN_SOURCES = 3
+FOLLOW_UP_AFTER_HOURS = 24
 SUMMARY_CONCURRENCY = 5
 RANK_CONCURRENCY = 4
 # A story already sent comes back only with this many new items, or a new report from a
@@ -426,6 +447,7 @@ OPTIONAL: dict[Command, tuple[str, ...]] = {
         "EDITION_MIN_ENTRIES",
         "EDITION_MIN_SECTIONS_WITH_ENTRIES",
         "EDITION_MIN_MEDIAN_RATIO",
+        "EDITION_MAX_SOURCE_FAILURE_RATIO",
         "EDITION_MAX_SUMMARY_FAILURE_RATIO",
         "EDITION_MAX_HEURISTIC_RATIO",
         "CANARY_HOLD_MINUTES",
