@@ -118,6 +118,7 @@ class PageTexts:
     regions: Mapping[str, str]
     zone_names: Mapping[str, str]
     language: str
+    language_hint: str
     length: str
     styles: Mapping[DigestStyle, str]
     style_hints: Mapping[DigestStyle, str]

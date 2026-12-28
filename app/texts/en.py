@@ -144,6 +144,7 @@ _PAGES = PageTexts(
     },
     zone_names={},
     language="Language",
+    language_hint="Of the emails and these pages. Stories keep their own.",
     length="Length",
     styles={
         DigestStyle.BRIEF: "Short",

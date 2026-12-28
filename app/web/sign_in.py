@@ -65,6 +65,10 @@ class SignedIn(Model):
     email: str
 
 
+def consent_language(version: str) -> ReaderLanguage | None:
+    return _CONSENTS.get(version)
+
+
 async def find_link(ctx: WebContext, *, token: str, nonce: str) -> OnSuccess[OpenToken]:
     """The account a link would open. It uses nothing up."""
 

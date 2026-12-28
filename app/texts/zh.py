@@ -141,6 +141,7 @@ _PAGES = PageTexts(
         "Asia/Tokyo": "东京",
     },
     language="语言",
+    language_hint="用于邮件和这些页面。新闻内容保留原来的语言。",
     length="篇幅",
     styles={
         DigestStyle.BRIEF: "短",
