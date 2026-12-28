@@ -135,8 +135,8 @@ CREATE TABLE edition_entries (
   topics_json TEXT NOT NULL,
   item_ids_json TEXT NOT NULL,
   signals_json TEXT NOT NULL,
-  html_fragment TEXT NOT NULL,
-  text_fragment TEXT NOT NULL,
+  -- What the reader sees, as plain fields: `EntryView` in `app/models.py`.
+  view_json TEXT NOT NULL,
   title_key TEXT NOT NULL,
   unpublished INTEGER NOT NULL DEFAULT 0 CHECK (unpublished IN (0, 1)),
   PRIMARY KEY (edition_id, event_id)

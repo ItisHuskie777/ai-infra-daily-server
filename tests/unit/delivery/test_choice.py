@@ -81,7 +81,7 @@ def _ids(
         history=history,
     )
 
-    return [int(entry.event_id[-2:]) for entry, _ in choice.placements]
+    return [int(entry.event_id[-2:]) for entry, *_ in choice.placements]
 
 
 class TestScore:
@@ -168,7 +168,7 @@ class TestChoose:
             history=History(),
         )
 
-        assert [entry.event_id for entry, _ in choice.placements] == ["low", "high"]
+        assert [entry.event_id for entry, *_ in choice.placements] == ["low", "high"]
         assert choice.lead == high
 
     def test_one_story_told_twice_is_kept_once(self) -> None:

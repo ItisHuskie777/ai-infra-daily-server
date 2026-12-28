@@ -156,8 +156,8 @@ CREATE TABLE edition_entries (
   topics_json TEXT COLLATE "C" NOT NULL,
   item_ids_json TEXT COLLATE "C" NOT NULL,
   signals_json TEXT COLLATE "C" NOT NULL,
-  html_fragment TEXT COLLATE "C" NOT NULL,
-  text_fragment TEXT COLLATE "C" NOT NULL,
+  -- What the reader sees, as plain fields: `EntryView` in `app/models.py`.
+  view_json TEXT COLLATE "C" NOT NULL,
   title_key TEXT COLLATE "C" NOT NULL,
   unpublished INTEGER NOT NULL DEFAULT 0 CHECK (unpublished IN (0, 1)),
   PRIMARY KEY (edition_id, event_id)

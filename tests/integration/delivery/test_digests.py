@@ -48,9 +48,9 @@ class TestMorning:
         stored = json.loads(str((await world.delivery("ann"))["placements_json"]))
 
         assert stored[:3] == [
-            ["event-0", "item-0", "models", 0],
-            ["event-7", "item-7", "models", 1],
-            ["event-1", "item-1", "research", 0],
+            ["event-0", "item-0", "models", 0, "top"],
+            ["event-7", "item-7", "models", 1, "top"],
+            ["event-1", "item-1", "research", 0, "top"],
         ]
 
     async def test_no_batch_is_above_the_limits_of_the_provider(

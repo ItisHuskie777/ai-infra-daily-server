@@ -60,8 +60,8 @@ class TestPublish:
             "business",
         }
 
-        assert all("A scripted headline" in str(row["html_fragment"]) for row in rows)
-        assert all("example.org" in str(row["text_fragment"]) for row in rows)
+        assert all("A scripted headline" in str(row["view_json"]) for row in rows)
+        assert all("example.org" in str(row["view_json"]) for row in rows)
 
     async def test_the_signals_of_an_entry_hold_what_delivery_reads(
         self, content: ContentWorld
@@ -224,9 +224,7 @@ class TestSummaries:
 
         await content.run()
 
-        rows = await content.rows(
-            "SELECT html_fragment, text_fragment FROM edition_entries"
-        )
+        rows = await content.rows("SELECT view_json FROM edition_entries")
 
         assert "evil.example" not in json.dumps(rows)
 
@@ -463,5 +461,5 @@ class TestEnd:
         result = await content.run()
 
         assert result.figures.entries == FULL_EDITION
-        rows = await content.rows("SELECT html_fragment FROM edition_entries")
+        rows = await content.rows("SELECT view_json FROM edition_entries")
         assert "beta.example.org" not in json.dumps(rows)
