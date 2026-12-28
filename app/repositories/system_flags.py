@@ -7,6 +7,7 @@ from typing import override
 from app.adapters.database import ImplementsDatabase
 from app.models import Model
 from app.repositories._common import from_iso
+from app.repositories._common import to_iso
 
 
 class SystemFlag(StrEnum):
@@ -33,6 +34,11 @@ class ImplementsSystemFlagRepository(ABC):
 
     @abstractmethod
     async def change(self, flag: SystemFlag, *, is_set: bool, actor: str) -> None: ...
+
+    @abstractmethod
+    async def set_unless_changed(self, seen: SystemFlagState, *, actor: str) -> bool:
+        """Sets a flag that was clear when it was seen. False when somebody has changed
+        it since: another worker, or an operator, whose word counts."""
 
 
 class SystemFlagRepository(ImplementsSystemFlagRepository):
@@ -81,3 +87,20 @@ class SystemFlagRepository(ImplementsSystemFlagRepository):
             "updated_at = excluded.updated_at, updated_by = excluded.updated_by",
             (flag, int(is_set), actor),
         )
+
+    @override
+    async def set_unless_changed(self, seen: SystemFlagState, *, actor: str) -> bool:
+        changed = await self._db.execute(
+            "INSERT INTO system_flags (name, value, updated_at, updated_by) "
+            "VALUES (?, 1, app_now(), ?) "
+            "ON CONFLICT (name) DO UPDATE SET value = 1, "
+            "updated_at = excluded.updated_at, updated_by = excluded.updated_by "
+            "WHERE system_flags.value = 0 AND system_flags.updated_at = ?",
+            (
+                seen.flag,
+                actor,
+                "" if seen.updated_at is None else to_iso(seen.updated_at),
+            ),
+        )
+
+        return changed == 1

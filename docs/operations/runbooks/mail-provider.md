@@ -14,14 +14,25 @@ Find out who set the flag:
 SELECT name, value, updated_at, updated_by FROM system_flags;
 ```
 
-An operator: ask them. A worker: over the last 1,000 digests, hard bounces were above
-`BOUNCE_PAUSE_RATIO` (5 %) or complaints above `COMPLAINT_PAUSE_RATIO` (0.3 %). Resuming
-without knowing why harms the sending domain, and the provider may close the account.
+An operator: ask them. A worker (`aid deliver`): of the digests sent in the last 20 hours, or since
+the flag was last changed, `BOUNCE_PAUSE_RATIO` (3 %) bounced or `COMPLAINT_PAUSE_RATIO` (0.06 %)
+drew a complaint. The provider may close the account from 4 % and 0.08 %
+([its limits](https://resend.com/docs/knowledge-base/account-quotas-and-limits), read 2026-12-28),
+so do not resume without knowing why. Fewer than five bounces or two complaints never pause, and
+in a large service fewer than 0.1 % and 0.01 % of all mail. Temporary bounces count too. The alert
+comes at half of it. Account mail is judged by the same rule and pauses sign-up instead
+([service-unavailable.md](service-unavailable.md#sign-up-is-paused)).
+
+The log line "Mail paused: too many bounces or complaints." has the numbers. The addresses are in
+the provider's log only:
 
 - Bounces: does one domain stand out in the provider's log? A company domain that refuses
-  everything is a blocklist or a filter there; talk to its administrators. Many unknown
-  addresses mean that people who left are still subscribed. Put their addresses into a file,
-  one in each line, copy it into a pod, since the command reads it there, and remove them:
+  everything is a blocklist or a filter there; talk to its administrators.
+- Bounces that are temporary: automatic replies can be reported as such, for example in a holiday
+  week. `ContentRejected` or `MessageTooLarge` is about the digest itself: look at what it held.
+- Bounces of many unknown addresses: people who left are still subscribed. Put their addresses
+  into a file, one in each line, copy it into a pod, since the command reads it there, and
+  remove them:
 
   ```bash
   pod=$(kubectl -n ai-infra-daily get pods -l app.kubernetes.io/name=aid-api \
@@ -35,18 +46,32 @@ without knowing why harms the sending domain, and the provider may close the acc
   whether many people were signed up at once who had not asked for it.
 
 Addresses that bounced hard or complained are suppressed already, so the same ones do not
-count again. When the cause is dealt with:
+bounce again. An address with several temporary bounces gets no digests for `SOFT_BOUNCE_HOLD_DAYS`
+and then goes on by itself. When the cause is dealt with:
 
 ```bash
 aid admin resume delivery_paused --actor <name>
 ```
 
-An address suppressed by mistake, or one that works again, gets mail after
-`aid admin user unsuppress <email> --actor <name>`. A reader who was suspended can sign in
+Only digests sent after that count from then on. Events about the earlier ones may still come for
+hours and do not pause it again.
+
+An address suppressed by mistake, or one that works again, is on two lists. Remove it from both,
+or the provider goes on refusing it and the service suppresses it again:
+
+1. On the page "Suppressions" of the provider, for the whole account.
+2. `aid admin user unsuppress <email> --actor <name>`.
+
+ A reader who was suspended can sign in
 after `aid admin user unsuspend <email> --actor <name>`. The digests start only when they sign up
 again and press "Subscribe". Both are written to the audit log.
 
-Watch the ratios for the next hour. If the workers pause again, leave it.
+Watch `aid_mail_unwelcome_level` for the next hour; at 1 the workers pause. If they do so again,
+leave it.
+
+Gmail reports complaints to nobody but the owner of the domain, in
+[Postmaster Tools](https://postmaster.google.com). No alert covers them: look there when readers of
+Gmail or Google Workspace stop getting digests.
 
 ## The provider refuses or is away
 
@@ -95,6 +120,19 @@ does not see bounces now.
 
 When it works again, let the provider repeat the events it kept. An event that comes twice is
 recognised.
+
+## The hourly limit of account mail is reached
+
+Alert `AidAccountMailLimitReached`. `SIGNUP_MAILS_PER_HOUR` was used up for one kind of mail, and
+whoever asks is told to try again later, whatever the address. The limit starts anew at the full
+hour.
+
+- `sign_up` after an announcement: these are people. Raise the limit as in
+  [rollout.md](../rollout.md#sign-ups-at-once).
+- `sign_up` without one: probably abuse. See
+  [Sign-up is paused](service-unavailable.md#sign-up-is-paused).
+- `login`: somebody asks for logins of many addresses. Readers with a browser they used before have
+  a limit of their own (`known_browser`) and still get in.
 
 ## Login mail is waiting
 

@@ -1103,8 +1103,8 @@
     {
       "id": 18,
       "type": "timeseries",
-      "title": "Bounces and complaints, share of what was sent",
-      "description": "Over six hours. The workers pause themselves at 5 % bounces or 0.3 % complaints of the last 1,000 digests.",
+      "title": "Bounces and complaints, part of the way to the pause",
+      "description": "Of the last 20 hours. At 100 % the workers pause digests or sign-up, at 50 % an alert is raised.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -1130,7 +1130,7 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "hard bounces"
+              "options": "bounces"
             },
             "properties": [
               {
@@ -1180,8 +1180,8 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum(increase(aid_email_events_total{type=\"bounced_hard\"}[6h])) / sum(increase(aid_deliveries_total{state=\"sent\"}[6h]))",
-          "legendFormat": "hard bounces",
+          "expr": "max(aid_mail_unwelcome_level{event=\"bounce\"})",
+          "legendFormat": "bounces",
           "instant": false
         },
         {
@@ -1190,7 +1190,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum(increase(aid_email_events_total{type=\"complained\"}[6h])) / sum(increase(aid_deliveries_total{state=\"sent\"}[6h]))",
+          "expr": "max(aid_mail_unwelcome_level{event=\"complaint\"})",
           "legendFormat": "complaints",
           "instant": false
         }

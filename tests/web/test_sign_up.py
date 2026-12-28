@@ -10,10 +10,12 @@ import httpx
 import pytest
 
 from app import keys
+from app import mail_budgets
 from app import settings
 from app.adapters.database import ImplementsDatabase
 from app.adapters.database import Params
 from app.adapters.database import Row
+from app.mail_budgets import MailBudget
 from app.repositories.suppressions import SuppressionReason
 from app.repositories.system_flags import SystemFlag
 from app.web import access
@@ -212,6 +214,27 @@ class TestSignUp:
         assert (await site.ask(site.browser(), "/login", BOB)).status_code == 303
         assert await site.value("SELECT count(*) FROM users") == 1
 
+    async def test_while_sign_up_is_paused_no_page_sends_a_confirmation(
+        self, site: Site
+    ) -> None:
+        """A flood of invented addresses would go on by way of the login page."""
+
+        await site.ask(site.browser(), "/signup", ANN)
+        await site.member(BOB)
+
+        await site.ctx.system_flags.change(
+            SystemFlag.SIGNUP_PAUSED, is_set=True, actor="ops"
+        )
+
+        before = await _mails_of(site, "confirm")
+        logins = await _mails_of(site, "login")
+        pending = await site.ask(site.browser(), "/login", ANN)
+        member = await site.ask(site.browser(), "/login", BOB)
+
+        assert await _mails_of(site, "confirm") == before
+        assert await _mails_of(site, "login") == logins + 1
+        assert (pending.status_code, pending.text) == (member.status_code, member.text)
+
     async def test_an_unsubscribed_reader_can_start_again_with_a_new_consent(
         self, site: Site
     ) -> None:
@@ -254,6 +277,73 @@ class TestEqualAnswers:
                 )
 
         assert len(seen) == 1
+
+    @pytest.mark.parametrize("is_paused", [False, True])
+    @pytest.mark.parametrize("path", ["/signup", "/login", "/unsubscribe"])
+    async def test_a_spent_budget_gives_every_address_one_answer_and_no_mail(
+        self,
+        store: ImplementsDatabase,
+        monkeypatch: pytest.MonkeyPatch,
+        path: str,
+        *,
+        is_paused: bool,
+    ) -> None:
+        monkeypatch.setattr(settings, "SIGNUP_MAILS_PER_HOUR", 1)
+        watched = StatementLog(store)
+
+        async with open_site(watched) as site:
+            await _with_every_state(site)
+
+            for budget in MailBudget:
+                await site.ctx.rate_limits.add(
+                    keys.mac(
+                        site.ctx.keys.rate_limit[0],
+                        mail_budgets.bucket(*mail_budgets.of_all_mail(budget)),
+                    ),
+                    window=datetime.now(UTC).replace(minute=0, second=0, microsecond=0),
+                    amount=1,
+                )
+
+            await site.ctx.system_flags.change(
+                SystemFlag.SIGNUP_PAUSED, is_set=is_paused, actor="ops"
+            )
+
+            seen: set[tuple[object, ...]] = set()
+
+            for state in _STATES:
+                watched.statements.clear()
+                answer = await site.ask(site.browser(), path, f"{state}@example.org")
+
+                seen.add(
+                    (
+                        answer.status_code,
+                        answer.text,
+                        answer.headers.get("set-cookie"),
+                        tuple(watched.statements),
+                    )
+                )
+
+            mails = await site.value("SELECT count(*) FROM outbox")
+
+        assert len(seen) == 1
+        assert next(iter(seen))[0] in {429, 503}
+        assert mails == 0
+
+    async def test_a_login_says_nothing_of_the_spent_budget_of_sign_ups(
+        self, site: Site, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Only an address that never confirmed needs that budget for a login."""
+
+        await _with_every_state(site)
+        monkeypatch.setattr(settings, "SIGNUP_MAILS_PER_HOUR", 1)
+        await site.ask(site.browser(), "/signup", ANN)
+
+        answers = [
+            await site.ask(site.browser(), "/login", f"{state}@example.org")
+            for state in ("unknown", "pending", "active")
+        ]
+
+        assert len({(answer.status_code, answer.text) for answer in answers}) == 1
 
     async def test_the_page_tells_everybody_why_a_mail_may_not_come(
         self, site: Site
@@ -313,6 +403,31 @@ class TestLimits:
 
         assert {answer.status_code for answer in answers} == {303}
         assert await site.value("SELECT count(*) FROM outbox") == 3
+
+    async def test_what_follows_a_plus_sign_gives_nobody_more_mails(
+        self, site: Site
+    ) -> None:
+        answers = [
+            await site.ask(
+                site.browser(peer=f"198.51.100.{number}"),
+                "/signup",
+                f"ann+{number}@example.org",
+            )
+            for number in range(settings.SIGNUP_MAILS_PER_ADDRESS_PER_DAY + 5)
+        ]
+
+        assert {answer.status_code for answer in answers} == {303}
+
+        assert await site.value("SELECT count(*) FROM outbox") == (
+            settings.SIGNUP_MAILS_PER_ADDRESS_PER_DAY
+        )
+
+        await site.ask(site.browser(), "/signup", "+ann@example.org")
+        await site.ask(site.browser(), "/signup", BOB)
+
+        assert await site.value("SELECT count(*) FROM outbox") == (
+            settings.SIGNUP_MAILS_PER_ADDRESS_PER_DAY + 2
+        )
 
     async def test_a_dropped_request_leaves_the_last_link_working(
         self, site: Site
@@ -545,9 +660,13 @@ class TestLimits:
         for number in range(3):
             address = f"reader{number}@example.org"
 
-            for path in ("/signup", "/login"):
+            # The member had one of the two mails.
+            for path, status in (
+                ("/signup", 303 if number < 1 else 429),
+                ("/login", 303),
+            ):
                 answer = await site.ask(site.browser(), path, address)
-                assert answer.status_code == 303
+                assert answer.status_code == status
 
         assert await _mails_of(site, "confirm") == 2
 
@@ -568,7 +687,8 @@ class TestLimits:
         monkeypatch.setattr(settings, "SIGNUP_MAILS_PER_HOUR", 1)
         await site.ask(site.browser(), "/login", "active@example.org")
 
-        await site.ask(site.browser(), "/login", ANN)
+        refused = await site.ask(site.browser(), "/login", ANN)
+        assert refused.status_code == 429
         dropped = await _mails_of(site, "login")
         await site.ask(member, "/login", ANN)
 

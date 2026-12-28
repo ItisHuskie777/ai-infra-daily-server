@@ -1,3 +1,4 @@
+from app import keys
 from app import logging
 from app.repositories.users import User
 from app.repositories.users import UserStatus
@@ -32,15 +33,26 @@ async def delete(ctx: WebContext, user_id: str, *, actor: str = _SELF) -> bool:
 
 
 async def export(ctx: WebContext, user: User) -> dict[str, object]:
-    data = await ctx.account_data.export(user.id)
+    data = await ctx.account_data.export(
+        user.id,
+        email_hmacs=() if user.email is None else keys.macs(ctx.keys.email, user.email),
+    )
 
     return {"exported_at": ctx.clock.now().isoformat(), **data.model_dump(mode="json")}
 
 
-async def unsubscribe(ctx: WebContext, user_id: str) -> None:
-    """Succeeds for every user id, known or not, and as often as it is asked."""
+async def unsubscribe(ctx: WebContext, user_id: str) -> bool:
+    """As often as it is asked. False when the account is gone: a link in an old mail
+    then stops nothing, though its reader may have signed up again under a new id."""
 
     async with ctx.database.atomic():
+        user = await ctx.users.lock(user_id)
+
+        if user is None or user.status is UserStatus.DELETED:
+            logger.info("Unsubscribed from an account that is gone.")
+
+            return False
+
         changed = await ctx.users.change_status(
             user_id, UserStatus.UNSUBSCRIBED, only_from=(UserStatus.ACTIVE,)
         )
@@ -53,3 +65,5 @@ async def unsubscribe(ctx: WebContext, user_id: str) -> None:
             )
 
     logger.info("Unsubscribed.", extra={"user_id": user_id, "is_change": changed})
+
+    return True
