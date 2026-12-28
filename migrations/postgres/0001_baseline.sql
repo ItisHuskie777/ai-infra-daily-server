@@ -297,7 +297,9 @@ CREATE TABLE suppressions (
   reason TEXT COLLATE "C" NOT NULL
     CHECK (reason IN ('hard_bounce', 'soft_bounce', 'complaint', 'invalid_address',
       'manual')),
-  created_at TEXT COLLATE "C" NOT NULL
+  created_at TEXT COLLATE "C" NOT NULL,
+  -- Set for a hold after soft bounces, which stops digests only. NULL is for good.
+  expires_at TEXT COLLATE "C"
 );
 
 CREATE TABLE user_sources (
@@ -366,6 +368,7 @@ CREATE TABLE send_batches (
 );
 CREATE INDEX send_batches_open ON send_batches (available_at)
   WHERE state IN ('pending', 'sending');
+CREATE INDEX send_batches_sent ON send_batches (finished_at) WHERE state = 'sent';
 
 -- One mail to one address. It is claimed and fenced like a delivery, and is worthless
 -- once the token in it has expired. No user stands behind a mail to an unknown address.
@@ -427,11 +430,17 @@ CREATE TABLE email_events (
   type TEXT COLLATE "C" NOT NULL
     CHECK (type IN ('sent', 'delivered', 'delayed', 'hard_bounce', 'soft_bounce',
       'complaint', 'failed')),
-  created_at TEXT COLLATE "C" NOT NULL
+  created_at TEXT COLLATE "C" NOT NULL,
+  -- When the provider took the mail, by its own account, and from which domain of ours.
+  mail_sent_at TEXT COLLATE "C",
+  sender_domain TEXT COLLATE "C"
 );
 CREATE INDEX email_events_user ON email_events (user_id);
 -- For the daily purge: three months hold some millions of events.
 CREATE INDEX email_events_created ON email_events (created_at);
+-- For the automatic pause, which every worker decides on at every tick.
+CREATE INDEX email_events_unwelcome ON email_events (mail_sent_at)
+  WHERE type IN ('hard_bounce', 'soft_bounce', 'complaint');
 
 -- Append-only: no role of the service may change a row, and only the purge deletes.
 CREATE TABLE audit_log (

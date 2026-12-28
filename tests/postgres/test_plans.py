@@ -17,6 +17,7 @@ from app.adapters.postgres import PostgresDatabase
 from app.repositories.deliveries import ClaimedDelivery
 from app.repositories.deliveries import DeliveryPins
 from app.repositories.deliveries import DeliveryRepository
+from app.repositories.mail_reputation import MailReputationRepository
 from app.repositories.outbox_sending import OutboxMail
 from app.repositories.outbox_sending import OutboxSendingRepository
 from app.repositories.send_batches import SendBatch
@@ -305,3 +306,95 @@ async def test_a_claim_reads_the_first_in_turn_and_not_the_whole_backlog(
         0,
         100,
     ]
+
+
+_AFTER_A_MORNING = """
+INSERT INTO users (id, email, status, timezone, delivery_hour, digest_style,
+  jitter_slot, created_at, updated_at)
+SELECT 'user-' || n, n || '@example.org', 'active', 'UTC', 8, 'brief', 0, '', ''
+FROM generate_series(1, 2000) n;
+
+INSERT INTO send_batches (id, state, available_at, created_at, finished_at)
+SELECT 'batch-' || day || '-' || n, 'sent', '', '', app_now_plus(-86400 * day)
+FROM generate_series(0, 29) day, generate_series(1, 20) n;
+
+INSERT INTO deliveries (id, user_id, local_date, state, batch_id, available_at,
+  due_at, expires_at, created_at)
+SELECT 'user-' || n || ':' || day, 'user-' || n, 'day-' || day, 'sent',
+  'batch-' || day || '-' || 1 + n % 20, '', '', '', ''
+FROM generate_series(1, 2000) n, generate_series(0, 29) day;
+
+INSERT INTO email_events (id, provider_event_id, provider_message_id, type,
+  created_at, mail_sent_at, sender_domain)
+SELECT 'event-' || day || '-' || n, 'event-' || day || '-' || n, 'mail-' || n,
+  CASE WHEN n % 50 = 0 THEN 'soft_bounce' ELSE 'delivered' END, '',
+  app_now_plus(-86400 * day), 'news.example.org'
+FROM generate_series(1, 4000) n, generate_series(0, 29) day;
+
+INSERT INTO rate_limits (bucket_hmac, window_start, count)
+SELECT 'bucket-' || n, app_now(), 1 FROM generate_series(1, 20000) n;
+"""
+
+
+class _Watched(PostgresDatabase):
+    """Answers, and keeps what it was asked."""
+
+    def __init__(self, url: str) -> None:
+        super().__init__(url)
+        self.asked: list[tuple[str, Params]] = []
+
+    @override
+    async def fetch_one(self, sql: str, params: Params = ()) -> Row | None:
+        self.asked.append((sql, params))
+
+        return await super().fetch_one(sql, params)
+
+
+async def test_the_watch_reads_no_table_from_end_to_end(postgres_url: str) -> None:
+    """Every worker asks at every tick, over three months of events."""
+
+    connection = await asyncpg.connect(postgres_url)
+    await connection.execute(_AFTER_A_MORNING)
+    await connection.execute("VACUUM ANALYZE")
+    database = _Watched(postgres_url)
+    mail = MailReputationRepository(database)
+    since = await database.now() - timedelta(hours=12)
+    database.asked.clear()
+
+    reported = await mail.reported_of_others("mail.example.org", since=since)
+    digests = await mail.digests_sent(since=since)
+    await mail.reported_of("mail.example.org", since=since)
+    await mail.account_mails_sent(("bucket-1", "bucket-2"), since=since)
+
+    plans = [
+        json.loads(
+            await connection.fetchval(
+                f"EXPLAIN (FORMAT JSON) {postgres.translate(sql)}", *params
+            )
+        )
+        for sql, params in database.asked
+    ]
+
+    await connection.close()
+    await database.close()
+
+    text = json.dumps(plans)
+    assert (reported.bounces, digests, len(plans)) == (80, 2_000, 4)
+    assert "email_events_unwelcome" in text
+    assert "send_batches_sent" in text
+
+    # The outbox is empty here, and a scan of it is the best plan.
+    for table in ("email_events", "send_batches", "deliveries", "rate_limits"):
+        assert not _is_scanned(plans, table)
+
+
+def _is_scanned(plan: object, table: str) -> bool:
+    match plan:
+        case {"Node Type": "Seq Scan", "Relation Name": name} if name == table:
+            return True
+        case dict():
+            return any(_is_scanned(part, table) for part in plan.values())
+        case list():
+            return any(_is_scanned(part, table) for part in plan)
+        case _:
+            return False

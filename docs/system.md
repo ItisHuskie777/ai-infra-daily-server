@@ -114,7 +114,9 @@ What the provider's answer means for a batch:
 After three failures in a row a worker waits, twice as long each time up to five minutes, and
 then asks with one request at a time. After 20 refusals in a row it stops for five minutes too.
 
-Delivery pauses itself when bounces or complaints among the last 1,000 digests pass a limit.
+The workers pause the digests, or sign-up, when too many of the digests or of the account mails
+of the last 20 hours bounced or drew a complaint (`app/delivery/watch.py`). A mail counts by the
+time it was sent, however late the provider reports on it.
 
 ## Accounts and links
 

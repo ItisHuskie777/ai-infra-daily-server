@@ -267,7 +267,8 @@ CREATE TABLE suppressions (
   reason TEXT NOT NULL
     CHECK (reason IN ('hard_bounce', 'soft_bounce', 'complaint', 'invalid_address',
       'manual')),
-  created_at TEXT NOT NULL
+  created_at TEXT NOT NULL,
+  expires_at TEXT
 );
 
 CREATE TABLE user_sources (
@@ -330,6 +331,7 @@ CREATE TABLE send_batches (
 );
 CREATE INDEX send_batches_open ON send_batches (available_at)
   WHERE state IN ('pending', 'sending');
+CREATE INDEX send_batches_sent ON send_batches (finished_at) WHERE state = 'sent';
 
 -- One mail to one address. It is claimed and fenced like a delivery, and is worthless
 -- once the token in it has expired. No user stands behind a mail to an unknown address.
@@ -388,11 +390,15 @@ CREATE TABLE email_events (
   type TEXT NOT NULL
     CHECK (type IN ('sent', 'delivered', 'delayed', 'hard_bounce', 'soft_bounce',
       'complaint', 'failed')),
-  created_at TEXT NOT NULL
+  created_at TEXT NOT NULL,
+  mail_sent_at TEXT,
+  sender_domain TEXT
 );
 CREATE INDEX email_events_user ON email_events (user_id);
 -- For the daily purge: three months hold some millions of events.
 CREATE INDEX email_events_created ON email_events (created_at);
+CREATE INDEX email_events_unwelcome ON email_events (mail_sent_at)
+  WHERE type IN ('hard_bounce', 'soft_bounce', 'complaint');
 
 CREATE TABLE audit_log (
   id TEXT NOT NULL PRIMARY KEY,

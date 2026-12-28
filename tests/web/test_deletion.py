@@ -7,6 +7,7 @@ from app import keys
 from app.adapters.database import ImplementsDatabase
 from app.repositories import account_data
 from app.repositories.suppressions import SuppressionReason
+from app.web import account
 from tests.web.site import ANN
 from tests.web.site import BOB
 from tests.web.site import ORIGIN
@@ -29,9 +30,6 @@ _SQLITE_POINTERS = (
     "pragma_foreign_key_list(m.name) k "
     "WHERE m.type = 'table' AND k.\"table\" = 'users'"
 )
-# Hashes under a key of the service, kept so that a deleted address gets no mail and an
-# hourly limit cannot be reset by deleting the account.
-_KEPT = {"suppressions"}
 
 
 async def _columns(store: ImplementsDatabase, kind: str) -> set[tuple[str, str]]:
@@ -61,7 +59,7 @@ async def _user_tables(store: ImplementsDatabase) -> set[str]:
         if column == "user_id" or "email" in column or column in {"ip", "address"}
     }
 
-    return (named | await _pointing_at_users(store, kind)) - _KEPT
+    return (named | await _pointing_at_users(store, kind)) - account_data.KEPT
 
 
 async def _fill(site: Site) -> str:
@@ -241,9 +239,47 @@ async def _session(site: Site, user_id: str) -> str:
 
 
 async def test_the_export_has_every_table_of_the_user(site: Site) -> None:
-    await _fill(site)
+    user_id = await _fill(site)
+    browser = await site.member()
+    await site.ctx.suppressions.hold(keys.mac(site.ctx.keys.email[1], ANN), days=3)
+    await site.store.execute("UPDATE users SET soft_bounces = 3, canary = 1")
 
-    exported = (await (await site.member()).get("/api/me/export")).json()
+    await site.ctx.audit_log.add(
+        "entry", actor="Olga Operator", action="user.canary", target=user_id
+    )
 
-    assert set(exported) - {"exported_at"} == await _user_tables(site.store)
+    answer = await browser.get("/api/me/export")
+
+    exported = answer.json()
+
+    assert set(exported) - {"exported_at"} == (
+        await _user_tables(site.store) | account_data.KEPT
+    )
+
     assert all(rows for table, rows in exported.items())
+    assert exported["users"][0]["soft_bounces"] == 3
+    assert exported["users"][0]["canary"] is True
+    assert exported["suppressions"][0]["reason"] == "soft_bounce"
+    assert exported["audit_log"][0]["action"] == "user.canary"
+    assert "Olga" not in answer.text
+
+
+async def test_deleting_through_the_api_forgets_the_browser_too(site: Site) -> None:
+    browser = await site.member()
+    token = (await browser.get("/api/me")).json()["csrf_token"]
+
+    await browser.delete("/api/me", headers={**ORIGIN, "x-csrf-token": token})
+
+    assert dict(browser.cookies) == {}
+
+
+async def test_unsubscribing_tells_when_the_account_is_gone(site: Site) -> None:
+    user_id = await _fill(site)
+
+    first = await account.unsubscribe(site.ctx, user_id)
+    again = await account.unsubscribe(site.ctx, user_id)
+    await account.delete(site.ctx, user_id)
+
+    assert (first, again) == (True, True)
+    assert not await account.unsubscribe(site.ctx, user_id)
+    assert not await account.unsubscribe(site.ctx, "nobody")
