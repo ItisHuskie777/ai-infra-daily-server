@@ -8,6 +8,7 @@ from datetime import timedelta
 
 import pytest
 
+from app import keys
 from app import logging
 from app import settings
 from app.adapters.email import BatchFailure
@@ -166,7 +167,7 @@ class TestNotAccepted:
         after = await world.delivery("ann")
         assert world.recipients == ["ann"]
         assert before["link_kid"] is not None
-        assert after["link_kid"] == delivery.keyrings().link[0].kid
+        assert after["link_kid"] == delivery.keyrings().link[0].id
 
     async def test_an_account_deleted_while_the_batch_was_refused_ends_its_digest(
         self, world: DeliveryWorld
@@ -692,6 +693,32 @@ class TestChangedWhileBuilt:
         (message,) = world.email.batches.delivered
         assert ">Story 3<" not in message.html
         assert ">Story 4<" in message.html
+
+    async def test_an_address_suppressed_under_an_older_key_gets_no_digest(
+        self, world: DeliveryWorld, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        mac = keys.macs(delivery.keyrings().email, "ann@example.org")[0]
+
+        async def suppress() -> None:
+            await world.database.execute(
+                "INSERT INTO suppressions (email_hmac, reason, created_at) "
+                "VALUES (?, 'hard_bounce', app_now())",
+                (mac,),
+            )
+
+        monkeypatch.setattr(
+            settings,
+            "EMAIL_HMAC_KEYS",
+            ("a-new-key-" + "k" * 32, *settings.EMAIL_HMAC_KEYS),
+        )
+
+        self._before_storing(monkeypatch, suppress)
+        await _ready(world, "ann")
+
+        await world.deliver()
+
+        assert world.recipients == []
+        assert (await world.delivery("ann"))["error"] == "suppressed"
 
     async def test_an_address_that_was_given_up_gets_no_digest(
         self, world: DeliveryWorld, monkeypatch: pytest.MonkeyPatch
