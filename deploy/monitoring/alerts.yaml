@@ -123,28 +123,33 @@ groups:
             rendering was not repeatable, which is a fault of the program.
           runbook: docs/operations/runbooks/mail-provider.md#a-batch-ended-in-a-conflict
 
-      # Half of the ratios at which the workers pause themselves (0.05 and 0.003).
+      # The workers pause digests or sign-up at 1. The level has the least number of mails
+      # in it, so this rule needs none and works for a hundred readers too, where one
+      # complaint is half the way. It covers the last 20 hours, or the time since the flag was
+      # last changed.
       - alert: AidBouncesOrComplaintsRising
-        expr: |
-          (
-            sum(increase(aid_email_events_total{type="bounced_hard"}[6h]))
-              / sum(increase(aid_deliveries_total{state="sent"}[6h])) > 0.025
-            or
-            sum(increase(aid_email_events_total{type="complained"}[6h]))
-              / sum(increase(aid_deliveries_total{state="sent"}[6h])) > 0.0015
-          )
-          and on () sum(increase(aid_deliveries_total{state="sent"}[6h])) > 500
-        for: 5m
+        expr: max by (mail, event) (aid_mail_unwelcome_level) >= 0.5
+        for: 1m
         labels:
           severity: ticket
         annotations:
-          summary: Bounces or complaints are half way to the limit that pauses delivery.
+          summary: Bounces or complaints are half way to the limit that pauses digests or sign-up.
+          description: "Mail: {{ $labels.mail }}, by {{ $labels.event }}: {{ $value | humanizePercentage }} of the limit."
           runbook: docs/operations/runbooks/mail-provider.md#delivery-is-paused
+
+      - alert: AidAccountMailLimitReached
+        expr: sum by (budget) (increase(aid_account_mail_limited_total[15m])) > 0
+        labels:
+          severity: ticket
+        annotations:
+          summary: An hourly limit of account mail is reached, and people are told to try again later.
+          description: "Limit: {{ $labels.budget }}."
+          runbook: docs/operations/runbooks/mail-provider.md#the-hourly-limit-of-account-mail-is-reached
 
       # Without the events the automatic pause is blind.
       - alert: AidProviderEventsMissing
         expr: |
-          sum(increase(aid_deliveries_total{state="sent"}[2h])) > 500
+          sum(increase(aid_deliveries_total{state="sent"}[2h])) > 20
           unless on () sum(increase(aid_email_events_total[2h])) > 0
         for: 30m
         labels:
@@ -314,11 +319,12 @@ groups:
           summary: A process has used nearly all its database connections for five minutes.
           runbook: docs/operations/runbooks/service-unavailable.md#the-database-is-slow-or-away
 
+      # Set by the workers when the account mail bounces, or by an operator.
       - alert: AidSignupPaused
         expr: max(aid_flag{name="signup_paused"}) == 1
-        for: 1h
+        for: 1m
         labels:
           severity: ticket
         annotations:
-          summary: Sign-up has been paused for an hour.
+          summary: Sign-up is paused.
           runbook: docs/operations/runbooks/service-unavailable.md#sign-up-is-paused

@@ -90,14 +90,15 @@ class RecipientRepository:
         return found
 
     async def suppressed(self, email_hmacs: Sequence[str]) -> set[str]:
-        """The ones of `email_hmacs` that must get no mail."""
+        """The ones of `email_hmacs` that must get no digest now, held ones included."""
 
         found: set[str] = set()
 
         for hmacs in _common.id_lists(email_hmacs):
             rows = await self._db.fetch_all(
                 "SELECT email_hmac FROM suppressions "  # nosec B608
-                f"WHERE email_hmac IN ({_common.placeholders(len(hmacs))})",
+                f"WHERE email_hmac IN ({_common.placeholders(len(hmacs))}) "
+                "AND (expires_at IS NULL OR expires_at > app_now())",
                 hmacs,
             )
 

@@ -664,8 +664,8 @@ RECORDS: tuple[Record, ...] = (
             "budget": "`sign_up`, `login`, `known_browser` or `unsubscribe`",
             "limit": "SIGNUP_MAILS_PER_HOUR",
         },
-        "No more account mail of this kind goes out this hour; the pages say what they "
-        "always say.",
+        "The last account mail of this kind has gone out for this hour. Whoever asks "
+        "now is told to try again later, whatever the address.",
         "anomaly",
     ),
     Record(
@@ -832,14 +832,17 @@ RECORDS: tuple[Record, ...] = (
     Record(
         "app.delivery.watch",
         "error",
-        "Digests paused: too many bounces or complaints.",
+        "Mail paused: too many bounces or complaints.",
         {
-            "sends": "digests looked at",
-            "bounces": "hard bounces among them",
-            "complaints": "complaints among them",
+            "flag": "`delivery_paused` or `signup_paused`",
+            "sends": "digests or account mails sent in the last 20 hours or since "
+            "the flag was last changed",
+            "bounces": "those of them that bounced, softly too",
+            "complaints": "those of them that drew a complaint",
+            "dropped": "confirmation mails that waited and are not sent",
         },
         "The ratio passed BOUNCE_PAUSE_RATIO or COMPLAINT_PAUSE_RATIO. An operator "
-        "resumes with `aid admin resume delivery_paused`.",
+        "resumes with `aid admin resume <flag>`.",
         "anomaly",
     ),
     Record(

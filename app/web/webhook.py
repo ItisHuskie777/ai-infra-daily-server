@@ -3,6 +3,7 @@ import binascii
 import hashlib
 import hmac
 from collections.abc import Sequence
+from datetime import UTC
 from datetime import datetime
 from typing import override
 
@@ -37,6 +38,12 @@ _TYPES = {
     # The provider has the address on its own list, after a hard bounce or a complaint.
     "email.suppressed": EmailEventType.HARD_BOUNCE,
 }
+# Faults of the mail and not of the address: another mail may get through. They count
+# for the automatic pause like every bounce. See
+# https://resend.com/docs/dashboard/emails/email-bounces (read 2026-12-28).
+_REFUSED_CONTENT = frozenset(
+    {"ContentRejected", "MessageTooLarge", "AttachmentRejected", "MessageRejected"}
+)
 _METRIC_NAMES = {
     EmailEventType.DELIVERED: "delivered",
     EmailEventType.HARD_BOUNCE: "bounced_hard",
@@ -57,10 +64,14 @@ class WebhookError(ServiceError):
 
 class _Bounce(pydantic.BaseModel):
     type: str = ""
+    subtype: str = pydantic.Field(default="", alias="subType")
 
 
 class _Data(pydantic.BaseModel):
     email_id: str = ""
+    # When the provider took the mail; the field beside `type` is the time of the event.
+    created_at: str = ""
+    sender: str = pydantic.Field(default="", alias="from")
     to: tuple[str, ...] = ()
     bounce: _Bounce = _Bounce()
 
@@ -148,16 +159,33 @@ def _parsed(body: bytes) -> _Event | None:
         return None
 
 
+def _is_refused_content(event: _Event) -> bool:
+    return event.data.bounce.subtype in _REFUSED_CONTENT
+
+
 def _type_of(event: _Event) -> EmailEventType | None:
     if event.type == "email.bounced":
         # The other types are `Transient` and `Undetermined`, which may pass.
         return (
             EmailEventType.HARD_BOUNCE
-            if event.data.bounce.type == "Permanent"
+            if event.data.bounce.type == "Permanent" and not _is_refused_content(event)
             else EmailEventType.SOFT_BOUNCE
         )
 
     return _TYPES.get(event.type)
+
+
+def _sent_at(event: _Event, *, now: datetime) -> datetime:
+    """Without a time that can be read, the mail counts as sent now, so that the event
+    is not lost to the automatic pause."""
+
+    try:
+        sent_at = datetime.fromisoformat(event.data.created_at)
+    except ValueError:
+        # NOTE: The datetime module has no parser that does not raise.
+        return now
+
+    return min(now, sent_at if sent_at.tzinfo else sent_at.replace(tzinfo=UTC))
 
 
 async def _suppress(
@@ -181,21 +209,44 @@ async def _suppress(
     )
 
 
+async def _hold(ctx: WebContext, email: str) -> None:
+    """A full mailbox says nothing about the wish of its owner: the subscription stays,
+    and the digests go on by themselves."""
+
+    await ctx.suppressions.hold(
+        keys.mac(ctx.keys.email[0], email), days=settings.SOFT_BOUNCE_HOLD_DAYS
+    )
+
+    logger.info(
+        "Address held.",
+        extra={
+            "address_hash": privacy.pseudonym(ctx.keys, email),
+            "days": settings.SOFT_BOUNCE_HOLD_DAYS,
+        },
+    )
+
+
 async def _act(
-    ctx: WebContext, email: str, user: User | None, type_: EmailEventType
+    ctx: WebContext,
+    email: str,
+    user: User | None,
+    type_: EmailEventType,
+    *,
+    is_refused_content: bool,
 ) -> None:
     match type_:
         case EmailEventType.HARD_BOUNCE:
             await _suppress(ctx, email, user, SuppressionReason.HARD_BOUNCE)
         case EmailEventType.COMPLAINT:
             await _suppress(ctx, email, user, SuppressionReason.COMPLAINT)
-        case EmailEventType.SOFT_BOUNCE if user is not None:
+        case EmailEventType.SOFT_BOUNCE if user is not None and not is_refused_content:
             count = await ctx.users.count_soft_bounce(user.id)
 
             if count >= settings.SOFT_BOUNCE_LIMIT:
-                await _suppress(ctx, email, user, SuppressionReason.SOFT_BOUNCE)
+                await _hold(ctx, email)
         case EmailEventType.DELIVERED if user is not None:
-            await ctx.users.clear_soft_bounces(user.id)
+            if await ctx.users.clear_soft_bounces(user.id):
+                await ctx.suppressions.end_hold(keys.macs(ctx.keys.email, email))
         case _:
             pass
 
@@ -226,10 +277,18 @@ async def _record(
             ),
             message_id=event.data.email_id or None,
             type_=type_,
+            mail_sent_at=_sent_at(event, now=ctx.clock.now()),
+            sender_domain=settings.domain_of(event.data.sender),
         )
 
         if is_new:
-            await _act(ctx, email, user, type_)
+            await _act(
+                ctx,
+                email,
+                user,
+                type_,
+                is_refused_content=_is_refused_content(event),
+            )
 
     return is_new
 
