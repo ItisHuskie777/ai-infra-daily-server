@@ -10,6 +10,8 @@ from app import settings
 from app.adapters.email import BatchFailure
 from app.adapters.email import EmailError
 from app.delivery.enqueue import Enqueuer
+from app.repositories import EditionControl
+from app.repositories.system_flags import SystemFlag
 from app.timestamps import to_iso
 from tests.fakes.delivery import DATE
 from tests.fakes.delivery import MORNING
@@ -410,6 +412,25 @@ class TestStaleEdition:
         await world.morning()
 
         assert (await world.delivery("ann"))["edition_id"] == edition_id
+
+    @pytest.mark.parametrize("action", ["hold", "pause"])
+    async def test_an_operator_can_keep_a_late_edition_back(
+        self, world: DeliveryWorld, action: str
+    ) -> None:
+        await world.add_user("ann")
+        await world.add_edition("late", age=timedelta(minutes=11))
+
+        async with world.database.atomic():
+            if action == "hold":
+                await EditionControl(world.database).hold("late")
+            else:
+                await world.context().flags.change(
+                    SystemFlag.PUBLISH_PAUSED, is_set=True, actor="operator"
+                )
+
+        await world.morning()
+
+        assert world.recipients == []
 
     async def test_a_hold_is_not_shortened_while_there_is_a_fresh_edition(
         self, world: DeliveryWorld

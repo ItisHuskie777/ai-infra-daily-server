@@ -152,6 +152,14 @@ class TestBatchesThatAreOver:
 
 
 class TestAttempts:
+    async def test_a_digest_past_its_time_is_not_claimed_between_two_sweeps(
+        self, world: DeliveryWorld
+    ) -> None:
+        await _ready(world, 1)
+        await world.advance(hours=settings.DELIVERY_CUTOFF_HOURS)
+
+        assert await _claim(world) == []
+
     async def test_an_outage_that_takes_two_claims_ends_no_digest(
         self, world: DeliveryWorld
     ) -> None:

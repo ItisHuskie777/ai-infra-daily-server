@@ -23,6 +23,7 @@ from app.pipeline import render
 from app.repositories.edition_reader import EditionHead
 from app.repositories.edition_reader import StoredEdition
 from app.repositories.edition_reader import StoredEntry
+from app.repositories.system_flags import SystemFlag
 
 logger = logging.get_logger(__name__)
 
@@ -214,7 +215,7 @@ class Editions:
             [head for head in heads if head.released_at <= now], now
         )
 
-        if regular is None or regular.is_stale:
+        if (regular is None or regular.is_stale) and not await self._is_paused():
             sooner = await self._offer(
                 [
                     head
@@ -227,6 +228,11 @@ class Editions:
             regular = sooner if sooner is not None and not sooner.is_stale else regular
 
         return Offers(regular=regular, canary=await self._offer(heads, now))
+
+    async def _is_paused(self) -> bool:
+        """An operator who stops the publishing wants no edition to come out sooner."""
+
+        return await self._ctx.flags.is_set(SystemFlag.PUBLISH_PAUSED)
 
     async def _offer(self, heads: Sequence[EditionHead], now: datetime) -> Offer | None:
         """The newest usable edition. An edition that is refused is passed over, and
