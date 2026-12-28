@@ -79,7 +79,8 @@ What this relies on, read on 29 December 2026:
 The service reaches public addresses only. With `OIDC_ALLOW_PRIVATE_ADDRESS=true` the host and port
 of `OIDC_ISSUER`, and no other, may have a private address. Its token and key addresses have to be on
 the same host. `OIDC_CA_FILE` names a file with the certificate of your own authority, which is
-believed besides the public ones. On Kubernetes, mount the file, and put the address of the
+believed besides the public ones. Certificates are checked strictly: an old authority without the
+extension "key usage" is refused, and needs a new certificate. On Kubernetes, mount the file, and put the address of the
 provider into the network policy of the component.
 
 ## The first login of somebody with an account
