@@ -866,6 +866,32 @@ class TestRefusals:
         assert f"<h1>{said.refused_title}</h1>" in page.text
         assert accessibility.problems(page.text) == []
 
+    @pytest.mark.parametrize(
+        ("error", "leads_to"),
+        [
+            (OidcError.CLOSED, "mailto:"),
+            (OidcError.ADDRESS_TAKEN, "mailto:"),
+            (OidcError.ADDRESS_UNVERIFIED, "mailto:"),
+            (OidcError.MISCONFIGURED, "mailto:"),
+            (OidcError.PAUSED, "mailto:"),
+            (OidcError.SUPPRESSED, "mailto:"),
+            (OidcError.CANCELLED, "/oidc/start"),
+            (OidcError.START_AGAIN, "/oidc/start"),
+            (OidcError.DOMAIN, "/oidc/start"),
+        ],
+    )
+    async def test_the_button_is_what_can_help(
+        self, company: Company, error: OidcError, leads_to: str
+    ) -> None:
+        page = await company.site.browser().get(
+            "/login", params={"refused": error.value}
+        )
+
+        (button,) = re.findall(r'class="button" href="([^"]+)"', page.text)
+        assert button.startswith(leads_to)
+        # Somebody with a second account can still use it.
+        assert 'href="/oidc/start"' in page.text
+
     async def test_a_reason_that_somebody_made_up_is_not_shown(
         self, company: Company
     ) -> None:
@@ -1003,6 +1029,29 @@ class TestWithoutMail:
         assert "/unsubscribe?token=" in url
         assert done.status_code == 200
         assert await company.site.value("SELECT status FROM users") == "unsubscribed"
+
+    @pytest.mark.parametrize("language", list(ReaderLanguage))
+    async def test_who_stopped_the_digest_starts_it_again_with_the_company_account(
+        self, company: Company, language: ReaderLanguage
+    ) -> None:
+        said = texts.texts_in(language).pages
+        browser = await company.join(ANNS)
+
+        await company.site.store.execute(
+            "UPDATE users SET language = ?", (language.value,)
+        )
+
+        token = company.site.unsubscribe_token(await company.site.user_id())
+        done = await browser.post("/unsubscribe", data={"token": token})
+        account = await browser.get("/account")
+
+        assert said.provider_unsubscribed[1] in done.text
+        assert said.provider_is_off in account.text
+
+        for page in (done, account):
+            assert 'href="/oidc/start?to=digest"' in page.text
+            assert f">{said.sign_up_again}</a>" not in page.text
+            assert accessibility.problems(page.text) == []
 
     async def test_without_a_provider_the_routes_are_not_there(
         self, site: Site

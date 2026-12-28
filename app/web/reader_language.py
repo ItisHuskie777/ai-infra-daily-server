@@ -56,7 +56,7 @@ def _switch_url(request: Request, language: ReaderLanguage) -> str:
     path = request.url.path
     fields: list[tuple[str, str]] = []
 
-    if request.method == "GET":
+    if request.method in {"GET", "HEAD"}:
         fields = [
             (name, value)
             for name, value in parse_qsl(request.url.query)

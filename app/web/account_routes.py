@@ -13,6 +13,7 @@ from app import keys
 from app import settings
 from app import texts
 from app.models import ReaderLanguage
+from app.pipeline import render
 from app.repositories.delivery_history import PastDelivery
 from app.repositories.login_tokens import LoginPurpose
 from app.repositories.login_tokens import OpenToken
@@ -33,6 +34,7 @@ from app.web import tokens
 from app.web.access import Access
 from app.web.access import AccessError
 from app.web.account_mail import MailReason
+from app.web.oidc import OidcError
 from app.web.pages import Button
 from app.web.pages import Next
 from app.web.reader_language import Frame
@@ -47,8 +49,19 @@ router = APIRouter()
 _SEE_OTHER = 303
 _DELIVERIES_SHOWN = 14
 _LOGIN_FOR_ACCOUNT = "/login?to=account"
-_PROVIDER = "/oidc/start"
-_PROVIDER_FOR_DIGEST = "/oidc/start?to=digest"
+# HEAD as well: these pages are opened from links in emails, which scanners ask for so.
+_READ = ["GET", "HEAD"]
+# After these another login ends the same way. Only a person can help.
+_FOR_SUPPORT = frozenset(
+    {
+        OidcError.ADDRESS_TAKEN,
+        OidcError.ADDRESS_UNVERIFIED,
+        OidcError.CLOSED,
+        OidcError.MISCONFIGURED,
+        OidcError.PAUSED,
+        OidcError.SUPPRESSED,
+    }
+)
 
 
 class _DeliveryRow(NamedTuple):
@@ -70,16 +83,19 @@ def _refused(
     return _redirect(login)
 
 
-def _sign_up_page(frame: Frame, *, error: str = "", email: str = "") -> HTMLResponse:
+def _sign_up_page(
+    frame: Frame, *, error: str = "", email: str = "", is_signed_in: bool = False
+) -> HTMLResponse:
     said = pages.said_in(frame)
 
     return pages.render(
         frame,
         "landing",
         title=said.landing_title,
+        is_signed_in=is_signed_in,
         is_wide=True,
         wording=texts.texts_in(frame.language),
-        provider_url=_PROVIDER_FOR_DIGEST if settings.uses_oidc() else "",
+        provider_url=pages.PROVIDER_FOR_DIGEST if settings.uses_oidc() else "",
         error=error,
         email=email,
         status=400 if error else 200,
@@ -119,7 +135,8 @@ def _provider_login_page(frame: Frame, *, refused: str) -> HTMLResponse:
         title=said.refused_title if refusal else said.log_in,
         current="/login",
         paragraphs=(refusal or said.provider_lead,),
-        provider_url=_PROVIDER,
+        provider_url=pages.PROVIDER,
+        asks_support=refused in _FOR_SUPPORT,
         label=said.log_in_again if refusal else said.provider_button,
     )
 
@@ -312,9 +329,17 @@ def _enter(request: Request, ctx: Ctx, opened: SignedIn) -> Response:
     return response
 
 
-@router.get("/", response_class=HTMLResponse)
-async def home(request: Request) -> HTMLResponse:
-    return _sign_up_page(reader_language.frame_of(request))
+@router.api_route("/", methods=_READ, response_class=HTMLResponse)
+async def home(request: Request, ctx: Ctx) -> HTMLResponse:
+    allowed = await access.signed_in(ctx, request)
+
+    if not isinstance(allowed, Access):
+        return _sign_up_page(reader_language.frame_of(request))
+
+    return _sign_up_page(
+        reader_language.frame_of(request, stored=allowed.session.user.language),
+        is_signed_in=True,
+    )
 
 
 @router.post("/signup")
@@ -405,7 +430,7 @@ async def use_code(
     )
 
 
-@router.get("/login", response_class=HTMLResponse)
+@router.api_route("/login", methods=_READ, response_class=HTMLResponse)
 async def login(request: Request, to: str = "", refused: str = "") -> HTMLResponse:
     frame = reader_language.frame_of(request)
 
@@ -444,7 +469,7 @@ async def ask_for_login(
     )
 
 
-@router.get("/confirm", response_class=HTMLResponse)
+@router.api_route("/confirm", methods=_READ, response_class=HTMLResponse)
 async def confirm(request: Request, ctx: Ctx, token: str = "") -> HTMLResponse:
     link = await sign_in.find_link(ctx, token=token, nonce=_nonce_of(request))
 
@@ -542,7 +567,7 @@ async def log_out_everywhere(
     return response
 
 
-@router.get("/preferences")
+@router.api_route("/preferences", methods=_READ)
 async def show_preferences(request: Request, ctx: Ctx, saved: str = "") -> Response:
     allowed = await access.signed_in(ctx, request)
 
@@ -604,7 +629,10 @@ def _delivery_rows(
 
     return [
         _DeliveryRow(
-            headline=past.subject or said.untitled_email,
+            # The page is about the digest, so its name before each would say nothing.
+            headline=(past.subject or said.untitled_email).removeprefix(
+                render.SUBJECT_PREFIX
+            ),
             day=texts.long_date(past.local_date, language),
             note=said.states.get(past.state, said.on_its_way),
         )
@@ -627,7 +655,8 @@ async def _account_page(ctx: Ctx, allowed: Access, *, error: str = "") -> HTMLRe
         is_subscribed=user.status is UserStatus.ACTIVE,
         is_recent=session.is_recent,
         hour=f"{user.delivery_hour:02}:00",
-        zone=user.timezone,
+        zone=schedule_fields.place_of(user.timezone, user.language),
+        provider_url=pages.PROVIDER_FOR_DIGEST if settings.uses_oidc() else "",
         login_url=_LOGIN_FOR_ACCOUNT,
         deliveries=_delivery_rows(
             await ctx.delivery_history.list_recent(user.id, limit=_DELIVERIES_SHOWN),

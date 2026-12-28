@@ -35,7 +35,7 @@ class TestMorning:
         assert sent["state"] == "sent"
         assert sent["edition_id"] == "edition"
         assert str(sent["provider_message_id"]).startswith("msg-")
-        assert sent["subject"] == "Story 0"
+        assert sent["subject"] == "AI Infra Daily: Story 0"
         assert [batch["state"] for batch in await world.batches()] == ["sent"]
 
     async def test_an_answer_goes_to_a_person_and_none_is_automatic(

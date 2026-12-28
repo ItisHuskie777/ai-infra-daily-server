@@ -17,6 +17,9 @@ from app.web import access
 from app.web.account_mail import AccountMailError
 from app.web.reader_language import Frame
 
+# Where a login at the provider of the company starts, and one that also subscribes.
+PROVIDER = "/oidc/start"
+PROVIDER_FOR_DIGEST = "/oidc/start?to=digest"
 _ENVIRONMENT = Environment(
     loader=FileSystemLoader(
         Path(__file__).resolve().parents[2] / "templates" / "web",
@@ -25,6 +28,7 @@ _ENVIRONMENT = Environment(
     undefined=StrictUndefined,
     trim_blocks=True,
     lstrip_blocks=True,
+    auto_reload=False,
 )
 
 
@@ -144,6 +148,14 @@ def not_asked(frame: Frame, error: ServiceError) -> HTMLResponse:
         return try_later(frame)
 
     return too_many_requests(frame)
+
+
+def unreadable(frame: Frame, *, status: int) -> HTMLResponse:
+    """For a form that is too long or has no such fields."""
+
+    said = said_in(frame)
+
+    return message(frame, said.unreadable_title, said.unreadable, status=status)
 
 
 def not_found(frame: Frame, *, status: int) -> HTMLResponse:

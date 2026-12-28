@@ -332,6 +332,39 @@ class Processes:
         self.running["provider"] = Service("provider", process, None)
         await _until_answered(f"http://127.0.0.1:{self._provider_port}/healthz")
 
+    async def start_scanner(self, number: int, *arguments: str) -> Path:
+        """Where it writes what it saw, once it is stopped."""
+
+        name = f"scanner-{number}"
+        result = self._folder / f"{name}.json"
+
+        process = await self._run(
+            name,
+            sys.executable,
+            "-m",
+            "scripts.link_scanner",
+            "--result",
+            str(result),
+            *arguments,
+            environment={},
+        )
+
+        self.running[name] = Service(name, process, None)
+
+        return result
+
+    async def stop_scanners(self) -> list[int]:
+        """How each ended."""
+
+        names = [name for name in self.running if name.startswith("scanner-")]
+        scanners = [self.running.pop(name).process for name in names]
+
+        for process in scanners:
+            if process.returncode is None:
+                process.send_signal(signal.SIGTERM)
+
+        return [await process.wait() for process in scanners]
+
     async def outcomes(self) -> dict[str, int]:
         """What became of the requests to the provider."""
 

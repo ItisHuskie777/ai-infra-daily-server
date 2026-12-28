@@ -128,8 +128,8 @@ class TestSignUp:
         digest = hashlib.sha256(CONSENT.encode()).hexdigest()
 
         assert (CONSENT_VERSION, digest[:12]) == (
-            "2026-12-25",
-            "dd844393e640",
+            "2026-12-29",
+            "efd1c4205fe5",
         )
 
     async def test_who_was_signed_up_by_a_stranger_agrees_for_themselves(
@@ -383,7 +383,7 @@ class TestEqualAnswers:
         page = await browser.get("/signup/sent")
 
         assert await site.value("SELECT count(*) FROM outbox") == 0
-        assert "reported it as spam" in page.text
+        assert "reported one as spam" in page.text
         assert f"mailto:{settings.SUPPORT_EMAIL}" in page.text
 
     @pytest.mark.parametrize(

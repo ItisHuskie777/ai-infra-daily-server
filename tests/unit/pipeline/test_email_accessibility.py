@@ -144,4 +144,4 @@ def test_a_chinese_story_and_each_quote_declare_their_own_language() -> None:
     assert declared[_ZH_SUMMARY] == "zh"
     assert declared[_ZH_QUOTE] == "zh"
     assert declared["The benchmark is not public yet."] == "en"
-    assert declared["supportive"] == "en"
+    assert declared["\u00b7 supportive"] == "en"

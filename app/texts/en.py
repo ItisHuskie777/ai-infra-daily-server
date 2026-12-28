@@ -21,6 +21,7 @@ _DIGEST = DigestTexts(
     minutes="{count} min",
     day_badge="Day {day}",
     takes="Different takes",
+    stances={},
     unattributed="unattributed",
     more="More like this",
     less="Less like this",
@@ -53,11 +54,11 @@ _ACCOUNT_MAIL = AccountMailTexts(
     code="Did you ask in another browser or on another device? Type this code into the "
     "page that is still open there:",
     code_warning="Type it nowhere else and tell it to nobody. We never ask for it.",
-    limits="The link works once, until {time} on {date} UTC, in the browser in which "
+    limits="The link works once, within 15 minutes of asking, in the browser in which "
     "you asked for it.",
-    code_limits="The link and the code work once, until {time} on {date} UTC. The "
+    code_limits="The link and the code work once, within 15 minutes of asking. The "
     "link opens only in the browser in which you asked for it.",
-    unsubscribe_limits="The link works until {time} on {date} UTC.",
+    unsubscribe_limits="The link works within an hour of asking.",
     not_you="If you did not ask for this, ignore this email. Nothing changes.",
 )
 
@@ -83,7 +84,7 @@ _PAGES = PageTexts(
     email="Email address",
     send_link="Send me the link",
     sign_up_hint="You subscribe on the page the link opens. Without that, no other "
-    "mail follows.",
+    "email follows.",
     address_invalid="This is not a full address. It should look like name@example.org.",
     address_foreign="Use your company address. It ends in {domains}.",
     address_joiner=" or ",
@@ -92,25 +93,25 @@ _PAGES = PageTexts(
     "later.",
     login_lead="There is no password. We send you a link that logs you in.",
     sent_title="Check your inbox",
-    sent_lead="If this address can be used here, a mail is on its way. Open its link "
-    "in this browser within 15 minutes.",
+    sent_lead="If this address can be used here, an email is on its way. Open its "
+    "link in this browser within 15 minutes.",
     sent_nothing="Nothing after a few minutes? Look in the spam folder, then ask "
-    "again. We send nothing to an address that refused our mail or reported it as "
-    "spam. In that case, write to us at the address below.",
-    code_title="Reading the mail somewhere else?",
-    code_label="Code from the mail",
+    "again. We send nothing to an address that refused our emails or reported one "
+    "as spam. In that case, write to us at the address below.",
+    code_title="Reading the email somewhere else?",
+    code_label="Code from the email",
     code_hint="Eight letters. Keep this page open until you have the code.",
     code_button="Continue",
-    code_wrong="This code does not match. Compare it with the newest mail.",
-    code_spent_title="Ask for a new mail",
-    code_spent="Too many codes did not match. For your safety the mails you asked for "
-    "here no longer work.",
+    code_wrong="This code does not match. Compare it with the newest email.",
+    code_spent_title="Ask for a new email",
+    code_spent="Too many codes did not match. For your safety the emails you asked "
+    "for here no longer work.",
     other_address="Use another address",
     link_invalid_title="This link does not work here",
     link_invalid=(
         "It opens only in the browser in which you asked for it. Go back to the page "
-        "that is open there and type the code from the mail.",
-        "A mail works once, for 15 minutes. After that, ask for a new one.",
+        "that is open there and type the code from the email.",
+        "An email works once, for 15 minutes. After that, ask for a new one.",
     ),
     new_link="Send me a new link",
     login_confirm="You are about to log in as {email}.",
@@ -145,20 +146,21 @@ _PAGES = PageTexts(
         "address below, and we will sort it out.",
         "closed": "Your account here is closed. If you think that is a mistake, "
         "please write to the address below.",
-        "suppressed": "Your address refused our mail before or reported it as spam, so "
-        "we cannot send you the daily email. To change that, write to the address "
+        "suppressed": "Your address refused our emails before or reported one as spam, "
+        "so we cannot send you the daily email. To change that, write to the address "
         "below.",
         "paused": "We are not taking new readers at the moment. Please try again "
         "later.",
     },
+    write_to_us="Write to {address}",
     subscribe_title="Subscribe",
     subscribe_address="The daily email will go to {email}.",
     subscribe_button="Subscribe",
     consent="By subscribing you agree to receive one email a day with a digest of AI "
-    "news. The email shows what you see in it: your answers to its questions are "
-    "stored to choose later stories. You can stop at any time with the link in every "
-    "email.",
-    consent_version="2026-12-25",
+    "news. You need not answer the questions in it. If you do, we store your "
+    "answers and use them to choose later stories. You can stop at any time with the "
+    "link in every email.",
+    consent_version="2026-12-29",
     zone_unchosen="Choose your timezone",
     schedule_invalid="Choose an hour and a timezone from the lists.",
     saved="Saved. Your next email uses these choices.",
@@ -199,6 +201,7 @@ _PAGES = PageTexts(
     words_hint="One word or phrase on each line, at most {count}. English or Chinese.",
     words_more="Show more about",
     words_less="Show less about",
+    words_stored="Stored now: {words}",
     sources="Sources",
     sources_hint="Untick a source to leave it out.",
     source_groups={
@@ -217,8 +220,9 @@ _PAGES = PageTexts(
     error_too_long="Nothing was saved. A line can have at most {count} characters.",
     error_conflict="Nothing was saved, because your preferences changed after you "
     "opened this page: in another window, or by a link in an email. Below is what is "
-    "stored now.",
+    "stored now, with the words that you typed. Check them and save again.",
     error_other="Nothing was saved. One of the values is not in its list.",
+    error_where="See:",
     logged_in_as="Logged in as",
     daily_email="Daily email",
     is_on="On, every day at {hour} ({zone}).",
@@ -227,6 +231,9 @@ _PAGES = PageTexts(
     change_hour="Change the hour",
     stop="Stop the daily email",
     start_again="Sign up again",
+    provider_is_off="Off. Your preferences are kept. To start it again, log in with "
+    "your company account and subscribe.",
+    provider_start_again="Start it again",
     last_emails="Last emails",
     no_emails="None yet.",
     first_email="None yet. The first comes at {hour} ({zone}).",
@@ -236,7 +243,7 @@ _PAGES = PageTexts(
         "skipped": "Not sent: nothing new for you",
         "expired": "Not sent: it would have come too late",
         "cancelled": "Not sent: the daily email was off",
-        "failed": "Not sent: our mail provider refused it",
+        "failed": "Not sent: our email provider refused it",
         "unknown": "We do not know whether it arrived",
     },
     on_its_way="On its way",
@@ -294,8 +301,8 @@ _PAGES = PageTexts(
     unsubscribe_button="Stop the daily email",
     unsubscribe_ask="The link in every email unsubscribes you without a login. If you "
     "have no email at hand, enter your address and we send you such a link.",
-    unsubscribe_sent="If this address gets the daily email, a mail with a link to stop "
-    "it is on its way.",
+    unsubscribe_sent="If this address gets the daily email, an email with a link to "
+    "stop it is on its way.",
     older_link_title="This link belongs to an older subscription",
     older_link="That subscription was deleted, so there was nothing to stop. If the "
     "daily email still comes, enter your address and we send you a new link.",
@@ -305,13 +312,18 @@ _PAGES = PageTexts(
         "By mistake? Sign up again with the same address; your preferences are still "
         "there. To delete the account, log in.",
     ),
+    provider_unsubscribed=(
+        "The daily email is off. One that is already on its way may still arrive.",
+        "By mistake? Log in with your company account and subscribe; your preferences "
+        "are still there. You can delete the account there too.",
+    ),
     sign_up_again="Sign up again",
     cross_site_title="Request refused",
     cross_site="This request did not come from a page of this site, or the page was "
     "open for too long. Nothing was changed. Open the page again and repeat what you "
     "did.",
-    try_later_title="No mail can be sent now",
-    try_later="So many people are asking for a mail that we can send no more this "
+    try_later_title="No email can be sent now",
+    try_later="So many people are asking for an email that we can send no more this "
     "hour. Please try again in an hour.",
     too_many_title="Too many requests",
     too_many="Your network has sent too many requests this hour. Please try again "
@@ -319,6 +331,9 @@ _PAGES = PageTexts(
     failed_title="Something went wrong",
     failed="This is our fault and has been recorded. Please try again in a few "
     "minutes.",
+    unreadable_title="This form could not be read",
+    unreadable="It was too long, or a part of it was missing. Nothing was saved or "
+    "sent. Go back, shorten what you typed and try again.",
     not_found_title="Page not found",
     not_found="There is nothing at this address.",
     to_start="Go to the start page",

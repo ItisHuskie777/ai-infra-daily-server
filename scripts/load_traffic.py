@@ -20,6 +20,7 @@ import httpx
 from app import keys
 from app import links
 from app.keys import KeyPurpose
+from app.models import ReaderLanguage
 from app.models import Topic
 from scripts import load_checks
 from scripts.load_processes import Connection
@@ -125,7 +126,9 @@ class Traffic:
         )
 
     def _unsubscribe_url(self, reader: Reader) -> str:
-        token = links.sign_unsubscribe(self._key, reader.id)
+        token = links.with_language(
+            links.sign_unsubscribe(self._key, reader.id), ReaderLanguage.EN
+        )
 
         return f"{self._base_url}/unsubscribe?token={token}"
 

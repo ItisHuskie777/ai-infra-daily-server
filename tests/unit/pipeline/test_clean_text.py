@@ -121,7 +121,7 @@ def test_names_that_look_like_addresses_stay_readable_in_the_subject() -> None:
     headline = clean_text("Character.AI \u4e0e Node.js v2.5: \u0430\u0440.com/login")
 
     assert render.subject_for("2026-12-25", headline) == (
-        "Character AI \u4e0e Node.js v2.5: \u0430\u0440 com"
+        "AI Infra Daily: Character AI \u4e0e Node.js v2.5: \u0430\u0440 com"
     )
 
 

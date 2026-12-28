@@ -78,6 +78,23 @@ class TestGet:
             dict.fromkeys(answers, 200)
         )
 
+    async def test_a_scanner_that_asks_with_head_gets_what_a_get_would_say(
+        self, site: Site
+    ) -> None:
+        browser = await site.member()
+        links = await _links(site, await site.user_id())
+        before = await site.dump()
+
+        for path in (*links, "/", "/login", "/confirm", "/preferences"):
+            fields = {"token": links[path]} if path in links else {}
+            opened = await browser.get(path, params=fields)
+            asked = await browser.head(path, params=fields)
+
+            assert asked.status_code == opened.status_code
+            assert asked.headers["content-length"] == opened.headers["content-length"]
+
+        assert await site.dump() == before
+
     async def test_a_head_or_a_get_of_a_post_route_is_refused(self, site: Site) -> None:
         for path in ("/signup", "/logout", "/logout-all", "/webhooks/resend"):
             assert (await site.browser().get(path)).status_code == 405

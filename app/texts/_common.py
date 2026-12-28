@@ -26,6 +26,9 @@ class DigestTexts:
     minutes: str
     day_badge: str
     takes: str
+    # The usual labels that a model gives a take, by their English word. The label is
+    # shown as it is in English, so that catalogue has none.
+    stances: Mapping[str, str]
     unattributed: str
     more: str
     less: str
@@ -51,6 +54,7 @@ class AccountMailTexts:
     code: str
     # Said beside the code, since a stranger could ask a reader for it.
     code_warning: str
+    # A lifetime and no hour: the timezone of who asks for the first mail is not known.
     limits: str
     code_limits: str
     unsubscribe_limits: str
@@ -107,6 +111,7 @@ class PageTexts:
     refused_title: str
     # By the value of `OidcError`.
     refusals: Mapping[str, str]
+    write_to_us: str
     # The page on which a reader subscribes.
     subscribe_title: str
     subscribe_address: str
@@ -136,6 +141,7 @@ class PageTexts:
     words_hint: str
     words_more: str
     words_less: str
+    words_stored: str
     sources: str
     sources_hint: str
     source_groups: Mapping[str, str]
@@ -148,6 +154,7 @@ class PageTexts:
     error_too_long: str
     error_conflict: str
     error_other: str
+    error_where: str
     # Account.
     logged_in_as: str
     daily_email: str
@@ -156,6 +163,8 @@ class PageTexts:
     change_hour: str
     stop: str
     start_again: str
+    provider_is_off: str
+    provider_start_again: str
     last_emails: str
     no_emails: str
     first_email: str
@@ -203,6 +212,7 @@ class PageTexts:
     older_link: str
     unsubscribed_title: str
     unsubscribed: tuple[str, ...]
+    provider_unsubscribed: tuple[str, ...]
     sign_up_again: str
     # Failures.
     cross_site_title: str
@@ -213,6 +223,8 @@ class PageTexts:
     too_many: str
     failed_title: str
     failed: str
+    unreadable_title: str
+    unreadable: str
     not_found_title: str
     not_found: str
     to_start: str

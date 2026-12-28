@@ -3,6 +3,7 @@
 .mails { margin: 0; padding: 0; list-style: none; }
 .mails li { padding: 0.6rem 0; border-top: 1px solid var(--rule); }
 .mails li:first-child { border-top: 0; padding-top: 0; }
+.mails b { font-weight: 400; }
 .mails span { display: block; color: var(--soft); font-size: 0.9375rem; }
 .sure { display: flex; gap: 0.7rem; margin: 0 0 1rem; }
 .sure input { flex: none; margin-top: 0.15rem; }
@@ -23,15 +24,15 @@
 <button type="submit" class="quiet">{{ said.stop }}</button>
 </form>
 {% else %}
-<p>{{ said.is_off }}</p>
-<p><a href="/">{{ said.start_again }}</a></p>
+<p>{{ said.provider_is_off if provider_url else said.is_off }}</p>
+<p><a href="{{ provider_url or "/" }}">{{ said.provider_start_again if provider_url else said.start_again }}</a></p>
 {% endif %}
 </div></section>
 <section class="part"><h2>{{ said.last_emails }}</h2>
 {% if deliveries %}
 <ul class="mails">
 {% for delivery in deliveries %}
-<li>{{ delivery.headline }}<span>{{ delivery.day }}{% if delivery.note %} &middot; {{ delivery.note }}{% endif %}</span></li>
+<li>{% if language != "en" and delivery.headline.isascii() %}<b lang="en">{{ delivery.headline }}</b>{% else %}{{ delivery.headline }}{% endif %}<span>{{ delivery.day }}{% if delivery.note %} &middot; {{ delivery.note }}{% endif %}</span></li>
 {% endfor %}
 </ul>
 {% elif is_subscribed %}

@@ -330,7 +330,8 @@ async def _add_unsubscribe_mail(
         user_id=user_id,
         kind=OutboxKind.UNSUBSCRIBE,
         payload=OutboxPayload(
-            url=f"{settings.PUBLIC_BASE_URL}/unsubscribe?token={token}",
+            url=f"{settings.PUBLIC_BASE_URL}/unsubscribe?token="
+            f"{links.with_language(token, language)}",
             expires_at=ctx.clock.now() + _UNSUBSCRIBE_MAIL_LIFETIME,
             language=language,
         ),

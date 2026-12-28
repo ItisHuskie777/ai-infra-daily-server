@@ -135,7 +135,7 @@ def test_the_email_has_the_stories_in_the_order_they_were_placed() -> None:
     places = [html.rindex(f"Story {number:02}<") for number in numbers]
     top = sum(placement.tier is StoryTier.TOP for placement in choice.placements)
 
-    assert pins.subject == "Story 00"
+    assert pins.subject == "AI Infra Daily: Story 00"
     assert numbers == [*range(12), 15, 16, 12, 17, 13, 18, 14, 19]
     assert places == sorted(places)
     assert places[top - 1] < html.index("In brief</h2>") < places[top]

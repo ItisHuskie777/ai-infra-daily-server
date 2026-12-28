@@ -102,7 +102,7 @@ def claims_of[C: (FeedbackClaims, QuizClaims)](part: str, kind: type[C]) -> list
     path = "feedback" if kind is FeedbackClaims else "quiz"
     found: list[C] = []
 
-    for token in re.findall(rf"{BASE}/{path}\?token=([\w-]+)", part):
+    for token in re.findall(rf"{BASE}/{path}\?token=([\w-]+)\.(?:en|zh)", part):
         verified = links.verify_action(RING, token, kind=kind, now=NOW)
         assert not is_error(verified)
         found.append(verified)
@@ -113,7 +113,7 @@ def claims_of[C: (FeedbackClaims, QuizClaims)](part: str, kind: type[C]) -> list
 class TestStories:
     def test_the_text_part_is_the_recorded_one(self) -> None:
         email = rendered(entry(), brief=(entry(name="event-2"),), quizzes=())
-        text = re.sub(r"token=[\w-]+", "token=T", email.text)
+        text = re.sub(r"token=[\w.-]+", "token=T", email.text)
 
         assert text.splitlines() == [
             "AI Infra Daily",
@@ -281,11 +281,15 @@ class TestEmail:
         email = rendered(entry())
         headers = dict(email.headers)
         address = headers["List-Unsubscribe"].removeprefix("<").removesuffix(">")
-        token = address.removeprefix(f"{BASE}/unsubscribe?token=")
+
+        token, language = links.split_language(
+            address.removeprefix(f"{BASE}/unsubscribe?token=")
+        )
 
         assert list(headers) == ["List-Unsubscribe", "List-Unsubscribe-Post"]
         assert headers["List-Unsubscribe-Post"] == "List-Unsubscribe=One-Click"
         assert links.verify_unsubscribe(RING, token) == "user-1"
+        assert language is ReaderLanguage.EN
         assert address in email.html
         assert address in email.text
 
@@ -315,6 +319,28 @@ class TestEmail:
 
         for word in ("Top stories", "In brief", "More like", "Unsubscribe", "Day 3"):
             assert word not in email.html + email.text
+
+    def test_a_label_of_a_take_is_in_the_language_of_the_email(self) -> None:
+        """Without a translation there is no label."""
+
+        takes = [
+            VIEW.takes[0].model_copy(update={"stance": stance})
+            for stance in ("Sceptical", "over the moon")
+        ]
+
+        english, chinese = (
+            rendered(entry(changed(takes=tuple(takes))), language=language)
+            for language in ReaderLanguage
+        )
+
+        for part in (english.html, english.text):
+            assert "Sceptical" in part
+            assert "over the moon" in part
+
+        for part in (chinese.html, chinese.text):
+            assert "\u6000\u7591" in part
+            assert "ceptical" not in part
+            assert "over the moon" not in part
 
     def test_the_reading_time_counts_what_is_shown_in_its_language(self) -> None:
         english = changed(title="w", summary="word " * 719, takes=())
@@ -436,23 +462,32 @@ class TestDeterminism:
             for language in ReaderLanguage
         ]
 
-        assert render.RENDER_VERSION == 3
-        assert digests == ["5c0b69219752f413", "bab80385dbbfee6a"]
+        assert render.RENDER_VERSION == 4
+        assert digests == ["a5f66283dca1eb07", "0973a42f0f2d44ed"]
 
 
 class TestSubject:
     def test_it_is_the_headline_or_without_one_the_date(self) -> None:
-        assert render.subject_for("2026-11-02", "A  lab\r\nBcc: x") == "A lab Bcc: x"
+        """A headline alone could pass for a warning to the reader."""
+
+        for language in ReaderLanguage:
+            assert render.subject_for(
+                "2026-11-02", "Your password expires\r\nBcc: x", language
+            ) == ("AI Infra Daily: Your password expires Bcc: x")
 
         assert render.subject_for("2026-11-02", None) == (
             "AI Infra Daily, Monday, 2 November"
         )
 
     def test_a_long_subject_is_cut_at_150_characters(self) -> None:
-        exact = "x" * 150
+        exact = "x" * (150 - len(render.SUBJECT_PREFIX))
+        subject = render.subject_for("2026-11-02", exact)
 
-        assert render.subject_for("2026-11-02", exact) == exact
-        assert render.subject_for("2026-11-02", exact + "x") == "x" * 149 + "\u2026"
+        assert (len(subject), subject[-1]) == (150, "x")
+
+        assert render.subject_for("2026-11-02", exact + "x") == (
+            subject[:-1] + "\u2026"
+        )
 
     @given(st.text(max_size=200))
     def test_no_subject_has_a_control_or_bidirectional_character(

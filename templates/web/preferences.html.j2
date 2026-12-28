@@ -29,11 +29,12 @@ summary span { color: var(--soft); font-weight: 400; }
 {% endblock %}
 {% block content %}
 {% if error %}
-<p class="error" id="problem" role="alert">{{ error }}</p>
+<p class="error" id="problem" role="alert">{{ error }}{% if faults %} {{ said.error_where }}{% for id, label in faults %} <a href="#{{ id }}">{{ label }}</a>{% if not loop.last %},{% endif %}{% endfor %}{% endif %}</p>
 {% endif %}
 {% if is_saved %}
 <p class="done" role="status">{{ said.saved }}</p>
 {% endif %}
+{% set wrong = faults|map(attribute=0)|list %}
 {% set hour = shown.delivery_hour %}
 {% set zone = shown.timezone %}
 <form method="post" action="/preferences">
@@ -81,11 +82,18 @@ summary span { color: var(--soft); font-weight: 400; }
 <div>
 {# The line break after the tag belongs to HTML, which drops the first one. #}
 <div class="words"><label for="keywords_include">{{ said.words_more }}</label>
-<textarea id="keywords_include" name="keywords_include" rows="3" aria-describedby="words-hint{% if "include" in wrong %} problem{% endif %}"{% if "include" in wrong %} aria-invalid="true"{% endif %}>
-{{ shown.include }}</textarea></div>
+<textarea id="keywords_include" name="keywords_include" rows="3" aria-describedby="words-hint{% if "keywords_include" in wrong %} problem{% endif %}{% if stored.keywords_include %} stored-include{% endif %}"{% if "keywords_include" in wrong %} aria-invalid="true"{% endif %}>
+{{ shown.include }}</textarea>
+{% if stored.keywords_include %}
+<p class="hint" id="stored-include">{{ said.words_stored.format(words=stored.keywords_include) }}</p>
+{% endif %}
+</div>
 <label for="keywords_exclude">{{ said.words_less }}</label>
-<textarea id="keywords_exclude" name="keywords_exclude" rows="3" aria-describedby="words-hint{% if "exclude" in wrong %} problem{% endif %}"{% if "exclude" in wrong %} aria-invalid="true"{% endif %}>
+<textarea id="keywords_exclude" name="keywords_exclude" rows="3" aria-describedby="words-hint{% if "keywords_exclude" in wrong %} problem{% endif %}{% if stored.keywords_exclude %} stored-exclude{% endif %}"{% if "keywords_exclude" in wrong %} aria-invalid="true"{% endif %}>
 {{ shown.exclude }}</textarea>
+{% if stored.keywords_exclude %}
+<p class="hint" id="stored-exclude">{{ said.words_stored.format(words=stored.keywords_exclude) }}</p>
+{% endif %}
 </div>
 </section>
 {% if source_groups %}

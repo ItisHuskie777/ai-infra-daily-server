@@ -20,6 +20,7 @@ from app.links import LinkError
 from app.links import QuizClaims
 from app.models import FeedbackSignal
 from app.models import QuizQuestion
+from app.models import ReaderLanguage
 
 FIRST = "test-golden-secret-0123456789"
 SECOND = "test-second-secret-0123456789"
@@ -112,8 +113,18 @@ class TestGolden:
         token = links.sign_action(RING[0], FEEDBACK.model_copy(update=ids))
 
         assert len(token) == 88
-        assert len(f"/feedback?token={token}") <= links.MAX_FEEDBACK_LINK_LENGTH
+        given = links.with_language(token, ReaderLanguage.ZH)
+        assert len(f"/feedback?token={given}") <= links.MAX_FEEDBACK_LINK_LENGTH
         assert len(GOLDEN_UNSUBSCRIBE_UUID) == 51
+
+
+@pytest.mark.parametrize("language", ReaderLanguage)
+def test_a_link_names_the_language_of_its_email(language: ReaderLanguage) -> None:
+    given = links.with_language(GOLDEN_UNSUBSCRIBE, language)
+
+    assert links.split_language(given) == (GOLDEN_UNSUBSCRIBE, language)
+    assert links.split_language(GOLDEN_UNSUBSCRIBE) == (GOLDEN_UNSUBSCRIBE, None)
+    assert links.split_language("x.fr") == ("x.fr", None)
 
 
 class TestVerify:
