@@ -310,6 +310,7 @@ class TestStatus:
         assert "schema: 2" in said
         assert "delivery_paused: clear" in said
         assert "Newest editions\n  none" in said
+        assert "commits: confirmed" in said
 
     async def test_it_shows_what_is_wrong_and_names_no_reader(
         self, site: Site, capsys: pytest.CaptureFixture[str]

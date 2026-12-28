@@ -38,10 +38,12 @@ What is late is not lost. Do not restart workers that make progress.
 
 ## Digests are waiting
 
-Alert `AidDigestsWaiting`. Something that may be sent has waited for 20 minutes.
+Alert `AidDigestsWaiting`. Something that may be sent has waited for 20 minutes, and at the pace of the
+last ten minutes the queue will not be empty in time. A queue that is only slow on purpose, as in a
+[warm-up](../rollout.md#stages), raises nothing while it is fast enough.
 
 - Compare what is sent per second with the rate: `EMAIL_SENDS_PER_SECOND` less
-  `TRANSACTIONAL_SHARE`. If they are equal, the queue is only long. It will be empty after
+  `TRANSACTIONAL_SHARE`, or a lower limit for digests if one is set. If they are equal, the queue is only long. It will be empty after
   open deliveries divided by that rate; if that is too late, the provider has to agree to a
   higher rate before the setting is raised.
 - If less is sent, look at whether both workers run and tick
@@ -112,12 +114,15 @@ GROUP BY state, error ORDER BY count(*) DESC;
   refused address is not suppressed, so the reader is tried again the next day.
 - `failed` with `lost_claims`: four workers died, or lost the database, while they held this
   digest. The last two times it was alone in their hands, so it is probably what killed them.
-  The log line `Digests ended because their workers were lost every time.` names the first twenty. Look at how the workers ended (`OOMKilled`, a signal) before you look at the digest.
+  The log line `Digests ended because their workers were lost every time.` names the first twenty.
+  When all of them ended in minutes in which the database
+  [confirmed nothing](service-unavailable.md#the-database-answers-and-confirms-no-write) or was away,
+  that was the cause: send them again as below. Otherwise look at how the workers ended (`OOMKilled`, a signal) before you look at the digest.
 - `expired`: nobody sent it in time. The cause is in the sections above.
 - `unknown` with `withdrawn_or_left` or `reader_left`: the first request got no answer, and
   before the repeat the edition or a story was withdrawn, or a reader left.
-- `unknown`: the provider may have it. It counts as sent and is never repeated, because two
-  digests are worse than none. Look the batch up at the provider by its idempotency key,
+- `unknown`: the provider may have it. It is never repeated, because two digests are worse than none,
+  and it counts against the objective. Look the batch up at the provider by its idempotency key,
   which is the `batch_id`.
 
 Digests that ended `failed` can be sent again while they are in time, once the cause is mended. None

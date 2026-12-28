@@ -52,6 +52,8 @@ _CLEAN_UP_PATIENCE_SECONDS = 1.0
 _FIRST_DELAY_SECONDS = 0.1
 _LONGEST_DELAY_SECONDS = 5.0
 _ATTEMPTS = 3
+# A healthy commit takes milliseconds, and below a second over a slow network.
+_CONFIRMATION_PATIENCE_SECONDS = 5.0
 # A migration may rewrite a large table, or wait for another process that does.
 _MIGRATION_TIMEOUT_SECONDS = 3600.0
 # Any number will do, as long as nothing else in the database locks the same one.
@@ -314,7 +316,8 @@ class PostgresDatabase(ImplementsDatabase):
     async def server_state(self) -> ServerState:
         row = await self.fetch_one(
             "SELECT current_setting('transaction_read_only') = 'off' AS is_writable, "
-            "current_setting('synchronous_standby_names') <> '' AS is_synchronous"
+            "current_setting('synchronous_standby_names') <> '' AS is_synchronous, "
+            "current_user AS role"
         )
 
         assert row is not None
@@ -325,7 +328,19 @@ class PostgresDatabase(ImplementsDatabase):
         return ServerState(
             is_writable=bool(row["is_writable"]),
             replicates_synchronously=bool(row["is_synchronous"]),
+            role=str(row["role"]),
         )
+
+    @override
+    async def confirms_commits(self) -> bool:
+        try:
+            async with asyncio.timeout(_CONFIRMATION_PATIENCE_SECONDS):
+                # A record in the write-ahead log and nothing else. Every role may.
+                await self.fetch_one("SELECT pg_logical_emit_message(true, 'aid', '')")
+        except TimeoutError:
+            return False
+
+        return True
 
     @override
     async def migrate(self, directory: Path) -> OnSuccess[list[str]]:

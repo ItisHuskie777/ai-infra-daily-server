@@ -13,7 +13,8 @@ metadata:
   labels:
     app.kubernetes.io/name: aid-check
 spec:
-  activeDeadlineSeconds: 300
+  # Its time runs while the node pulls the images, and that of `content` has 2 GB.
+  activeDeadlineSeconds: 1200
   backoffLimit: 0
   template:
     metadata:

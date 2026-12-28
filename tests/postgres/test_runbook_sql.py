@@ -11,8 +11,8 @@ from app.adapters.postgres import PostgresDatabase
 pytestmark = pytest.mark.postgres
 
 _RUNBOOKS = Path(__file__).resolve().parents[2] / "docs" / "operations" / "runbooks"
-# Only the administrator of the server sees the sessions of others.
-_OF_THE_SERVER = "pg_stat_"
+# Only the administrator of the server sees the sessions of others and changes it.
+_OF_THE_SERVER = re.compile(r"pg_stat_|ALTER SYSTEM|pg_reload_conf")
 
 
 def _queries() -> list[str]:
@@ -21,7 +21,7 @@ def _queries() -> list[str]:
         for page in sorted(_RUNBOOKS.glob("*.md"))
         for block in re.findall(r"```sql\n(.*?)```", page.read_text(), re.DOTALL)
         for statement in block.split(";")
-        if statement.strip() != "" and _OF_THE_SERVER not in statement
+        if statement.strip() != "" and _OF_THE_SERVER.search(statement) is None
     ]
 
 

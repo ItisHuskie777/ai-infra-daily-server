@@ -29,18 +29,27 @@ groups:
           description: "On time: {{ $value | humanizePercentage }}."
           runbook: docs/operations/runbooks/digests-late.md#the-objective-is-missed
 
-      # Warns while the objective can still be met: half of its 45 minutes are gone. What
-      # the daily cap holds back is not late; it has an alert of its own. When the UTC day
-      # ends, the workers get 15 minutes to send what waited.
+      # Warns while the objective can still be met: half of its 45 minutes are gone, and at
+      # the pace of the last ten minutes the last digest will be late, which is due up to 15
+      # minutes (DELIVERY_JITTER_MINUTES) after the oldest. A queue that a low rate empties in
+      # time, as in a warm-up, pages nobody. What the daily cap holds back is not late; it has
+      # an alert of its own. When the UTC day ends, the workers get 15 minutes to send what
+      # waited.
       - alert: AidDigestsWaiting
         expr: |
           max(aid_delivery_oldest_queued_seconds) > 1200
+          and (
+            max(aid_delivery_oldest_queued_seconds) > 2700
+            or max(aid_delivery_oldest_queued_seconds)
+              + sum(max by (state) (aid_delivery_queue_depth))
+              / sum(rate(aid_deliveries_total{state="sent"}[10m])) > 3600
+          )
           unless on () max(max_over_time(aid_delivery_held_by_cap[15m])) == 1
         for: 2m
         labels:
           severity: page
         annotations:
-          summary: A digest that could be sent has waited for over 20 minutes.
+          summary: Digests have waited for over 20 minutes and will be late.
           description: "Waiting for {{ $value | humanizeDuration }}."
           runbook: docs/operations/runbooks/digests-late.md#digests-are-waiting
 
@@ -121,7 +130,7 @@ groups:
         annotations:
           summary: A batch was repeated with other bytes under the same key.
           description: >-
-            Its digests are counted as sent and never repeated. A conflict means that a
+            Its digests end as unknown and are never repeated. A conflict means that a
             rendering was not repeatable, which is a fault of the program.
           runbook: docs/operations/runbooks/mail-provider.md#a-batch-ended-in-a-conflict
 
@@ -430,6 +439,19 @@ groups:
         annotations:
           summary: No standby is synchronous; a failover now would send digests twice.
           runbook: docs/operations/runbooks/service-unavailable.md#no-standby-is-synchronous
+
+      # Reads work, so the pods are ready, and every write waits. When the database is away
+      # altogether, AidApiNotReady says so.
+      - alert: AidDatabaseCommitsHang
+        expr: |
+          max(aid_database_commits_hang{job="aid-deliver"}) == 1
+          unless on () max(aid_ready{job="aid-api"}) == 0
+        for: 2m
+        labels:
+          severity: page
+        annotations:
+          summary: The database confirms no write; its synchronous standby may be away.
+          runbook: docs/operations/runbooks/service-unavailable.md#the-database-answers-and-confirms-no-write
 
       # As a reader sees it: DNS, the certificate, the ingress and the page.
       - alert: AidSiteUnreachable

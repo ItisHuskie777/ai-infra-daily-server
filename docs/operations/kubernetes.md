@@ -26,8 +26,10 @@ Every host, address and digest in the overlays is a placeholder.
   `app.kubernetes.io/name: prometheus` on its pods. `deploy/monitoring/prometheus.yaml`
   has the scrape jobs; the alert rules depend on their names. The job `aid-outside` needs a
   blackbox exporter that runs somewhere else than in this cluster.
+- The metrics server, or something else that serves `metrics.k8s.io`. The API is scaled by its use of
+  the processor; without that figure it stays at three pods.
 - A certificate in the secret `aid-tls`.
-- PostgreSQL 16 outside these manifests, with backups and a standby as described
+- PostgreSQL 16 outside these manifests, with backups and two standbys as described
   [below](#the-database-server).
 
 ## The database server
@@ -36,8 +38,8 @@ Every host, address and digest in the overlays is a placeholder.
 drop their connections when one becomes read-only. A list of hosts in the address is not enough: a
 host that does not answer can use up the whole time for connecting.
 
-**A synchronous standby.** PostgreSQL confirms a commit to the service only when the standby has it
-too. Without that a failover loses the last commits, and with them the record of batches that the
+**Two standbys, of which one confirms.** PostgreSQL confirms a commit to the service only when a standby
+has it too. Without that a failover loses the last commits, and with them the record of batches that the
 provider has already taken: those digests are built anew under other keys and arrive twice. In a
 failover with five seconds of lag, 257 of 2,000 readers got two.
 
@@ -48,9 +50,20 @@ SELECT pg_reload_conf();
 SELECT application_name, state, sync_state FROM pg_stat_replication;  -- `quorum` or `sync`
 ```
 
-With one standby, a standby that is away stops every write until it is back or taken out of the
-setting. Two standbys avoid that. The software that promotes a standby must promote only one that was
-synchronous, and must make sure that the old server accepts no writes any more.
+Two are required. With only one, a standby that is away stops every write until it is back or taken
+out of the setting; the alert `AidDatabaseCommitsHang` reports that.
+
+With two, each commit is on one of them and not always on both. So **only the standby that has received
+the most may be promoted**. In a failover in which the one that lagged was promoted, 200 of 2,000
+readers got two digests; when the other one was, nobody did. The software that promotes must
+
+- ask every standby for `pg_last_wal_receive_lsn()` and promote the highest, and leave the decision to
+  a person when one of them does not answer;
+- make sure that the old server accepts no writes any more.
+
+Otherwise pause delivery after a failover, as the
+[runbook](runbooks/service-unavailable.md#the-database-failed-over) says. `ANY 2 (*)` allows either to
+be promoted, and stops every write when one of the two is away.
 
 `DATABASE_REPLICATION` in `deploy/k8s/settings` says how this installation does it. With
 `synchronous`, the check before each release and the alert `AidDatabaseNotSynchronous` notice when no
@@ -110,7 +123,7 @@ kubectl -n ai-infra-daily delete job aid-migrate aid-check --ignore-not-found
 kubectl apply -k deploy/k8s/overlays/production/migrate
 kubectl -n ai-infra-daily wait --for=condition=complete --timeout=30m job/aid-migrate
 kubectl apply -k deploy/k8s/overlays/production/check
-kubectl -n ai-infra-daily wait --for=condition=complete --timeout=6m job/aid-check
+kubectl -n ai-infra-daily wait --for=condition=complete --timeout=21m job/aid-check
 kubectl -n ai-infra-daily logs job/aid-check --all-containers --prefix
 kubectl diff -k deploy/k8s/overlays/production/app
 kubectl apply -k deploy/k8s/overlays/production/app
@@ -125,8 +138,9 @@ the service goes on meanwhile. If it gives up, find the long transaction and app
 
 The check runs `aid config check --database` for each command with the image, the settings, the
 secrets and the database role that the rollout is going to use. It reports what is missing, names that
-are nearly a setting, values from the examples of this repository, a schema that does not fit, a
-missing synchronous standby, and a `CANARY_HOLD_MINUTES` below the least hold of the database. Do
+are nearly a setting, values from the examples of this repository, an address with the role of another
+command, a schema that does not fit, a missing synchronous standby, a database that confirms no
+commit, and a `CANARY_HOLD_MINUTES` below the least hold of the database. Do
 not go on while a line says `not ready`.
 
 The delivery workers are stopped before the new ones start (`Recreate`), because both
@@ -170,8 +184,8 @@ kubectl -n ai-infra-daily exec deploy/aid-operator -- \
 ```
 
 `status` shows the flags and who set them, the newest editions and runs, digests by state and error,
-open batches and failing sources. `aid admin user status <address>` shows the last digests of one
-reader. `--actor` is written to the audit log. If that pod does not run, the flags
+open batches and failing sources. `aid admin user status <address> --actor "$(whoami)"` shows the last
+digests of one reader. `--actor` is written to the audit log. If that pod does not run, the flags
 can still be set by `POST /internal/flags` on the internal port of the API, with one of the
 `OPERATOR_TOKENS`.
 
@@ -195,6 +209,7 @@ mail or choice of a reader, and a statement of it is stopped after 30 seconds:
 
 ```bash
 kubectl apply -f deploy/k8s/sql/pod.yaml
+kubectl -n ai-infra-daily wait --for=condition=Ready --timeout=3m pod/aid-sql
 kubectl -n ai-infra-daily exec -it aid-sql -- psql
 kubectl -n ai-infra-daily delete pod aid-sql
 ```
@@ -243,17 +258,24 @@ enough for this rate, and the second is there for a failure. Add workers when th
 more than 400 messages per second.
 [capacity.md](capacity.md) has the figures and what they do not say.
 
+The API has 3 to 6 pods (`HorizontalPodAutoscaler`), more when they use over 60 % of the processor they
+ask for. One pod is one process and can use one core, so each asks for a whole one. The number matters
+where a [mail gateway opens every link](capacity.md#when-a-mail-gateway-opens-every-link) of every
+digest. Where none does, the pods are nearly idle, and `cpu: 250m` with two pods is enough. Do not
+write `replicas` into the Deployment: each release would set the number back in the middle of the
+load. A node that is drained takes one pod at a time (`PodDisruptionBudget`).
+
 Database connections with the values in `base`:
 
 | Process | Pods | Pool | Connections |
 | --- | --- | --- | --- |
-| API, one more during a release | 4 | 10 | 40 |
+| API at its largest, one more during a release | 7 | 10 | 70 |
 | Delivery workers | 2 | 10 | 20 |
 | Content run, with one for its lease | 1 | 5 | 6 |
 | Purge, with one for its lease | 1 | 2 | 3 |
 | Migration, or the check with one for each command | 1 | 5 | 5 |
 | One operator command and one `psql` | 2 | 10 and 1 | 11 |
-| Sum | | | 85 |
+| Sum | | | 115 |
 
-PostgreSQL allows 100 connections unless `max_connections` is raised. A few belong to
-superusers, and backups and monitoring need some too.
+PostgreSQL allows 100 connections unless `max_connections` is raised, so **set it to 200**, on the
+standbys first. A few belong to superusers, and backups, standbys and monitoring need some too.

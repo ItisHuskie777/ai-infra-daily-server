@@ -392,6 +392,10 @@ DB_FAILOVER_UNSAFE = Gauge(
     "aid_database_failover_unsafe",
     "1 while a failover of the database would lose commits: no standby is synchronous.",
 )
+DB_COMMITS_HANG = Gauge(
+    "aid_database_commits_hang",
+    "1 while the database confirms no commit within seconds.",
+)
 DB_POOL_IN_USE = Gauge("aid_db_pool_in_use", "Database connections in use.")
 DB_POOL_SIZE = Gauge("aid_db_pool_size", "Open database connections.")
 FLAG = Gauge("aid_flag", "1 while the system flag is set.", name=FLAGS)

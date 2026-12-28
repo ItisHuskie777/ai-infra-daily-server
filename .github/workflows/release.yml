@@ -98,14 +98,13 @@ jobs:
           install -m 755 cosign "$RUNNER_TEMP/tools/cosign"
           echo "$RUNNER_TEMP/tools" >> "$GITHUB_PATH"
 
-      # The name of a tag or the commit. Whoever installs it uses the digest.
+      # Named by the commit until it is signed. Whoever installs it uses the digest.
       - name: Name
         env:
           TARGET: ${{ matrix.target }}
         run: |
           repository="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/aid-$TARGET"
-          tag=$([ "$GITHUB_REF_TYPE" = tag ] && echo "$GITHUB_REF_NAME" || echo "$GITHUB_SHA")
-          echo "IMAGE=$repository:$tag" >> "$GITHUB_ENV"
+          echo "IMAGE=$repository:$GITHUB_SHA" >> "$GITHUB_ENV"
           echo "REPOSITORY=$repository" >> "$GITHUB_ENV"
 
       - name: Build
@@ -130,9 +129,12 @@ jobs:
         run: |
           echo "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
 
-          # A version that is out is not replaced.
-          if [ "$GITHUB_REF_TYPE" = tag ] && docker manifest inspect "$IMAGE" > /dev/null 2>&1; then
-            echo "$IMAGE exists already" >&2
+          # A version that is out is not replaced. It gets its name below, after the
+          # signature, so a run that failed before that can be started again.
+          version="$REPOSITORY:$GITHUB_REF_NAME"
+
+          if [ "$GITHUB_REF_TYPE" = tag ] && docker manifest inspect "$version" > /dev/null 2>&1; then
+            echo "$version exists already" >&2
             exit 1
           fi
 
@@ -151,6 +153,13 @@ jobs:
           cosign verify "$REPOSITORY@$DIGEST"
           --certificate-oidc-issuer https://token.actions.githubusercontent.com
           --certificate-identity "$GITHUB_SERVER_URL/$GITHUB_WORKFLOW_REF"
+
+      # The same bytes under a second name, so the digest and its signature stay.
+      - name: Name of the version
+        if: github.ref_type == 'tag'
+        run: |
+          docker tag "$IMAGE" "$REPOSITORY:$GITHUB_REF_NAME"
+          docker push "$REPOSITORY:$GITHUB_REF_NAME"
 
       - name: Digest for the overlay
         run: echo "\`$REPOSITORY@$DIGEST\`" >> "$GITHUB_STEP_SUMMARY"

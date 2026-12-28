@@ -6,9 +6,11 @@ On schedule, when somebody with access leaves, or after a leak. Stay out of the
 A changed secret does not restart pods. After each step that says "restart":
 
 ```bash
-kubectl -n ai-infra-daily rollout restart deployment/aid-api deployment/aid-deliver
+kubectl -n ai-infra-daily rollout restart \
+  deployment/aid-api deployment/aid-deliver deployment/aid-operator
 kubectl -n ai-infra-daily rollout status deployment/aid-api
 kubectl -n ai-infra-daily rollout status deployment/aid-deliver
+kubectl -n ai-infra-daily rollout status deployment/aid-operator
 ```
 
 The jobs read their secrets at their next start.

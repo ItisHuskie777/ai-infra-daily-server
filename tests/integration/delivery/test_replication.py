@@ -27,7 +27,9 @@ async def test_a_worker_reports_a_server_whose_failover_would_lose_commits(
     unsafe: int,
 ) -> None:
     async def state(_: object) -> ServerState:
-        return ServerState(is_writable=True, replicates_synchronously=has_standby)
+        return ServerState(
+            is_writable=True, replicates_synchronously=has_standby, role=""
+        )
 
     ctx = world.context()
     monkeypatch.setattr(settings, "DATABASE_REPLICATION", replication)
@@ -36,3 +38,27 @@ async def test_a_worker_reports_a_server_whose_failover_would_lose_commits(
     await FiguresLoop(ctx, asyncio.Event()).refresh()
 
     assert counted("aid_database_failover_unsafe") == unsafe
+
+
+async def test_a_worker_reports_hanging_commits_although_nothing_else_answers(
+    world: DeliveryWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    confirmed = [False, True]
+
+    async def confirms(_: object) -> bool:
+        return confirmed.pop(0)
+
+    async def fail(_: object) -> None:
+        raise TimeoutError
+
+    ctx = world.context()
+    monkeypatch.setattr(type(ctx.database), "confirms_commits", confirms)
+    loop = FiguresLoop(ctx, asyncio.Event())
+
+    with monkeypatch.context() as patch, pytest.raises(TimeoutError):
+        patch.setattr(type(ctx.database), "now", fail)
+        await loop.refresh()
+
+    assert counted("aid_database_commits_hang") == 1
+    await loop.refresh()
+    assert counted("aid_database_commits_hang") == 0

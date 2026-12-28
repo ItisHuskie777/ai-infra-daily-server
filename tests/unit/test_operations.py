@@ -1,8 +1,10 @@
 """The files that run the service name settings, metrics, headings and packages that are
 defined elsewhere, and nothing complains when one of them is renamed. These tests do."""
 
+import argparse
 import json
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -19,12 +21,15 @@ import yaml
 
 from app import metrics
 from app import settings
+from app.commands import admin
 from app.settings import Command
 
 _ROOT = Path(__file__).resolve().parents[2]
 _KUBERNETES = _ROOT / "deploy" / "k8s"
 _WORKFLOWS = _ROOT / ".github" / "workflows"
 _MONITORING = _ROOT / "deploy" / "monitoring"
+_OPERATIONS = _ROOT / "docs" / "operations"
+_KUBERNETES_PAGE = (_OPERATIONS / "kubernetes.md").read_text()
 _DOCKERFILE = (_ROOT / "deploy" / "Dockerfile").read_text()
 _COMMANDS: tuple[Command, ...] = ("serve", "deliver", "content", "maintain", "migrate")
 # Set by the image that holds the model.
@@ -114,6 +119,36 @@ class TestSettings:
         assert required - given == set()
         assert given - required - set(settings.OPTIONAL[command]) == set()
 
+    def test_the_operator_reads_the_same_word_about_the_standbys_as_a_worker(
+        self,
+    ) -> None:
+        """`aid admin status` would else call a server unsafe that is not."""
+
+        maps = _at(
+            _documents(_KUBERNETES / "settings" / "kustomization.yaml")[0],
+            "configMapGenerator",
+        )
+
+        in_cluster = {
+            _at(entry, "name"): dict(
+                literal.split("=", 1) for literal in _at(entry, "literals")
+            ).get("DATABASE_REPLICATION")
+            for entry in maps
+        }
+
+        services = _at(_documents(_ROOT / "compose.yaml")[0], "services")
+
+        in_compose = {
+            name: _at(services, name, "environment").get("DATABASE_REPLICATION")
+            for name in ("deliver", "operator")
+        }
+
+        assert in_cluster["aid-operator"] == in_cluster["aid-deliver"] == "synchronous"
+        assert in_compose == {"deliver": "none", "operator": "none"}
+
+        for command in ("deliver", "admin", "import-legacy"):
+            assert "DATABASE_REPLICATION" in settings.OPTIONAL[command]
+
 
 class TestContentOnOneHost:
     def test_no_process_beside_the_content_run_holds_its_secrets(self) -> None:
@@ -139,6 +174,54 @@ class TestManifests:
         ]
 
         assert _at(deployment, "spec", "strategy") == {"type": "Recreate"}
+
+    def test_a_release_leaves_the_number_of_api_pods_to_the_autoscaler(self) -> None:
+        deployment = _base("api.yaml", "Deployment")
+        autoscaler = _at(_base("api.yaml", "HorizontalPodAutoscaler"), "spec")
+
+        assert "replicas" not in _at(deployment, "spec")
+
+        assert _at(autoscaler, "scaleTargetRef") == {
+            "apiVersion": deployment["apiVersion"],
+            "kind": "Deployment",
+            "name": _at(deployment, "metadata", "name"),
+        }
+
+        # A share of the request, so without one there is nothing to scale by.
+        container = _at(deployment, "spec", "template", "spec", "containers", 0)
+        assert _at(container, "resources", "requests", "cpu") == "1"
+        assert 1 < _at(autoscaler, "minReplicas") < _at(autoscaler, "maxReplicas")
+
+    def test_the_connections_that_the_documents_add_up_are_those_of_the_manifests(
+        self,
+    ) -> None:
+        most = _at(_base("api.yaml", "HorizontalPodAutoscaler"), "spec", "maxReplicas")
+
+        rows = re.findall(
+            r"^\| (?P<name>[^|]+) \|[^\n]*\| (?P<sum>\d+) \|$",
+            _KUBERNETES_PAGE.partition("| Process | Pods |")[2].partition("\n\n")[0],
+            re.MULTILINE,
+        )
+
+        *parts, total = [int(number) for _, number in rows]
+        pods = most + 1
+
+        assert f"| {pods} | 10 | {pods * 10} |" in _KUBERNETES_PAGE
+        assert sum(parts) == total
+        # What the page tells to set, of which four fifths are for the service.
+        assert total < 200 * 0.8
+
+    def test_nobody_stops_waiting_for_a_job_before_its_own_time_is_up(self) -> None:
+        for name, path in (
+            ("aid-check", "check/job.yaml"),
+            ("aid-migrate", "migrate/job.yaml"),
+        ):
+            deadline = _at(_object(path, "Job"), "spec", "activeDeadlineSeconds")
+            waits = re.findall(rf"--timeout=(\d+)m job/{name}", _KUBERNETES_PAGE)
+
+            assert [int(minutes) * 60 >= deadline for minutes in waits] == [True]
+            # The first pod on a node waits for an image of 2 GB.
+            assert deadline >= 900
 
     def test_a_missing_worker_is_noticed_from_the_number_that_should_run(self) -> None:
         replicas = _at(_base("deliver.yaml", "Deployment"), "spec", "replicas")
@@ -394,6 +477,23 @@ class TestWorkflows:
 
         assert _at(release, "permissions") == {}
 
+    def test_a_release_gets_the_name_of_its_version_after_the_signature(self) -> None:
+        """A run that failed at the signature can then be started again."""
+
+        release = _documents(_WORKFLOWS / "release.yml")[0]
+        steps = _at(release, "jobs", "image", "steps")
+        script = [str(step.get("run", "")) for step in steps]
+
+        named = [i for i, run in enumerate(script) if "$GITHUB_REF_NAME" in run]
+        signed = [i for i, run in enumerate(script) if "cosign sign" in run]
+        verified = [i for i, run in enumerate(script) if "cosign verify" in run]
+        pushed = [i for i, run in enumerate(script) if "docker push" in run]
+
+        assert len(pushed) == 2
+        assert "exists already" in script[pushed[0]]
+        assert named[-1] == pushed[1]
+        assert pushed[0] < signed[0] < verified[0] < pushed[1]
+
     def test_the_daily_audit_accepts_what_ci_accepts(self) -> None:
         audits = {
             name: re.findall(
@@ -499,6 +599,118 @@ class TestMonitoring:
             page = str(_at(alert, "annotations", "runbook")).partition("#")[0]
 
             assert f"`{alert['alert']}`" in (_ROOT / page).read_text()
+
+
+def _operator_commands() -> Iterator[tuple[str, list[str]]]:
+    """What the pages tell to type. A name of a command in a sentence, without any
+    argument, is not one of them."""
+
+    for page in sorted((_ROOT / "docs").rglob("*.md")):
+        text = page.read_text()
+
+        blocks = [
+            line
+            for block in re.findall(r"```bash\n(.*?)```", text, re.DOTALL)
+            for line in block.replace("\\\n", " ").splitlines()
+        ]
+
+        inline = [
+            " ".join(quoted.split())
+            for quoted in re.findall(r"`(aid admin [^`]+)`", text)
+            if re.search(r"[<$]| \S+_paused", quoted)
+        ]
+
+        for line in (*blocks, *inline):
+            if found := re.search(r"aid admin (.+)", line):
+                command = found[1].partition(" > ")[0].partition(" < ")[0]
+
+                yield (
+                    page.name,
+                    shlex.split(
+                        command.replace("YYYY-MM-DD", "2026-01-31"), comments=True
+                    ),
+                )
+
+
+def test_every_operator_command_of_the_documents_is_one(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    parser = argparse.ArgumentParser(exit_on_error=False)
+    admin.configure(parser)
+    wrong: list[tuple[str, list[str], str]] = []
+    commands = [*_operator_commands()]
+
+    for page, words in commands:
+        try:
+            parser.parse_args(words)
+        except SystemExit, argparse.ArgumentError:
+            wrong.append((page, words, capsys.readouterr().err))
+
+    assert wrong == []
+    assert len(commands) > 10
+
+
+def _choices(parser: argparse.ArgumentParser) -> dict[str, argparse.ArgumentParser]:
+    return {
+        name: child
+        for action in parser._actions
+        if isinstance(action, argparse._SubParsersAction)
+        for name, child in action.choices.items()
+    }
+
+
+def test_the_readme_lists_every_operator_command() -> None:
+    parser = argparse.ArgumentParser()
+    admin.configure(parser)
+
+    commands = {
+        f"{area} {action}".strip()
+        for area, child in _choices(parser).items()
+        for action in (_choices(child) or [""])
+    }
+
+    table = (_ROOT / "README.md").read_text().partition("| `aid admin` |")[2]
+    listed: set[str] = set()
+
+    for cell in re.findall(r"^\| (`.+?`) \|", table.partition("\n\n")[0], re.M):
+        area = ""
+
+        # A row names the area once: `edition hold`, `release`.
+        for name in re.findall(r"`([^`]+)`", cell):
+            words = [word for word in name.split() if not word.isupper()]
+
+            if len(words) == 2:
+                area = f"{words[0]} "
+
+            listed.add(words[0] if area == "" else f"{area}{words[-1]}")
+
+    assert listed == commands
+
+
+def test_the_smoke_test_is_called_with_what_it_requires() -> None:
+    script = (_ROOT / "scripts" / "smoke_test.py").read_text()
+    required = set(re.findall(r'"(--[a-z-]+)", required=True', script))
+    called = re.search(r"scripts\.smoke_test (.+)", (_ROOT / "README.md").read_text())
+
+    assert called is not None
+    assert required != set()
+    assert set(re.findall(r"--[a-z-]+", called[1])) == required
+
+
+def test_a_new_secret_reaches_every_process_that_runs_all_the_time() -> None:
+    running = {
+        str(_at(document, "metadata", "name"))
+        for path in (_KUBERNETES / "base").glob("*.yaml")
+        for document in _documents(path)
+        if document["kind"] == "Deployment"
+    }
+
+    page = (_OPERATIONS / "runbooks" / "secret-rotation.md").read_text()
+
+    for text in (page, _KUBERNETES_PAGE):
+        restarts = re.findall(r"rollout restart ((?:\\\n|.)+)", text)
+
+        assert set(re.findall(r"deployment/(\S+)", restarts[0])) == running
 
 
 def _links() -> Iterator[tuple[Path, str]]:

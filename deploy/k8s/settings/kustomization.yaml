@@ -51,6 +51,8 @@ configMapGenerator:
       - DEFAULT_TIMEZONE=UTC
       # The same as in aid-serve.
       - OIDC_ISSUER=
+      # The same as in aid-deliver. `aid admin status` goes by it.
+      - DATABASE_REPLICATION=synchronous
   - name: aid-content
     literals:
       - LOG_LEVEL=INFO

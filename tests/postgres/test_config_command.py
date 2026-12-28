@@ -1,6 +1,7 @@
 """`aid config check --database`, a step of a release before the new version starts."""
 
 import argparse
+from collections.abc import Callable
 
 import pytest
 
@@ -23,28 +24,63 @@ async def url(empty_url: str, monkeypatch: pytest.MonkeyPatch) -> str:
     return empty_url
 
 
-async def test_before_the_migration_only_the_migration_is_ready(
-    url: str, capsys: pytest.CaptureFixture[str]
-) -> None:
-    assert await config.run(_arguments("migrate")) == 0
-    assert await config.run(_arguments("maintain")) == 3
+@pytest.fixture
+def sign_in(url: str, monkeypatch: pytest.MonkeyPatch) -> Callable[[str], None]:
+    def change(role: str) -> None:
+        monkeypatch.setattr(settings, "DATABASE_URL", f"{url}?role={role}")
 
-    assert url != ""
+    return change
+
+
+async def test_before_the_migration_only_the_migration_is_ready(
+    url: str, sign_in: Callable[[str], None], capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert await config.run(_arguments("maintain")) == 3
     assert "cannot be asked" in capsys.readouterr().out
+
+    # The script that makes the roles runs before; the migration makes only the others.
+    await stores.run(
+        url,
+        "DO $$ BEGIN CREATE ROLE aid_migrator; "
+        "EXCEPTION WHEN duplicate_object THEN NULL; END $$",
+    )
+
+    sign_in("aid_migrator")
+    assert await config.run(_arguments("migrate")) == 0
 
 
 async def test_a_worker_wants_a_synchronous_standby_or_a_word_that_there_is_none(
-    url: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    url: str,
+    sign_in: Callable[[str], None],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     await stores.migrate(PostgresDatabase(url))
+    sign_in("aid_app")
 
     assert await config.run(_arguments("deliver")) == 3
     assert "no standby is synchronous" in capsys.readouterr().out
-    assert await config.run(_arguments("maintain")) == 0
 
     monkeypatch.setattr(settings, "DATABASE_REPLICATION", "none")
 
     assert await config.run(_arguments("deliver")) == 0
+
+
+async def test_the_role_of_another_command_is_reported(
+    url: str, sign_in: Callable[[str], None], capsys: pytest.CaptureFixture[str]
+) -> None:
+    await stores.migrate(PostgresDatabase(url))
+
+    for role, is_ready in (("aid_maintain", True), ("aid_operator", False)):
+        sign_in(role)
+        assert (await config.run(_arguments("maintain")) == 0) is is_ready
+
+    assert (
+        "the address signs in as aid_operator, and this command runs as aid_maintain"
+        in capsys.readouterr().out
+    )
+
+    assert await config.run(_arguments("admin", "import-legacy")) == 0
 
 
 async def test_a_schema_of_another_release_is_reported(

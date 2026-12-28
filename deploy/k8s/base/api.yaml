@@ -5,7 +5,7 @@ metadata:
   labels: &labels
     app.kubernetes.io/name: aid-api
 spec:
-  replicas: 3
+  # No `replicas`: the autoscaler below decides, and each release would set them back.
   selector:
     matchLabels: *labels
   strategy:
@@ -72,7 +72,9 @@ spec:
                 seconds: 10
           resources:
             requests:
-              cpu: 250m
+              # One process uses one core at most, and does when a mail gateway opens
+              # every link of every digest. See docs/operations/capacity.md.
+              cpu: "1"
               memory: 256Mi
             limits:
               memory: 768Mi
@@ -123,6 +125,27 @@ spec:
     - name: internal
       port: 9090
       targetPort: internal
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: aid-api
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: aid-api
+  minReplicas: 3
+  # Each pod has up to DATABASE_POOL_MAX connections: see docs/operations/kubernetes.md
+  # before raising it.
+  maxReplicas: 6
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 60
 ---
 apiVersion: policy/v1
 kind: PodDisruptionBudget

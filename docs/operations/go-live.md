@@ -31,11 +31,15 @@ Write the date and a name beside it, in a copy.
 - [ ] The connection checks the certificate of the server: with another file in the config map
       `aid-database-ca`, the Job `aid-check` fails.
 - [ ] `SELECT sync_state FROM pg_stat_replication`, asked by the administrator of the server, gives
-      `sync` or `quorum`; or the managed service documents that it copies the volume before it
+      two rows with `quorum`; or the managed service documents that it copies the volume before it
       confirms a commit, and `DATABASE_REPLICATION` is `storage`.
 - [ ] The failover of the database was tried in staging while digests were being sent. The address
       led to the new server without a restart of any pod, the old server took no more writes, and
       no reader got two digests.
+- [ ] Whoever or whatever promotes a standby compares what each has received and takes the highest
+      ([kubernetes.md](kubernetes.md#the-database-server)). It was tried with one standby that lagged.
+- [ ] With one standby stopped, digests go on. With both stopped, `AidDatabaseCommitsHang` reached the
+      person on call, who ended it with the runbook.
 
 ## Cluster
 
@@ -72,6 +76,11 @@ Write the date and a name beside it, in a copy.
       the proxy, and a forged `X-Forwarded-For` does not change it.
 - [ ] With a [login through the company](single-sign-on.md): a guest, a private account and an account
       without a verified address were refused, and the access log has no `/oidc/callback?` with a code.
+- [ ] With login by mail: `/signup` is reached from the company network only, by a rule of the ingress
+      or a firewall. Otherwise anybody can sign up invented addresses, whose bounces pause sign-up
+      for everybody; in a small service five are enough. `/login`, `/confirm`, `/unsubscribe`,
+      `/feedback` and `/webhooks/resend` stay open.
+- [ ] `kubectl -n ai-infra-daily get hpa aid-api` shows a percentage and not `<unknown>`.
 - [ ] A drained node and a killed delivery worker cost no digest and sent none twice.
 
 ## Monitoring
@@ -94,6 +103,10 @@ Write the date and a name beside it, in a copy.
       `bounced`, `complained`, `failed` and `suppressed`.
 - [ ] Both sending domains are in Google Postmaster Tools, and somebody looks at the spam rate there
       while readers are added: no alert covers it.
+- [ ] The mail team of the company answered: does the gateway open every link of a mail before it
+      delivers it, how fast, and from which addresses? Does it hold back or rewrite mail of a new
+      sender? If it opens links, the API was sized for it
+      ([capacity.md](capacity.md#when-a-mail-gateway-opens-every-link)).
 - [ ] A mail to a test address that bounces suppressed that address.
 - [ ] `EMAIL_SENDS_PER_SECOND` is the rate the provider agreed to for the account.
 

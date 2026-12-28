@@ -36,6 +36,7 @@ def _queue(queue: QueueCount) -> str:
 
 async def _server(ctx: WebContext) -> list[str]:
     state = await ctx.database.server_state()
+    confirms = await ctx.database.confirms_commits()
     version = await ctx.schema_version.current()
     is_known = readiness.SCHEMA_MIN <= version <= readiness.SCHEMA_MAX
 
@@ -53,6 +54,7 @@ async def _server(ctx: WebContext) -> list[str]:
         f"schema: {version}{'' if is_known else ' (NOT KNOWN to this release)'}",
         f"server: {'writable' if state.is_writable else 'READ-ONLY'}",
         f"replication: {replication}",
+        f"commits: {'confirmed' if confirms else 'NOT CONFIRMED, writes hang'}",
     ]
 
 

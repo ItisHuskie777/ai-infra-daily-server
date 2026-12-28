@@ -26,6 +26,8 @@ Alert `AidApiNotReady`. The pods run, and `/readyz` refuses. The log says which 
 
 - `Not ready: the database cannot be read.` or `the database server is read-only`: see
   [the database](#the-database-is-slow-or-away) and [failover](#the-database-failed-over).
+- The first of these while the server answers `psql`: the connections of the pods may all wait for a
+  commit. See [below](#the-database-answers-and-confirms-no-write).
 - `Not ready: the schema is not one this code knows.`: the migration of the release did not run, or a
   newer one did. See [rolling back](../kubernetes.md#rolling-back).
 
@@ -79,8 +81,52 @@ WHERE datname = 'aid' AND xact_start < now() - interval '1 minute' ORDER BY age 
   [kubernetes.md](../kubernetes.md#scaling). Stop the content job first.
 - One long transaction: find out what it is before ending it with `pg_terminate_backend`. The
   service opens none across a call to another system.
+- Many sessions with `wait_event` `SyncRep`: see the next section.
 - Disk full: grow it. Do not delete files of the server.
-- The server only reads, or another one has taken over: see the next section.
+- The server only reads, or another one has taken over: see
+  [below](#the-database-failed-over).
+
+## The database answers and confirms no write
+
+Alert `AidDatabaseCommitsHang`. The usual cause is that too few synchronous standbys are there: the
+primary then answers every read and confirms no commit. Pages open and `/readyz` says 200, so
+nothing else reports it soon. Whatever saves something waits and fails after 30 seconds: login,
+unsubscribing, sending. Digests that are due wait. `aid admin status` says
+`commits: NOT CONFIRMED`.
+
+As the administrator of the server:
+
+```sql
+SELECT pid, usename, now() - query_start AS waits FROM pg_stat_activity
+WHERE wait_event = 'SyncRep' ORDER BY waits DESC;
+
+SELECT application_name, state, sync_state FROM pg_stat_replication;
+```
+
+No row in the first: it is something else, such as a full disk, or a pool without a free connection.
+See [the section above](#the-database-is-slow-or-away).
+
+1. Make sure that no other server has been promoted. If one has, this is the old primary, and it must
+   not take a write again: go to [the next section](#the-database-failed-over).
+2. Bring a standby back. The commits that wait go through at once.
+3. If that takes longer than the digests can wait, take the standbys out, with the software that
+   manages them if there is one, since it would undo this:
+
+   ```sql
+   ALTER SYSTEM SET synchronous_standby_names = '';
+   SELECT pg_reload_conf();
+   ```
+
+   From then on a failover loses commits and can mail digests twice, and
+   `AidDatabaseNotSynchronous` reminds of it. Set the name again as soon as a standby is back.
+
+A command such as `aid admin pause` fails after 30 seconds meanwhile, and **its change is made all the
+same**: a commit that nobody waits for any more is stored on this server and only not confirmed.
+Look at `aid admin status` before you repeat it.
+
+Afterwards look for digests that ended `failed` with `lost_claims`, because their workers could not
+record anything. They can be sent again; see
+[digests-late.md](digests-late.md#deliveries-end-failed-expired-or-unknown).
 
 ## The database failed over
 
@@ -89,16 +135,37 @@ connection to a server that has become read-only, and a worker repeats an unansw
 key, which the provider recognises. Do not restart anything. If the pods still say `read-only` after a
 minute, the address leads to the old server.
 
-First make sure that the old server takes no more writes. Then ask whether the standby that took over
-was synchronous. Its administrator knows, or the metric does:
+First make sure that the old server takes no more writes. Then ask two questions. If the answers take
+more than a minute, pause as below while you look; a pause that was not needed costs little.
 
-```promql
-max_over_time(aid_database_failover_unsafe{job="aid-deliver"}[1h])
-```
+1. **Were commits synchronous before the failover?** Ask for the time before it: the new primary often
+   has no standby yet, so its own value says 1 and means nothing here. Put in the last moment at
+   which the old server worked, in UTC:
 
-**It was synchronous** (0): nothing that was confirmed is lost. There is nothing to do.
+   ```bash
+   date -u -d '2026-01-31 07:12' +%s    # 1769843520
+   ```
 
-**It was not, or nobody knows**: the last seconds of commits may be missing, and with them the record
+   ```promql
+   max(max_over_time(aid_database_failover_unsafe{job="aid-deliver"}[10m] @ 1769843520))
+   ```
+
+   0 is yes. 1 is no, and no value is "nobody knows".
+2. **Did the standby take over that had received the most?** With two standbys a commit waits for one of
+   them, so the other can lack it. The log of the software that promoted it says what it compared. By
+   hand, before you promote one, ask **every** standby and take the one with the highest position:
+
+   ```sql
+   SELECT GREATEST(pg_last_wal_receive_lsn(), pg_last_wal_replay_lsn());
+   ```
+
+   If one of them does not answer, it may be the one with the most, and the answer is "nobody knows".
+
+**Twice yes**: nothing that was confirmed is lost, and no digest has to be held back. If writes hang on
+the new primary, it has the setting and no standby yet: see
+[the section above](#the-database-answers-and-confirms-no-write).
+
+**Otherwise**: the last seconds of commits may be missing, and with them the record
 of digests that the provider has taken. The workers would send those again under new keys. Within the
 first minute, or as soon as you can:
 
@@ -116,11 +183,13 @@ aid admin status
 3. Other commits of those seconds are gone as well: sign-ups, changed settings, deletions, and
    unsubscriptions. Look for `Unsubscribed.` and `Account deleted.` in the logs of the API from the
    minutes before the failover, and repeat what the database does not have. A deletion is
-   repeated with `aid admin user delete <id>`. For an unsubscription, `aid admin user suspend <id>`
-   and then `unsuspend <id>` leave the reader unsubscribed.
+   repeated with `aid admin user delete <id> --actor "$(whoami)"`. For an unsubscription,
+   `aid admin user suspend <id> --actor "$(whoami)"` and then the same with `unsuspend` leave the
+   reader unsubscribed.
 4. Compare the bounces and complaints at the provider with `email_events` for the same minutes.
 
-Afterwards make the new standby synchronous, or the next failover ends the same way.
+Afterwards give the new primary two standbys and make it wait for one, or the next failover ends the
+same way.
 
 ## No standby is synchronous
 

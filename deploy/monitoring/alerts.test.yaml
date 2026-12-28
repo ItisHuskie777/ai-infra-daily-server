@@ -154,6 +154,13 @@ tests:
         values: "0x600"
       - series: aid_database_failover_unsafe{job="aid-api",instance="b"}
         values: "0x600"
+      # One slow minute.
+      - series: aid_database_commits_hang{job="aid-deliver",instance="a"}
+        values: "0x300 1 0x299"
+      - series: aid_database_commits_hang{job="aid-api",instance="b"}
+        values: "0x600"
+      - series: aid_delivery_queue_depth{job="aid-deliver",instance="a",state="queued"}
+        values: "_ 50x599"
       - series: up{job="aid-deliver",instance="c"}
         values: "1x600"
       - series: probe_success{job="aid-outside",instance="site"}
@@ -182,6 +189,9 @@ tests:
         exp_alerts: []
       - eval_time: 600m
         alertname: AidDatabaseNotSynchronous
+        exp_alerts: []
+      - eval_time: 301m
+        alertname: AidDatabaseCommitsHang
         exp_alerts: []
       - eval_time: 600m
         alertname: AidSiteUnreachable
@@ -526,6 +536,12 @@ tests:
   - name: digests wait and nothing holds them back
     interval: 1m
     input_series:
+      - series: aid_deliveries_total{job="aid-deliver",instance="a",state="sent"}
+        values: "0x60"
+      - series: aid_deliveries_total{job="aid-api",instance="b",state="sent"}
+        values: "0x60"
+      - series: aid_delivery_queue_depth{job="aid-deliver",instance="a",state="queued"}
+        values: "_ 500x59"
       - series: aid_delivery_oldest_queued_seconds{job="aid-deliver",instance="a"}
         values: "0+60x60"
       - series: aid_delivery_oldest_queued_seconds{job="aid-api",instance="b"}
@@ -544,12 +560,76 @@ tests:
           - exp_labels:
               severity: page
             exp_annotations:
-              summary: A digest that could be sent has waited for over 20 minutes.
+              summary: Digests have waited for over 20 minutes and will be late.
               description: "Waiting for 25m 0s."
               runbook: docs/operations/runbooks/digests-late.md#digests-are-waiting
       - eval_time: 25m
         alertname: AidDailyCapReached
         exp_alerts: []
+
+  # 2,000 readers with a jitter of 15 minutes, 50 a minute: the last is 25 minutes late.
+  - name: a warm-up spreads the digests of a morning over forty minutes
+    interval: 1m
+    input_series:
+      - series: aid_deliveries_total{job="aid-deliver",instance="a",state="sent"}
+        values: "0x10 50+50x39 2000x60"
+      - series: aid_deliveries_total{job="aid-api",instance="b",state="sent"}
+        values: "0x110"
+      - series: aid_delivery_lateness_seconds_bucket{job="aid-deliver",instance="a",le="2700.0"}
+        values: "0x10 50+50x39 2000x60"
+      - series: aid_delivery_lateness_seconds_bucket{job="aid-api",instance="b",le="2700.0"}
+        values: "0x110"
+      - series: aid_delivery_queue_depth{job="aid-deliver",instance="a",state="queued"}
+        values: "_ 0x9 1950-50x39 0x60"
+      - series: aid_delivery_oldest_queued_seconds{job="aid-deliver",instance="a"}
+        values: "0x10 37+37.5x39 0x60"
+      - series: aid_delivery_oldest_queued_seconds{job="aid-api",instance="b"}
+        values: "0x110"
+    alert_rule_test:
+      - eval_time: 46m
+        alertname: AidDigestsWaiting
+        exp_alerts: []
+      - eval_time: 50m
+        alertname: AidDigestsWaiting
+        exp_alerts: []
+      - eval_time: 60m
+        alertname: AidDigestObjectiveMissed
+        exp_alerts: []
+
+  - name: digests go out too slowly to be in time, and one is left behind
+    interval: 1m
+    input_series:
+      - series: aid_deliveries_total{job="aid-deliver",instance="a",state="sent"}
+        values: "0+20x120"
+      - series: aid_deliveries_total{job="aid-api",instance="b",state="sent"}
+        values: "0x120"
+      - series: aid_delivery_queue_depth{job="aid-deliver",instance="a",state="queued"}
+        values: "_ 1980-20x58 1x60"
+      - series: aid_delivery_queue_depth{job="aid-deliver",instance="a",state="claimed"}
+        values: "_ 0x119"
+      - series: aid_delivery_oldest_queued_seconds{job="aid-deliver",instance="a"}
+        values: "0+60x120"
+      - series: aid_delivery_oldest_queued_seconds{job="aid-api",instance="b"}
+        values: "0x120"
+    alert_rule_test:
+      - eval_time: 24m
+        alertname: AidDigestsWaiting
+        exp_alerts:
+          - exp_labels:
+              severity: page
+            exp_annotations:
+              summary: Digests have waited for over 20 minutes and will be late.
+              description: "Waiting for 24m 0s."
+              runbook: docs/operations/runbooks/digests-late.md#digests-are-waiting
+      - eval_time: 100m
+        alertname: AidDigestsWaiting
+        exp_alerts:
+          - exp_labels:
+              severity: page
+            exp_annotations:
+              summary: Digests have waited for over 20 minutes and will be late.
+              description: "Waiting for 1h 40m 0s."
+              runbook: docs/operations/runbooks/digests-late.md#digests-are-waiting
 
   - name: the daily cap holds digests back until the day ends and they expire
     interval: 1m
@@ -795,7 +875,7 @@ tests:
               severity: ticket
             exp_annotations:
               summary: A batch was repeated with other bytes under the same key.
-              description: "Its digests are counted as sent and never repeated. A conflict means that a rendering was not repeatable, which is a fault of the program."
+              description: "Its digests end as unknown and are never repeated. A conflict means that a rendering was not repeatable, which is a fault of the program."
               runbook: docs/operations/runbooks/mail-provider.md#a-batch-ended-in-a-conflict
 
   - name: one of a hundred readers complains, and invented addresses bounce
@@ -1234,6 +1314,33 @@ tests:
             exp_annotations:
               summary: No standby is synchronous; a failover now would send digests twice.
               runbook: docs/operations/runbooks/service-unavailable.md#no-standby-is-synchronous
+
+  - name: the only synchronous standby is away, then the whole database
+    interval: 1m
+    input_series:
+      - series: aid_database_commits_hang{job="aid-deliver",instance="a"}
+        values: "0x9 1x50"
+      - series: aid_database_commits_hang{job="aid-api",instance="b"}
+        values: "0x60"
+      - series: aid_ready{job="aid-api",instance="b"}
+        values: "0 1x29 0x30"
+      - series: aid_ready{job="aid-deliver",instance="a"}
+        values: "0x60"
+    alert_rule_test:
+      - eval_time: 11m
+        alertname: AidDatabaseCommitsHang
+        exp_alerts: []
+      - eval_time: 13m
+        alertname: AidDatabaseCommitsHang
+        exp_alerts:
+          - exp_labels:
+              severity: page
+            exp_annotations:
+              summary: The database confirms no write; its synchronous standby may be away.
+              runbook: docs/operations/runbooks/service-unavailable.md#the-database-answers-and-confirms-no-write
+      - eval_time: 40m
+        alertname: AidDatabaseCommitsHang
+        exp_alerts: []
 
   - name: one of two pages does not answer from outside, and the certificate is old
     interval: 1m

@@ -561,10 +561,16 @@ OPTIONAL: dict[Command, tuple[str, ...]] = {
         "POOL_KEYWORD_MIN_USERS",
     ),
     # The keys: to find the suppression of an address.
-    "admin": ("LOG_LEVEL", *_DATABASE_POOL, "EMAIL_HMAC_KEYS"),
+    "admin": (
+        "LOG_LEVEL",
+        *_DATABASE_POOL,
+        "DATABASE_REPLICATION",
+        "EMAIL_HMAC_KEYS",
+    ),
     "import-legacy": (
         "LOG_LEVEL",
         *_DATABASE_POOL,
+        "DATABASE_REPLICATION",
         "DEFAULT_TIMEZONE",
         "DEFAULT_DELIVERY_HOUR",
         "OIDC_ISSUER",
