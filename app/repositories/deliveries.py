@@ -8,6 +8,7 @@ from app.adapters.database import ImplementsDatabase
 from app.adapters.database import Params
 from app.adapters.database import Row
 from app.models import Model
+from app.models import ReaderLanguage
 from app.repositories import _common
 from app.result import OnSuccess
 from app.result import ServiceError
@@ -29,14 +30,14 @@ _LOST_ONE = "CASE WHEN claimed_by IS NULL THEN 0 ELSE 1 END"
 _HANDED_OVER = "state IN ('sending', 'sent', 'unknown')"
 _CLEARED_PINS = (
     "edition_id = NULL, placements_json = NULL, subject = NULL, link_kid = NULL, "
-    "link_expires_at = NULL, render_version = NULL"
+    "link_expires_at = NULL, render_version = NULL, language = NULL"
 )
 _CLAIM_COLUMNS = (
     "deliveries.id, deliveries.user_id, deliveries.local_date, deliveries.state, "
     "deliveries.claimed_by, deliveries.claim_epoch, deliveries.due_at, "
     "deliveries.expires_at, deliveries.edition_id, deliveries.placements_json, "
     "deliveries.subject, deliveries.link_kid, deliveries.link_expires_at, "
-    "deliveries.render_version"
+    "deliveries.render_version, deliveries.language"
 )
 
 
@@ -88,6 +89,7 @@ class DeliveryPins(Model):
     link_kid: str
     link_expires_at: datetime
     render_version: int
+    language: ReaderLanguage = ReaderLanguage.EN
 
 
 class ClaimedDelivery(Model):
@@ -130,6 +132,7 @@ def _pins(row: Row) -> DeliveryPins | None:
         link_kid=str(row["link_kid"]),
         link_expires_at=from_iso(row["link_expires_at"]),
         render_version=int(str(row["render_version"])),
+        language=ReaderLanguage(str(row["language"] or ReaderLanguage.EN)),
     )
 
 
@@ -373,7 +376,7 @@ class DeliveryRepository:
         changed = await self._db.execute(
             "UPDATE deliveries SET state = 'built', edition_id = ?, "  # nosec B608
             "placements_json = ?, subject = ?, link_kid = ?, link_expires_at = ?, "
-            "render_version = ?, available_at = app_now_plus(?) "
+            "render_version = ?, language = ?, available_at = app_now_plus(?) "
             "WHERE id = ? AND claimed_by = ? AND claim_epoch = ? "
             f"AND {_common.state_in('claimed', 'built')}",
             (
@@ -383,6 +386,7 @@ class DeliveryRepository:
                 pins.link_kid,
                 to_iso(pins.link_expires_at),
                 pins.render_version,
+                pins.language,
                 seconds,
                 delivery.id,
                 delivery.claimed_by,
@@ -567,7 +571,7 @@ class DeliveryRepository:
         rows = await self._db.fetch_all(
             "SELECT d.id, d.user_id, u.email, d.local_date, d.due_at, d.expires_at, "
             "d.edition_id, d.placements_json, d.subject, d.link_kid, "
-            "d.link_expires_at, d.render_version "
+            "d.link_expires_at, d.render_version, d.language "
             "FROM deliveries d JOIN users u ON u.id = d.user_id "
             "WHERE d.batch_id = ? AND d.state = 'sending' ORDER BY d.id",
             (batch_id,),

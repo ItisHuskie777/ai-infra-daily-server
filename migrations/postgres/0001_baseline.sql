@@ -225,6 +225,8 @@ CREATE TABLE users (
   delivery_hour INTEGER NOT NULL CHECK (delivery_hour BETWEEN 0 AND 23),
   digest_style TEXT COLLATE "C" NOT NULL
     CHECK (digest_style IN ('brief', 'balanced', 'deep')),
+  -- Of the pages and the emails; the stories keep their own.
+  language TEXT COLLATE "C" NOT NULL DEFAULT 'en' CHECK (language IN ('en', 'zh')),
   interests_json TEXT COLLATE "C" NOT NULL DEFAULT '{}',
   interests_version INTEGER NOT NULL DEFAULT 0,
   canary INTEGER NOT NULL DEFAULT 0 CHECK (canary IN (0, 1)),
@@ -255,12 +257,15 @@ CREATE TABLE login_tokens (
   email_hmac TEXT COLLATE "C" NOT NULL,
   purpose TEXT COLLATE "C" NOT NULL CHECK (purpose IN ('confirm', 'login')),
   nonce_hash TEXT COLLATE "C" NOT NULL,
+  -- Of the code to type; NULL without a waiting browser, and once it was used.
+  code_mac TEXT COLLATE "C",
   created_at TEXT COLLATE "C" NOT NULL,
   expires_at TEXT COLLATE "C" NOT NULL,
   used_at TEXT COLLATE "C"
 );
 CREATE INDEX login_tokens_address ON login_tokens (email_hmac, purpose);
 CREATE INDEX login_tokens_user ON login_tokens (user_id);
+CREATE INDEX login_tokens_nonce ON login_tokens (nonce_hash);
 CREATE INDEX login_tokens_expiry ON login_tokens (expires_at);
 
 CREATE TABLE sessions (
@@ -323,6 +328,7 @@ CREATE TABLE deliveries (
   link_kid TEXT COLLATE "C",
   link_expires_at TEXT COLLATE "C",
   render_version INTEGER,
+  language TEXT COLLATE "C" CHECK (language IN ('en', 'zh')),
   batch_id TEXT COLLATE "C",
   provider_message_id TEXT COLLATE "C",
   error TEXT COLLATE "C",

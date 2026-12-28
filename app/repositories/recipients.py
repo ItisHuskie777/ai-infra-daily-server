@@ -2,6 +2,7 @@ from collections.abc import Sequence
 
 from app.adapters.database import ImplementsDatabase
 from app.models import Model
+from app.models import ReaderLanguage
 from app.repositories import _common
 from app.repositories.deliveries import is_canary
 
@@ -18,6 +19,7 @@ class Recipient(Model):
     digest_style: str
     interests_json: str
     is_canary: bool
+    language: ReaderLanguage = ReaderLanguage.EN
     sources: tuple[SourceChoice, ...] = ()
 
 
@@ -44,6 +46,7 @@ class RecipientRepository:
         for ids in _common.id_lists(user_ids):
             rows = await self._db.fetch_all(
                 "SELECT u.id, u.email, u.digest_style, u.interests_json, "  # nosec B608
+                "u.language, "
                 f"CASE WHEN {is_canary('u')} THEN 1 ELSE 0 END AS is_canary "
                 f"FROM users u WHERE u.id IN ({_common.placeholders(len(ids))})",
                 (canary_bound, *ids),
@@ -57,6 +60,7 @@ class RecipientRepository:
                     email=None if row["email"] is None else str(row["email"]),
                     digest_style=str(row["digest_style"]),
                     interests_json=str(row["interests_json"]),
+                    language=ReaderLanguage(str(row["language"])),
                     is_canary=bool(row["is_canary"]),
                     sources=tuple(choices.get(id, ())),
                 )
