@@ -5,9 +5,12 @@ The manifests are in `deploy/k8s`, built with kustomize:
 | Directory | Contents |
 | --- | --- |
 | `base` | API, delivery workers, content and purge jobs, ingress, network policies |
+| `settings` | The settings of every command |
 | `migrate` | The migration Job, run to its end before each release |
-| `overlays/<name>/images` | The images of the release, named once for both parts |
-| `overlays/<name>/app`, `overlays/<name>/migrate` | What is applied |
+| `check` | A Job that checks settings, secrets and database with the new image before a rollout |
+| `sql/pod.yaml` | A pod with `psql` for a person who looks for a fault; in no kustomization |
+| `overlays/<name>/images`, `overlays/<name>/settings` | The images of the release and the settings of the installation, named once for all parts |
+| `overlays/<name>/migrate`, `overlays/<name>/check`, `overlays/<name>/app` | What is applied, in this order |
 | `secrets.example.yaml` | The names of the secrets; in no kustomization |
 
 Every host, address and digest in the overlays is a placeholder.
@@ -21,30 +24,79 @@ Every host, address and digest in the overlays is a placeholder.
   `allow-ingress-controller`.
 - Prometheus in a namespace named `monitoring`, with the label
   `app.kubernetes.io/name: prometheus` on its pods. `deploy/monitoring/prometheus.yaml`
-  has the two scrape jobs; the alert rules depend on their names.
+  has the scrape jobs; the alert rules depend on their names. The job `aid-outside` needs a
+  blackbox exporter that runs somewhere else than in this cluster.
 - A certificate in the secret `aid-tls`.
-- PostgreSQL 16 outside these manifests, with backups and a standby.
+- PostgreSQL 16 outside these manifests, with backups and a standby as described
+  [below](#the-database-server).
+
+## The database server
+
+**One address that follows the writable server.** The clients refuse a server that only reads, and
+drop their connections when one becomes read-only. A list of hosts in the address is not enough: a
+host that does not answer can use up the whole time for connecting.
+
+**A synchronous standby.** PostgreSQL confirms a commit to the service only when the standby has it
+too. Without that a failover loses the last commits, and with them the record of batches that the
+provider has already taken: those digests are built anew under other keys and arrive twice. In a
+failover with five seconds of lag, 257 of 2,000 readers got two.
+
+```sql
+-- As the administrator of the server.
+ALTER SYSTEM SET synchronous_standby_names = 'ANY 1 (*)';
+SELECT pg_reload_conf();
+SELECT application_name, state, sync_state FROM pg_stat_replication;  -- `quorum` or `sync`
+```
+
+With one standby, a standby that is away stops every write until it is back or taken out of the
+setting. Two standbys avoid that. The software that promotes a standby must promote only one that was
+synchronous, and must make sure that the old server accepts no writes any more.
+
+`DATABASE_REPLICATION` in `deploy/k8s/settings` says how this installation does it. With
+`synchronous`, the check before each release and the alert `AidDatabaseNotSynchronous` notice when no
+standby is named. Some managed services copy the volume to a second zone before a commit is
+confirmed, and name no standby in PostgreSQL. Where the documentation of the service says so, set
+`storage`; nothing here can check that.
+
+**No pooler that shares sessions.** PgBouncer with `pool_mode` `transaction` or `statement` is not
+supported. The service sets limits for a session, and `aid migrate` holds a lock in one.
 
 ## First installation
 
 1. Make the roles and the database on the PostgreSQL server with
-   `deploy/postgres/roles.sh`.
-2. Build and push both images, and write their digests into `overlays/production/images`:
+   `deploy/postgres/roles.sh`. It needs `psql` and `setsid`, and the address and password of a
+   superuser or of an administrator with `CREATEROLE` and `CREATEDB`:
+
+   ```bash
+   export PGHOST=db.example.org PGUSER=admin PGPASSWORD=...
+   export AID_MIGRATOR_PASSWORD=... AID_API_PASSWORD=... AID_APP_PASSWORD=...
+   export AID_CONTENT_PASSWORD=... AID_MAINTAIN_PASSWORD=... AID_READONLY_PASSWORD=...
+   deploy/postgres/roles.sh
+   ```
+
+   If it stops, mend the cause and run it again.
+2. Take the digests of both images from the run of `.github/workflows/release.yml`, or build and
+   push them, and write the digests into `overlays/production/images`:
 
    ```bash
    docker build -f deploy/Dockerfile --target runtime -t registry.example.org/aid-runtime .
    docker build -f deploy/Dockerfile --target content -t registry.example.org/aid-content .
    ```
 
-3. In `overlays/production/app`, replace the host, `TRUSTED_PROXIES` and the address of the
-   database, and add the remaining settings that are placeholders in `base`: the senders,
-   `COMPANY_ADDRESS`, `SUPPORT_EMAIL`, `PRIVACY_URL`, `SIGNUP_ALLOWED_DOMAINS`,
-   `LLM_BASE_URL` and `LLM_MODEL`.
-4. Create the namespace, then the secrets named in `secrets.example.yaml`:
+3. In `overlays/production/app`, replace the host of the ingress and the address of the database. In
+   `overlays/production/settings`, replace `TRUSTED_PROXIES` and add the remaining settings that are
+   placeholders in `deploy/k8s/settings`: the senders, `COMPANY_ADDRESS`, `SUPPORT_EMAIL`,
+   `PRIVACY_URL`, `SIGNUP_ALLOWED_DOMAINS`, `LLM_BASE_URL` and `LLM_MODEL`. The check of the release
+   names each one that is left.
+4. Create the namespace, the certificate of the authority that signed the one of the database server,
+   and the secrets named in `secrets.example.yaml`:
 
    ```bash
    kubectl apply -f deploy/k8s/base/namespace.yaml
+   kubectl -n ai-infra-daily create configmap aid-database-ca --from-file=ca.crt=database-ca.crt
    ```
+
+   Every pod mounts that file, and does not start while the config map is missing.
 
 5. Continue as for a release.
 
@@ -53,9 +105,12 @@ Every host, address and digest in the overlays is a placeholder.
 Releases stay out of the delivery window; see [rollout.md](rollout.md#the-delivery-window).
 
 ```bash
-kubectl -n ai-infra-daily delete job aid-migrate --ignore-not-found
+kubectl -n ai-infra-daily delete job aid-migrate aid-check --ignore-not-found
 kubectl apply -k deploy/k8s/overlays/production/migrate
 kubectl -n ai-infra-daily wait --for=condition=complete --timeout=30m job/aid-migrate
+kubectl apply -k deploy/k8s/overlays/production/check
+kubectl -n ai-infra-daily wait --for=condition=complete --timeout=6m job/aid-check
+kubectl -n ai-infra-daily logs job/aid-check --all-containers --prefix
 kubectl diff -k deploy/k8s/overlays/production/app
 kubectl apply -k deploy/k8s/overlays/production/app
 kubectl -n ai-infra-daily rollout status deployment/aid-api
@@ -63,7 +118,14 @@ kubectl -n ai-infra-daily rollout status deployment/aid-deliver
 ```
 
 `wait` also ends when the time is up, so read the logs of the job if it fails. Do not go on
-after a failed migration: the running version keeps working on the old schema.
+after a failed migration: the running version keeps working on the old schema. A migration waits at
+most three seconds at a time for a table that is in use, and tries again for about ten minutes, so
+the service goes on meanwhile. If it gives up, find the long transaction and apply it again.
+
+The check runs `aid config check --database` for each command with the image, the settings, the
+secrets and the database role that the rollout is going to use. It reports what is missing, names that
+are nearly a setting, values from the examples of this repository, a schema that does not fit, and a
+missing synchronous standby. Do not go on while a line says `not ready`.
 
 The delivery workers are stopped before the new ones start (`Recreate`), because both
 together would send above the agreed rate. Nothing is sent in between, and digests that
@@ -95,15 +157,36 @@ kubectl -n ai-infra-daily rollout restart deployment/aid-api deployment/aid-deli
 
 ## Operator commands
 
-They run in a pod of the API, which has the database role they need:
+They run in a pod of the delivery workers, which has the database role they need. The role of the API
+has only the rights of its own pages.
 
 ```bash
-kubectl -n ai-infra-daily exec deploy/aid-api -- \
+kubectl -n ai-infra-daily exec deploy/aid-deliver -- aid admin status
+kubectl -n ai-infra-daily exec deploy/aid-deliver -- \
   aid admin pause delivery_paused --actor "$(whoami)"
 ```
 
-`--actor` is written to the audit log. If no pod of the API runs, use `deploy/aid-deliver`.
+`status` shows the flags and who set them, the newest editions and runs, digests by state and error,
+open batches and failing sources. `aid admin user status <address>` shows the last digests of one
+reader. `--actor` is written to the audit log. If no worker runs, no digest is sent either; the flags
+can then still be set by `POST /internal/flags` on the internal port of the API, with one of the
+`OPERATOR_TOKENS`.
+
 Whoever may `exec` into this namespace can do everything the service can, so restrict it.
+
+## Looking into the database
+
+For what `aid admin status` does not show. The role `aid_readonly` reads, sees no address, token,
+mail or choice of a reader, and a statement of it is stopped after 30 seconds:
+
+```bash
+kubectl apply -f deploy/k8s/sql/pod.yaml
+kubectl -n ai-infra-daily exec -it aid-sql -- psql
+kubectl -n ai-infra-daily delete pod aid-sql
+```
+
+The SQL in the runbooks works with it. Queries on `pg_stat_activity` and `pg_stat_replication` are
+the exception: other roles see little there, so they need the administrator of the server.
 
 ## Taking over the preferences of version 3
 
@@ -119,10 +202,10 @@ sqlite3 v3-import.sqlite3 "ATTACH 'version-3.db' AS old;
   CREATE TABLE sources AS SELECT id, enabled, weight, config_json FROM old.sources;"
 ```
 
-Name one pod, since `deploy/aid-api` can mean another one each time:
+Name one pod, since `deploy/aid-deliver` can mean another one each time:
 
 ```bash
-pod=$(kubectl -n ai-infra-daily get pods -l app.kubernetes.io/name=aid-api \
+pod=$(kubectl -n ai-infra-daily get pods -l app.kubernetes.io/name=aid-deliver \
   --field-selector=status.phase=Running -o jsonpath='{.items[0].metadata.name}')
 kubectl -n ai-infra-daily exec -i "$pod" -- sh -c 'cat > /tmp/v3.sqlite3' < v3-import.sqlite3
 kubectl -n ai-infra-daily exec "$pod" -- \
@@ -155,9 +238,9 @@ Database connections with the values in `base`:
 | Delivery workers | 2 | 10 | 20 |
 | Content run, with one for its lease | 1 | 5 | 6 |
 | Purge, with one for its lease | 1 | 2 | 3 |
-| Migration | 1 | 1 | 1 |
-| One operator command | 1 | 10 | 10 |
-| Sum | | | 80 |
+| Migration, or the check with one for each command | 1 | 5 | 5 |
+| One operator command and one `psql` | 2 | 10 and 1 | 11 |
+| Sum | | | 85 |
 
 PostgreSQL allows 100 connections unless `max_connections` is raised. A few belong to
 superusers, and backups and monitoring need some too.

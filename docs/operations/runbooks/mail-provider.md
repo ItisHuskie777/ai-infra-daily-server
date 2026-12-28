@@ -1,7 +1,7 @@
 # The mail provider refuses, readers complain, login mail waits
 
 ```bash
-aid() { kubectl -n ai-infra-daily exec deploy/aid-api -- aid "$@"; }
+aid() { kubectl -n ai-infra-daily exec deploy/aid-deliver -- aid "$@"; }
 ```
 
 ## Delivery is paused
@@ -10,8 +10,8 @@ Alerts `AidDeliveryPaused`, and before it `AidBouncesOrComplaintsRising`.
 
 Find out who set the flag:
 
-```sql
-SELECT name, value, updated_at, updated_by FROM system_flags;
+```bash
+aid admin status
 ```
 
 An operator: ask them. A worker: over the last 1,000 digests, hard bounces were above
@@ -24,7 +24,7 @@ without knowing why harms the sending domain, and the provider may close the acc
   one in each line, copy it into a pod, since the command reads it there, and remove them:
 
   ```bash
-  pod=$(kubectl -n ai-infra-daily get pods -l app.kubernetes.io/name=aid-api \
+  pod=$(kubectl -n ai-infra-daily get pods -l app.kubernetes.io/name=aid-deliver \
     --field-selector=status.phase=Running -o jsonpath='{.items[0].metadata.name}')
   kubectl -n ai-infra-daily exec -i "$pod" -- sh -c 'cat > /tmp/left.txt' < left.txt
   kubectl -n ai-infra-daily exec "$pod" -- \

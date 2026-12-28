@@ -65,7 +65,7 @@ Go to the next stage only if, over the whole stage:
 Go back one stage by setting the cap, or stop at once:
 
 ```bash
-kubectl -n ai-infra-daily exec deploy/aid-api -- \
+kubectl -n ai-infra-daily exec deploy/aid-deliver -- \
   aid admin pause delivery_paused --actor "$(whoami)"
 ```
 

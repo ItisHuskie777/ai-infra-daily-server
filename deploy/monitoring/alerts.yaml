@@ -322,3 +322,64 @@ groups:
         annotations:
           summary: Sign-up has been paused for an hour.
           runbook: docs/operations/runbooks/service-unavailable.md#sign-up-is-paused
+
+  - name: aid-platform
+    rules:
+      # The number of `replicas` in deploy/k8s/base/deliver.yaml. Digests still go out, at
+      # half the rate, and nothing is left for the next failure.
+      - alert: AidDeliveryWorkerMissing
+        expr: count(up{job="aid-deliver"} == 1) < 2
+        for: 15m
+        labels:
+          severity: ticket
+        annotations:
+          summary: Fewer than two delivery workers have run for a quarter of an hour.
+          runbook: docs/operations/runbooks/digests-late.md#a-worker-is-stalled-or-gone
+
+      # The pods answer, so AidApiDown is silent, and the ingress sends them nobody.
+      - alert: AidApiNotReady
+        expr: max(aid_ready{job="aid-api"}) == 0
+        for: 2m
+        labels:
+          severity: page
+        annotations:
+          summary: No pod of the API is ready; nobody can sign in or unsubscribe.
+          runbook: docs/operations/runbooks/service-unavailable.md#no-pod-of-the-api-is-ready
+
+      - alert: AidDatabaseNotSynchronous
+        expr: max(aid_database_failover_unsafe{job="aid-deliver"}) == 1
+        for: 10m
+        labels:
+          severity: ticket
+        annotations:
+          summary: No standby is synchronous; a failover now would send digests twice.
+          runbook: docs/operations/runbooks/service-unavailable.md#no-standby-is-synchronous
+
+      # As a reader sees it: DNS, the certificate, the ingress and the page.
+      - alert: AidSiteUnreachable
+        expr: min(probe_success{job="aid-outside"}) == 0
+        for: 3m
+        labels:
+          severity: page
+        annotations:
+          summary: The site does not answer from outside the cluster.
+          runbook: docs/operations/runbooks/service-unavailable.md#the-site-is-not-reached-from-outside
+
+      - alert: AidOutsideProbeMissing
+        expr: absent(probe_success{job="aid-outside"})
+        for: 1h
+        labels:
+          severity: ticket
+        annotations:
+          summary: Nothing checks the site from outside the cluster.
+          runbook: docs/operations/runbooks/service-unavailable.md#the-site-is-not-reached-from-outside
+
+      - alert: AidCertificateExpiring
+        expr: min(probe_ssl_earliest_cert_expiry{job="aid-outside"}) - time() < 14 * 86400
+        for: 1h
+        labels:
+          severity: ticket
+        annotations:
+          summary: The certificate of the site ends within two weeks and was not renewed.
+          description: "Left: {{ $value | humanizeDuration }}."
+          runbook: docs/operations/runbooks/service-unavailable.md#the-site-is-not-reached-from-outside

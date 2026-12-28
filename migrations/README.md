@@ -26,6 +26,17 @@ releases before the first, which still need the column, stay unready.
 - Migrations only go forward. There is no file that undoes one.
 - A released file is not edited. Version 4.0 is not released yet, so until then a change of
   the schema goes into the baseline.
+- A file is one transaction. It waits at most three seconds
+  for a table that another transaction holds and is then tried again, for about ten minutes, since
+  every reader and worker queues behind a migration that waits. Keep a file small: it holds its locks
+  until its last statement.
+- `CREATE INDEX CONCURRENTLY` and `VALIDATE CONSTRAINT` on a big table need a file of their own whose
+  first line is `-- aid: outside a transaction`. Its statements each end with `;` at the end of a
+  line and run one by one, without a limit on waiting. If one fails, the file is run again from its
+  start, so each has to accept that it has run already: `DROP INDEX CONCURRENTLY IF EXISTS` before
+  `CREATE INDEX CONCURRENTLY`, which leaves an invalid index behind when it fails.
+- An index on a big table is therefore made outside a transaction, and a check or a foreign key is
+  added `NOT VALID` in one file and validated in the next.
 - A new table needs its rights in the same change: `0002_grants.sql` gives each role what
   its commands use, and `tests/postgres/test_roles.py` checks the roles.
 - `tests/integration/test_schema.py` compares the two engines.

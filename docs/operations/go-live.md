@@ -17,9 +17,9 @@ Write the date and a name beside it, in a copy.
 - [ ] The job "smoke test" of `.github/workflows/operations.yml` passed for this commit.
 - [ ] The figures in [capacity.md](capacity.md) are for the rate the provider agreed to and for
       the number of readers expected.
-- [ ] Both images were scanned for known vulnerabilities by the registry or a scanner.
-- [ ] `aid config check --command serve` prints `ok` in a pod of the API, and so does the
-      check of `deliver`, `content` and `maintain` in theirs.
+- [ ] Both images come from `.github/workflows/release.yml`, and `cosign verify` accepts them with
+      the identity of that workflow.
+- [ ] The Job `aid-check` of the release ended well, and each of its five containers printed `ok`.
 
 ## Database
 
@@ -28,7 +28,14 @@ Write the date and a name beside it, in a copy.
 - [ ] The role `aid_content` is refused by `SELECT 1 FROM users`.
 - [ ] A backup was restored into another server by the procedure in `../privacy.md`, and it
       took an acceptable time.
-- [ ] The failover of the database was tried while digests were being sent in staging.
+- [ ] The connection checks the certificate of the server: with another file in the config map
+      `aid-database-ca`, the Job `aid-check` fails.
+- [ ] `SELECT sync_state FROM pg_stat_replication`, asked by the administrator of the server, gives
+      `sync` or `quorum`; or the managed service documents that it copies the volume before it
+      confirms a commit, and `DATABASE_REPLICATION` is `storage`.
+- [ ] The failover of the database was tried in staging while digests were being sent. The address
+      led to the new server without a restart of any pod, the old server took no more writes, and
+      no reader got two digests.
 
 ## Cluster
 
@@ -64,10 +71,12 @@ Write the date and a name beside it, in a copy.
 
 ## Monitoring
 
-- [ ] Prometheus shows both jobs, with one target per pod.
+- [ ] Prometheus shows the jobs `aid-api` and `aid-deliver`, with one target per pod.
 - [ ] A test alert reached the person on call and named its runbook.
 - [ ] The dashboard shows figures for a whole morning.
-- [ ] A probe from outside the cluster checks `/healthz` and the page `/unsubscribe`.
+- [ ] The job `aid-outside` checks `/healthz` and the page `/unsubscribe` from outside the cluster,
+      and `probe_ssl_earliest_cert_expiry` has a value.
+- [ ] `aid admin status` and the pod of `deploy/k8s/sql` were used once by those on call.
 - [ ] A failed migration is noticed by whoever releases. The rules here see a missing edition
       and a maintenance that has not succeeded for 50 hours, but not a failed job as such;
       that needs kube-state-metrics.

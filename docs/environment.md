@@ -54,7 +54,7 @@ the service sets limits for a session and `aid migrate` holds a lock in it.
 | `PUBLIC_BASE_URL` | Address readers open; every link in an email starts with it. `https`, or plain HTTP on loopback | **Required** | serve, deliver, import-legacy |
 | `API_HOST` | Address the server listens on | `127.0.0.1` | serve |
 | `API_PORT` | Port of the pages and the API | `8000` | serve |
-| `INTERNAL_PORT` | Port of `/metrics`, and of `/internal` in `serve`. Must differ from `API_PORT` | `9090` | serve, deliver |
+| `INTERNAL_PORT` | Port of `/metrics`, and of `/internal` in `serve`. Must differ from `API_PORT`. It is open on every address of the machine, whatever `API_HOST` says, since Prometheus is another machine: close it with a network policy or a firewall | `9090` | serve, deliver |
 | `TRUSTED_PROXIES` | Networks whose `X-Forwarded-For` is believed. List such as `10.0.0.0/8` | | serve |
 
 ## Accounts

@@ -1,0 +1,16 @@
+# What this installation sets otherwise than ../../../settings, once for the check and for
+# the service. The addresses are placeholders, and the check refuses them.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+configMapGenerator:
+  - name: aid-serve
+    behavior: merge
+    literals:
+      - PUBLIC_BASE_URL=https://digest-staging.example.org
+      # The addresses of the ingress controller's pods.
+      - TRUSTED_PROXIES=192.0.2.0/24
+  - name: aid-deliver
+    behavior: merge
+    literals:
+      - PUBLIC_BASE_URL=https://digest-staging.example.org
+      - DELIVERY_DAILY_CAP=100

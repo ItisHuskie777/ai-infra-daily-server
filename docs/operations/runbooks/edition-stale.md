@@ -9,7 +9,7 @@ So a failed run is no emergency. Four in a row before the delivery hour are.
 The commands below use this shorthand:
 
 ```bash
-aid() { kubectl -n ai-infra-daily exec deploy/aid-api -- aid "$@"; }
+aid() { kubectl -n ai-infra-daily exec deploy/aid-deliver -- aid "$@"; }
 ```
 
 ## The edition is old

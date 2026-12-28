@@ -13,6 +13,8 @@ from app.metrics import Gauge
 from app.metrics import Histogram
 
 FROZEN = {
+    "aid_ready": set(),
+    "aid_database_failover_unsafe": set(),
     "aid_http_requests_total": {"route", "method", "status"},
     "aid_http_request_seconds": {"route"},
     "aid_content_runs_total": {"outcome"},

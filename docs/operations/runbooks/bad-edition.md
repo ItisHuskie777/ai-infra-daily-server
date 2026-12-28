@@ -7,7 +7,7 @@ Speed matters more than precision here. Stop first and look afterwards. What is 
 the provider cannot be called back.
 
 ```bash
-aid() { kubectl -n ai-infra-daily exec deploy/aid-api -- aid "$@"; }
+aid() { kubectl -n ai-infra-daily exec deploy/aid-deliver -- aid "$@"; }
 ```
 
 ## Stop it
