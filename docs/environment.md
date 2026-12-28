@@ -68,6 +68,7 @@ takes a shorter list, in [operations/compose.md](operations/compose.md).
 | `EMAIL_FROM_TRANSACTIONAL` | Sender of login mail. Must be on another subdomain | **Required** | deliver |
 | `COMPANY_ADDRESS` | Postal address in the footer of each digest | **Required** | deliver |
 | `EMAIL_SENDS_PER_SECOND` | Messages per second over all workers | `50.0` | deliver |
+| `EMAIL_REQUESTS_PER_SECOND` | Requests per second the provider takes from the account. The workers together stay a tenth below it | `10.0` | deliver |
 | `TRANSACTIONAL_SHARE` | Part of that rate kept for login mail | `0.1` | deliver |
 | `EMAIL_BATCH_MAX_BYTES` | Largest request to the provider | `8000000` | deliver |
 
