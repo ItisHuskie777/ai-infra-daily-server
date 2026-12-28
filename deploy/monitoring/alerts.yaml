@@ -193,6 +193,22 @@ groups:
           description: "Age: {{ $value | humanizeDuration }}."
           runbook: docs/operations/runbooks/edition-stale.md#the-edition-is-old
 
+      # The gate refuses a thin edition when the run is at fault and lets it pass when the news
+      # is few. This is for a person to see whether it judged well. 0 is a worker that has
+      # not read the figure yet.
+      - alert: AidEditionThin
+        expr: |
+          max(aid_edition_entries) > 0
+          and max(aid_edition_entries)
+            < 0.5 * quantile_over_time(0.5, max(aid_edition_entries)[2d:5m])
+        for: 15m
+        labels:
+          severity: ticket
+        annotations:
+          summary: The newest edition has less than half as many entries as usual.
+          description: "It has {{ $value }}."
+          runbook: docs/operations/runbooks/edition-stale.md#the-edition-is-thin
+
       # A run that lost its lease was first counted as abandoned, and has an alert below.
       - alert: AidContentRunsFailing
         expr: |

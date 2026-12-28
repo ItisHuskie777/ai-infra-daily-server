@@ -42,7 +42,9 @@ each reader's own.
 
 ## FR3 Events
 
-- FR3.1 Items of a rolling window of 72 hours are grouped into events by similarity.
+- FR3.1 Items of a rolling window of 72 hours are grouped into events by similarity, and items
+  with one address always. What the publisher of an address says of it comes before what anyone
+  else says.
 - FR3.2 Within an event, items are labelled as primary source, media coverage, commentary or
   discussion.
 - FR3.3 The digest shows events. An entry links to its primary source first.
@@ -87,9 +89,11 @@ each reader's own.
 
 - FR7.1 An active reader gets at most one digest per local day, at the hour and in the timezone
   they chose, and none when there is nothing new for them.
-- FR7.2 Links in the digest say more or less of this, or mute a source. They move the reader's
-  own weights for the source and the topics, which the preferences page shows, and nobody
-  else's. They add no keywords.
+- FR7.2 Links under the top stories say more or less of this. They move the reader's own weights
+  for the source and the topics, which the preferences page shows, and nobody else's. They add
+  no keywords. A source is left out on the preferences page.
+- FR7.2a The HTML of a digest is at most 95 kB, because Gmail cuts longer ones. The brief stories
+  that matter least to the reader are left out until it fits, and can come on the next day.
 - FR7.2b At most two questions stand at the foot of the email. Each takes one answer per digest.
 - FR7.2d A link is applied wholly or not at all, and only after a button on its page.
 - FR7.5 A digest has two parts, chosen over all sections by what matters to the reader: the top
@@ -105,7 +109,10 @@ each reader's own.
 
 - FR8.1 Anybody with an address in `SIGNUP_ALLOWED_DOMAINS` can sign up. No digest is sent
   before the address is confirmed.
-- FR8.2 Signing in works by a link in an email. It lives for 15 minutes and works once.
+- FR8.2 Signing in works by a link in an email, or by the code beside it, typed into the page
+  that asked. Both live for 15 minutes and work once. Five wrong codes end the attempt.
+- FR8.2a The pages and the frame of the email are in English or Chinese. The browser's language
+  decides first, and the reader can change it.
 - FR8.3 The answer to a sign-up or sign-in does not tell whether an address is known.
 - FR8.4 Every digest can be unsubscribed from in one step, with the button of the mail client too.
 - FR8.5 A reader can export and delete what is stored about them.
@@ -133,7 +140,7 @@ each reader's own.
   one is used for a day; without the provider, digests wait.
 - QR3 The code follows one style, which `scripts/check_style.py` checks in part.
 - QR4 The email reads well in any client and with a screen reader: it has a text part, names the
-  language of each part, and has a contrast of at least 4.5 to 1.
+  language of each part, and has a contrast of at least 4.5 to 1, in light and in dark.
 
 ## Safety
 

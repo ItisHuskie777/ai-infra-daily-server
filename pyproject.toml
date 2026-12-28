@@ -70,6 +70,7 @@ known-first-party = ["app"]
 "app/commands/*.py" = ["T201"]
 # The Chinese writing rules are written with Chinese punctuation on purpose.
 "app/pipeline/_style.py" = ["RUF001"]
+"app/texts/zh.py" = ["RUF001"]
 
 [tool.mypy]
 python_version = "3.14"

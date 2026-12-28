@@ -2,7 +2,6 @@ import argparse
 import math
 from collections.abc import Collection
 from collections.abc import Sequence
-from enum import StrEnum
 from pathlib import Path
 from typing import override
 
@@ -75,10 +74,6 @@ def configure(parser: argparse.ArgumentParser) -> None:
     )
 
 
-def _one_of[T: StrEnum](kind: type[T], value: object, default: T) -> T:
-    return next((member for member in kind if member.value == value), default)
-
-
 def _number(value: object) -> float | None:
     if isinstance(value, bool) or not isinstance(value, int | float):
         return None
@@ -134,9 +129,9 @@ def preferences_from(found: Version3Preferences) -> Preferences:
         delivery_hour=settings.DEFAULT_DELIVERY_HOUR
         if hour is None or hour not in range(24)
         else int(hour),
-        digest_style=_one_of(
-            DigestStyle, found.profile.get("digest_style"), DigestStyle.BALANCED
-        ),
+        # NOTE: Not the one of version 3, where a style was the length of the summaries.
+        # The number of stories, about ten for each section, was the same for all.
+        digest_style=DigestStyle.DEEP,
         interests=preferences.within_bounds(interests),
     )
 

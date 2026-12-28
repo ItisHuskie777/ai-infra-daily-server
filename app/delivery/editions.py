@@ -16,7 +16,6 @@ from app.delivery.select import Entry
 from app.edition_signals import EntrySignals
 from app.models import DigestSection
 from app.models import EntryView
-from app.models import FeedbackSignal
 from app.models import ItemKind
 from app.models import Topic
 from app.pipeline import _words
@@ -36,7 +35,6 @@ _HEADS = 100
 _SHORTEST_HOLD = timedelta(minutes=10)
 # The editions kept in memory: the two in use, and those of batches that are repeated.
 _KEPT = 4
-_FEEDBACK = (FeedbackSignal.MORE_LIKE_THIS, FeedbackSignal.LESS_LIKE_THIS)
 _REPORTS = frozenset({ItemKind.PRIMARY, ItemKind.MEDIA})
 _TOPICS = pydantic.TypeAdapter(tuple[Topic, ...])
 
@@ -115,29 +113,6 @@ def _similar(pairs: Sequence[tuple[str, str]]) -> dict[str, frozenset[str]]:
     return {event_id: frozenset(others) for event_id, others in found.items()}
 
 
-def _fragment(view: EntryView) -> render.EntryFragment:
-    return render.render_entry_fragment(
-        render.EntryContent(
-            headline=view.title,
-            summary=view.summary,
-            language=view.language,
-            url=view.url,
-            day_count=view.day_number,
-            takes=tuple(
-                render.EntryTake(
-                    quote=take.quote,
-                    language=take.language,
-                    author=take.author,
-                    url=take.url,
-                    stance=take.stance,
-                )
-                for take in view.takes
-            ),
-            feedback=_FEEDBACK,
-        )
-    )
-
-
 def prepare(stored: StoredEdition) -> PreparedEdition | _Refusal:
     repeats = _similar(stored.repeats)
     entries: list[Entry] = []
@@ -152,15 +127,14 @@ def prepare(stored: StoredEdition) -> PreparedEdition | _Refusal:
             return _Refusal(event_id=row.event_id, problem="signals")
 
         try:
-            view = EntryView.model_validate_json(row.view_json)
+            stored_view = EntryView.model_validate_json(row.view_json)
         except ValueError:
             return _Refusal(event_id=row.event_id, problem="view")
 
-        fragment = _fragment(view)
-        problem = fragments.problem_with(fragment.html, fragment.text)
+        view = fragments.cleaned(stored_view)
 
-        if problem is not None:
-            return _Refusal(event_id=row.event_id, problem=problem)
+        if view is None:
+            return _Refusal(event_id=row.event_id, problem="headline")
 
         entries.append(entry)
         headlines[row.event_id] = view.title
@@ -169,7 +143,7 @@ def prepare(stored: StoredEdition) -> PreparedEdition | _Refusal:
             event_id=row.event_id,
             source_id=entry.lead_source_id,
             section=entry.section,
-            fragment=fragment,
+            view=view,
         )
 
     return PreparedEdition(

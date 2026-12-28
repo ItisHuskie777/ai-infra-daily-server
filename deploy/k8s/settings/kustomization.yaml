@@ -35,6 +35,8 @@ configMapGenerator:
       # A standby has every commit before it is confirmed. `storage` for a managed service
       # whose volume does that. See docs/operations/kubernetes.md.
       - DATABASE_REPLICATION=synchronous
+      # Domains no link may point to, separated by commas. The same as in aid-content.
+      - LINK_DOMAIN_BLOCKLIST=
       # Digests per day over all workers; 0 is no limit. See docs/operations/rollout.md.
       - DELIVERY_DAILY_CAP=500
   - name: aid-operator
@@ -50,6 +52,7 @@ configMapGenerator:
       - LLM_BASE_URL=https://llm.example.org
       - LLM_MODEL=example-model
       - CONTENT_RUN_DEADLINE_MINUTES=45
+      - LINK_DOMAIN_BLOCKLIST=
   - name: aid-maintain
     literals:
       - LOG_LEVEL=INFO

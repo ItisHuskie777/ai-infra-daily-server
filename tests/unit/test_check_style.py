@@ -88,6 +88,22 @@ class TestImports:
             f"{program}/run.py:1: {program} imports app.web"
         ]
 
+    @pytest.mark.parametrize(
+        ("line", "found"),
+        [
+            ("from app.content import link_policy", 0),
+            ("from app.content.clean_text import clean_text", 0),
+            ("from app.content import link_policy, run", 1),
+            ("from app.content.run import run_once", 1),
+        ],
+    )
+    def test_the_delivery_shares_the_rules_for_texts_and_no_more(
+        self, line: str, found: int
+    ) -> None:
+        tree = _tree(f"{line}\n")
+
+        assert len(check_style._imports(tree, "delivery/fragments.py")) == found
+
     def test_the_api_may_import_the_pipeline(self) -> None:
         tree = _tree("from app.pipeline import run\n")
 

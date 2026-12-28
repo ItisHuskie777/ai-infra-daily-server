@@ -122,6 +122,7 @@ services:
       # One container. More of them need this number to match.
       DELIVERY_WORKERS: "1"
       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL}
+      LINK_DOMAIN_BLOCKLIST: ${LINK_DOMAIN_BLOCKLIST:-}
       COMPANY_ADDRESS: ${COMPANY_ADDRESS:?set it in .env}
       INTERNAL_PORT: "9090"
     depends_on: *after-migrate
@@ -152,6 +153,7 @@ services:
       LLM_API_KEY: ${LLM_API_KEY:?set it in .env}
       LLM_BASE_URL: ${LLM_BASE_URL:?set it in .env}
       LLM_MODEL: ${LLM_MODEL:?set it in .env}
+      LINK_DOMAIN_BLOCKLIST: ${LINK_DOMAIN_BLOCKLIST:-}
     volumes:
       - ./deploy/every.sh:/srv/aid/every.sh:ro
     depends_on: *after-migrate

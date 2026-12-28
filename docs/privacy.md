@@ -8,7 +8,7 @@ notice for readers. Every decision marked **open** belongs to the company and ha
 
 | Data | Table | Why | Kept |
 | --- | --- | --- | --- |
-| Email address, status, timezone, delivery hour, length of the digest | `users` | To send the digest | Until deletion or unsubscription; then the address goes at once on deletion, and the row after 30 days. A sign-up that nobody confirmed: 7 days |
+| Email address, status, timezone, delivery hour, language, length of the digest | `users` | To send the digest | Until deletion or unsubscription; then the address goes at once on deletion, and the row after 30 days. A sign-up that nobody confirmed: 7 days |
 | Topics and keywords of interest | `users.interests_json` | To choose the stories | As above |
 | Version of the consent text, time of the request for the mail, time of the consent, IP address the consent came from | `consents` | To show that the reader agreed | With the account |
 | Muted sources and weights | `user_sources` | To choose the stories | With the account |
@@ -17,6 +17,9 @@ notice for readers. Every decision marked **open** belongs to the company and ha
 | Bounces, complaints and delivery reports, with the time and the sending domain of the mail | `email_events` | To stop mail that is not wanted | 90 days, or with the account |
 | Sessions, login tokens (only as hashes) | `sessions`, `login_tokens` | To sign in | Until they expire: 30 days and 15 minutes at most |
 | A random number for the browser, the user id, and a keyed hash of both with the address, as proof that this browser was logged in to the account | Cookie `__Host-known`, in the browser only | So that strangers cannot use up the login mails of a reader | One year, also after logout, or until the account is deleted there. Without the account it proves nothing |
+| Keyed hash of the code in a login mail, which covers the random number of the browser that waits | `login_tokens.code_mac` | To sign in with a mail that is read on another device | Until it is used; the row as above |
+| The language of the pages: `en` or `zh` | Cookie `__Host-language`, in the browser only | To show the pages in it, also without a login | One year |
+| That the login was asked for on the account page: the word `account` | Cookie `__Host-return`, in the browser only | To lead back there after the login | 15 minutes, or until the login |
 | Address and purpose of a login mail | `outbox` | To send it | Deleted when sent, after one hour at the latest |
 | Keyed hash of an address, reason | `suppressions` | To never write again to somebody who complained, or to an address that does not exist | Not limited; survives the account |
 | The same after several temporary bounces | `suppressions`, with `expires_at` | To give a full mailbox some days of rest | `SOFT_BOUNCE_HOLD_DAYS`; the row goes when a later hold is stored |

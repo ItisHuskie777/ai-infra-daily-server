@@ -15,6 +15,7 @@ from app.adapters.http import ImplementsHttp
 from app.adapters.ids import ImplementsIds
 from app.adapters.llm import ImplementsLlm
 from app.content import source_policy
+from app.context import ImplementsPageReader
 from app.context import ImplementsSourceAdapter
 from app.models import ItemKind
 from app.models import Language
@@ -42,6 +43,7 @@ from tests.fakes.gate import GatedLlm
 from tests.fakes.http import TableHttp
 from tests.fakes.ids import SequentialIds
 from tests.fakes.llm import ScriptedLlm
+from tests.fakes.pages import DirectPageReader
 
 # A Monday.
 START = datetime(2026, 11, 2, 9, 0, tzinfo=UTC)
@@ -50,9 +52,11 @@ START = datetime(2026, 11, 2, 9, 0, tzinfo=UTC)
 @dataclass(slots=True)
 class StageFakes:
     """What a stage of the content run is given (`app.context.StageContext`), without
-    the rest of a content run. A test may replace any part of it."""
+    the rest of a content run, and what an adapter that reads a source is given
+    (`app.context.FetchContext`). A test may replace any part of it."""
 
     http: ImplementsHttp
+    pages: ImplementsPageReader
     llm: ImplementsLlm
     embeddings: ImplementsEmbeddings
     browser: ImplementsBrowser | None
@@ -115,6 +119,7 @@ class World:
 
         self.ctx = StageFakes(
             http=self.http,
+            pages=DirectPageReader(self.http),
             llm=self.llm,
             embeddings=self.embeddings,
             browser=None,

@@ -7,8 +7,10 @@ from app import settings
 from app.adapters.email import BatchFailure
 from app.adapters.email import EmailError
 from app.delivery.outbox import OutboxLoop
+from app.models import ReaderLanguage
 from tests.fakes.delivery import DeliveryWorld
 from tests.fakes.delivery import PickyEmail
+from tests.instrumentation import accessibility
 from tests.instrumentation import logs
 
 
@@ -35,13 +37,13 @@ class TestMails:
                 "confirm",
                 "Confirm your subscription to AI Infra Daily",
                 "The link works once, until 08:15 on 2026-12-07 UTC, in the browser "
-                "you asked for it with.",
+                "in which you asked for it.",
             ),
             (
                 "login",
                 "Log in to AI Infra Daily",
                 "The link works once, until 08:15 on 2026-12-07 UTC, in the browser "
-                "you asked for it with.",
+                "in which you asked for it.",
             ),
             (
                 "unsubscribe",
@@ -68,6 +70,20 @@ class TestMails:
         assert f'href="{url}"' in message.html
         assert message.html.count("href=") == 1
         assert settings.COMPANY_ADDRESS in message.text
+
+    async def test_the_code_and_the_language_of_the_request_are_in_the_mail(
+        self, world: DeliveryWorld
+    ) -> None:
+        await world.add_mail("ann", code="MKFD-VKMS", language=ReaderLanguage.ZH)
+
+        await _send(world)
+
+        (message,) = world.email.batches.delivered
+        assert message.subject == "\u767b\u5f55 AI Infra Daily"
+        assert '<html lang="zh">' in message.html
+        assert "MKFD-VKMS" in message.html
+        assert "MKFD-VKMS" in message.text
+        assert accessibility.problems(message.html) == []
 
     async def test_a_mail_that_was_sent_leaves_no_row(
         self, world: DeliveryWorld

@@ -179,8 +179,8 @@ uv run python -m scripts.smoke_test --migrator-url URL --app-url URL
 
 - Resend is the only mail provider. While it is away digests wait, and after
   `DELIVERY_CUTOFF_HOURS` they are given up.
-- The pages and the frame of the email are in English. Summaries are in English or Chinese,
-  after the language of the source.
+- The pages and the frame of the email are in English or Chinese, as the reader chooses. Summaries
+  are in one of the two after the language of the source, and are not translated.
 - There is no page to read a digest in the browser, no single sign-on, and no web interface
   for administrators.
 - Reddit needs credentials. X and Xiaohongshu need a person's cookie and a written approval.

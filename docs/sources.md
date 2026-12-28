@@ -36,6 +36,7 @@ digest only.
 ## How a source is read
 
 Each source is read by a process of its own (`app/sources/worker.py`), started for one fetch.
+The pages that a Chinese article links to are read the same way (`app/sources/page_worker.py`).
 It has no setting that holds a secret, except the credentials for that site where it needs some.
 It gets 512 MB of memory and 40 seconds of processor time, a browser 2 GB and 90 seconds, and
 each source has a deadline. A process that goes over is killed, and the other sources go on. What

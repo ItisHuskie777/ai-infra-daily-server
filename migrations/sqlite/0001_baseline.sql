@@ -210,6 +210,8 @@ CREATE TABLE users (
   delivery_hour INTEGER NOT NULL CHECK (delivery_hour BETWEEN 0 AND 23),
   digest_style TEXT NOT NULL
     CHECK (digest_style IN ('brief', 'balanced', 'deep')),
+  -- Of the pages and the emails; the stories keep their own.
+  language TEXT NOT NULL DEFAULT 'en' CHECK (language IN ('en', 'zh')),
   interests_json TEXT NOT NULL DEFAULT '{}',
   interests_version INTEGER NOT NULL DEFAULT 0,
   canary INTEGER NOT NULL DEFAULT 0 CHECK (canary IN (0, 1)),
@@ -239,12 +241,15 @@ CREATE TABLE login_tokens (
   email_hmac TEXT NOT NULL,
   purpose TEXT NOT NULL CHECK (purpose IN ('confirm', 'login')),
   nonce_hash TEXT NOT NULL,
+  -- Of the code to type; NULL without a waiting browser, and once it was used.
+  code_mac TEXT,
   created_at TEXT NOT NULL,
   expires_at TEXT NOT NULL,
   used_at TEXT
 );
 CREATE INDEX login_tokens_address ON login_tokens (email_hmac, purpose);
 CREATE INDEX login_tokens_user ON login_tokens (user_id);
+CREATE INDEX login_tokens_nonce ON login_tokens (nonce_hash);
 CREATE INDEX login_tokens_expiry ON login_tokens (expires_at);
 
 CREATE TABLE sessions (
@@ -301,6 +306,7 @@ CREATE TABLE deliveries (
   link_kid TEXT,
   link_expires_at TEXT,
   render_version INTEGER,
+  language TEXT CHECK (language IN ('en', 'zh')),
   batch_id TEXT,
   provider_message_id TEXT,
   error TEXT,

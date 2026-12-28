@@ -23,7 +23,7 @@ ignores it. Compose stops and names the variable when one of these is missing:
 | `LLM_API_KEY`, `LLM_BASE_URL`, `LLM_MODEL` | The model provider |
 
 Optional: `OPERATOR_TOKENS`, `TRUSTED_PROXIES`, `DEFAULT_TIMEZONE`, `EMAIL_SENDS_PER_SECOND`,
-`DELIVERY_DAILY_CAP`, `API_PUBLISH_PORT`, `INTERNAL_PUBLISH_PORT`.
+`DELIVERY_DAILY_CAP`, `LINK_DOMAIN_BLOCKLIST`, `API_PUBLISH_PORT`, `INTERNAL_PUBLISH_PORT`.
 
 ## Running
 

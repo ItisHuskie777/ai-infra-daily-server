@@ -1,0 +1,26 @@
+{% extends "base.html.j2" %}
+{% block style %}
+.code { margin: 2rem 0; padding: 1.25rem; background: var(--tint); }
+.code form { display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: end; }
+.code form div { flex: 1 1 12rem; }
+.code input { font-size: 1.25rem; letter-spacing: 0.1em; text-transform: uppercase; }
+{% endblock %}
+{% block content %}
+<p>{{ said.sent_lead }}</p>
+{% if has_nonce %}
+<section class="code" aria-labelledby="other-device">
+<h2 id="other-device">{{ said.code_title }}</h2>
+<p class="hint" id="hint">{{ said.code_hint }}</p>
+{% if error %}
+<p class="error" id="problem" role="alert">{{ error }}</p>
+{% endif %}
+<form method="post" action="/code">
+<div><label for="code">{{ said.code_label }}</label>
+<input type="text" id="code" name="code" required maxlength="20" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" aria-describedby="{% if error %}problem {% endif %}hint"{% if error %} aria-invalid="true"{% endif %}></div>
+<button type="submit">{{ said.code_button }}</button>
+</form>
+</section>
+{% endif %}
+<p>{{ said.sent_nothing }}</p>
+<p><a href="/">{{ said.other_address }}</a></p>
+{% endblock %}

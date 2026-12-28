@@ -140,6 +140,43 @@ class TestEffectiveColours:
         assert [text for _node, text in page.texts()] == ["seen"]
 
 
+class TestStyleBlocks:
+    _CSS = (
+        "<style>:root { --ink: #111111; --paper: #ffffff; } "
+        "@media (prefers-color-scheme: dark) { :root { --ink: #eeeeee; } "
+        ".note { background: #222222 !important; } } "
+        "@media (min-width: 40rem) { .note { color: #ff0000; } } "
+        "p { color: #333333; } .note p { color: var(--ink); } "
+        "p:hover { color: #00ff00; }</style>"
+    )
+    _HTML = (
+        _CSS + '<div class="note" style="background:#fafafa"><p>In</p></div><p>Out</p>'
+    )
+
+    def test_classes_and_variables_are_read_and_the_closer_selector_wins(self) -> None:
+        assert set(accessibility.contrast_pairs(Page(self._HTML))) == {
+            ("#111111", "#fafafa"),
+            ("#333333", "#ffffff"),
+        }
+
+    def test_the_dark_scheme_has_its_own_colours(self) -> None:
+        assert set(accessibility.contrast_pairs(Page(self._HTML, is_dark=True))) == {
+            ("#eeeeee", "#222222"),
+            ("#333333", "#ffffff"),
+        }
+
+    def test_a_problem_of_the_dark_scheme_alone_is_reported(self) -> None:
+        html = (
+            '<html lang="en"><style>@media (prefers-color-scheme: dark) '
+            "{ body { background: #000000; } }</style>"
+            '<body style="color:#222222"><h1>Title</h1></body></html>'
+        )
+
+        assert accessibility.problems(html) == [
+            "in the dark scheme: <h1> 'Title': #222222 on #000000 is 1.32 to 1"
+        ]
+
+
 class TestLowContrast:
     def test_a_pair_under_the_limit_is_reported_with_its_ratio(self) -> None:
         page = Page('<p style="color:#777777">Too light</p>')

@@ -134,6 +134,10 @@ tests:
         values: "0+60x600"
       - series: aid_last_enqueue_timestamp_seconds{job="aid-api",instance="b"}
         values: "0x600"
+      - series: aid_edition_entries{job="aid-deliver",instance="a"}
+        values: "0 60x299 45x299"
+      - series: aid_edition_entries{job="aid-api",instance="b"}
+        values: "0x600"
       - series: aid_odd_sources{job="aid-deliver",instance="a",state="quarantined"}
         values: "_ 0x99 1x359 0x140"
       - series: aid_odd_sources{job="aid-deliver",instance="a",state="silent"}
@@ -153,6 +157,9 @@ tests:
       - series: probe_ssl_earliest_cert_expiry{job="aid-outside",instance="site"}
         values: "5184000x600"
     alert_rule_test:
+      - eval_time: 600m
+        alertname: AidEditionThin
+        exp_alerts: []
       # One source broke a limit once and rested for 6 hours.
       - eval_time: 570m
         alertname: AidSourceQuarantined
@@ -1317,3 +1324,24 @@ tests:
             exp_annotations:
               summary: A source answers and has published nothing for 60 days; it may have moved.
               runbook: docs/operations/runbooks/edition-stale.md#a-source-rests-or-is-silent
+
+  - name: an edition has a third of the usual entries
+    interval: 1m
+    input_series:
+      - series: aid_edition_entries{job="aid-deliver",instance="a"}
+        values: "0 60x299 20x60"
+      - series: aid_edition_entries{job="aid-api",instance="b"}
+        values: "0x360"
+    alert_rule_test:
+      - eval_time: 290m
+        alertname: AidEditionThin
+        exp_alerts: []
+      - eval_time: 330m
+        alertname: AidEditionThin
+        exp_alerts:
+          - exp_labels:
+              severity: ticket
+            exp_annotations:
+              summary: The newest edition has less than half as many entries as usual.
+              description: "It has 20."
+              runbook: docs/operations/runbooks/edition-stale.md#the-edition-is-thin

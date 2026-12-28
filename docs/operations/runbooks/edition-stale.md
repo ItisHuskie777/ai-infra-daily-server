@@ -70,6 +70,13 @@ again, look at what it sends, and switch it off with
 Do not lower the gate to get an edition out in the morning. A thin edition reaches everybody,
 while the previous one is only older.
 
+## The edition is thin
+
+Alert `AidEditionThin`. The newest edition was published with less than half of the entries that were
+usual in the last two days. In a holiday week that is right, and nothing has to be done. Otherwise look
+at the sources with the query above, since many can fail without passing the limit of the gate. The
+previous edition was better: `aid admin edition hold <edition> --actor <name>` goes back to it.
+
 ## A source rests or is silent
 
 Alerts `AidSourceQuarantined` and `AidSourceSilent`. The first means that a source broke the limits of

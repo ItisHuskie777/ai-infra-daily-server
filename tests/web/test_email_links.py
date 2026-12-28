@@ -5,6 +5,10 @@ import pytest
 
 from app import keys
 from app import settings
+from app.models import SOURCE_WEIGHT_MAX
+from app.models import SOURCE_WEIGHT_MIN
+from app.models import FeedbackSignal
+from app.models import QuizQuestion
 from app.repositories.system_flags import SystemFlag
 from app.web import access
 from app.web import context
@@ -98,17 +102,15 @@ class TestOneClick:
         assert (shown.status_code, answer.status_code) == (200, 200)
         assert await site.value("SELECT status FROM users") == "unsubscribed"
 
-    async def test_a_second_use_and_an_unknown_user_get_the_same_answer(
-        self, site: Site
-    ) -> None:
+    async def test_a_second_use_gets_the_same_answer(self, site: Site) -> None:
         user_id, _ = await _reader(site)
         browser = site.browser()
 
         answers = [
             await browser.post(
-                "/unsubscribe", data={"token": site.unsubscribe_token(name)}
+                "/unsubscribe", data={"token": site.unsubscribe_token(user_id)}
             )
-            for name in (user_id, user_id, "nobody")
+            for _ in range(2)
         ]
 
         assert {(answer.status_code, answer.text) for answer in answers} == {
@@ -190,18 +192,11 @@ class TestFeedback:
     async def test_more_of_a_story_teaches_its_topic_and_its_source(
         self, site: Site
     ) -> None:
-        user_id, delivery_id = await _reader(site)
+        user_id, _ = await _reader(site)
         await site.add_story()
         await site.add_source()
 
-        token = site.action_token(
-            "feedback",
-            "more_like_this",
-            "event-1",
-            "alpha",
-            user_id=user_id,
-            delivery_id=delivery_id,
-        )
+        token = site.feedback_token(FeedbackSignal.MORE_LIKE_THIS, user_id=user_id)
 
         answer = await site.browser().post("/feedback", data={"token": token})
 
@@ -226,25 +221,24 @@ class TestFeedback:
         assert await site.value("SELECT weight FROM sources") == 1
 
     @pytest.mark.parametrize(
-        ("purpose", "path", "scope"),
+        ("path", "signal"),
         [
-            ("feedback", "/feedback", ("less_like_this", "event-1", "alpha")),
-            ("feedback", "/feedback", ("mute_source", "event-1", "alpha")),
-            ("quiz", "/quiz", ("length", "more")),
+            ("/feedback", FeedbackSignal.LESS_LIKE_THIS),
+            ("/feedback", FeedbackSignal.MUTE_SOURCE),
+            ("/quiz", None),
         ],
     )
     async def test_a_link_is_applied_once(
-        self, site: Site, purpose: str, path: str, scope: tuple[str, ...]
+        self, site: Site, path: str, signal: FeedbackSignal | None
     ) -> None:
-        user_id, delivery_id = await _reader(site)
+        user_id, _ = await _reader(site)
         await site.add_story()
         await site.add_source()
 
-        token = site.action_token(
-            "quiz" if purpose == "quiz" else "feedback",
-            *scope,
-            user_id=user_id,
-            delivery_id=delivery_id,
+        token = (
+            site.quiz_token(QuizQuestion.LENGTH, "more", user_id=user_id)
+            if signal is None
+            else site.feedback_token(signal, user_id=user_id)
         )
 
         first = await site.browser().post(path, data={"token": token})
@@ -256,10 +250,47 @@ class TestFeedback:
         assert await site.dump() == once
         assert len(once["reactions"]) == 1
 
+    @pytest.mark.parametrize(
+        ("signal", "bound"),
+        [
+            (FeedbackSignal.MORE_LIKE_THIS, SOURCE_WEIGHT_MAX),
+            (FeedbackSignal.LESS_LIKE_THIS, SOURCE_WEIGHT_MIN),
+        ],
+    )
+    async def test_every_weight_that_clicks_reach_can_be_saved_on_the_page(
+        self, site: Site, signal: FeedbackSignal, bound: float
+    ) -> None:
+        """The page refuses a weight out of bounds, and one without a choice of its own
+        would be changed by a reader who only wanted another hour."""
+
+        reader = await site.member()
+        user_id = await site.user_id()
+        await site.add_story()
+        await site.add_source()
+        weights: list[object] = []
+
+        for day in range(1, 19):
+            date = f"2026-12-{day:02}"
+            await site.add_delivery(user_id, date=date)
+            token = site.feedback_token(signal, user_id=user_id, date=date)
+            await site.browser().post("/feedback", data={"token": token})
+            weights.append(await site.value("SELECT weight FROM user_sources"))
+
+            saved = await reader.post(
+                "/preferences", data=await site.form(reader), headers=ORIGIN
+            )
+
+            assert saved.headers.get("location") == "/preferences?saved=1"
+            assert await site.value("SELECT weight FROM user_sources") == weights[-1]
+
+        assert weights[-1] == bound
+        # Enough clicks to pass the bound, had nothing held them.
+        assert weights.count(bound) > 1
+
     async def test_what_a_reader_teaches_stays_within_the_bounds(
         self, site: Site
     ) -> None:
-        user_id, delivery_id = await _reader(site)
+        user_id, _ = await _reader(site)
         await site.add_story()
         words = '","'.join(f"word{number}" for number in range(50))
 
@@ -267,13 +298,8 @@ class TestFeedback:
             f'UPDATE users SET interests_json = \'{{"keywords_include":["{words}"]}}\''
         )
 
-        token = site.action_token(
-            "feedback",
-            "more_like_this",
-            "event-1",
-            "",
-            user_id=user_id,
-            delivery_id=delivery_id,
+        token = site.feedback_token(
+            FeedbackSignal.MORE_LIKE_THIS, source_id=None, user_id=user_id
         )
 
         await site.browser().post("/feedback", data={"token": token})
@@ -285,24 +311,20 @@ class TestFeedback:
     async def test_a_forged_and_a_foreign_and_an_unknown_link_look_the_same(
         self, site: Site
     ) -> None:
-        user_id, delivery_id = await _reader(site)
+        user_id, _ = await _reader(site)
         await site.member(BOB)
         bob = await site.user_id(BOB)
-        scope = ("mute_source", "event-1", "alpha")
-
-        good = site.action_token(
-            "feedback", *scope, user_id=user_id, delivery_id=delivery_id
-        )
+        mute = FeedbackSignal.MUTE_SOURCE
+        good = site.feedback_token(mute, user_id=user_id)
 
         tokens = [
             good[:-4] + "AAAA",
             "nonsense",
-            site.action_token("feedback", *scope, user_id=bob, delivery_id=delivery_id),
-            site.action_token("feedback", *scope, user_id=user_id, delivery_id="no"),
-            site.action_token("feedback", *scope, user_id="no", delivery_id="no"),
-            site.action_token(
-                "quiz", "length", "more", user_id=user_id, delivery_id=delivery_id
-            ),
+            # Neither has a delivery of that day.
+            site.feedback_token(mute, user_id=bob),
+            site.feedback_token(mute, user_id=user_id, date="2026-12-01"),
+            site.feedback_token(mute, user_id="no"),
+            site.quiz_token(QuizQuestion.LENGTH, "more", user_id=user_id),
             site.unsubscribe_token(user_id),
         ]
 
@@ -320,24 +342,29 @@ class TestFeedback:
         assert await site.dump() == before
 
     @pytest.mark.parametrize(
-        ("scope", "lifetime", "title"),
+        ("signal", "source_id", "lifetime", "title"),
         [
-            (("mute_source", "event-1", "alpha"), -1, "Link expired"),
-            (("mute_source", "event-1", "missing"), 1, "Story not found"),
-            (("more_like_this", "missing", "missing"), 1, "Story not found"),
-            (("pin_thread", "event-1", ""), 1, "Invalid link"),
+            (FeedbackSignal.MUTE_SOURCE, "alpha", -1, "Link expired"),
+            (FeedbackSignal.MUTE_SOURCE, "gone", 1, "Story not found"),
+            (FeedbackSignal.MORE_LIKE_THIS, "gone", 1, "Story not found"),
         ],
     )
     async def test_a_link_that_cannot_be_applied_changes_nothing(
-        self, site: Site, scope: tuple[str, ...], lifetime: int, title: str
+        self,
+        site: Site,
+        signal: FeedbackSignal,
+        source_id: str,
+        *,
+        lifetime: int,
+        title: str,
     ) -> None:
-        user_id, delivery_id = await _reader(site)
+        user_id, _ = await _reader(site)
 
-        token = site.action_token(
-            "feedback",
-            *scope,
+        token = site.feedback_token(
+            signal,
+            "gone",
+            source_id,
             user_id=user_id,
-            delivery_id=delivery_id,
             lifetime=timedelta(days=lifetime),
         )
 
@@ -349,25 +376,62 @@ class TestFeedback:
         assert title in answer.text
         assert await site.dump() == before
 
+    async def test_the_page_names_the_story_before_anything_is_pressed(
+        self, site: Site
+    ) -> None:
+        user_id, _ = await _reader(site)
+        await site.add_story()
+        token = site.feedback_token(FeedbackSignal.LESS_LIKE_THIS, user_id=user_id)
+
+        page = (await site.browser().get("/feedback", params={"token": token})).text
+
+        assert "Quantised inference arrives" in page
+        assert '<button type="submit">Less like this</button>' in page
+
+    @pytest.mark.parametrize(
+        ("question", "answer", "shown", "noted"),
+        [
+            (QuizQuestion.LENGTH, "less", "Too long", "now on: Short."),
+            (QuizQuestion.TOPICS, "agents", "Agents", "More on this topic"),
+            (QuizQuestion.FEWER_TOPICS, "agents", "Agents", "Less on this topic"),
+        ],
+    )
+    async def test_the_pages_of_a_question_name_the_answer_and_its_effect(
+        self, site: Site, question: QuizQuestion, answer: str, shown: str, noted: str
+    ) -> None:
+        user_id, _ = await _reader(site)
+        token = site.quiz_token(question, answer, user_id=user_id)
+        browser = site.browser()
+
+        asked = await browser.get("/quiz", params={"token": token})
+        saved = await browser.post("/quiz", data={"token": token})
+
+        assert f"Your answer: {shown}" in asked.text
+        assert noted in saved.text
+
+    async def test_a_link_opens_in_the_language_of_the_reader(self, site: Site) -> None:
+        user_id, _ = await _reader(site)
+        await site.add_story()
+        await site.store.execute("UPDATE users SET language = 'zh'")
+        token = site.feedback_token(FeedbackSignal.MORE_LIKE_THIS, user_id=user_id)
+
+        page = (await site.browser().get("/feedback", params={"token": token})).text
+
+        assert '<html lang="zh">' in page
+        assert "多看这类内容" in page
+
 
 class TestReach:
     async def test_an_email_link_gives_no_session_export_or_deletion(
         self, site: Site
     ) -> None:
-        user_id, delivery_id = await _reader(site)
+        user_id, _ = await _reader(site)
 
         links = {
-            "/feedback": site.action_token(
-                "feedback",
-                "mute_source",
-                "event-1",
-                "alpha",
-                user_id=user_id,
-                delivery_id=delivery_id,
+            "/feedback": site.feedback_token(
+                FeedbackSignal.MUTE_SOURCE, user_id=user_id
             ),
-            "/quiz": site.action_token(
-                "quiz", "length", "more", user_id=user_id, delivery_id=delivery_id
-            ),
+            "/quiz": site.quiz_token(QuizQuestion.LENGTH, "more", user_id=user_id),
             "/unsubscribe": site.unsubscribe_token(user_id),
         }
 

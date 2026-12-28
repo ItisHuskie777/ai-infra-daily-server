@@ -40,14 +40,13 @@ transaction.
 | --- | --- |
 | seed | Adds missing default sources, and updates the feed addresses of the ones there |
 | fetch | Reads all sources that are switched on, 8 at a time, each in a process of its own with limits and without secrets, and stores the new items of each as it ends. A source that fails is recorded and skipped; see [sources.md](sources.md#how-a-source-is-read) |
-| ingest | Stores what the fetch left unstored, which is nothing as a rule |
 | embed | Makes a vector of each new item with a local model, on the CPU |
-| cluster | Joins items about one happening into an event |
+| cluster | Joins items about one happening into an event: first those with one address, whatever they say, then those whose vectors are near. The item from the site at that address gives the title, the link and the text. Discussions add their score and comments, and what anybody else says of the address is not used |
 | threads | Links an event to an earlier one that it continues |
 | score | The model rates new events against `EDITORIAL_BRIEF` and names their topics. Without an answer, simple rules do |
 | pool | Takes the best of each section and topic, and events that match keywords of readers. What one source alone reports has at most 60 places |
 | review | The model names entries that tell the same story, and they are merged |
-| originals | Traces Chinese articles to what they were translated from |
+| originals | Traces Chinese articles to what they were translated from. The linked pages are read in a process of its own, as a source is |
 | summarise | The model writes a headline and a summary per entry |
 | assemble | Stores the title, summary and link of each entry, and the pairs that are alike, also with stories of earlier editions |
 | gate | Refuses an edition that is too thin, or that was made without the model for too large a part. One that is small for these days passes when the news is few, and not when the run is at fault |
@@ -84,7 +83,10 @@ request to the provider:
    and local day. A unique key makes that safe with many workers.
 2. **Claim and build.** A worker claims deliveries in the order in which they were due, takes
    the newest edition that is released, and leaves out what the reader has received before. It
-   chooses by the reader's topics, keywords and sources, and stores what it chose. When the
+   chooses by the reader's topics, keywords and sources, and stores what it chose. The first
+   stories come with a summary and the others as a line. When the HTML would be longer than 95 kB,
+   the stories that matter least to the reader are left out and not stored, so they can come the
+   next day. The text of each story is cleaned again here, and rendered once for all readers. When the
    newest released edition is stale, one that is still held for the canary readers is used from
    ten minutes after its publication on, but not before the least hold in `edition_rules`. That
    is 30 minutes at first, so an operator has to lower it before a late edition comes sooner.
@@ -123,9 +125,17 @@ time it was sent, however late the provider reports on it.
 
 - Signing up and signing in work by a link in an email, which lives for 15 minutes and works
   once. There are no passwords. A page answers the same for a known and an unknown address.
+- The link opens only in the browser that asked, by a random value in its cookie. For a mail read
+  elsewhere there is a code of eight letters. Its keyed hash covers that value too, so it counts
+  only in the browser that waits, and after five attempts in one or two hours it is refused.
+- The page behind the link of a sign-up asks for the consent, the hour and the timezone.
 - A session is a cookie, or the same token as `Authorization: Bearer` for `/api/me`.
-- Links in a digest are signed and carry the reader, the delivery and the purpose. Opening one
+- Links in a digest are signed and carry the reader, the date and the purpose in a few bytes, about
+  90 characters in all. `app/links.py` describes the layout. Opening one
   shows a page; only the button on it changes something, because mail scanners open links.
+- Every text is in `app/texts`, once in English and once in Chinese. A page is in the language
+  chosen in this browser, else that of the account, else that of the browser. The digest is in
+  that of the account. The text of the consent has a version for each language.
 - Addresses that bounced or complained are kept as a keyed hash and get no more mail, also
   after the account is deleted. `aid admin user unsuppress` lifts that.
 - After a fault that suppressed many addresses, `lift_suppressions` lifts those of one reason and
@@ -135,7 +145,7 @@ time it was sent, however late the provider reports on it.
 
 | Path | For |
 | --- | --- |
-| `/`, `/login`, `/confirm`, `/preferences`, `/account` | The reader's pages |
+| `/`, `/login`, `/code`, `/confirm`, `/preferences`, `/account` | The reader's pages |
 | `/feedback`, `/quiz`, `/unsubscribe` | Links in a digest |
 | `/api/me`, `/api/me/sources`, `/api/me/deliveries`, `/api/me/export` | The same as JSON |
 | `/webhooks/resend` | The mail provider |
