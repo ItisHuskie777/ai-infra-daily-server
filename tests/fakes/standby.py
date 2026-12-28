@@ -116,7 +116,7 @@ def pair() -> Iterator[Pair]:
         TemporaryDirectory(prefix="aid-standby-") as folder,
     ):
         data = Path(folder, "data")
-        port = local_postgres._free_port()
+        port = local_postgres.free_port()
         server = urlsplit(primary)
         netloc = f"{server.netloc.rpartition(':')[0]}:{port}"
 
