@@ -329,6 +329,13 @@ OUTBOX_OLDEST_SECONDS = Gauge(
     "aid_outbox_oldest_seconds", "Age of the oldest waiting transactional message."
 )
 
+READY = Gauge(
+    "aid_ready", "1 when the API last told a readiness probe that it can serve."
+)
+DB_FAILOVER_UNSAFE = Gauge(
+    "aid_database_failover_unsafe",
+    "1 while a failover of the database would lose commits: no standby is synchronous.",
+)
 DB_POOL_IN_USE = Gauge("aid_db_pool_in_use", "Database connections in use.")
 DB_POOL_SIZE = Gauge("aid_db_pool_size", "Open database connections.")
 FLAG = Gauge("aid_flag", "1 while the system flag is set.", name=FLAGS)

@@ -36,6 +36,11 @@ class SilentProxy:
 
         self._is_silent = False
 
+    def lead_to(self, server_url: str) -> None:
+        """New connections go to another server, as after a change of an address."""
+
+        self._server = urlsplit(server_url)
+
     async def _connect(
         self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
     ) -> None:

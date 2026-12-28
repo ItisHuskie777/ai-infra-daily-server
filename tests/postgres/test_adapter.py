@@ -12,6 +12,7 @@ from app.adapters import postgres
 from app.adapters.database import DatabaseError
 from app.adapters.database import ImplementsDatabase
 from app.adapters.postgres import PostgresDatabase
+from tests.fakes import stores
 from tests.fakes.silent_proxy import SilentProxy
 from tests.instrumentation import logs
 
@@ -293,7 +294,11 @@ class TestFailures:
             caplog, "The database cannot be reached; trying again."
         )
 
-        assert waits == [{"delay_seconds": 0.1}, {"delay_seconds": 0.2}]
+        assert waits == [
+            {"delay_seconds": delay, "error": "ConnectionRefusedError"}
+            for delay in (0.1, 0.2)
+        ]
+
         await database.close()
 
     async def test_closing_cuts_off_a_statement_that_does_not_end(
@@ -452,3 +457,108 @@ class TestAttempt:
 
         with pytest.raises(ZeroDivisionError):
             await database.attempt(divide)
+
+
+async def _make_read_only(database: PostgresDatabase) -> None:
+    """The open connection itself: a reset brings back what the session began with."""
+
+    pool = database._pool
+    assert pool is not None
+
+    async with pool.acquire() as connection:
+        await connection.execute("SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY")
+
+        # The pool resets a connection that is given back.
+        connection._con._reset_query = ""
+
+
+class TestReadOnly:
+    async def test_a_write_that_is_refused_gets_a_connection_that_can_write(
+        self, postgres_url: str, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        database = PostgresDatabase(postgres_url, pool_max=1)
+        await _add_days(database, 1)
+        await _make_read_only(database)
+
+        await _add_tokens(database, "0000")
+
+        assert await _tokens(database) == {"0000": 1}
+
+        assert (
+            logs.interface_record(
+                caplog, "The database server is read-only; connecting again."
+            )
+            == {}
+        )
+
+        await database.close()
+
+    async def test_a_block_that_is_refused_fails_once(self, postgres_url: str) -> None:
+        database = PostgresDatabase(postgres_url, pool_max=1)
+        await _add_days(database, 1)
+        await _make_read_only(database)
+
+        async def add_in_a_block() -> None:
+            async with database.atomic():
+                await _add_tokens(database, "0000")
+
+        with pytest.raises(asyncpg.ReadOnlySQLTransactionError):
+            await add_in_a_block()
+
+        await add_in_a_block()
+
+        assert await _tokens(database) == {"0000": 1}
+        await database.close()
+
+    async def test_the_state_is_told_and_the_connection_given_up(
+        self, postgres_url: str
+    ) -> None:
+        database = PostgresDatabase(postgres_url, pool_max=1)
+        await database.connect()
+        await _make_read_only(database)
+
+        states = [(await database.server_state()).is_writable for _ in range(2)]
+
+        assert states == [False, True]
+        await database.close()
+
+    async def test_a_server_that_only_reads_is_not_connected_to(
+        self, postgres_server: str, postgres_url: str
+    ) -> None:
+        """As a managed server does whose disk is full."""
+
+        name = postgres_url.rpartition("/")[2]
+        switch = f"ALTER DATABASE {name} SET default_transaction_read_only ="
+        await stores.run(postgres_server, f"{switch} on")
+        database = PostgresDatabase(postgres_url, reconnect_patience_seconds=0.2)
+
+        with pytest.raises(asyncpg.TargetServerAttributeNotMatched):
+            await database.connect()
+
+        await stores.run(postgres_server, f"{switch} off")
+        await database.connect()
+        await database.close()
+
+
+async def test_the_wait_for_a_free_connection_has_an_end(
+    postgres_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    monkeypatch.setattr(postgres, "_POOL_PATIENCE_SECONDS", 0.2)
+    database = PostgresDatabase(postgres_url, pool_max=1)
+
+    async def read() -> object:
+        return await database.fetch_one("SELECT 1 AS one")
+
+    async with database.atomic():
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(asyncio.create_task(read()), 10)
+
+    assert await read() == {"one": 1}
+
+    assert logs.interface_record(
+        caplog, "No database connection was free in time."
+    ) == {"connections": 1}
+
+    await database.close()

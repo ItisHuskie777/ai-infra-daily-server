@@ -80,8 +80,49 @@ RECORDS: tuple[Record, ...] = (
         "app.adapters.postgres",
         "warning",
         "The database cannot be reached; trying again.",
-        {"delay_seconds": "the wait before the next attempt"},
-        "The server refused a connection, or no server answered.",
+        {
+            "delay_seconds": "the wait before the next attempt",
+            "error": "name of the exception",
+        },
+        "The server refused a connection, no server answered, or the one that did is "
+        "a standby.",
+        "anomaly",
+    ),
+    Record(
+        "app.adapters.postgres",
+        "warning",
+        "The database server is read-only; connecting again.",
+        {},
+        "A write was refused, or readiness asked. The server became a standby, or its "
+        "disk is full.",
+        "anomaly",
+    ),
+    Record(
+        "app.adapters.postgres",
+        "warning",
+        "No database connection was free in time.",
+        {"connections": "the size of the pool"},
+        "Every connection of the process was in use for longer than a task may wait.",
+        "anomaly",
+    ),
+    Record(
+        "app.adapters.postgres",
+        "warning",
+        "A migration waits for a table that is in use; trying again.",
+        {
+            "migration": "file name of the migration",
+            "delay_seconds": "the wait before the next attempt",
+        },
+        "A long transaction holds a table that the migration changes. The service goes on "
+        "in between.",
+        "anomaly",
+    ),
+    Record(
+        "app.adapters.postgres",
+        "error",
+        "A migration gave up: a table it needs stayed in use.",
+        {"migration": "file name of the migration"},
+        "Every attempt met the lock. Nothing of the file is applied.",
         "anomaly",
     ),
     Record(
@@ -633,6 +674,14 @@ RECORDS: tuple[Record, ...] = (
         "Not ready: the database cannot be read.",
         {"error": "class of the exception", "frames": "where it was raised"},
         "The database did not answer within three seconds, or refused.",
+        "anomaly",
+    ),
+    Record(
+        "app.web.readiness",
+        "warning",
+        "Not ready: the database server is read-only.",
+        {},
+        "The address leads to a standby, or the server refuses writes.",
         "anomaly",
     ),
     Record(
