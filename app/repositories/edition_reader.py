@@ -1,12 +1,14 @@
 from collections.abc import Sequence
 from datetime import datetime
 from datetime import timedelta
+from typing import assert_never
 
 from app.adapters.database import ImplementsDatabase
 from app.adapters.database import Row
 from app.models import Model
+from app.models import PairRelation
 from app.repositories import _common
-from app.timestamps import from_iso
+from app.timestamps import readable
 
 
 class EditionHead(Model):
@@ -33,8 +35,8 @@ class StoredEdition(Model):
     entries: tuple[StoredEntry, ...]
     # The entries that are alike, of which one mail shows one.
     pairs: tuple[tuple[str, str], ...]
-    # Those of which a reader who had one has had the other. One of the two can be an
-    # event of an earlier edition.
+    # An entry, and an event that leaves nothing new in it for a reader who had that
+    # one. One of the two can be an event of an earlier edition.
     repeats: tuple[tuple[str, str], ...] = ()
 
 
@@ -49,6 +51,33 @@ def _pair(row: Row) -> tuple[str, str]:
     return str(row["event_a"]), str(row["event_b"])
 
 
+def _head(edition_id: str, row: Row) -> EditionHead | None:
+    published_at = readable(row["published_at"])
+    released_at = readable(row["released_at"])
+
+    if published_at is None or released_at is None:
+        return None
+
+    return EditionHead(
+        id=edition_id, published_at=published_at, released_at=released_at
+    )
+
+
+def _repeats_of(row: Row) -> list[tuple[str, str]]:
+    first, second = _pair(row)
+    relation = PairRelation(str(row["relation"]))
+
+    match relation:
+        case PairRelation.REPEAT:
+            return [(first, second), (second, first)]
+        case PairRelation.CONTINUED:
+            return [(first, second)]
+        case PairRelation.SIMILAR:
+            return []
+        case _:
+            assert_never(relation)
+
+
 class EditionReader:
     """Editions as delivery reads them. The rows of a published edition never change,
     but for the state and the `unpublished` marks, which are read on their own."""
@@ -59,7 +88,8 @@ class EditionReader:
         self._db = db
 
     async def published(self, *, limit: int) -> list[EditionHead]:
-        """The newest first."""
+        """The newest first, without any whose times cannot be read: one such row must
+        not stop the digests that are made from the others."""
 
         rows = await self._db.fetch_all(
             "SELECT id, published_at, released_at FROM editions "
@@ -68,14 +98,9 @@ class EditionReader:
             (limit,),
         )
 
-        return [
-            EditionHead(
-                id=str(row["id"]),
-                published_at=from_iso(row["published_at"]),
-                released_at=from_iso(row["released_at"]),
-            )
-            for row in rows
-        ]
+        heads = [_head(str(row["id"]), row) for row in rows]
+
+        return [head for head in heads if head is not None]
 
     async def least_hold(self) -> timedelta:
         """How long an edition is for the canary readers alone, whatever is urgent. The
@@ -92,11 +117,13 @@ class EditionReader:
     async def load(self, edition_id: str) -> StoredEdition | None:
         """In any state: a batch that may have been accepted is repeated as it was."""
 
-        head = await self._db.fetch_one(
+        row = await self._db.fetch_one(
             "SELECT published_at, released_at FROM editions "
             "WHERE id = ? AND published_at IS NOT NULL AND released_at IS NOT NULL",
             (edition_id,),
         )
+
+        head = None if row is None else _head(edition_id, row)
 
         if head is None:
             return None
@@ -109,20 +136,15 @@ class EditionReader:
         )
 
         pairs = await self._db.fetch_all(
-            "SELECT event_a, event_b, is_repeat FROM edition_pairs "
-            "WHERE edition_id = ?",
+            "SELECT event_a, event_b, relation FROM edition_pairs WHERE edition_id = ?",
             (edition_id,),
         )
 
         return StoredEdition(
-            head=EditionHead(
-                id=edition_id,
-                published_at=from_iso(head["published_at"]),
-                released_at=from_iso(head["released_at"]),
-            ),
+            head=head,
             entries=tuple(StoredEntry.model_validate(dict(row)) for row in rows),
             pairs=tuple(_pair(row) for row in pairs),
-            repeats=tuple(_pair(row) for row in pairs if row["is_repeat"] == 1),
+            repeats=tuple(told for row in pairs for told in _repeats_of(row)),
         )
 
     async def unpublished_events(self, edition_id: str) -> frozenset[str]:

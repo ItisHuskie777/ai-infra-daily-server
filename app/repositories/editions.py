@@ -13,6 +13,7 @@ from app.edition_signals import EntrySignals
 from app.models import DigestSection
 from app.models import EntryView
 from app.models import Model
+from app.models import PairRelation
 from app.models import Topic
 from app.repositories import withdrawals
 from app.repositories._common import placeholders
@@ -58,12 +59,12 @@ class EditionEntry(Model):
 
 
 class EditionPair(NamedTuple):
-    """Two events that are alike. One mail shows one of them."""
+    """Two events that are alike, one of which can be of an earlier edition unless they
+    are no more than similar."""
 
     event_a: str
     event_b: str
-    # Who has had one has had the other. Then one of them can be of an earlier edition.
-    is_repeat: bool
+    relation: PairRelation
 
 
 class EditionSize(Model):
@@ -149,9 +150,9 @@ class EditionRepository(ImplementsEditionRepository):
         )
 
         await self._db.execute_many(
-            "INSERT INTO edition_pairs (edition_id, event_a, event_b, is_repeat) "
+            "INSERT INTO edition_pairs (edition_id, event_a, event_b, relation) "
             "VALUES (?,?,?,?)",
-            [(draft.id, a, b, int(is_repeat)) for a, b, is_repeat in draft.pairs],
+            [(draft.id, *pair) for pair in draft.pairs],
         )
 
     @override
@@ -189,8 +190,8 @@ class EditionRepository(ImplementsEditionRepository):
 
         changed = await self._db.execute(
             "UPDATE editions SET state = 'published', published_at = app_now(), "
-            "released_at = app_now_plus(MAX(?, "
-            "(SELECT min_hold_seconds FROM edition_rules))) "
+            "released_at = app_now_plus(MIN(86400, MAX(?, "
+            "(SELECT min_hold_seconds FROM edition_rules)))) "
             "WHERE id = ? AND state = 'draft' "
             "AND NOT EXISTS (SELECT 1 FROM system_flags WHERE name = ? AND value = 1)",
             (hold.total_seconds(), edition_id, SystemFlag.PUBLISH_PAUSED),
@@ -242,9 +243,6 @@ def _document(draft: EditionDraft, entries: Sequence[tuple[object, ...]]) -> str
             "entries": [
                 dict(zip(_ENTRY_COLUMNS, values, strict=True)) for values in entries
             ],
-            "pairs": [
-                {"event_a": a, "event_b": b, "is_repeat": int(is_repeat)}
-                for a, b, is_repeat in draft.pairs
-            ],
+            "pairs": [pair._asdict() for pair in draft.pairs],
         }
     )

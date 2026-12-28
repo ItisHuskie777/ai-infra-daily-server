@@ -412,7 +412,7 @@ class TestRepeats:
         found = await content.rows(
             "SELECT a.title AS a, b.title AS b FROM edition_pairs p "
             "JOIN events a ON a.id = p.event_a JOIN events b ON b.id = p.event_b "
-            "WHERE p.is_repeat = 1"
+            "WHERE p.relation = 'repeat'"
         )
 
         assert [{row["a"], row["b"]} for row in found] == [{first.title, second.title}]

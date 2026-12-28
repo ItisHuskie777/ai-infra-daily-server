@@ -104,17 +104,20 @@ def _entry(
 
 
 def _similar(pairs: Sequence[tuple[str, str]]) -> dict[str, frozenset[str]]:
+    return _grouped([*pairs, *((second, first) for first, second in pairs)])
+
+
+def _grouped(pairs: Sequence[tuple[str, str]]) -> dict[str, frozenset[str]]:
     found: dict[str, set[str]] = {}
 
     for first, second in pairs:
         found.setdefault(first, set()).add(second)
-        found.setdefault(second, set()).add(first)
 
     return {event_id: frozenset(others) for event_id, others in found.items()}
 
 
 def prepare(stored: StoredEdition) -> PreparedEdition | _Refusal:
-    repeats = _similar(stored.repeats)
+    repeats = _grouped(stored.repeats)
     entries: list[Entry] = []
     emails: dict[str, render.EmailEntry] = {}
     headlines: dict[str, str] = {}

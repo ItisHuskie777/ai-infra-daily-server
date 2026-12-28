@@ -57,6 +57,16 @@ class DigestStyle(StrEnum):
     DEEP = "deep"
 
 
+class PairRelation(StrEnum):
+    """Of two events that are alike; one mail shows one of them in any case."""
+
+    SIMILAR = "similar"
+    # Who has had one has had the other.
+    REPEAT = "repeat"
+    # The second is news to who had the first, and not the other way round.
+    CONTINUED = "continued"
+
+
 class StoryTier(StrEnum):
     """How much room a story gets in one reader's digest."""
 

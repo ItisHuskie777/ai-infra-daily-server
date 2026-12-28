@@ -25,6 +25,7 @@ _CONTENT_ADDS = {
     "runs",
     "source_runs",
     "sources",
+    "story_verdicts",
     "threads",
 }
 
@@ -98,7 +99,7 @@ class TestContentRole:
             "INSERT INTO editions (id, run_id, state, created_at) "
             "VALUES ('x', 'r', 'published', app_now())",
             "INSERT INTO edition_entries SELECT * FROM edition_entries",
-            "INSERT INTO edition_pairs VALUES ('live', 'a', 'b', 1)",
+            "INSERT INTO edition_pairs VALUES ('live', 'a', 'b', 'repeat')",
             "DELETE FROM editions",
             "DELETE FROM edition_entries",
             "UPDATE edition_rules SET min_hold_seconds = 0",
@@ -279,9 +280,10 @@ class TestPublishing:
         return content
 
     @pytest.mark.parametrize(
-        ("asked", "held"), [(0, 600), (-9e9, 600), (1800, 1800), (7200, 7200)]
+        ("asked", "held"),
+        [(0, 600), (-9e9, 600), (1800, 1800), (7200, 7200), (9e9, 86_400)],
     )
-    async def test_the_hold_is_never_shorter_than_the_rule(
+    async def test_the_hold_is_never_shorter_than_the_rule_nor_longer_than_a_day(
         self, asked: float, held: int, content: PostgresDatabase
     ) -> None:
         published = await EditionRepository(content).publish(
@@ -295,6 +297,15 @@ class TestPublishing:
 
         assert published
         assert row == {"held": held}
+
+    async def test_a_hold_that_is_no_number_ends_too(
+        self, content: PostgresDatabase
+    ) -> None:
+        assert await content.fetch_one("SELECT publish_edition('new', 'NaN') AS done")
+
+        assert await content.fetch_all(
+            "SELECT id FROM editions WHERE released_at < app_now_plus(86401)"
+        ) == [{"id": "new"}]
 
     async def test_an_operator_sets_the_rule(
         self, as_role: As, content: PostgresDatabase

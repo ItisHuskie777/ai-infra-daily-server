@@ -103,6 +103,17 @@ CREATE TABLE withdrawn_events (
   PRIMARY KEY (event_id, withdrawn_with)
 );
 
+-- What the model said of two events that are alike: whether the later one is news to who
+-- had the earlier one. A row with one event twice is about what that event had gained.
+CREATE TABLE story_verdicts (
+  later_id TEXT NOT NULL REFERENCES events (id) ON DELETE CASCADE,
+  earlier_id TEXT NOT NULL REFERENCES events (id) ON DELETE CASCADE,
+  is_new INTEGER NOT NULL CHECK (is_new IN (0, 1)),
+  judged_at TEXT NOT NULL,
+  PRIMARY KEY (later_id, earlier_id)
+);
+CREATE INDEX story_verdicts_earlier ON story_verdicts (earlier_id);
+
 -- One row: which entries of the pool the last review found to be one story.
 CREATE TABLE pool_reviews (
   id TEXT NOT NULL PRIMARY KEY CHECK (id = 'latest'),
@@ -145,12 +156,14 @@ CREATE TABLE edition_entries (
 );
 
 -- Events that are alike: one mail shows one of them. Who has had one of a repeat has had
--- the other, and one of the two can be of an earlier edition.
+-- the other. In a story that has continued, b is news to who had a, and a is none to who
+-- had b. One of the two can be of an earlier edition.
 CREATE TABLE edition_pairs (
   edition_id TEXT NOT NULL REFERENCES editions (id) ON DELETE CASCADE,
   event_a TEXT NOT NULL,
   event_b TEXT NOT NULL,
-  is_repeat INTEGER NOT NULL DEFAULT 1 CHECK (is_repeat IN (0, 1)),
+  relation TEXT NOT NULL DEFAULT 'repeat'
+    CHECK (relation IN ('similar', 'repeat', 'continued')),
   PRIMARY KEY (edition_id, event_a, event_b)
 );
 
@@ -158,7 +171,7 @@ CREATE TABLE edition_pairs (
 -- the canaries wait at least this long for one, however the run is configured.
 CREATE TABLE edition_rules (
   id TEXT NOT NULL PRIMARY KEY CHECK (id = 'current'),
-  min_hold_seconds INTEGER NOT NULL CHECK (min_hold_seconds >= 0)
+  min_hold_seconds INTEGER NOT NULL CHECK (min_hold_seconds BETWEEN 0 AND 86400)
 );
 INSERT INTO edition_rules (id, min_hold_seconds) VALUES ('current', 600);
 
