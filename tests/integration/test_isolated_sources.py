@@ -6,9 +6,13 @@ probes of a review sent."""
 import asyncio
 import gzip
 import os
+import subprocess
+import sys
 import time
+import tracemalloc
 from collections.abc import AsyncGenerator
 from collections.abc import Callable
+from collections.abc import Sequence
 from contextlib import asynccontextmanager
 from datetime import timedelta
 from pathlib import Path
@@ -171,14 +175,50 @@ class TestQuarantine:
         adapters = {"rss": _isolated()}
         errors: list[str | None] = []
 
-        for hours in (0, 1, settings.SOURCE_QUARANTINE_HOURS):
+        for hours in (0, 1, 1, settings.SOURCE_QUARANTINE_HOURS, 1):
             world.clock.advance(timedelta(hours=hours))
             outcome = await fetch_all.fetch_all(world.ctx, [source], adapters=adapters)
             errors.append(outcome.health[0].error)
             # The gate of an edition counts the sources that are not well.
             assert not outcome.health[0].ok
 
-        assert errors == ["crashed", "quarantined", "crashed"]
+        assert errors == ["crashed", "crashed", "quarantined", "crashed", "quarantined"]
+
+    async def test_nobody_rests_when_most_sources_broke_in_one_run(
+        self, world: World, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """A minute without memory on the machine once cost seven hours of news."""
+
+        names = [f"s{number}" for number in range(5)]
+        sources = [await world.add_source(name) for name in names]
+
+        async def run(broken: Sequence[str]) -> list[str | None]:
+            for name in names:
+                world.adapter.clear(name)
+
+                if name in broken:
+                    world.adapter.fail(name, FetchError.CRASHED)
+
+            world.clock.advance(timedelta(hours=1))
+
+            outcome = await fetch_all.fetch_all(
+                world.ctx, sources, adapters=world.adapters
+            )
+
+            return [health.error for health in outcome.health]
+
+        # One of them is broken by itself as well, before and after.
+        await run(names[:1])
+        await run(names)
+
+        assert logs.interface_record(
+            caplog,
+            "Most sources broke their limits in one run; none of them rests for it.",
+        ) == {"read": 5}
+
+        assert await run(names[:1]) == ["crashed", None, None, None, None]
+        assert await run(names[:1]) == ["crashed", None, None, None, None]
+        assert await run(()) == ["quarantined", None, None, None, None]
 
     async def test_a_source_that_only_failed_is_read_in_the_next_run(
         self, world: World
@@ -193,6 +233,67 @@ class TestQuarantine:
         )
 
         assert outcome.health[0].ok
+
+
+class TestClaims:
+    @pytest.mark.parametrize("source_id", ["time-without-zone", "time-before-utc"])
+    async def test_a_time_that_nothing_can_compare_is_a_process_taken_over(
+        self, world: World, source_id: str
+    ) -> None:
+        """It ended the whole run, and the edition with it."""
+
+        await _fetch(world, source_id)
+
+        assert await _runs(world) == {source_id: (0, "crashed")}
+
+    async def test_what_an_adapter_returns_is_checked_inside_its_boundary(
+        self, world: World
+    ) -> None:
+        item = make_item("alpha", "p1", published_at=world.clock.now())
+        naive = item.published_at.replace(tzinfo=None)
+        odd = item.model_copy(update={"published_at": naive})
+        world.adapter.give("alpha", [odd, item])
+
+        await fetch_all.fetch_all(
+            world.ctx,
+            await world.ctx.sources.list_enabled(),
+            adapters=world.adapters,
+        )
+
+        assert (await _runs(world))["alpha"] == (0, "fetch_failed")
+        assert (await _runs(world))["beta"] == (1, None)
+
+    async def test_an_answer_of_countless_small_things_takes_little_memory(
+        self, world: World
+    ) -> None:
+        tracemalloc.start()
+
+        try:
+            await _fetch(world, "many-comments")
+            _, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+
+        assert await _runs(world) == {"many-comments": (0, "crashed")}
+        # All of them as objects are some 170 MB.
+        assert peak < 80_000_000
+
+
+class TestOrphans:
+    def test_a_process_that_left_its_group_ends_with_the_fetch(self) -> None:
+        """In a process of its own, since it becomes the parent of all orphans."""
+
+        ran = subprocess.run(
+            [sys.executable, "-m", "tests.fakes.orphan_keeper"],
+            env=_ENVIRONMENT,
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+
+        assert ran.returncode == 0, ran.stderr
+        assert ran.stdout.split() == ["left:1", "own:alive", "orphans:0"]
 
 
 class TestWhatTheProcessCanReach:

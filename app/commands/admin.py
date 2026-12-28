@@ -201,6 +201,10 @@ def _configure_sources(areas: _Actions) -> None:
     _add(sources, "enable", "fetch the source").add_argument("id")
     _add(sources, "disable", "stop fetching the source").add_argument("id")
 
+    _add(
+        sources, "retry", "read a source again that rests after it broke its limits"
+    ).add_argument("id")
+
 
 def configure(parser: argparse.ArgumentParser) -> None:
     areas = parser.add_subparsers(dest="area", required=True)
@@ -735,12 +739,33 @@ async def _switch_source(ctx: WebContext, args: argparse.Namespace) -> int:
     return _done(f"source {args.id}: {args.action} done")
 
 
+async def _retry_source(ctx: WebContext, args: argparse.Namespace) -> int:
+    source = await ctx.sources.find_by_id(args.id)
+
+    if is_error(source):
+        return _failed(f"source {args.id}: {source}")
+
+    if not source.enabled:
+        return _failed(f"source {args.id} is switched off; `source enable` reads it")
+
+    async with ctx.database.atomic():
+        await ctx.sources.forgive([args.id], now=ctx.clock.now())
+
+        await ctx.audit_log.add(
+            ctx.ids.new(), actor=args.actor, action="source.retry", target=args.id
+        )
+
+    return _done(f"source {args.id} is read in the next content run")
+
+
 async def _change_source(ctx: WebContext, args: argparse.Namespace) -> int:
     match args.action:
         case "add":
             return await _add_source(ctx, args)
         case "enable" | "disable":
             return await _switch_source(ctx, args)
+        case "retry":
+            return await _retry_source(ctx, args)
         case _:
             assert_never(args.action)
 

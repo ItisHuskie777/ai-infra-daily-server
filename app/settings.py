@@ -331,13 +331,15 @@ MAX_RESPONSE_BYTES = 10_000_000
 # its model yet. A usual source takes 60 MB and about a second of processor time.
 SOURCE_PROCESS_MEMORY_BYTES = 512 * 1024 * 1024
 SOURCE_PROCESS_CPU_SECONDS = 40
-SOURCE_PROCESS_OUTPUT_BYTES = 16_000_000
+SOURCE_PROCESS_OUTPUT_BYTES = 4_000_000
 # Chromium is several processes, each with these limits, so few run at a time.
 BROWSER_PROCESS_MEMORY_BYTES = 2 * 1024 * 1024 * 1024
 BROWSER_PROCESS_CPU_SECONDS = 90
 BROWSER_CONCURRENCY = 2
 # How long a source is left alone that broke one of the limits.
 SOURCE_QUARANTINE_HOURS = 6
+# How far back its last two reads are looked for; more than a rest and two runs.
+SOURCE_READS_HOURS = 24
 # A source whose newest item is older is reported, though it answers as it should.
 SOURCE_STALE_DAYS = 60
 # Pages read for the articles of an official source that its feed only names.

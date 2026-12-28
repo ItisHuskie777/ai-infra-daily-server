@@ -67,8 +67,8 @@ _MAX_TITLE = 300
 _MAX_NAME = 200
 _MAX_TEXT = 10_000
 _MAX_COMMENT = 2_000
-_MAX_COMMENTS = 20
-_MAX_TAGS = 20
+MAX_COMMENTS = 20
+MAX_TAGS = 20
 _MAX_TAG = 100
 _MAX_COUNT = 1_000_000_000
 # Longer than any form of a date.
@@ -76,6 +76,12 @@ _MAX_DATE = 100
 _TITLE_MAX_LENGTH = 120
 _WEB_SCHEMES = frozenset({"http", "https"})
 _DEFAULT_PORTS = {"http": 80, "https": 443}
+_ARXIV_HOSTS = frozenset({"arxiv.org", "export.arxiv.org"})
+# Ids look like 2401.01234, and like cs/0112017 or math.GT/0309136 before April 2007.
+_ARXIV_PATH = re.compile(
+    r"/(?:abs|pdf|html)/(?P<id>\d{4}\.\d{4,5}|[a-z-]+(?:\.[A-Z]{2})?/\d{7})"
+    r"(?:v\d+)?(?:\.pdf)?"
+)
 
 
 class NormaliseError(ServiceError):
@@ -92,11 +98,11 @@ def _is_tracking_param(name: str) -> bool:
     return lowered.startswith("utm_") or lowered in _TRACKING_PARAMS
 
 
-def canonicalise_url(url: str) -> str:
+def tidy_url(url: str) -> str:
     """Lower-cases the host, drops the default port, the tracking parameters and the
-    fragment, sorts the remaining parameters and strips trailing slashes from the path,
-    so the same page always hashes to the same item id (FR2.1). Text that is not an
-    address with a scheme and a host is returned trimmed."""
+    fragment, sorts the remaining parameters and strips trailing slashes from the path.
+    What it returns can still be asked for. Text that is not an address with a scheme
+    and a host is returned trimmed."""
 
     trimmed = url.strip()
 
@@ -132,6 +138,42 @@ def canonicalise_url(url: str) -> str:
 
     # NOTE: An address with no path and one with "/" are the same page.
     return urlunsplit((scheme, host, path or "/", urlencode(kept), ""))
+
+
+def _paper(host: str, path: str) -> str | None:
+    """The page of a paper on arXiv, for that page, the file and every version."""
+
+    if host not in _ARXIV_HOSTS or (found := _ARXIV_PATH.fullmatch(path)) is None:
+        return None
+
+    return f"https://arxiv.org/abs/{found['id']}"
+
+
+def canonicalise_url(url: str) -> str:
+    """One name for a page that has several addresses, so that it always hashes to the
+    same item id (FR2.1): `tidy_url`, and in addition no difference between HTTP and
+    HTTPS, with and without `www.`, and between the forms of a paper on arXiv. It is a
+    name: a few sites do not answer at it."""
+
+    tidied = tidy_url(url)
+
+    try:
+        parts = urlsplit(tidied)
+    except ValueError:
+        return tidied
+
+    if parts.scheme not in _WEB_SCHEMES or parts.netloc == "":
+        return tidied
+
+    host = parts.netloc.removesuffix(":443")
+
+    # NOTE: Without a dot in it, what is left is no host: `www.com` is a site.
+    while host.startswith("www.") and "." in host.removeprefix("www."):
+        host = host.removeprefix("www.")
+
+    paper = _paper(host, parts.path)
+
+    return paper or urlunsplit(("https", host, parts.path, parts.query, ""))
 
 
 def _is_web_link(url: str) -> bool:
@@ -367,7 +409,7 @@ def _kept_comments(comments: Sequence[Comment]) -> tuple[Comment, ...]:
             score=_count(comment.score),
             url=comment.url if _is_web_link(comment.url or "") else None,
         )
-        for comment in comments[:_MAX_COMMENTS]
+        for comment in comments[:MAX_COMMENTS]
         if (text := _capped(comment.text, _MAX_COMMENT)) != ""
     )
 
@@ -433,7 +475,7 @@ def build_item(
             engagement=_kept_engagement(engagement),
             comments=_kept_comments(comments),
             tags=tuple(
-                kept for tag in tags[:_MAX_TAGS] if (kept := _capped(tag, _MAX_TAG))
+                kept for tag in tags[:MAX_TAGS] if (kept := _capped(tag, _MAX_TAG))
             ),
         )
     except pydantic.ValidationError:

@@ -11,6 +11,7 @@ from .leases import ImplementsLeaseRepository
 from .leases import LeaseError
 from .leases import LeaseRepository
 from .sources import ImplementsSourceRepository
+from .sources import SourceRead
 from .sources import SourceRepository
 from .sources import SourceRun
 from .system_flags import ImplementsSystemFlagRepository

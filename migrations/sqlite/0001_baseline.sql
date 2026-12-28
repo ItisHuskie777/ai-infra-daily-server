@@ -16,6 +16,8 @@ CREATE TABLE sources (
   weight REAL NOT NULL DEFAULT 1.0,
   config_json TEXT NOT NULL,
   terms_reference TEXT,
+  -- What the source broke until then does not count against it any more.
+  forgiven_at TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );

@@ -6,6 +6,7 @@ import signal
 import sys
 from collections.abc import Mapping
 from collections.abc import Sequence
+from pathlib import Path
 from typing import override
 
 from app.models import Model
@@ -15,10 +16,20 @@ from app.result import ServiceError
 # The numbers of <linux/prctl.h>.
 _PR_SET_PDEATHSIG = 1
 _PR_SET_DUMPABLE = 4
+_PR_SET_CHILD_SUBREAPER = 36
 # With this status a child says that it hit its limit of memory, which Python reports as
 # an exception and the system not at all.
 _EXIT_OUT_OF_MEMORY = 71
 _CHUNK = 65_536
+# A process that forks faster than it is killed is left to the limits of the container.
+_SWEEPS = 100
+_SWEEP_PAUSE_SECONDS = 0.01
+
+
+class _Running:
+    """How many children this process has right now."""
+
+    count = 0
 
 
 class ChildError(ServiceError):
@@ -50,7 +61,21 @@ async def run(
     holds whatever the child is busy with."""
 
     _hide_this_process()
+    _Running.count += 1
 
+    try:
+        return await _run(command, request, environment, max_output_bytes)
+    finally:
+        _Running.count -= 1
+        await _end_orphans()
+
+
+async def _run(
+    command: Sequence[str],
+    request: bytes,
+    environment: Mapping[str, str],
+    max_output_bytes: int,
+) -> OnSuccess[bytes]:
     process = await asyncio.create_subprocess_exec(
         *command,
         stdin=asyncio.subprocess.PIPE,
@@ -80,6 +105,14 @@ async def run(
             return ChildError.OUT_OF_PROCESSOR_TIME
         case _:
             return ChildError.CRASHED
+
+
+def adopt_orphans() -> None:
+    """Called once by a process that has children of strangers. What such a child
+    started and left behind then becomes a child of this process and not of the first
+    of the system, so that `run` finds it, also when it has made a group of its own."""
+
+    _prctl(_PR_SET_CHILD_SUBREAPER, 1)
 
 
 def confine(limits: Limits) -> None:
@@ -157,3 +190,42 @@ def _kill_group(leader: int) -> None:
     except ProcessLookupError:
         # NOTE: The usual case: all of them have ended.
         return
+
+
+def _orphans() -> list[int]:
+    """Children of this process in another session. What the service starts by itself
+    stays in the session of the service, and nobody can join that from outside."""
+
+    this, session = os.getpid(), os.getsid(0)
+    found: list[int] = []
+
+    for stat in Path("/proc").glob("[0-9]*/stat"):
+        try:
+            # After the name, which can hold anything: state, parent, group, session.
+            fields = stat.read_text(errors="replace").rpartition(")")[2].split()
+        except OSError:
+            # NOTE: It ended in the meantime.
+            continue
+
+        if int(fields[1]) == this and int(fields[3]) != session:
+            found.append(int(stat.parent.name))
+
+    return found
+
+
+def _kill(orphans: Sequence[int]) -> None:
+    for orphan in orphans:
+        os.kill(orphan, signal.SIGKILL)
+        os.waitpid(orphan, os.WNOHANG)
+
+
+async def _end_orphans() -> None:
+    """Only while no child runs: a browser has processes without a parent as well, and
+    a new child looks like an orphan. Killing one can uncover what it started."""
+
+    for _ in range(_SWEEPS):
+        if _Running.count > 0 or len(orphans := _orphans()) == 0:
+            return
+
+        _kill(orphans)
+        await asyncio.sleep(_SWEEP_PAUSE_SECONDS)

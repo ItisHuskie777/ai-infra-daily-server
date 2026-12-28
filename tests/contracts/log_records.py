@@ -678,6 +678,15 @@ RECORDS: tuple[Record, ...] = (
         traceback=True,
     ),
     Record(
+        "app.sources.fetch_all",
+        "error",
+        "Most sources broke their limits in one run; none of them rests for it.",
+        {"read": "number of sources that were read"},
+        "More than half of the sources that were read, and at least three, broke a "
+        "limit of their process. The cause is the machine or the service.",
+        "anomaly",
+    ),
+    Record(
         "app.sources.worker",
         "error",
         "The process of a source raised.",

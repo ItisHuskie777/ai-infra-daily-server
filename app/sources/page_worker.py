@@ -21,7 +21,9 @@ class PagesRequest(Model):
 
 
 class PagesAnswer(Model):
-    pages: dict[str, Page] = Field(default_factory=dict)
+    pages: dict[str, Page] = Field(
+        default_factory=dict, max_length=settings.ORIGINAL_MAX_LINKS
+    )
 
 
 async def _answer(request: PagesRequest) -> PagesAnswer:

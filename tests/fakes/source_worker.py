@@ -5,6 +5,7 @@ server of a feed. And a source whose id is in `MISDEEDS` is read by an adapter t
 been taken over: it does to its process what the id says."""
 
 import asyncio
+import json
 import os
 import signal
 import sys
@@ -12,6 +13,7 @@ import time
 from datetime import UTC
 from datetime import datetime
 from pathlib import Path
+from typing import NoReturn
 from typing import override
 
 from app import settings
@@ -90,11 +92,42 @@ MISDEEDS = {
 }
 
 
+def _claim(changes: dict[str, object]) -> NoReturn:
+    """An answer past the code of the worker, and the end of the process."""
+
+    item = {
+        "id": "a" * 64,
+        "source_id": "x",
+        "kind": "primary",
+        "url": "https://e.example.org/a",
+        "canonical_url": "https://e.example.org/a",
+        "title": "Seen",
+        "language": "en",
+        "published_at": "2026-11-02T00:00:00Z",
+        "text": "",
+        **changes,
+    }
+
+    sys.stdout.buffer.write(json.dumps({"items": [item]}).encode())
+    sys.stdout.buffer.flush()
+    os._exit(0)
+
+
+_CLAIMS: dict[str, dict[str, object]] = {
+    "time-without-zone": {"published_at": "2026-11-02T00:00:00"},
+    "time-before-utc": {"published_at": "0001-01-01T00:00:00+23:59"},
+    "many-comments": {"comments": [{"id": "1", "text": "a"}] * 140_000},
+}
+
+
 class _TakenOver(RssAdapter):
     @override
     async def fetch(
         self, ctx: FetchContext, source: Source
     ) -> OnSuccess[list[SourceItem]]:
+        if source.id in _CLAIMS:
+            _claim(_CLAIMS[source.id])
+
         misdeed = MISDEEDS.get(source.id)
 
         if misdeed is None:

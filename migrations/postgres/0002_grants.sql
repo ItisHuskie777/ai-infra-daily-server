@@ -91,6 +91,9 @@ TO aid_content;
 -- written stays as it is, since editions were made with it.
 GRANT UPDATE (name, kind, category, language, config_json, updated_at)
   ON sources TO aid_content;
+-- When most sources break their limits in one run, the fault is not theirs, and the run
+-- says so. It takes nothing from anybody: at the worst a source is read once too often.
+GRANT UPDATE (forgiven_at) ON sources TO aid_content;
 GRANT UPDATE (embedding, event_id) ON items TO aid_content;
 GRANT UPDATE (thread_id, title, updated_at, centroid_item_id, score_json)
   ON events TO aid_content;

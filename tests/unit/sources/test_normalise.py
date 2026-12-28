@@ -98,6 +98,36 @@ class TestCanonicaliseUrl:
             ("HTTPS://example.org/a", "https://example.org/a"),
             ("https://example.org/a/", "https://example.org/a"),
             ("https://example.org/a//", "https://example.org/a"),
+            ("http://example.org/a", "https://example.org/a"),
+            ("http://example.org:443/a", "https://example.org/a"),
+            ("https://www.example.org/a", "https://example.org/a"),
+            ("https://www.www.example.org/a", "https://example.org/a"),
+            ("https://www.com/a", "https://www.com/a"),
+            (
+                "https://arxiv.org/pdf/2401.01234v3.pdf",
+                "https://arxiv.org/abs/2401.01234",
+            ),
+            (
+                "http://www.arxiv.org/abs/2401.01234v1",
+                "https://arxiv.org/abs/2401.01234",
+            ),
+            (
+                "https://arxiv.org/html/2401.01234v2#S1",
+                "https://arxiv.org/abs/2401.01234",
+            ),
+            (
+                "https://export.arxiv.org/abs/cs/0112017v1",
+                "https://arxiv.org/abs/cs/0112017",
+            ),
+            (
+                "https://arxiv.org/pdf/math.GT/0309136",
+                "https://arxiv.org/abs/math.GT/0309136",
+            ),
+            ("https://arxiv.org/list/cs.AI/new", "https://arxiv.org/list/cs.AI/new"),
+            (
+                "https://evil.example/pdf/2401.01234",
+                "https://evil.example/pdf/2401.01234",
+            ),
             # One step of a recursion for each slash ended the run.
             pytest.param(
                 f"https://example.org/a{' /' * 5_000}",
@@ -154,14 +184,24 @@ class TestCanonicaliseUrl:
         self, url: str
     ) -> None:
         given_parts = parts_of(url)
-        canonical = urlsplit(normalise.canonicalise_url(url))
+        tidied = urlsplit(normalise.tidy_url(url))
 
-        assert canonical.scheme == given_parts["scheme"].lower()
-        default_port = {"http": ":80", "https": ":443"}[canonical.scheme]
+        assert tidied.scheme == given_parts["scheme"].lower()
+        default_port = {"http": ":80", "https": ":443"}[tidied.scheme]
         port = "" if given_parts["port"] == default_port else given_parts["port"]
-        assert canonical.netloc == (given_parts["host"] + port).lower()
-        assert canonical.fragment == ""
-        assert "#" not in normalise.canonicalise_url(url)
+        assert tidied.netloc == (given_parts["host"] + port).lower()
+        assert "#" not in normalise.tidy_url(url)
+
+    @given(url=urls)
+    @pinned("url", URL_COVER)
+    def test_the_name_of_a_page_is_that_of_its_tidy_address(self, url: str) -> None:
+        tidied = normalise.tidy_url(url)
+        secure = tidied.replace("http://", "https://", 1)
+
+        assert normalise.canonicalise_url(tidied) == normalise.canonicalise_url(url)
+        assert urlsplit(normalise.canonicalise_url(url)).scheme == "https"
+        assume(not urlsplit(tidied).netloc.endswith((":80", ":443")))
+        assert normalise.canonicalise_url(secure) == normalise.canonicalise_url(url)
 
     @given(url=urls)
     @pinned("url", URL_COVER)

@@ -102,13 +102,13 @@ class TestGeneratedPages:
             assert not page.same_site(url, BASE)
             assert parts.path not in {"", "/"} or parts.query != ""
             assert not parts.path.lower().endswith((".png", ".js"))
-            assert normalise.canonicalise_url(url) == url
+            assert normalise.tidy_url(url) == url
 
     @given(body=markup)
     def test_links_are_unique(self, body: str) -> None:
-        urls = link_urls(read(body))
+        names = [normalise.canonicalise_url(url) for url in link_urls(read(body))]
 
-        assert len(urls) == len(set(urls))
+        assert len(names) == len(set(names))
 
     @given(body=markup)
     def test_text_fields_are_flat(self, body: str) -> None:
@@ -316,7 +316,7 @@ class TestMetadata:
 
     def test_an_empty_page(self) -> None:
         assert read("") == page.Page(
-            title="", description="", text="", published=None, links=()
+            url=BASE, title="", description="", text="", published=None, links=()
         )
 
     def test_furniture_goes_on_after_a_nested_piece_of_furniture_closes(self) -> None:
@@ -352,6 +352,18 @@ class TestSameSite:
     def test_site_of_drops_www_and_case(self) -> None:
         assert page.site_of("https://WWW.Example.org:8080/a") == "example.org"
         assert page.site_of("not a url") == ""
+
+
+def test_a_link_keeps_the_address_that_answers_and_counts_once() -> None:
+    """The name of a page leaves `www.` out, and some sites answer only with it."""
+
+    read = page.read_page(
+        '<p><a href="http://www.other.example.net/a">a</a>'
+        '<a href="https://other.example.net/a#top">b</a></p>',
+        base_url="https://vendor.example.org/a",
+    )
+
+    assert [link.url for link in read.links] == ["http://www.other.example.net/a"]
 
 
 def test_a_page_is_read_up_to_a_size_and_a_number_of_links() -> None:

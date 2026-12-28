@@ -115,6 +115,17 @@ class TestSettings:
         assert given - required - set(settings.OPTIONAL[command]) == set()
 
 
+class TestContentOnOneHost:
+    def test_no_process_beside_the_content_run_holds_its_secrets(self) -> None:
+        """A shell or an init that starts it keeps its variables readable in `/proc`
+        for the processes that read the pages of strangers."""
+
+        content = _at(_documents(_ROOT / "compose.yaml")[0], "services", "content")
+
+        assert _at(content, "command") == ["aid", "content"]
+        assert _at(content, "init") is False
+
+
 class TestManifests:
     def test_the_workers_share_the_rate_by_their_real_number(self) -> None:
         deployment = _base("deliver.yaml", "Deployment")

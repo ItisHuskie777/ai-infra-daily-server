@@ -490,6 +490,23 @@ class TestSources:
 
         monkeypatch.setattr(http, "is_public_url", is_public)
 
+    async def test_a_source_that_rests_is_read_again_by_an_operator(
+        self, site: Site, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        assert await _run(site, "source retry beta") == 1
+        await _run(site, self._RSS)
+        assert await _run(site, "source retry beta") == 1
+        assert "switched off" in capsys.readouterr().out
+        await _run(site, "source enable beta")
+
+        assert await _run(site, "source retry beta") == 0
+
+        assert await site.value("SELECT forgiven_at FROM sources") is not None
+
+        actions = await site.store.fetch_all("SELECT action, target FROM audit_log")
+        retried = {"action": "source.retry", "target": "beta"}
+        assert actions.count(retried) == 1
+
     async def test_a_new_source_is_off_until_it_is_enabled(self, site: Site) -> None:
         assert await _run(site, f"{self._RSS} --terms-reference T-1") == 0
 

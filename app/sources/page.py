@@ -29,6 +29,9 @@ _SPACE = re.compile(r"\s+")
 # The pages of large sites are about a million characters, nearly all of them scripts.
 _MAX_MARKUP = 3_000_000
 _MAX_LINKS = 1_000
+# Far more than anything after this reads of the text, the title or the words of a link.
+_MAX_TEXT = 50_000
+_MAX_LINE = 500
 _NOT_A_PAGE = (
     ".png",
     ".jpg",
@@ -55,6 +58,8 @@ class PageLink(Model):
 class Page(Model):
     """What an article page says about itself and what its body links to."""
 
+    # Where it was in the end, after every redirect.
+    url: str
     title: str
     description: str
     text: str
@@ -212,7 +217,9 @@ def _outbound_links(
         key = normalise.canonicalise_url(url)
 
         if key not in links:
-            links[key] = PageLink(url=key, text=_flat(label))
+            links[key] = PageLink(
+                url=normalise.tidy_url(url), text=_flat(label)[:_MAX_LINE]
+            )
 
     return tuple(links.values())
 
@@ -234,11 +241,14 @@ def read_page(markup: str, *, base_url: str) -> Page:
         links = parser.links
 
     return Page(
-        title=_flat(parser.meta.get("og:title") or "".join(parser.title_parts)),
+        url=base_url,
+        title=_flat(parser.meta.get("og:title") or "".join(parser.title_parts))[
+            :_MAX_LINE
+        ],
         description=_flat(
             parser.meta.get("og:description") or parser.meta.get("description") or ""
-        ),
-        text=text,
+        )[:_MAX_TEXT],
+        text=text[:_MAX_TEXT],
         published=parser.meta.get("article:published_time"),
         links=_outbound_links(links, text, base_url=base_url),
     )

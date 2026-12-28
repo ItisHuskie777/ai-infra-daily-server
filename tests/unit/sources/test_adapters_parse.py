@@ -790,7 +790,7 @@ class TestXiaohongshu:
 
         assert item.kind is ItemKind.COMMENTARY
         assert item.url == self.NOTE_URL
-        assert item.canonical_url == f"https://www.xiaohongshu.com/explore/{NOTE_ID}"
+        assert item.canonical_url == f"https://xiaohongshu.com/explore/{NOTE_ID}"
         assert item.title == "详情标题"
         assert item.text == "正文第一行\n第二行"
         assert item.author == "详情作者"
