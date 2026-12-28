@@ -85,7 +85,8 @@ request to the provider:
    the newest edition that is released, and leaves out what the reader has received before. It
    chooses by the reader's topics, keywords and sources, and stores what it chose. When the
    newest released edition is stale, one that is still held for the canary readers is used from
-   ten minutes after its publication on.
+   ten minutes after its publication on, but not before the least hold in `edition_rules`. That
+   is 30 minutes at first, so an operator has to lower it before a late edition comes sooner.
 3. **Send.** Up to 100 messages go to the provider under one idempotency key. The bytes are
    stored first, so a batch whose answer was lost is repeated as it was and the provider
    sends it once. A reader who has left since is taken out of the repeat, and a batch with a

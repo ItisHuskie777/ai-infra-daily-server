@@ -44,6 +44,12 @@ async def _dates(world: DeliveryWorld, user: str) -> list[tuple[str, str]]:
     return [(str(row["local_date"]), str(row["due_at"])[:16]) for row in rows]
 
 
+async def _set_least_hold(world: DeliveryWorld, *, minutes: int) -> None:
+    await world.database.execute(
+        "UPDATE edition_rules SET min_hold_seconds = ?", (minutes * 60,)
+    )
+
+
 async def _digest_in_state(world: DeliveryWorld, state: str, *, hours: float) -> None:
     """One digest for ann at eight, and the time so many hours later."""
 
@@ -399,12 +405,23 @@ class TestStaleEdition:
 
         assert (await world.delivery("ann"))["edition_id"] == "new"
 
-    @pytest.mark.parametrize(("minutes", "edition_id"), [(11, "late"), (9, None)])
+    @pytest.mark.parametrize(
+        ("least", "minutes", "edition_id"),
+        [
+            (0, 9, None),
+            (0, 11, "late"),
+            (20, 19, None),
+            (20, 21, "late"),
+            (30, 29, None),
+        ],
+    )
     async def test_a_late_edition_is_held_for_a_shorter_time(
-        self, world: DeliveryWorld, minutes: int, edition_id: str | None
+        self, world: DeliveryWorld, least: int, minutes: int, edition_id: str | None
     ) -> None:
-        """The other one is stale, so the readers wait already."""
+        """The other one is stale, so the readers wait already. What the operators set
+        as the least still holds."""
 
+        await _set_least_hold(world, minutes=least)
         await world.add_user("ann")
         await world.add_edition("yesterday", age=timedelta(hours=8), first=50)
         await world.add_edition("late", age=timedelta(minutes=minutes))
@@ -417,6 +434,7 @@ class TestStaleEdition:
     async def test_an_operator_can_keep_a_late_edition_back(
         self, world: DeliveryWorld, action: str
     ) -> None:
+        await _set_least_hold(world, minutes=0)
         await world.add_user("ann")
         await world.add_edition("late", age=timedelta(minutes=11))
 
@@ -435,6 +453,7 @@ class TestStaleEdition:
     async def test_a_hold_is_not_shortened_while_there_is_a_fresh_edition(
         self, world: DeliveryWorld
     ) -> None:
+        await _set_least_hold(world, minutes=0)
         await world.add_user("ann")
         await world.add_edition("today", age=timedelta(hours=2), first=50)
         await world.add_edition("next", age=timedelta(minutes=11))

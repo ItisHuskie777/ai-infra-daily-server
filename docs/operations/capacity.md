@@ -183,10 +183,11 @@ is within the objective. This was not run.
    Since this test the links to unsubscribe and to the preferences are also at the top. The
    stories after the cut are still a click away. How long real digests are has not been measured.
 
-All five were changed after the test, which has not been run again since:
+All five were looked at after the test, which has not been run again since:
 
-- A late edition is held for the canary readers for 10 minutes and not 30 when the one before it
-  is stale.
+- A late edition can be held for the canary readers for 10 minutes and not 30 when the one before
+  it is stale. The least hold in `edition_rules` comes first, and is 30 minutes: until an operator
+  lowers it, the first point stands as it is.
 - Digests are claimed in the order of their due time.
 - The breaker opens after three failures in a row and does not count requests from before it
   opened. In a simulation with the faults above two workers send 40 digests per second, where the

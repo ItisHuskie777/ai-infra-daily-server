@@ -31,7 +31,8 @@ logger = logging.get_logger(__name__)
 
 _HEADS = 100
 # How long the canary readers have had an edition before everybody gets it although it
-# is held for them alone, when the one everybody may have is stale.
+# is held for them alone, when the one everybody may have is stale. The operators can
+# ask for longer: see `least_hold`.
 _SHORTEST_HOLD = timedelta(minutes=10)
 # The editions kept in memory: the two in use, and those of batches that are repeated.
 _KEPT = 4
@@ -222,11 +223,13 @@ class Editions:
         )
 
         if (regular is None or regular.is_stale) and not await self._is_paused():
+            hold = max(_SHORTEST_HOLD, await self._ctx.editions.least_hold())
+
             sooner = await self._offer(
                 [
                     head
                     for head in heads
-                    if min(head.released_at, head.published_at + _SHORTEST_HOLD) <= now
+                    if head.released_at <= now or now - head.published_at >= hold
                 ],
                 now,
             )
