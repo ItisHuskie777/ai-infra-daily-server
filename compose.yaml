@@ -2,7 +2,7 @@
 # docs/operations/compose.md lists the variables to put into .env first.
 #
 #   docker compose up -d --build
-#   docker compose exec api aid admin --help
+#   docker compose exec operator aid admin --help
 
 name: aid
 
@@ -39,9 +39,12 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set it in .env}
       POSTGRES_INITDB_ARGS: --locale=C --encoding=UTF8
       AID_MIGRATOR_PASSWORD: ${AID_MIGRATOR_PASSWORD:?set it in .env}
+      AID_API_PASSWORD: ${AID_API_PASSWORD:?set it in .env}
       AID_APP_PASSWORD: ${AID_APP_PASSWORD:?set it in .env}
+      AID_OPERATOR_PASSWORD: ${AID_OPERATOR_PASSWORD:?set it in .env}
       AID_CONTENT_PASSWORD: ${AID_CONTENT_PASSWORD:?set it in .env}
       AID_MAINTAIN_PASSWORD: ${AID_MAINTAIN_PASSWORD:?set it in .env}
+      AID_READONLY_PASSWORD: ${AID_READONLY_PASSWORD:?set it in .env}
     volumes:
       - postgres:/var/lib/postgresql/data
       - ./deploy/postgres/roles.sh:/docker-entrypoint-initdb.d/roles.sh:ro
@@ -70,7 +73,7 @@ services:
     <<: *runtime
     command: ["aid", "serve"]
     environment:
-      DATABASE_URL: postgresql://aid_app:${AID_APP_PASSWORD}@postgres:5432/aid
+      DATABASE_URL: postgresql://aid_api:${AID_API_PASSWORD}@postgres:5432/aid
       SECRET_KEYS: ${SECRET_KEYS:?set it in .env}
       EMAIL_HMAC_KEYS: ${EMAIL_HMAC_KEYS:?set it in .env}
       RESEND_WEBHOOK_SECRETS: ${RESEND_WEBHOOK_SECRETS:?set it in .env}
@@ -114,14 +117,28 @@ services:
       EMAIL_FROM_TRANSACTIONAL: ${EMAIL_FROM_TRANSACTIONAL:?set it in .env}
       EMAIL_SENDS_PER_SECOND: ${EMAIL_SENDS_PER_SECOND:-50}
       DELIVERY_DAILY_CAP: ${DELIVERY_DAILY_CAP:-0}
+      # One server, and nothing to fail over to.
+      DATABASE_REPLICATION: none
       # One container. More of them need this number to match.
       DELIVERY_WORKERS: "1"
       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL}
+      LINK_DOMAIN_BLOCKLIST: ${LINK_DOMAIN_BLOCKLIST:-}
       COMPANY_ADDRESS: ${COMPANY_ADDRESS:?set it in .env}
       INTERNAL_PORT: "9090"
     depends_on: *after-migrate
     # Above the 60 seconds a batch may take.
     stop_grace_period: 90s
+
+  # A place for the operator commands, whose role may do what the others may not.
+  operator:
+    <<: *runtime
+    command: ["sleep", "infinity"]
+    environment:
+      DATABASE_URL: postgresql://aid_operator:${AID_OPERATOR_PASSWORD}@postgres:5432/aid
+      EMAIL_HMAC_KEYS: ${EMAIL_HMAC_KEYS}
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL}
+      DEFAULT_TIMEZONE: ${DEFAULT_TIMEZONE:-UTC}
+    depends_on: *after-migrate
 
   content:
     <<: *hardened
@@ -136,6 +153,7 @@ services:
       LLM_API_KEY: ${LLM_API_KEY:?set it in .env}
       LLM_BASE_URL: ${LLM_BASE_URL:?set it in .env}
       LLM_MODEL: ${LLM_MODEL:?set it in .env}
+      LINK_DOMAIN_BLOCKLIST: ${LINK_DOMAIN_BLOCKLIST:-}
     volumes:
       - ./deploy/every.sh:/srv/aid/every.sh:ro
     depends_on: *after-migrate

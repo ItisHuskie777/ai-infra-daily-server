@@ -31,7 +31,15 @@ What has been checked, and where. A line moves only when the check has been run.
 | Network policies are enforced | Unverified, needs staging |
 | The ingress writes no tokens to its log | Unverified, needs staging |
 | The client address is right behind the real proxies | Unverified, needs staging |
-| Failover of the database, drained nodes | Unverified, needs staging |
+| Failover to a synchronous standby while digests are sent costs none and doubles none; to an asynchronous one it doubles some | Locally, CI (two PostgreSQL servers on one host) |
+| A migration waits for a busy table without stopping the service | Locally, CI |
+| The certificate of the database server is checked against the file in `DATABASE_URL` | Locally, CI (a TLS proxy before the server) |
+| `roles.sh` works for an administrator without superuser rights, and twice | Locally, CI |
+| The SQL of the runbooks works for the role `aid_readonly` | Locally, CI |
+| Failover of the real database service, and its address; drained nodes | Unverified, needs staging |
+| The Job `aid-check`, the pods `aid-operator` and `aid-sql`, and the mounted certificate | Unverified, needs staging |
+| The release workflow: scan, signature, SBOM | Unverified, has not run |
+| The probe from outside the cluster | Unverified, needs staging |
 | The real mail provider: rate, idempotency, webhook signature, bounces | Unverified, needs staging |
 | SPF, DKIM, DMARC, and whether mail reaches the inbox | Unverified, needs staging |
 | A content run with real sources, the real model and the embedding model: result, time, memory | Unverified, needs staging |

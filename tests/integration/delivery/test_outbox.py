@@ -239,6 +239,23 @@ class TestFailures:
         assert world.recipients == ["ben"]
         assert await world.database.fetch_all("SELECT reason FROM suppressions") == []
 
+    async def test_many_refused_mails_in_a_row_are_the_fault_of_the_account(
+        self, world: DeliveryWorld, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        names = [f"reader-{index:02}" for index in range(20)]
+        world.email = PickyEmail(*names)
+
+        for name in names:
+            await world.add_mail(name)
+
+        await _send(world)
+
+        assert set((await _rows(world)).values()) == {"queued"}
+
+        logs.interface_record(
+            caplog, "The provider refuses every account mail; they wait."
+        )
+
     async def test_a_mail_that_was_refused_by_mistake_arrives(
         self, world: DeliveryWorld
     ) -> None:

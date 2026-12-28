@@ -66,3 +66,31 @@ jobs:
           name: exploration
           path: .hypothesis/
           retention-days: 30
+
+  # Small faults are planted in the code, and the report names those that no test noticed.
+  # It is something to read and no gate.
+  faults:
+    name: planted faults
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+
+      - name: Install
+        run: uv sync --all-groups --locked
+
+      # Other faults every week: the number of the run draws them.
+      - name: Plant faults
+        run: >
+          uv run --env-file tests/test.env python -m scripts.mutate
+          --minutes 60 --seed "$GITHUB_RUN_NUMBER" --report reports/mutants.md
+          app/delivery app/repositories
+
+      - name: Summary
+        run: cat reports/mutants.md >> "$GITHUB_STEP_SUMMARY"

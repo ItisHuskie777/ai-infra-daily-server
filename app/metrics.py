@@ -104,6 +104,7 @@ BATCH_OUTCOMES = (
 EMAIL_EVENT_TYPES = ("delivered", "bounced_hard", "bounced_soft", "complained")
 FLAGS = ("delivery_paused", "publish_paused", "signup_paused")
 LEASES = ("content",)
+ODD_SOURCE_STATES = ("quarantined", "silent")
 MAIL_STREAMS = ("digest", "account")
 UNWELCOME_EVENTS = ("bounce", "complaint")
 MAIL_BUDGETS = ("sign_up", "login", "known_browser", "unsubscribe")
@@ -349,12 +350,24 @@ ACCOUNT_MAIL_LIMITED = Counter(
     "Requests for account mail that found an hourly budget spent.",
     budget=MAIL_BUDGETS,
 )
+ODD_SOURCES = Gauge(
+    "aid_odd_sources",
+    "Sources that rest after they broke a limit, or have had nothing new for long.",
+    state=ODD_SOURCE_STATES,
+)
 BREAKER_OPEN = Gauge("aid_breaker_open", "1 while this worker has stopped claiming.")
 OUTBOX_DEPTH = Gauge("aid_outbox_depth", "Transactional messages waiting.")
 OUTBOX_OLDEST_SECONDS = Gauge(
     "aid_outbox_oldest_seconds", "Age of the oldest waiting transactional message."
 )
 
+READY = Gauge(
+    "aid_ready", "1 when the API last told a readiness probe that it can serve."
+)
+DB_FAILOVER_UNSAFE = Gauge(
+    "aid_database_failover_unsafe",
+    "1 while a failover of the database would lose commits: no standby is synchronous.",
+)
 DB_POOL_IN_USE = Gauge("aid_db_pool_in_use", "Database connections in use.")
 DB_POOL_SIZE = Gauge("aid_db_pool_size", "Open database connections.")
 FLAG = Gauge("aid_flag", "1 while the system flag is set.", name=FLAGS)

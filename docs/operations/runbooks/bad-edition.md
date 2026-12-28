@@ -7,7 +7,7 @@ Speed matters more than precision here. Stop first and look afterwards. What is 
 the provider cannot be called back.
 
 ```bash
-aid() { kubectl -n ai-infra-daily exec deploy/aid-api -- aid "$@"; }
+aid() { kubectl -n ai-infra-daily exec deploy/aid-operator -- aid "$@"; }
 ```
 
 ## Stop it
@@ -86,8 +86,9 @@ From the next content run on, none of its stored items is used, and a story that
 report too is written again without it. A run that is under way can still use them, and
 editions that are already published keep them: unpublish those events, or hold the edition.
 
-For a harmful domain, add it to `LINK_DOMAIN_BLOCKLIST` of the content job. It works from the
-next edition on.
+For a harmful domain, add it to `LINK_DOMAIN_BLOCKLIST` of the content job and of the workers,
+and apply. The content run leaves it out of the next edition, and the workers out of every digest
+that they build from then on.
 
 Then let digests go again:
 

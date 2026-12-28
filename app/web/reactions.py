@@ -59,9 +59,9 @@ async def _source_id(ctx: WebContext, tag: str) -> str | None:
 
     return next(
         (
-            source.id
-            for source in await ctx.sources.list_all()
-            if links.source_tag(source.id) == tag
+            source_id
+            for source_id in await ctx.sources.list_ids()
+            if links.source_tag(source_id) == tag
         ),
         tag,
     )

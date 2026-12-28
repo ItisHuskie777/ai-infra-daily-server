@@ -11,6 +11,8 @@ from collections.abc import Callable
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qs
+from urllib.parse import urlsplit
 
 import pytest
 import yaml
@@ -21,6 +23,7 @@ from app.settings import Command
 
 _ROOT = Path(__file__).resolve().parents[2]
 _KUBERNETES = _ROOT / "deploy" / "k8s"
+_WORKFLOWS = _ROOT / ".github" / "workflows"
 _MONITORING = _ROOT / "deploy" / "monitoring"
 _DOCKERFILE = (_ROOT / "deploy" / "Dockerfile").read_text()
 _COMMANDS: tuple[Command, ...] = ("serve", "deliver", "content", "maintain", "migrate")
@@ -35,12 +38,16 @@ def _documents(path: Path) -> list[_Document]:
     return list(yaml.safe_load_all(path.read_text()))
 
 
-def _base(name: str, kind: str) -> _Document:
+def _object(path: str, kind: str) -> _Document:
     return next(
         document
-        for document in _documents(_KUBERNETES / "base" / name)
+        for document in _documents(_KUBERNETES / path)
         if document["kind"] == kind
     )
+
+
+def _base(name: str, kind: str) -> _Document:
+    return _object(f"base/{name}", kind)
 
 
 def _at(value: Any, *path: str | int) -> Any:
@@ -51,7 +58,7 @@ def _at(value: Any, *path: str | int) -> Any:
 
 
 def _kubernetes_settings(command: Command) -> set[str]:
-    kustomization = _documents(_KUBERNETES / "base" / "kustomization.yaml")[0]
+    kustomization = _documents(_KUBERNETES / "settings" / "kustomization.yaml")[0]
 
     generated = {
         str(_at(entry, "name")): {
@@ -70,6 +77,22 @@ def _kubernetes_settings(command: Command) -> set[str]:
 
     # The one setting that stands beside the number it has to equal.
     return given | {"DELIVERY_WORKERS"} if command == "deliver" else given
+
+
+def _pods() -> Iterator[_Document]:
+    for path in sorted(_KUBERNETES.rglob("*.yaml")):
+        for document in _documents(path):
+            match document.get("kind"):
+                case "Deployment" | "Job":
+                    yield _at(document, "spec", "template", "spec")
+                case "CronJob":
+                    yield _at(
+                        document, "spec", "jobTemplate", "spec", "template", "spec"
+                    )
+                case "Pod":
+                    yield _at(document, "spec")
+                case _:
+                    continue
 
 
 def _compose_settings(command: Command) -> set[str]:
@@ -105,6 +128,79 @@ class TestManifests:
         ]
 
         assert _at(deployment, "spec", "strategy") == {"type": "Recreate"}
+
+    def test_a_missing_worker_is_noticed_from_the_number_that_should_run(self) -> None:
+        replicas = _at(_base("deliver.yaml", "Deployment"), "spec", "replicas")
+        rule = next(r for r in _alerts() if r["alert"] == "AidDeliveryWorkerMissing")
+
+        assert str(rule["expr"]).endswith(f"< {replicas}")
+
+    @pytest.mark.parametrize("name", ["api.yaml", "deliver.yaml"])
+    def test_a_pod_that_is_not_ready_is_still_measured(self, name: str) -> None:
+        service = next(
+            document
+            for document in _documents(_KUBERNETES / "base" / name)
+            if str(_at(document, "metadata", "name")).endswith("-internal")
+        )
+
+        assert _at(service, "spec", "publishNotReadyAddresses") is True
+
+    def test_the_check_of_a_release_has_what_each_command_has(self) -> None:
+        job = _object("check/job.yaml", "Job")
+        found: dict[str, tuple[object, object]] = {}
+
+        for container in _at(job, "spec", "template", "spec", "containers"):
+            *check, command = _at(container, "args")
+            assert check == ["aid", "config", "check", "--database", "--command"]
+            found[command] = (_at(container, "image"), _at(container, "envFrom"))
+
+        spec = ("spec", "template", "spec")
+        of_job = ("spec", "jobTemplate", *spec)
+
+        expected = {
+            command: (
+                _at(_object(path, kind), *where, "containers", 0, "image"),
+                _at(_object(path, kind), *where, "containers", 0, "envFrom"),
+            )
+            for command, path, kind, where in (
+                ("serve", "base/api.yaml", "Deployment", spec),
+                ("deliver", "base/deliver.yaml", "Deployment", spec),
+                ("import-legacy", "base/operator.yaml", "Deployment", spec),
+                ("content", "base/content.yaml", "CronJob", of_job),
+                ("maintain", "base/maintain.yaml", "CronJob", of_job),
+                ("migrate", "migrate/job.yaml", "Job", spec),
+            )
+        }
+
+        assert found == expected
+
+    def test_the_file_that_the_addresses_name_is_mounted_in_every_pod(self) -> None:
+        secrets = _documents(_KUBERNETES / "secrets.example.yaml")
+
+        named = {
+            parse_qs(urlsplit(url).query)["sslrootcert"][0]
+            for secret in secrets
+            if (url := _at(secret, "stringData").get("DATABASE_URL"))
+        }
+
+        assert len(named) == 1
+        folder, _, file = named.pop().rpartition("/")
+        assert file == "ca.crt"
+        pods = [*_pods()]
+        assert len(pods) == 8
+
+        for pod in pods:
+            volumes = {_at(entry, "name"): entry for entry in _at(pod, "volumes")}
+            source = _at(volumes, "database-ca", "configMap", "name")
+            assert source == "aid-database-ca"
+
+            for container in _at(pod, "containers"):
+                mounted = {
+                    _at(entry, "name"): _at(entry, "mountPath")
+                    for entry in _at(container, "volumeMounts")
+                }
+
+                assert mounted["database-ca"] == folder
 
     def test_a_stopped_worker_may_finish_its_batch(self) -> None:
         deployment = _base("deliver.yaml", "Deployment")
@@ -242,6 +338,42 @@ class TestImages:
             "templates",
             "uv.lock",
         }
+
+
+class TestWorkflows:
+    def test_every_action_is_pinned_to_a_commit(self) -> None:
+        used = [
+            line
+            for path in sorted(_WORKFLOWS.glob("*.yml"))
+            for line in re.findall(r"uses: (.+)", path.read_text())
+        ]
+
+        assert len(used) > 10
+        assert all(re.fullmatch(r"[\w/-]+@[0-9a-f]{40} # v\S+", line) for line in used)
+
+    def test_a_release_is_started_by_a_person_or_a_version_and_by_nothing_else(
+        self,
+    ) -> None:
+        release = _documents(_WORKFLOWS / "release.yml")[0]
+
+        # YAML reads the key `on` as true.
+        assert release[True] == {  # type: ignore[index]  # As above.
+            "workflow_dispatch": None,
+            "push": {"tags": ["v[0-9]+.[0-9]+.[0-9]+"]},
+        }
+
+        assert _at(release, "permissions") == {}
+
+    def test_the_daily_audit_accepts_what_ci_accepts(self) -> None:
+        audits = {
+            name: re.findall(
+                r"uv run pip-audit.*", (_WORKFLOWS / f"{name}.yml").read_text()
+            )
+            for name in ("ci", "audit")
+        }
+
+        assert len(audits["ci"]) == 1
+        assert audits["ci"] == audits["audit"]
 
 
 def _rules() -> list[_Document]:

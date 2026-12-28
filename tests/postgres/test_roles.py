@@ -142,6 +142,116 @@ class TestContentRole:
         assert stored == 1
 
 
+# What the statements of `aid serve` do. `tests/web` runs every page as this role, so a
+# right that is missing here is noticed there.
+_API_RIGHTS = {
+    "SELECT": {
+        "consents",
+        "deliveries",
+        "email_events",
+        "event_summaries",
+        "login_tokens",
+        "rate_limits",
+        "reactions",
+        "schema_migrations",
+        "sessions",
+        "suppressions",
+        "system_flags",
+        "user_sources",
+        "users",
+    },
+    "INSERT": {
+        "audit_log",
+        "consents",
+        "email_events",
+        "login_tokens",
+        "outbox",
+        "rate_limits",
+        "reactions",
+        "sessions",
+        "suppressions",
+        "system_flags",
+        "user_sources",
+        "users",
+    },
+    "UPDATE": {
+        "login_tokens",
+        "rate_limits",
+        "sessions",
+        "suppressions",
+        "system_flags",
+        "user_sources",
+        "users",
+    },
+    "DELETE": {
+        "consents",
+        "deliveries",
+        "email_events",
+        "login_tokens",
+        "outbox",
+        "reactions",
+        "sessions",
+        "suppressions",
+        "user_sources",
+    },
+}
+
+
+class TestApiRole:
+    async def test_its_rights_are_those_of_its_statements_and_no_more(
+        self, database: PostgresDatabase
+    ) -> None:
+        for right, tables in _API_RIGHTS.items():
+            assert await _tables(database, "aid_api", right) == tables, right
+
+    @pytest.mark.parametrize(
+        "sql",
+        [
+            "SELECT payload_json FROM outbox",
+            "SELECT config_json FROM sources",
+            "UPDATE sources SET enabled = 1",
+            "UPDATE deliveries SET placements_json = '[]'",
+            "SELECT id FROM editions",
+            "UPDATE editions SET state = 'published'",
+            "UPDATE edition_entries SET unpublished = 0",
+            "DELETE FROM users",
+            "SELECT actor FROM audit_log",
+            "CREATE TABLE mine (v TEXT)",
+        ],
+    )
+    async def test_what_a_stranger_who_took_it_over_cannot_do(
+        self, sql: str, as_role: As
+    ) -> None:
+        with pytest.raises(asyncpg.InsufficientPrivilegeError):
+            await as_role("aid_api").execute(sql)
+
+
+class TestReadonlyRole:
+    async def test_it_changes_nothing(self, database: PostgresDatabase) -> None:
+        for right in ("INSERT", "UPDATE", "DELETE"):
+            assert await _tables(database, "aid_readonly", right) == set()
+
+    @pytest.mark.parametrize(
+        "sql",
+        [
+            "SELECT email FROM users",
+            "SELECT interests_json FROM users",
+            "SELECT email FROM outbox",
+            "SELECT payload FROM send_batches",
+            "SELECT email_hmac FROM suppressions",
+            "SELECT token_hash FROM sessions",
+            "SELECT ip FROM consents",
+            "SELECT config_json FROM sources",
+            "SELECT detail_json FROM audit_log",
+        ],
+    )
+    async def test_it_sees_no_address_and_no_secret(
+        self, sql: str, as_role: As
+    ) -> None:
+        with pytest.raises(asyncpg.InsufficientPrivilegeError):
+            await as_role("aid_readonly").fetch_all(sql)
+
+
 _DRAFT = EditionDraft(id="new", run_id="r", entries=(), pairs=(), stats={})
 
 
@@ -186,7 +296,7 @@ class TestPublishing:
     async def test_an_operator_sets_the_rule(
         self, as_role: As, content: PostgresDatabase
     ) -> None:
-        await as_role("aid_app").execute(
+        await as_role("aid_operator").execute(
             "UPDATE edition_rules SET min_hold_seconds = 0"
         )
 
@@ -281,9 +391,18 @@ class TestPublishing:
             "AND has_table_privilege(rolname, 'edition_rules', right_name)"
         )
 
-        assert writers == [{"rolname": "aid_app", "right_name": "UPDATE"}]
+        assert writers == []
 
-    @pytest.mark.parametrize("role", ["aid_app", "aid_maintain"])
+        changers = await database.fetch_all(
+            "SELECT rolname FROM pg_roles WHERE rolname LIKE 'aid\\_%' "
+            "AND has_any_column_privilege(rolname, 'edition_rules', 'UPDATE')"
+        )
+
+        assert changers == [{"rolname": "aid_operator"}]
+
+    @pytest.mark.parametrize(
+        "role", ["aid_api", "aid_app", "aid_operator", "aid_maintain", "aid_readonly"]
+    )
     async def test_no_other_role_calls_the_functions(
         self, role: str, as_role: As
     ) -> None:
@@ -291,38 +410,142 @@ class TestPublishing:
             await as_role(role).fetch_all("SELECT publish_edition('new', 0)")
 
 
-class TestAppRole:
+# `tests/integration/delivery` runs the workers as this role.
+_WORKER_RIGHTS = {
+    "SELECT": {
+        "deliveries",
+        "edition_entries",
+        "edition_pairs",
+        "edition_rules",
+        "editions",
+        "email_events",
+        "event_summaries",
+        "outbox",
+        "rate_limits",
+        "runs",
+        "schema_migrations",
+        "send_batches",
+        "source_runs",
+        "suppressions",
+        "system_flags",
+        "user_sources",
+        "users",
+    },
+    "INSERT": {"deliveries", "send_batches", "system_flags"},
+    "UPDATE": {"deliveries", "outbox", "send_batches", "system_flags"},
+    "DELETE": {"outbox"},
+}
+
+
+class TestWorkerRole:
+    async def test_its_rights_are_those_of_its_statements_and_no_more(
+        self, database: PostgresDatabase
+    ) -> None:
+        for right, tables in _WORKER_RIGHTS.items():
+            assert await _tables(database, "aid_app", right) == tables, right
+
+    @pytest.mark.parametrize(
+        "sql",
+        [
+            "UPDATE users SET status = 'active'",
+            "UPDATE users SET email = 'x'",
+            "DELETE FROM suppressions",
+            "SELECT token_hash FROM sessions",
+            "SELECT token_hash FROM login_tokens",
+            "UPDATE editions SET released_at = app_now()",
+            "UPDATE edition_entries SET unpublished = 0",
+            "UPDATE sources SET enabled = 1",
+            "SELECT config_json FROM sources",
+            "INSERT INTO audit_log (id, actor, action, created_at) "
+            "VALUES ('1', 'ann', 'pause', app_now())",
+            "CREATE TABLE mine (v TEXT)",
+        ],
+    )
+    async def test_what_belongs_to_a_reader_or_an_operator_is_not_for_it(
+        self, sql: str, as_role: As
+    ) -> None:
+        with pytest.raises(asyncpg.InsufficientPrivilegeError):
+            await as_role("aid_app").execute(sql)
+
+
+# `tests/web/test_admin.py` and `test_import_legacy.py` run the commands as this role.
+_OPERATOR_RIGHTS = {
+    "INSERT": {
+        "audit_log",
+        "leases",
+        "login_tokens",
+        "outbox",
+        "sources",
+        "system_flags",
+        "user_sources",
+        "users",
+        "withdrawn_events",
+    },
+    "UPDATE": {
+        "deliveries",
+        "leases",
+        "sources",
+        "system_flags",
+        "user_sources",
+        "users",
+    },
+    "DELETE": {
+        "consents",
+        "deliveries",
+        "email_events",
+        "login_tokens",
+        "outbox",
+        "reactions",
+        "sessions",
+        "suppressions",
+        "user_sources",
+        "withdrawn_events",
+    },
+}
+
+
+class TestOperatorRole:
+    async def test_its_rights_are_those_of_the_commands_and_no_more(
+        self, database: PostgresDatabase
+    ) -> None:
+        for right, tables in _OPERATOR_RIGHTS.items():
+            assert await _tables(database, "aid_operator", right) == tables, right
+
     async def test_it_adds_to_the_audit_log_and_cannot_change_it(
         self, as_role: As
     ) -> None:
-        app = as_role("aid_app")
+        operator = as_role("aid_operator")
 
-        await app.execute(
+        await operator.execute(
             "INSERT INTO audit_log (id, actor, action, created_at) "
             "VALUES ('1', 'ann', 'pause', app_now())"
         )
 
         for statement in ("UPDATE audit_log SET actor = 'x'", "DELETE FROM audit_log"):
             with pytest.raises(asyncpg.InsufficientPrivilegeError):
-                await app.execute(statement)
+                await operator.execute(statement)
 
-        assert await app.fetch_all("SELECT actor FROM audit_log") == [{"actor": "ann"}]
+        assert await operator.fetch_all("SELECT actor FROM audit_log") == [
+            {"actor": "ann"}
+        ]
 
-    async def test_it_writes_every_other_table_and_defines_none(
-        self, database: PostgresDatabase, as_role: As
+    @pytest.mark.parametrize(
+        "sql",
+        [
+            "INSERT INTO editions (id, run_id, state, created_at) "
+            "VALUES ('x', 'r', 'published', app_now())",
+            "UPDATE editions SET released_at = app_now()",
+            "UPDATE edition_entries SET view_json = '{}'",
+            "DELETE FROM edition_rules",
+            "DELETE FROM sources",
+            "CREATE TABLE mine (v TEXT)",
+        ],
+    )
+    async def test_it_writes_no_edition_and_defines_nothing(
+        self, sql: str, as_role: As
     ) -> None:
-        every = await _tables(database, "postgres", "SELECT")
-        written = await _tables(database, "aid_app", "DELETE")
-
-        assert every - written == {
-            "audit_log",
-            "edition_rules",
-            "pool_reviews",
-            "schema_migrations",
-        }
-
         with pytest.raises(asyncpg.InsufficientPrivilegeError):
-            await as_role("aid_app").execute("CREATE TABLE mine (v TEXT)")
+            await as_role("aid_operator").execute(sql)
 
 
 class TestMaintainRole:

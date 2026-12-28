@@ -302,8 +302,7 @@ CREATE TABLE rate_limits (
 CREATE TABLE suppressions (
   email_hmac TEXT COLLATE "C" NOT NULL PRIMARY KEY,
   reason TEXT COLLATE "C" NOT NULL
-    CHECK (reason IN ('hard_bounce', 'soft_bounce', 'complaint', 'invalid_address',
-      'manual')),
+    CHECK (reason IN ('hard_bounce', 'soft_bounce', 'complaint', 'invalid_address')),
   created_at TEXT COLLATE "C" NOT NULL,
   -- Set for a hold after soft bounces, which stops digests only. NULL is for good.
   expires_at TEXT COLLATE "C"

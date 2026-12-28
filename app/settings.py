@@ -1,13 +1,16 @@
 import ipaddress
 import os
 import re
+import ssl
 import zoneinfo
+from collections.abc import Mapping
 from collections.abc import Sequence
 from email.utils import parseaddr
 from ipaddress import IPv4Network
 from ipaddress import IPv6Network
 from pathlib import Path
 from typing import Literal
+from urllib.parse import parse_qs
 from urllib.parse import urlsplit
 
 from app.version import VERSION
@@ -22,6 +25,7 @@ type Command = Literal[
     "import-legacy",
 ]
 type Network = IPv4Network | IPv6Network
+type Replication = Literal["synchronous", "storage", "none"]
 
 LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 _WHOLE_NUMBER = re.compile(r"-?[0-9]+")
@@ -30,6 +34,9 @@ _DOMAIN = re.compile(
     r"(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]"
 )
 _LOG_LEVELS = frozenset({"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"})
+
+# For the check of the configuration, which looks for names that are misspelt.
+ENVIRONMENT_NAMES = frozenset(os.environ)
 
 # NOTE: No setting is read in a way that fails at import. One image runs every command
 # and each process is given only the secrets it needs, so a value that is absent or
@@ -66,6 +73,20 @@ def _decimal(name: str, default: float, *, low: float, high: float) -> float:
         return default
 
     return float(text)
+
+
+def _replication(name: str) -> Replication:
+    match _text(name, "synchronous"):
+        case "synchronous":
+            return "synchronous"
+        case "storage":
+            return "storage"
+        case "none":
+            return "none"
+        case _:
+            _INVALID[name] = "must be synchronous, storage or none"
+
+            return "synchronous"
 
 
 def _switch(name: str, *, default: bool) -> bool:
@@ -120,6 +141,10 @@ PUBLIC_BASE_URL = _text("PUBLIC_BASE_URL").rstrip("/")
 DATABASE_URL = _text("DATABASE_URL")
 DATABASE_POOL_MIN = _integer("DATABASE_POOL_MIN", 1, low=0, high=1_000)
 DATABASE_POOL_MAX = _integer("DATABASE_POOL_MAX", 10, low=1, high=1_000)
+# How a commit survives the loss of the database server: the standby has it before it is
+# answered, or the storage keeps a second copy as some managed services do, or there is
+# one server and nothing to fail over to.
+DATABASE_REPLICATION = _replication("DATABASE_REPLICATION")
 
 # Model provider and the content run.
 LLM_API_KEY = _text("LLM_API_KEY")
@@ -452,6 +477,7 @@ OPTIONAL: dict[Command, tuple[str, ...]] = {
     "deliver": (
         "LOG_LEVEL",
         *_DATABASE_POOL,
+        "DATABASE_REPLICATION",
         "INTERNAL_PORT",
         "EMAIL_PROVIDER_BASE_URL",
         "EMAIL_SENDS_PER_SECOND",
@@ -582,10 +608,36 @@ def _database_problems() -> list[str]:
     if DATABASE_URL == "":
         return []
 
-    if DATABASE_URL.startswith(("postgresql://", "postgres://")):
+    if not DATABASE_URL.startswith(("postgresql://", "postgres://")):
+        return ["DATABASE_URL must start with postgresql://"]
+
+    try:
+        options = parse_qs(urlsplit(DATABASE_URL).query)
+    except ValueError:
+        # NOTE: As in `_is_url`; an address without a host is a socket of this machine.
+        return ["DATABASE_URL is not an address"]
+
+    return _certificate_problems(options)
+
+
+def _certificate_problems(options: Mapping[str, list[str]]) -> list[str]:
+    """The client would find out at its first connection, after the check has passed."""
+
+    if options.get("sslmode", [""])[-1] not in {"verify-ca", "verify-full"}:
         return []
 
-    return ["DATABASE_URL must start with postgresql://"]
+    path = options.get("sslrootcert", [""])[-1]
+
+    if path == "":
+        return ["DATABASE_URL has sslmode=verify-full and needs sslrootcert=<file>"]
+
+    try:
+        ssl.create_default_context(cafile=path)
+    except OSError:
+        # NOTE: Of a file that is missing, and by its kind of one without a certificate.
+        return ["DATABASE_URL names a file in sslrootcert that has no certificate"]
+
+    return []
 
 
 def _key_problems() -> list[str]:
@@ -748,9 +800,12 @@ def require(command: Command) -> tuple[str, ...]:
 
     used = (*REQUIRED[command], *OPTIONAL[command])
     missing = [name for name in REQUIRED[command] if globals()[name] in ("", ())]
+    # The word that `deploy/k8s/secrets.example.yaml` has for every secret.
+    unfilled = [name for name in used if "placeholder" in str(globals()[name]).lower()]
 
     return (
         *(f"{name} is not set" for name in missing),
+        *(f"{name} still holds a placeholder" for name in unfilled),
         *(f"{name} {_INVALID[name]}" for name in used if name in _INVALID),
         *_combination_problems(command),
     )

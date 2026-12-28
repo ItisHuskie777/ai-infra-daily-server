@@ -1,5 +1,7 @@
 # The part of a Prometheus configuration this service needs: the jobs `aid-api` and
-# `aid-deliver`, by which the alert rules find the pods. Both ask each pod itself.
+# `aid-deliver`, by which the alert rules find the pods. Both ask each pod itself. The job
+# `aid-outside` asks a blackbox exporter that runs outside the cluster and its network, so
+# that it sees what a reader sees; the addresses are placeholders.
 global:
   scrape_interval: 15s
   evaluation_interval: 15s
@@ -16,3 +18,20 @@ scrape_configs:
       - names: [aid-deliver-internal.ai-infra-daily.svc.cluster.local]
         type: A
         port: 9090
+  - job_name: aid-outside
+    scrape_interval: 30s
+    metrics_path: /probe
+    params:
+      # The module of the exporter's own example: HTTP status 200 over valid TLS.
+      module: [http_2xx]
+    static_configs:
+      - targets:
+          - https://digest.example.org/healthz
+          - https://digest.example.org/unsubscribe
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: blackbox.example.org:9115

@@ -17,9 +17,9 @@ Write the date and a name beside it, in a copy.
 - [ ] The job "smoke test" of `.github/workflows/operations.yml` passed for this commit.
 - [ ] The figures in [capacity.md](capacity.md) are for the rate the provider agreed to and for
       the number of readers expected.
-- [ ] Both images were scanned for known vulnerabilities by the registry or a scanner.
-- [ ] `aid config check --command serve` prints `ok` in a pod of the API, and so does the
-      check of `deliver`, `content` and `maintain` in theirs.
+- [ ] Both images come from `.github/workflows/release.yml`, and `cosign verify` accepts them with
+      the identity of that workflow.
+- [ ] The Job `aid-check` of the release ended well, and each of its six containers printed `ok`.
 
 ## Database
 
@@ -28,7 +28,14 @@ Write the date and a name beside it, in a copy.
 - [ ] The role `aid_content` is refused by `SELECT 1 FROM users` and by `DELETE FROM editions`.
 - [ ] A backup was restored into another server by the procedure in `../privacy.md`, and it
       took an acceptable time.
-- [ ] The failover of the database was tried while digests were being sent in staging.
+- [ ] The connection checks the certificate of the server: with another file in the config map
+      `aid-database-ca`, the Job `aid-check` fails.
+- [ ] `SELECT sync_state FROM pg_stat_replication`, asked by the administrator of the server, gives
+      `sync` or `quorum`; or the managed service documents that it copies the volume before it
+      confirms a commit, and `DATABASE_REPLICATION` is `storage`.
+- [ ] The failover of the database was tried in staging while digests were being sent. The address
+      led to the new server without a restart of any pod, the old server took no more writes, and
+      no reader got two digests.
 
 ## Cluster
 
@@ -58,16 +65,20 @@ Write the date and a name beside it, in a copy.
 - [ ] The internal port is reached by Prometheus and by nothing else: from a pod in another
       namespace, `aid-api-internal.ai-infra-daily:9090` does not answer, and
       `https://digest.example.org/metrics` is not found.
+- [ ] `TRUSTED_PROXIES` is the range of the ingress pods and nothing wider: whoever is inside it can
+      claim any address.
 - [ ] The address in the consent record of a test sign-up is that of the client and not of
       the proxy, and a forged `X-Forwarded-For` does not change it.
 - [ ] A drained node and a killed delivery worker cost no digest and sent none twice.
 
 ## Monitoring
 
-- [ ] Prometheus shows both jobs, with one target per pod.
+- [ ] Prometheus shows the jobs `aid-api` and `aid-deliver`, with one target per pod.
 - [ ] A test alert reached the person on call and named its runbook.
 - [ ] The dashboard shows figures for a whole morning.
-- [ ] A probe from outside the cluster checks `/healthz` and the page `/unsubscribe`.
+- [ ] The job `aid-outside` checks `/healthz` and the page `/unsubscribe` from outside the cluster,
+      and `probe_ssl_earliest_cert_expiry` has a value.
+- [ ] `aid admin status` and the pod of `deploy/k8s/sql` were used once by those on call.
 - [ ] A failed migration is noticed by whoever releases. The rules here see a missing edition
       and a maintenance that has not succeeded for 50 hours, but not a failed job as such;
       that needs kube-state-metrics.
@@ -76,7 +87,10 @@ Write the date and a name beside it, in a copy.
 
 - [ ] Every line of the DNS gate in [rollout.md](rollout.md#gate-dns) is true.
 - [ ] The webhook of the provider points at `/webhooks/resend`, and a test event was counted
-      in `aid_email_events_total`.
+      in `aid_email_events_total`. It sends the event types `sent`, `delivered`, `delivery_delayed`,
+      `bounced`, `complained`, `failed` and `suppressed`.
+- [ ] Both sending domains are in Google Postmaster Tools, and somebody looks at the spam rate there
+      while readers are added: no alert covers it.
 - [ ] A mail to a test address that bounces suppressed that address.
 - [ ] `EMAIL_SENDS_PER_SECOND` is the rate the provider agreed to for the account.
 

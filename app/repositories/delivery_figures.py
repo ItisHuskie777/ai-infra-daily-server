@@ -6,6 +6,10 @@ from app.models import Model
 from app.timestamps import from_iso
 from app.timestamps import to_iso
 
+# What the content run writes into `source_runs`.
+QUARANTINED = "quarantined"
+SILENT_NOTE = "newest item of "
+
 
 class Waiting(Model):
     count: int
@@ -98,6 +102,26 @@ class DeliveryFigures:
         )
 
         return None if row is None else _time(row["finished"])
+
+    async def odd_sources(self) -> dict[str, int]:
+        """How many of the sources that are read rest after they broke a limit, and how
+        many answer and have had nothing new for long, by their newest run."""
+
+        row = await self._db.fetch_one(
+            "SELECT COALESCE(SUM(CASE WHEN r.error = ? THEN 1 ELSE 0 END), 0) "
+            "AS quarantined, "
+            "COALESCE(SUM(CASE WHEN r.ok = 1 AND r.detail LIKE ? "
+            "THEN 1 ELSE 0 END), 0) AS silent "
+            "FROM sources s JOIN source_runs r ON r.id = ("
+            "SELECT newest.id FROM source_runs newest WHERE newest.source_id = s.id "
+            "ORDER BY newest.started_at DESC, newest.id DESC LIMIT 1) "
+            "WHERE s.enabled = 1",
+            (QUARANTINED, f"{SILENT_NOTE}%"),
+        )
+
+        assert row is not None
+
+        return {state: int(str(count)) for state, count in row.items()}
 
     async def last_maintenance(self) -> datetime | None:
         row = await self._db.fetch_one(

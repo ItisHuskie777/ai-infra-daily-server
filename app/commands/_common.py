@@ -3,10 +3,9 @@ from app import settings
 from app.adapters.database import ImplementsDatabase
 from app.adapters.postgres import PostgresDatabase
 
-# The exit codes of every command. argparse itself exits with USAGE.
+# The exit codes of every command. argparse itself exits with 2.
 OK = 0
 FAILED = 1
-USAGE = 2
 CONFIGURATION = 3
 
 

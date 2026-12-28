@@ -34,7 +34,7 @@ Sessions do not depend on this key.
 ## EMAIL_HMAC_KEYS
 
 The key under which addresses are stored in the list of people who must not get mail. In
-`aid-serve` and `aid-deliver`. Add a new one in the same two steps.
+`aid-serve`, `aid-deliver` and `aid-operator`. Add a new one in the same two steps.
 
 **Never remove an old key.** The entries made with it could no longer be found, and people who
 complained would get mail again. The entries cannot be converted, because the addresses are not
@@ -69,9 +69,12 @@ it, and then replace the other. `audit_log` has the number of the token for each
 Each role has one password, so there is a short gap in which new connections fail; open ones
 go on.
 
-1. Set it with `\password aid_app` in `psql`, which sends no plain text to the server's log.
-2. Put the new address into every secret that uses the role (`aid_app`: `aid-serve` and
-   `aid-deliver`), and restart.
+1. Set it with `\password aid_app` in `psql`, which sends no plain text to the server's log. Or run
+   `deploy/postgres/roles.sh` again, which sets all seven.
+2. Put the new address into the secret that uses the role, and restart: `aid_api` is in
+   `aid-serve`, `aid_app` in `aid-deliver`, `aid_operator` in `aid-operator`, `aid_content` in
+   `aid-content`, `aid_maintain` in `aid-maintain`, `aid_migrator` in `aid-migrate` and
+   `aid_readonly` in `aid-readonly`.
 
 If the gap cannot be accepted, make a second login role that is a member of the first, move the
 secrets to it, and remove the first login later.

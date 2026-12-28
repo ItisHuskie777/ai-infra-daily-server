@@ -21,6 +21,8 @@ _JOBS = {
         "scrape_configs"
     ]
 }
+# These ask a process of the service; the third asks the site from outside.
+_JOBS -= {"aid-outside"}
 # Labels that the scraper adds.
 _ADDED = {"job", "instance"}
 
@@ -45,7 +47,7 @@ def _series() -> Iterator[_Series]:
                 if label not in _ADDED
             )
 
-            if name != "up":
+            if name != "up" and not name.startswith("probe_"):
                 yield _Series(
                     case=case["name"],
                     job=labels["job"],

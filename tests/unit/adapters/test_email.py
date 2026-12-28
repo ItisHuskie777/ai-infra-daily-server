@@ -213,7 +213,7 @@ class TestResendBatch:
         )
 
     async def test_an_answer_that_drips_in_for_ever_is_given_up(
-        self, monkeypatch: pytest.MonkeyPatch
+        self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
     ) -> None:
         """The timeouts of the HTTP client are for each read, and each is in time."""
 
@@ -225,6 +225,10 @@ class TestResendBatch:
             )
 
         assert answer == BatchFailure(error=EmailError.TIMEOUT)
+
+        logs.interface_record(
+            caplog, "Email provider took too long to finish its answer."
+        )
 
     @pytest.mark.parametrize(
         ("text", "seconds"),

@@ -75,7 +75,6 @@ spec:
               cpu: 250m
               memory: 256Mi
             limits:
-              # Room for one `aid admin` command beside the server.
               memory: 768Mi
           securityContext:
             allowPrivilegeEscalation: false
@@ -85,10 +84,17 @@ spec:
           volumeMounts:
             - name: tmp
               mountPath: /tmp
+            - name: database-ca
+              mountPath: /etc/aid/database-ca
+              readOnly: true
       volumes:
         - name: tmp
           emptyDir:
             sizeLimit: 64Mi
+        # `ca.crt`, which `sslrootcert` in DATABASE_URL names.
+        - name: database-ca
+          configMap:
+            name: aid-database-ca
 ---
 apiVersion: v1
 kind: Service
@@ -109,6 +115,8 @@ metadata:
   name: aid-api-internal
 spec:
   clusterIP: None
+  # The figures of a pod that is not ready are the ones that say why.
+  publishNotReadyAddresses: true
   selector:
     app.kubernetes.io/name: aid-api
   ports:

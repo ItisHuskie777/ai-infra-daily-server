@@ -1,7 +1,7 @@
 # The mail provider refuses, readers complain, login mail waits
 
 ```bash
-aid() { kubectl -n ai-infra-daily exec deploy/aid-api -- aid "$@"; }
+aid() { kubectl -n ai-infra-daily exec deploy/aid-operator -- aid "$@"; }
 ```
 
 ## Delivery is paused
@@ -10,8 +10,8 @@ Alerts `AidDeliveryPaused`, and before it `AidBouncesOrComplaintsRising`.
 
 Find out who set the flag:
 
-```sql
-SELECT name, value, updated_at, updated_by FROM system_flags;
+```bash
+aid admin status
 ```
 
 An operator: ask them. A worker (`aid deliver`): of the digests sent in the last 20 hours, or since
@@ -35,8 +35,7 @@ the provider's log only:
   remove them:
 
   ```bash
-  pod=$(kubectl -n ai-infra-daily get pods -l app.kubernetes.io/name=aid-api \
-    --field-selector=status.phase=Running -o jsonpath='{.items[0].metadata.name}')
+  pod=deploy/aid-operator
   kubectl -n ai-infra-daily exec -i "$pod" -- sh -c 'cat > /tmp/left.txt' < left.txt
   kubectl -n ai-infra-daily exec "$pod" -- \
     aid admin users deprovision --file /tmp/left.txt --actor <name>
@@ -56,15 +55,26 @@ aid admin resume delivery_paused --actor <name>
 Only digests sent after that count from then on. Events about the earlier ones may still come for
 hours and do not pause it again.
 
+If a fault, here or at the provider, reported many addresses as bounced, lift those of its time
+together (UTC), and remove them from the list of the provider as below. A reader whose subscription
+the bounce ended is subscribed again, but for one who left as well. Complaints are left out:
+
+```bash
+aid admin suppressions lift --reason hard_bounce \
+  --since 2026-12-24T08:00 --until 2026-12-24T09:30 --actor "$(whoami)"
+```
+
 An address suppressed by mistake, or one that works again, is on two lists. Remove it from both,
 or the provider goes on refusing it and the service suppresses it again:
 
 1. On the page "Suppressions" of the provider, for the whole account.
 2. `aid admin user unsuppress <email> --actor <name>`.
 
- A reader who was suspended can sign in
-after `aid admin user unsuspend <email> --actor <name>`. The digests start only when they sign up
-again and press "Subscribe". Both are written to the audit log.
+After temporary bounces the reader is still subscribed, and digests go on at once; without the
+command they do so when the hold ends. After a hard bounce or a complaint the reader is unsubscribed,
+and digests start only when they sign up again and press "Subscribe". The command says which it is. A
+reader who was suspended can sign in after `aid admin user unsuspend <email> --actor <name>`. Both are
+written to the audit log.
 
 Watch `aid_mail_unwelcome_level` for the next hour; at 1 the workers pause. If they do so again,
 leave it.

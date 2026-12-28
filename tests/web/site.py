@@ -78,10 +78,18 @@ def keyrings() -> Keyrings:
 @dataclass
 class Site:
     ctx: WebContext
+    # For the test itself, which may look at and change everything.
     store: ImplementsDatabase
+    # What an operator command is given: on PostgreSQL, the role it has.
+    operated: ImplementsDatabase
     # Everything that must not be found in a log: tokens, cookies, addresses.
     private: set[str] = field(default_factory=set)
     _open: list[httpx.AsyncClient] = field(default_factory=list)
+
+    def operator(self, keyrings: Keyrings) -> WebContext:
+        return context.create_context(
+            self.operated, clock=self.ctx.clock, ids=self.ctx.ids, keyrings=keyrings
+        )
 
     def browser(self, *, peer: str = "203.0.113.7") -> httpx.AsyncClient:
         return self._client(create_public_app(self.ctx), peer)
@@ -332,15 +340,21 @@ class Site:
 
 
 @asynccontextmanager
-async def open_site(store: ImplementsDatabase) -> AsyncGenerator[Site]:
+async def open_site(
+    store: ImplementsDatabase,
+    *,
+    served: ImplementsDatabase | None = None,
+    operated: ImplementsDatabase | None = None,
+) -> AsyncGenerator[Site]:
     site = Site(
         ctx=context.create_context(
-            store,
+            served or store,
             clock=clock.default(),
             ids=TimeOrderedIds(),
             keyrings=keyrings(),
         ),
         store=store,
+        operated=operated or store,
     )
 
     yield site

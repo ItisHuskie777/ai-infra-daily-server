@@ -6,7 +6,7 @@ the reader's due time; after `DELIVERY_CUTOFF_HOURS` (6) a digest expires and is
 The commands below use this shorthand:
 
 ```bash
-aid() { kubectl -n ai-infra-daily exec deploy/aid-api -- aid "$@"; }
+aid() { kubectl -n ai-infra-daily exec deploy/aid-operator -- aid "$@"; }
 ```
 
 ## First look
@@ -52,6 +52,14 @@ Alert `AidDigestsWaiting`. Something that may be sent has waited for 20 minutes.
 - What `DELIVERY_DAILY_CAP` holds back does not raise this alert; see
   [below](#the-daily-cap-is-reached).
 
+## Digests are not queued
+
+Alert `AidDigestsNotQueued`. The workers run, and the step that finds the readers whose hour has come
+fails each time. Nothing is late by the other figures, because nothing exists yet. The line
+`Queueing the digests failed; trying again.` has the reason: the database, or a fault of a release,
+which is then [rolled back](../kubernetes.md#rolling-back). Readers whose hour passed meanwhile get
+their digest when it works again, up to `DELIVERY_CUTOFF_HOURS` after it.
+
 ## The daily cap is reached
 
 Alert `AidDailyCapReached`. As many digests as `DELIVERY_DAILY_CAP` allows went out since 00:00
@@ -69,7 +77,9 @@ silent. Look at the lateness on the dashboard if you suspect another fault on th
 
 ## A worker is stalled or gone
 
-Alerts `AidDeliveryWorkerStalled` and `AidDeliveryWorkersDown`.
+Alerts `AidDeliveryWorkerStalled`, `AidDeliveryWorkersDown` and, when one of the two is missing for a
+quarter of an hour, `AidDeliveryWorkerMissing`. One worker sends its half of the rate, so with many
+readers the digests get late; it is not an emergency by itself.
 
 ```bash
 kubectl -n ai-infra-daily get pods -l app.kubernetes.io/name=aid-deliver
@@ -87,7 +97,8 @@ Do not add replicas without changing `DELIVERY_WORKERS` too.
 
 ## Deliveries end failed, expired or unknown
 
-Alert `AidDeliveriesFailing`. The column `error` says why:
+Alert `AidDeliveriesFailing`. `aid admin status` shows the counts by state and error since
+yesterday. The same as SQL, for another period:
 
 ```sql
 SELECT state, error, count(*) FROM deliveries
@@ -109,24 +120,30 @@ GROUP BY state, error ORDER BY count(*) DESC;
   digests are worse than none. Look the batch up at the provider by its idempotency key,
   which is the `batch_id`.
 
-A digest that ended is not sent again. There is no command for it: tomorrow's digest has the
-stories the reader missed, as long as they are still in the edition.
+Digests that ended `failed` can be sent again while they are in time, once the cause is mended. None
+of them reached the provider, so nobody gets two:
+
+```bash
+aid admin digests requeue --date YYYY-MM-DD --actor "$(whoami)"
+```
+
+`expired` and `unknown` are not sent again. Tomorrow's digest has the stories the reader missed, as
+long as they are still in the edition.
 
 ## One reader got nothing
 
-Ask for the address and look up the last deliveries:
+Ask for the address and look up the account, the last deliveries and what the provider reported:
 
-```sql
-SELECT d.local_date, d.state, d.error, d.due_at, d.finished_at, d.attempts, d.batch_id,
-       b.state AS batch_state, b.error AS batch_error, b.attempts AS batch_attempts
-FROM users u JOIN deliveries d ON d.user_id = u.id LEFT JOIN send_batches b ON b.id = d.batch_id
-WHERE u.email = 'reader@example.org' ORDER BY d.local_date DESC LIMIT 7;
+```bash
+aid admin user status reader@example.org --actor "$(whoami)"
 ```
 
-- No row for the day: the account is not `active`, or the hour in its timezone is not here yet.
+- `suppressed`: bounces or a complaint ended the mail. `aid admin user unsuppress` lifts that and
+  says whether the reader has to sign up again.
+- No line for the day: the account is not `active`, or the hour in its timezone is not here yet.
 - `sent`: the provider took it. Look for the `batch_id`, which is the idempotency key there, and
-  for a bounce in `email_events`.
-- Any other end: the column `error`, and the lines of the workers about the batch:
+  for a bounce among the events.
+- Any other end: the reason behind the state, and the lines of the workers about the batch:
 
   ```bash
   kubectl -n ai-infra-daily logs -l app.kubernetes.io/name=aid-deliver --since=24h --tail=-1 \

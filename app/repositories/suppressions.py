@@ -15,7 +15,6 @@ class SuppressionReason(StrEnum):
     SOFT_BOUNCE = "soft_bounce"
     COMPLAINT = "complaint"
     INVALID_ADDRESS = "invalid_address"
-    MANUAL = "manual"
 
 
 class SuppressionRepository:

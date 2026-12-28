@@ -107,7 +107,9 @@ async def _prepare(plan: Plan, server: Server) -> Stage | None:
     provider_port = load_processes.free_port()
 
     environments = smoke_test.environments(
-        server.url_of("app"), provider_url=f"http://127.0.0.1:{provider_port}"
+        api_url=server.url_of("api"),
+        app_url=server.url_of("app"),
+        provider_url=f"http://127.0.0.1:{provider_port}",
     )
 
     processes = Processes(plan.folder, environments, provider_port=provider_port)

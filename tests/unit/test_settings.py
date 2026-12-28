@@ -17,6 +17,7 @@ from app import settings
 
 ROOT = Path(__file__).resolve().parents[2]
 COMMON = {"DATABASE_URL": "postgresql://aid@db.example/aid"}
+_VERIFIED = "postgresql://aid@db.example/aid?sslmode=verify-full"
 KEYS = {
     "SECRET_KEYS": "test-link-key-0123456789",
     "EMAIL_HMAC_KEYS": "test-email-key-0123456789",
@@ -220,6 +221,25 @@ class TestCombinations:
             ("content", {"POOL_MAX_EVENTS": "99"}, "POOL_KEYWORD_SLOTS"),
             ("content", {"EDITION_MIN_ENTRIES": "601"}, "EDITION_MIN_ENTRIES"),
             ("migrate", {"DATABASE_URL": "sqlite:///aid"}, "DATABASE_URL"),
+            ("migrate", {"DATABASE_URL": f"{_VERIFIED}"}, "DATABASE_URL"),
+            (
+                "migrate",
+                {"DATABASE_URL": f"{_VERIFIED}&sslrootcert=system"},
+                "DATABASE_URL",
+            ),
+            (
+                "migrate",
+                # A file, and no certificate in it.
+                {"DATABASE_URL": f"{_VERIFIED}&sslrootcert={__file__}"},
+                "DATABASE_URL",
+            ),
+            (
+                "migrate",
+                {"DATABASE_URL": "postgresql://aid:placeholder@db.example/aid"},
+                "DATABASE_URL",
+            ),
+            ("deliver", {"RESEND_API_KEY": "placeholder"}, "RESEND_API_KEY"),
+            ("deliver", {"DATABASE_REPLICATION": "yes"}, "DATABASE_REPLICATION"),
         ],
     )
     def test_a_refused_combination_is_one_line_naming_the_setting(
@@ -272,7 +292,7 @@ class TestValues:
 
         read = set(
             re.findall(
-                r"_(?:text|integer|decimal|switch|list|networks)\(\s*\"([A-Z_0-9]+)\"",
+                r"_(?:text|integer|decimal|switch|list|networks|replication)\(\s*\"([A-Z_0-9]+)\"",
                 source,
             )
         )

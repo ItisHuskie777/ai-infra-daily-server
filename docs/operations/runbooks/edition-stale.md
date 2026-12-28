@@ -9,7 +9,7 @@ So a failed run is no emergency. Four in a row before the delivery hour are.
 The commands below use this shorthand:
 
 ```bash
-aid() { kubectl -n ai-infra-daily exec deploy/aid-api -- aid "$@"; }
+aid() { kubectl -n ai-infra-daily exec deploy/aid-operator -- aid "$@"; }
 ```
 
 ## The edition is old
@@ -69,6 +69,31 @@ again, look at what it sends, and switch it off with
 
 Do not lower the gate to get an edition out in the morning. A thin edition reaches everybody,
 while the previous one is only older.
+
+## The edition is thin
+
+Alert `AidEditionThin`. The newest edition was published with less than half of the entries that were
+usual in the last two days. In a holiday week that is right, and nothing has to be done. Otherwise look
+at the sources with the query above, since many can fail without passing the limit of the gate. The
+previous edition was better: `aid admin edition hold <edition> --actor <name>` goes back to it.
+
+## A source rests or is silent
+
+Alerts `AidSourceQuarantined` and `AidSourceSilent`. The first means that a source broke the limits of
+its process, rested for 6 hours and broke them again; the second that a source answers and its newest
+item is over 60 days old, often because the feed has moved. Which ones:
+
+```sql
+SELECT s.id, r.started_at, r.error, r.detail FROM sources s
+JOIN LATERAL (SELECT * FROM source_runs WHERE source_id = s.id
+  ORDER BY started_at DESC LIMIT 1) r ON TRUE
+WHERE s.enabled = 1 AND (r.detail LIKE 'newest item of %' OR r.error IN
+  ('quarantined', 'out_of_memory', 'out_of_processor_time', 'too_much_output', 'crashed'));
+```
+
+Open the address of the source yourself. If it has moved, add the new one and switch the old one off
+([sources.md](../../sources.md)); if it sends what nobody can read, only switch it off:
+`aid admin source disable <id> --actor <name>`. The other sources go on meanwhile.
 
 ## A run lost its lease
 

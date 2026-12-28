@@ -46,9 +46,9 @@ late digests are silent while the cap holds and, for the objective, two hours lo
 
 - `aid_http_requests_total`, by status, without the routes `/healthz`, `/readyz` and `/metrics`.
   Those are probes and scrapes, which succeed while every reader gets an error. This is counted in the pods, so a request that never
-  reached one is missing. `AidApiDown` covers the case that no pod answers. A probe from
-  outside the cluster is not part of this repository and is on the
-  [go-live list](go-live.md).
+  reached one is missing. `AidApiDown` and `AidApiNotReady` cover the case that no pod answers or none
+  can work, and `AidSiteUnreachable` what lies in front of the pods. The exporter that asks from
+  outside is not part of this repository and is on the [go-live list](go-live.md).
 - 0.1 % is about 43 minutes of complete failure in 30 days.
 - `AidApiErrorsFast` pages when the budget would be gone in about two days (14.4 times the
   allowed rate, over one hour and over five minutes). `AidApiErrorsSlow` opens a ticket

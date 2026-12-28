@@ -15,19 +15,6 @@ from app.pipeline import addresses
 _NEUTRAL_WEIGHT = 1.0
 _SECONDS_PER_HOUR = 3600.0
 
-TOPIC_LABELS: dict[Topic, str] = {
-    Topic.MODELS: "Model releases",
-    Topic.INFERENCE: "Inference and serving",
-    Topic.HARDWARE: "Chips and data centres",
-    Topic.TRAINING: "Training and fine-tuning",
-    Topic.AGENTS: "Agents",
-    Topic.TOOLING: "Developer tools",
-    Topic.RESEARCH: "Research",
-    Topic.OPEN_SOURCE: "Open-source models",
-    Topic.POLICY: "Safety and policy",
-    Topic.BUSINESS: "Industry and funding",
-    Topic.PRODUCTS: "Products and applications",
-}
 TOPIC_DESCRIPTIONS: dict[Topic, str] = {
     Topic.MODELS: "a new model or model version, its capabilities and benchmarks",
     Topic.INFERENCE: "running models: serving, latency, quantisation, local inference",

@@ -52,7 +52,7 @@ async def as_role(postgres_url: str) -> AsyncGenerator[Connect]:
 
 @pytest.fixture
 def operator(as_role: Connect) -> PostgresDatabase:
-    return as_role("aid_app")
+    return as_role("aid_operator")
 
 
 @pytest.fixture

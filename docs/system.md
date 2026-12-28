@@ -20,11 +20,12 @@ sources -> aid content -> edition -> aid deliver -> mail provider -> reader
 | Command | Kind of process | Database role |
 | --- | --- | --- |
 | `aid migrate` | Runs to its end before each release | `aid_migrator`, which owns the schema |
-| `aid serve` | Always running, any number | `aid_app` |
+| `aid serve` | Always running, any number | `aid_api`, which cannot change an edition or read a queued mail |
 | `aid deliver` | Always running, exactly `DELIVERY_WORKERS` of them | `aid_app` |
 | `aid content` | Once an hour | `aid_content`, which cannot read accounts or addresses, and deletes nothing |
 | `aid maintain` | Once a day | `aid_maintain` |
-| `aid admin`, `aid import-legacy` | An operator's shell | `aid_app` |
+| `aid admin`, `aid import-legacy` | An operator's shell | `aid_operator`, the only one that changes sources, editions and the minimum hold |
+| `psql` | A person who looks for a fault | `aid_readonly`, which sees no address |
 
 The commands share nothing but the database. PostgreSQL is the only engine of the service.
 SQLite implements the same interface for the tests.
@@ -149,7 +150,7 @@ time it was sent, however late the provider reports on it.
 | `/feedback`, `/quiz`, `/unsubscribe` | Links in a digest |
 | `/api/me`, `/api/me/sources`, `/api/me/deliveries`, `/api/me/export` | The same as JSON |
 | `/webhooks/resend` | The mail provider |
-| `/healthz`, `/readyz` | The process is alive; the database answers and its schema fits |
+| `/healthz`, `/readyz` | The process is alive; the database can be written and its schema fits |
 | `/metrics`, `/internal/flags` | The internal port only |
 
 ## Safety of requests
