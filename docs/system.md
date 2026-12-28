@@ -127,6 +127,9 @@ time it was sent, however late the provider reports on it.
   shows a page; only the button on it changes something, because mail scanners open links.
 - Addresses that bounced or complained are kept as a keyed hash and get no more mail, also
   after the account is deleted. `aid admin user unsuppress` lifts that.
+- After a fault that suppressed many addresses, `lift_suppressions` lifts those of one reason and
+  time. It gives a subscription back only if the audit log says last that the suppression ended
+  it. Whoever unsubscribed, before or after, stays away, and a complaint is never lifted.
 - The webhook of the provider reports bounces, complaints and deliveries.
 
 | Path | For |

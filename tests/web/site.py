@@ -22,7 +22,9 @@ from app.keys import Keyrings
 from app.links import ActionClaims
 from app.links import ActionPurpose
 from app.outbox_payload import OutboxPayload
+from app.repositories.suppressions import SuppressionReason
 from app.web import context
+from app.web import webhook
 from app.web.app import create_internal_app
 from app.web.app import create_public_app
 from app.web.context import WebContext
@@ -268,3 +270,17 @@ async def open_site(store: ImplementsDatabase) -> AsyncGenerator[Site]:
     yield site
 
     await site.close()
+
+
+async def suppress(
+    site: Site,
+    user_id: str,
+    reason: SuppressionReason = SuppressionReason.HARD_BOUNCE,
+) -> None:
+    """What the webhook does about a dead address or a complaint."""
+
+    async with site.ctx.database.atomic():
+        user = await site.ctx.users.lock(user_id)
+        assert user is not None
+        assert user.email is not None
+        await webhook._suppress(site.ctx, user.email, user, reason)

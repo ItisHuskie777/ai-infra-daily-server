@@ -23,6 +23,7 @@ notice for readers. Every decision marked **open** belongs to the company and ha
 | Keyed hash of an address or client, count | `rate_limits` | Against abuse | 1 day |
 | Messages of a batch whose outcome is open | `send_batches.payload` | To repeat it with the same bytes | Until the outcome is known |
 | Actions of operators, with user ids and no addresses | `audit_log` | To see who did what | 400 days |
+| How a subscription ended: by its reader, or by a dead address | `audit_log` | To bring back only the second kind after a fault | 400 days |
 
 The periods are those of the design, carried out by the daily job `aid maintain`. Topics and
 keywords can say something about a person even where that is not intended.

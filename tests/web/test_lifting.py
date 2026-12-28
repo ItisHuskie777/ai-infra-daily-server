@@ -9,10 +9,10 @@ from app.repositories.suppressions import SuppressionReason
 from app.repositories.users import UserStatus
 from app.web import account
 from app.web import lifting
-from app.web import webhook
 from app.web.lifting import Lifted
 from app.web.lifting import LiftError
 from tests.web.site import Site
+from tests.web.site import suppress
 
 _HOUR = timedelta(hours=1)
 
@@ -24,18 +24,6 @@ async def _reader(site: Site, name: str) -> str:
     assert user is not None
 
     return user.id
-
-
-async def _bounce(
-    site: Site,
-    user_id: str,
-    reason: SuppressionReason = SuppressionReason.HARD_BOUNCE,
-) -> None:
-    async with site.ctx.database.atomic():
-        user = await site.ctx.users.lock(user_id)
-        assert user is not None
-        assert user.email is not None
-        await webhook._suppress(site.ctx, user.email, user, reason)
 
 
 async def _status(site: Site, user_id: str) -> object:
@@ -56,7 +44,7 @@ async def _lift(site: Site, *, since: datetime | None = None) -> object:
 
 async def test_a_subscription_that_the_suppression_ended_comes_back(site: Site) -> None:
     ann = await _reader(site, "ann")
-    await _bounce(site, ann)
+    await suppress(site, ann)
     ended = await _status(site, ann)
 
     result = await _lift(site)
@@ -77,9 +65,9 @@ async def test_a_reader_who_left_by_themselves_stays_away(
 
     if is_first:
         await account.unsubscribe(site.ctx, ann)
-        await _bounce(site, ann)
+        await suppress(site, ann)
     else:
-        await _bounce(site, ann)
+        await suppress(site, ann)
         await account.unsubscribe(site.ctx, ann)
         await account.unsubscribe(site.ctx, ann)
 
@@ -102,9 +90,9 @@ async def test_a_complaint_is_never_undone(site: Site) -> None:
 
     ann = await _reader(site, "ann")
     ben = await _reader(site, "ben")
-    await _bounce(site, ann, SuppressionReason.COMPLAINT)
-    await _bounce(site, ben)
-    await _bounce(site, ben, SuppressionReason.COMPLAINT)
+    await suppress(site, ann, SuppressionReason.COMPLAINT)
+    await suppress(site, ben)
+    await suppress(site, ben, SuppressionReason.COMPLAINT)
     now = await site.ctx.database.now()
 
     asked = await lifting.lift_suppressions(
@@ -124,10 +112,10 @@ async def test_a_complaint_is_never_undone(site: Site) -> None:
 
 async def test_only_the_time_that_was_named_is_lifted(site: Site) -> None:
     ann = await _reader(site, "ann")
-    await _bounce(site, ann)
+    await suppress(site, ann)
     ben = await _reader(site, "ben")
     since = await site.ctx.database.now()
-    await _bounce(site, ben)
+    await suppress(site, ben)
 
     result = await _lift(site, since=since)
 
@@ -141,7 +129,7 @@ async def test_readers_an_operator_took_out_stay_out(site: Site) -> None:
     ben = await _reader(site, "ben")
 
     for user_id in (ann, ben):
-        await _bounce(site, user_id)
+        await suppress(site, user_id)
 
     await account.delete(site.ctx, ann)
 
@@ -158,7 +146,7 @@ async def test_readers_an_operator_took_out_stay_out(site: Site) -> None:
 
 async def test_what_was_done_is_in_the_audit_log(site: Site) -> None:
     ann = await _reader(site, "ann")
-    await _bounce(site, ann)
+    await suppress(site, ann)
     await _lift(site)
 
     rows = await site.store.fetch_all(
