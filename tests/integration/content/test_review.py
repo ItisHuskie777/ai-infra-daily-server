@@ -8,6 +8,7 @@ from app.content import review
 from app.models import DigestEventPlacement
 from app.models import SourceItem
 from tests.fakes import llm as fake_llm
+from tests.fakes import rows
 from tests.fakes.content_world import ContentWorld
 from tests.fakes.embeddings import planted
 from tests.fakes.embeddings import unit
@@ -46,6 +47,14 @@ async def vectors(content: ContentWorld) -> None:
         ],
         first_seen_at=content.clock.now(),
     )
+
+    for entry in POOL:
+        await rows.add(
+            content.database,
+            "events",
+            id=entry.event.id,
+            centroid_item_id=entry.event.centroid_item_id,
+        )
 
     await content.ctx.items.store_embeddings(
         list(

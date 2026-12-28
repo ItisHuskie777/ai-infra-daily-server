@@ -2,6 +2,7 @@ from collections.abc import Sequence
 from datetime import datetime
 
 from app.adapters.database import ImplementsDatabase
+from app.adapters.database import Row
 from app.models import Model
 from app.repositories import _common
 from app.timestamps import from_iso
@@ -22,17 +23,18 @@ class StoredEntry(Model):
     topics_json: str
     item_ids_json: str
     signals_json: str
-    html_fragment: str
-    text_fragment: str
+    view_json: str
     title_key: str
-    # None when the summary is no longer stored.
-    headline: str | None
 
 
 class StoredEdition(Model):
     head: EditionHead
     entries: tuple[StoredEntry, ...]
+    # The entries that are alike, of which one mail shows one.
     pairs: tuple[tuple[str, str], ...]
+    # Those of which a reader who had one has had the other. One of the two can be an
+    # event of an earlier edition.
+    repeats: tuple[tuple[str, str], ...] = ()
 
 
 class SummarisedItems(Model):
@@ -40,6 +42,10 @@ class SummarisedItems(Model):
     signature: str
     item_ids_json: str
     title_key: str
+
+
+def _pair(row: Row) -> tuple[str, str]:
+    return str(row["event_a"]), str(row["event_b"])
 
 
 class EditionReader:
@@ -83,17 +89,15 @@ class EditionReader:
             return None
 
         rows = await self._db.fetch_all(
-            "SELECT e.event_id, e.summary_signature, e.section, e.topics_json, "
-            "e.item_ids_json, e.signals_json, e.html_fragment, e.text_fragment, "
-            "e.title_key, s.headline FROM edition_entries e "
-            "LEFT JOIN event_summaries s "
-            "ON s.event_id = e.event_id AND s.signature = e.summary_signature "
-            "WHERE e.edition_id = ? ORDER BY e.rank, e.event_id",
+            "SELECT event_id, summary_signature, section, topics_json, item_ids_json, "
+            "signals_json, view_json, title_key FROM edition_entries "
+            "WHERE edition_id = ? ORDER BY rank, event_id",
             (edition_id,),
         )
 
         pairs = await self._db.fetch_all(
-            "SELECT event_a, event_b FROM edition_pairs WHERE edition_id = ?",
+            "SELECT event_a, event_b, is_repeat FROM edition_pairs "
+            "WHERE edition_id = ?",
             (edition_id,),
         )
 
@@ -104,7 +108,8 @@ class EditionReader:
                 released_at=from_iso(head["released_at"]),
             ),
             entries=tuple(StoredEntry.model_validate(dict(row)) for row in rows),
-            pairs=tuple((str(row["event_a"]), str(row["event_b"])) for row in pairs),
+            pairs=tuple(_pair(row) for row in pairs),
+            repeats=tuple(_pair(row) for row in pairs if row["is_repeat"] == 1),
         )
 
     async def unpublished_events(self, edition_id: str) -> frozenset[str]:

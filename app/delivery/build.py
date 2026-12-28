@@ -50,7 +50,7 @@ def item_ids(item_ids_json: str) -> frozenset[str]:
 
 
 def sections_under_budget(choice: Choice, recipient: Recipient) -> int:
-    budget = settings.DIGEST_EVENTS_PER_CATEGORY[recipient.digest_style]
+    budget = settings.DIGEST_PER_SECTION[recipient.digest_style]
     counts = Counter(placement.entry.section for placement in choice.placements)
 
     return sum(counts[section] < budget for section in DigestSection)
@@ -63,6 +63,8 @@ def placed_events(placements_json: str) -> list[tuple[str, str]]:
 
 
 def _placements_json(choice: Choice) -> str:
+    """The fields of `Placement` are explained there."""
+
     return json.dumps(
         [
             [
@@ -70,6 +72,8 @@ def _placements_json(choice: Choice) -> str:
                 placement.entry.summary_signature,
                 placement.entry.section.value,
                 placement.position,
+                placement.tier.value,
+                placement.rank,
             ]
             for placement in choice.placements
         ],
@@ -131,6 +135,7 @@ def history_of(received: Collection[str], summarised: Summarised) -> History:
         item_ids=frozenset(id for entry in known for id in entry.item_ids),
         title_keys=frozenset(entry.title_key for entry in known if entry.title_key),
         event_ids=frozenset(key[0] for key in summaries if key not in summarised),
+        received=frozenset(event_id for event_id, _ in summaries),
     )
 
 

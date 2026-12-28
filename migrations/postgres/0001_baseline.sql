@@ -158,19 +158,30 @@ CREATE TABLE edition_entries (
   topics_json TEXT COLLATE "C" NOT NULL,
   item_ids_json TEXT COLLATE "C" NOT NULL,
   signals_json TEXT COLLATE "C" NOT NULL,
-  html_fragment TEXT COLLATE "C" NOT NULL,
-  text_fragment TEXT COLLATE "C" NOT NULL,
+  -- What the reader sees, as plain fields: `EntryView` in `app/models.py`.
+  view_json TEXT COLLATE "C" NOT NULL,
   title_key TEXT COLLATE "C" NOT NULL,
   unpublished INTEGER NOT NULL DEFAULT 0 CHECK (unpublished IN (0, 1)),
   PRIMARY KEY (edition_id, event_id)
 );
 
+-- Events that are alike: one mail shows one of them. Who has had one of a repeat has had
+-- the other, and one of the two can be of an earlier edition.
 CREATE TABLE edition_pairs (
   edition_id TEXT COLLATE "C" NOT NULL REFERENCES editions (id) ON DELETE CASCADE,
   event_a TEXT COLLATE "C" NOT NULL,
   event_b TEXT COLLATE "C" NOT NULL,
+  is_repeat INTEGER NOT NULL DEFAULT 1 CHECK (is_repeat IN (0, 1)),
   PRIMARY KEY (edition_id, event_a, event_b)
 );
+
+-- One row: what the content run cannot change about its own editions. Readers other than
+-- the canaries wait at least this long for one, however the run is configured.
+CREATE TABLE edition_rules (
+  id TEXT COLLATE "C" NOT NULL PRIMARY KEY CHECK (id = 'current'),
+  min_hold_seconds INTEGER NOT NULL CHECK (min_hold_seconds >= 0)
+);
+INSERT INTO edition_rules (id, min_hold_seconds) VALUES ('current', 1800);
 
 CREATE TABLE runs (
   id TEXT COLLATE "C" NOT NULL PRIMARY KEY,

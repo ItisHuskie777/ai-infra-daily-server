@@ -1,5 +1,6 @@
 import asyncio
 import json
+from collections.abc import Mapping
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -14,8 +15,11 @@ from app.delivery._common import DeliveryContext
 from app.delivery.select import Entry
 from app.edition_signals import EntrySignals
 from app.models import DigestSection
+from app.models import EntryView
+from app.models import FeedbackSignal
 from app.models import ItemKind
 from app.models import Topic
+from app.pipeline import _words
 from app.pipeline import recommend
 from app.pipeline import render
 from app.repositories.edition_reader import EditionHead
@@ -27,6 +31,7 @@ logger = logging.get_logger(__name__)
 _HEADS = 100
 # The editions kept in memory: the two in use, and those of batches that are repeated.
 _KEPT = 4
+_FEEDBACK = (FeedbackSignal.MORE_LIKE_THIS, FeedbackSignal.LESS_LIKE_THIS)
 _REPORTS = frozenset({ItemKind.PRIMARY, ItemKind.MEDIA})
 _TOPICS = pydantic.TypeAdapter(tuple[Topic, ...])
 
@@ -66,7 +71,9 @@ class _Refusal(pydantic.BaseModel):
     problem: str
 
 
-def _entry(stored: StoredEntry, published_at: datetime) -> Entry:
+def _entry(
+    stored: StoredEntry, published_at: datetime, repeats: Mapping[str, frozenset[str]]
+) -> Entry:
     signals = EntrySignals.model_validate_json(stored.signals_json)
     age = published_at - signals.published_at
 
@@ -81,7 +88,7 @@ def _entry(stored: StoredEntry, published_at: datetime) -> Entry:
         * recommend.freshness(age / timedelta(hours=1)),
         sources=tuple(sorted(signals.source_weights.items())),
         lead_source_id=signals.lead_source_id,
-        keywords_text=signals.keywords_text,
+        keywords_text=_words.text_of(signals.keywords_text),
         title_key=stored.title_key,
         item_ids=frozenset(json.loads(stored.item_ids_json)),
         report_ids=frozenset(
@@ -89,6 +96,7 @@ def _entry(stored: StoredEntry, published_at: datetime) -> Entry:
         ),
         has_voice=signals.individual_voice,
         is_community_only=set(signals.item_kinds.values()) == {ItemKind.DISCUSSION},
+        repeats=repeats.get(stored.event_id, frozenset()),
     )
 
 
@@ -102,42 +110,70 @@ def _similar(pairs: Sequence[tuple[str, str]]) -> dict[str, frozenset[str]]:
     return {event_id: frozenset(others) for event_id, others in found.items()}
 
 
+def _fragment(view: EntryView) -> render.EntryFragment:
+    return render.render_entry_fragment(
+        render.EntryContent(
+            headline=view.title,
+            summary=view.summary,
+            language=view.language,
+            url=view.url,
+            day_count=view.day_number,
+            takes=tuple(
+                render.EntryTake(
+                    quote=take.quote,
+                    language=take.language,
+                    author=take.author,
+                    url=take.url,
+                    stance=take.stance,
+                )
+                for take in view.takes
+            ),
+            feedback=_FEEDBACK,
+        )
+    )
+
+
 def prepare(stored: StoredEdition) -> PreparedEdition | _Refusal:
+    repeats = _similar(stored.repeats)
     entries: list[Entry] = []
+    emails: dict[str, render.EmailEntry] = {}
+    headlines: dict[str, str] = {}
 
     for row in stored.entries:
-        problem = fragments.problem_with(row.html_fragment, row.text_fragment)
+        try:
+            entry = _entry(row, stored.head.published_at, repeats)
+        except ValueError:
+            # NOTE: Neither pydantic nor json has a reader that does not raise.
+            return _Refusal(event_id=row.event_id, problem="signals")
+
+        try:
+            view = EntryView.model_validate_json(row.view_json)
+        except ValueError:
+            return _Refusal(event_id=row.event_id, problem="view")
+
+        fragment = _fragment(view)
+        problem = fragments.problem_with(fragment.html, fragment.text)
 
         if problem is not None:
             return _Refusal(event_id=row.event_id, problem=problem)
 
-        try:
-            entries.append(_entry(row, stored.head.published_at))
-        except ValueError:
-            # NOTE: Neither pydantic nor json has a reader that does not raise.
-            return _Refusal(event_id=row.event_id, problem="signals")
+        entries.append(entry)
+        headlines[row.event_id] = view.title
+
+        emails[row.event_id] = render.EmailEntry(
+            event_id=row.event_id,
+            source_id=entry.lead_source_id,
+            section=entry.section,
+            fragment=fragment,
+        )
 
     return PreparedEdition(
         head=stored.head,
         entries=tuple(entries),
         similar=_similar(stored.pairs),
-        emails={
-            row.event_id: render.EmailEntry(
-                event_id=row.event_id,
-                source_id=entry.lead_source_id,
-                section=entry.section,
-                fragment=render.EntryFragment(
-                    html=row.html_fragment, text=row.text_fragment
-                ),
-            )
-            for row, entry in zip(stored.entries, entries, strict=True)
-        },
+        emails=emails,
         topics={entry.event_id: entry.topics for entry in entries},
-        headlines={
-            row.event_id: row.headline
-            for row in stored.entries
-            if row.headline is not None
-        },
+        headlines=headlines,
     )
 
 

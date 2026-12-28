@@ -23,6 +23,22 @@ _ADDRESS = re.compile(
     rf"|{_START}www{_DOT}[^{_END}]+",
     re.IGNORECASE,
 )
+# Telephones make a call of a number that is written like one. An amount or a date is
+# not: these need a country code, an area code or a prefix that is only for telephones.
+_DIGITS_GAP = r"[\s.\-\u2010-\u2013]?"
+_PHONE = re.compile(
+    r"(?<![a-z0-9+.,])(?:"
+    rf"\+(?=(?:\D?\d){{8}})\d{{1,3}}(?:{_DIGITS_GAP}\(?\d{{1,4}}\)?){{2,6}}"
+    rf"|(?:1{_DIGITS_GAP})?\(\d{{3}}\)\s?\d{{3}}{_DIGITS_GAP}\d{{4}}"
+    r"|(?:1[.\-])?\d{3}([.\-])\d{3}\1\d{4}"
+    r"|(?:1\s)?8(?:00|33|44|55|66|77|88)\s\d{3}\s\d{4}"
+    r"|[48]00-?\d{3}-?\d{4}"
+    r"|0\d{2,3}[\s\-]\d{7,8}"
+    # A round number of eleven digits is an amount.
+    r"|1[3-9](?!\d*0{6})\d[\s\-]?\d{4}[\s\-]?\d{4}"
+    r")(?![a-z0-9%])",
+    re.IGNORECASE,
+)
 _LABEL = "[a-z0-9](?:[a-z0-9_-]*[a-z0-9])?"
 _DOMAIN = re.compile(
     rf"{_START}(?P<name>{_LABEL}(?:{_DOT}{_LABEL})*){_DOT}"
@@ -109,6 +125,7 @@ def _without_addresses(line: str) -> str:
     line = _MARKDOWN_LINK.sub(r"\1", line)
     line = _ADDRESS.sub("", line)
     line = _NUMERIC_HOST.sub("", line)
+    line = _PHONE.sub("", line)
     line = _DOMAIN.sub(_without_domain, line)
     line = _DOMAIN_AFTER_OTHER_SCRIPT.sub(_without_dot, line)
     line = _FULL_STOP_IN_ASCII.sub("\u3002 ", line)

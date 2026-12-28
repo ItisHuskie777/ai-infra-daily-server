@@ -24,6 +24,7 @@ logger = logging.get_logger(__name__)
 
 _ITEM_TEXT_LIMIT = 1200
 _MAX_COMMENTS_PER_ITEM = 8
+_COMMENT_LIMIT = 1000
 _MAX_TITLE_LENGTH = 200
 _WHITESPACE = re.compile(r"\s+")
 _SYSTEM_PROMPT = (
@@ -106,18 +107,27 @@ def _top_comments(item: StoredItem) -> list[Comment]:
     return ranked[:_MAX_COMMENTS_PER_ITEM]
 
 
+def _name(author: str | None, *, otherwise: str) -> str:
+    return _untrusted.fence(author or otherwise, limit=_untrusted.NAME_LIMIT)
+
+
 def _describe_item(item: StoredItem) -> str:
+    author = _name(item.author, otherwise="unknown")
+
     lines = [
         f"- [{item.kind}] {_untrusted.fence(item.title)}",
-        f"  source: {item.source_id} | author: "
-        f"{_untrusted.fence(item.author or 'unknown')} | language: {item.language}",
-        f"  text: {_untrusted.fence(_excerpt(item.text))}",
+        f"  source: {item.source_id} | author: {author} | language: {item.language}",
+        f"  text: {_untrusted.fence(_excerpt(item.text), limit=_ITEM_TEXT_LIMIT + 1)}",
     ]
 
     for comment in _top_comments(item):
-        author = _untrusted.fence(comment.author or "anonymous")
+        author = _name(comment.author, otherwise="anonymous")
         score = "" if comment.score is None else f" (score {comment.score})"
-        text = _untrusted.fence(_normalise_whitespace(comment.text))
+
+        text = _untrusted.fence(
+            _normalise_whitespace(comment.text), limit=_COMMENT_LIMIT
+        )
+
         lines.append(f"  comment by {author}{score}: {text}")
 
     return "\n".join(lines)

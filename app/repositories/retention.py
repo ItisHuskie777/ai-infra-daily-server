@@ -188,7 +188,7 @@ class RetentionRepository:
         )
 
     async def delete_event_summaries(self, *, before: datetime, limit: int) -> int:
-        """An edition takes the headline for its subject from here."""
+        """The digests of an edition are compared through these with the ones before."""
 
         return await self._delete(
             "event_summaries",

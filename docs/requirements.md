@@ -57,7 +57,8 @@ each reader's own.
 
 - FR5.1 The model rates each event once against an editorial brief, which describes the
   publication and no reader. Rules rate it when the model does not answer.
-- FR5.2 Posts of individuals keep a share of at least 30 % of a selection when there are enough.
+- FR5.2 Posts of individuals keep a share of at least 30 % of a selection when there are enough
+  that matter. A post that is no news does not get in for the share.
 - FR5.4 Each event has one or two topics from a fixed list.
 - FR5.6 The digest has seven sections: models, research, infrastructure, agents and tools,
   business and products, policy and safety, other.
@@ -66,7 +67,8 @@ each reader's own.
 - FR5.9 A Chinese article is traced to what it was translated from by the links in its text, in
   two steps at most. One that links no original stays as it is.
 - FR5.10 An edition that is too thin, or made without the model for too large a part, is not
-  published. The previous one stays.
+  published. The previous one stays. In a quiet week a small edition is published; the same
+  size is refused when many sources failed, or when few entries came of many items.
 - FR5.11 An operator can hold or revoke an edition, or take one event out of every edition,
   made or to be made, and undo that.
 
@@ -86,11 +88,18 @@ each reader's own.
 - FR7.1 An active reader gets at most one digest per local day, at the hour and in the timezone
   they chose, and none when there is nothing new for them.
 - FR7.2 Links in the digest say more or less of this, or mute a source. They move the reader's
-  own weights and nobody else's.
+  own weights for the source and the topics, which the preferences page shows, and nobody
+  else's. They add no keywords.
 - FR7.2b At most two questions stand at the foot of the email. Each takes one answer per digest.
 - FR7.2d A link is applied wholly or not at all, and only after a button on its page.
+- FR7.5 A digest has two parts, chosen over all sections by what matters to the reader: the top
+  stories, best first, and the rest in brief, by section. One section, one source and the forums
+  each have a largest share while there is something else to show.
 - FR7.4 A reader chooses topics, keywords to include and exclude, sources to mute, and the length
-  of the digest: 10, 15 or 20 entries per section.
+  of the digest: 5 top stories and 10 in brief, 8 and 20, or 12 and what gives each section ten,
+  70 in all at most. On a quiet day it is shorter, since what is no news does not fill it up.
+- FR7.6 A reader does not get a story again that another event told them within
+  `REPEAT_LOOKBACK_DAYS`, unless it has taken a new turn that several sources report.
 
 ## FR8 Accounts
 

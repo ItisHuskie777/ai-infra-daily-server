@@ -46,9 +46,9 @@ import httpx
 from app import metrics
 from app.edition_signals import EntrySignals
 from app.models import DigestSection
+from app.models import EntryView
 from app.models import ItemKind
 from app.models import Language
-from app.pipeline import render
 
 _ROOT = Path(__file__).resolve().parent.parent
 _BINARIES = Path(sys.executable).parent
@@ -114,13 +114,12 @@ def entry_rows(edition_id: str, now: datetime) -> list[tuple[object, ...]]:
         section = sections[rank % len(sections)]
         headline = f"Example story {rank + 1}"
 
-        fragment = render.render_entry_fragment(
-            render.EntryContent(
-                headline=headline,
-                summary="A summary written for the smoke test.",
-                language=Language.EN,
-                url=f"https://example.org/stories/{rank + 1}",
-            )
+        view = EntryView(
+            title=headline,
+            summary="A summary written for the smoke test.",
+            language=Language.EN,
+            url=f"https://example.org/stories/{rank + 1}",
+            domain="example.org",
         )
 
         signals = EntrySignals(
@@ -147,8 +146,7 @@ def entry_rows(edition_id: str, now: datetime) -> list[tuple[object, ...]]:
                 json.dumps(["models"]),
                 json.dumps([f"item-{rank}"]),
                 signals.model_dump_json(),
-                fragment.html,
-                fragment.text,
+                view.model_dump_json(),
                 headline.lower(),
             )
         )
@@ -178,8 +176,8 @@ async def write_fixture(app_url: str) -> None:
             await connection.executemany(
                 "INSERT INTO edition_entries (edition_id, event_id, signature,"
                 " summary_signature, section, rank, score, topics_json, item_ids_json,"
-                " signals_json, html_fragment, text_fragment, title_key)"
-                " VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)",
+                " signals_json, view_json, title_key)"
+                " VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
                 entry_rows(edition_id, now),
             )
 

@@ -108,10 +108,11 @@ def _describe_event(event: EventWithItems, sources: Mapping[str, Source]) -> str
     for item in event.items[:_ITEMS_PER_EVENT_IN_PROMPT]:
         source = sources[item.source_id].name if item.source_id in sources else None
         author = "" if item.author is None else f", {item.author}"
+        by = _untrusted.fence(author, limit=_untrusted.NAME_LIMIT)
 
         lines.append(
             f"  - [{item.kind}] {_untrusted.fence(item.title)} "
-            f"({source or item.source_id}{_untrusted.fence(author)})"
+            f"({source or item.source_id}{by})"
         )
 
     return "\n".join(lines)
@@ -341,21 +342,13 @@ def topics_in_field(
 async def load_threads(
     ctx: StageContext, events: Sequence[EventWithItems]
 ) -> dict[str, Thread]:
-    threads: dict[str, Thread] = {}
+    wanted = {event.thread_id for event in events if event.thread_id is not None}
+    threads = await ctx.threads.find_many(sorted(wanted))
 
-    for thread_id in {
-        event.thread_id for event in events if event.thread_id is not None
-    }:
-        found = await ctx.threads.find_by_id(thread_id)
-
-        if is_error(found):
-            logger.warning(
-                "Event refers to a missing thread.", extra={"thread_id": thread_id}
-            )
-
-            continue
-
-        threads[thread_id] = found
+    for thread_id in sorted(wanted - threads.keys()):
+        logger.warning(
+            "Event refers to a missing thread.", extra={"thread_id": thread_id}
+        )
 
     return threads
 
@@ -363,15 +356,4 @@ async def load_threads(
 async def centroid_vectors(
     ctx: StageContext, events: Sequence[RankedEvent]
 ) -> dict[str, Vector]:
-    vectors: dict[str, Vector] = {}
-
-    for event in events:
-        if event.centroid_item_id is None:
-            continue
-
-        vector = await ctx.items.find_embedding(event.centroid_item_id)
-
-        if vector is not None:
-            vectors[event.id] = vector
-
-    return vectors
+    return await ctx.events.centroid_vectors([event.id for event in events])

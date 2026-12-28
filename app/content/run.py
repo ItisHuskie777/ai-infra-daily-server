@@ -26,6 +26,7 @@ from app.lease_heartbeat import LeaseHeartbeat
 from app.models import DigestEventPlacement
 from app.models import Model
 from app.models import Source
+from app.models import SourceCategory
 from app.pipeline import cluster
 from app.pipeline import embed
 from app.pipeline import ingest
@@ -75,6 +76,8 @@ class _Run:
         "quality",
         "reasons",
         "reused",
+        "sources_failed",
+        "sources_read",
         "stage_seconds",
         "written",
     )
@@ -102,6 +105,8 @@ class _Run:
         self.keywords_not_admitted = 0
         self.quality: EditionQuality | None = None
         self.reused = 0
+        self.sources_failed = 0
+        self.sources_read = 0
         self.written = 0
 
     def has_lost_lease(self) -> bool:
@@ -180,6 +185,8 @@ async def _collect(ctx: ContentContext, run: _Run) -> None:
         ctx, await ctx.sources.list_enabled(), adapters=ctx.adapters
     )
 
+    run.sources_read = len(fetched.health)
+    run.sources_failed = sum(not source.ok for source in fetched.health)
     await run.enter(ContentStage.INGEST)
     await ingest.store_new_items(ctx, fetched.items)
     await run.enter(ContentStage.EMBED)
@@ -258,6 +265,26 @@ async def _assembled(
         sections=len(sections),
         summaries_failed=len(placements) - len(entries),
         heuristic=sum(scored[entry.event.id].is_heuristic for entry in placements),
+        items=sum(len(entry.event.items) for entry in scored.values()),
+        sources_read=run.sources_read,
+        sources_failed=run.sources_failed,
+    )
+
+    earlier = await ctx.events.told_since(
+        ctx.clock.now() - timedelta(days=settings.REPEAT_LOOKBACK_DAYS)
+    )
+
+    pairs = await asyncio.to_thread(
+        assemble.pairs_of,
+        assemble.told_by(
+            [entry for entry in placements if entry.event.id in texts], vectors
+        ),
+        earlier,
+        paper_sources={
+            source.id
+            for source in sources.values()
+            if source.category is SourceCategory.PAPER
+        },
     )
 
     return _Assembled(
@@ -265,7 +292,7 @@ async def _assembled(
             id=ctx.ids.new(),
             run_id=run.id,
             entries=tuple(entries),
-            pairs=tuple(assemble.similar_pairs(vectors)),
+            pairs=tuple(pairs),
             stats={"sections": sections, **quality.model_dump()},
         ),
         quality=quality,
@@ -332,12 +359,17 @@ async def _publish(ctx: ContentContext, run: _Run, made: _Assembled) -> ContentO
 
     await run.enter(ContentStage.GATE)
 
-    run.reasons = gate.refusals(
-        made.quality,
-        recent_entry_counts=await ctx.editions.entry_counts_since(
-            ctx.clock.now() - timedelta(days=gate.MEDIAN_WINDOW_DAYS)
-        ),
+    recent = await ctx.editions.sizes_since(
+        ctx.clock.now() - timedelta(hours=gate.MEDIAN_WINDOW_HOURS)
     )
+
+    run.reasons = gate.refusals(made.quality, recent=recent)
+
+    if not run.reasons and gate.is_far_below(made.quality, recent):
+        logger.warning(
+            "The edition is small because there was little news.",
+            extra={"entries": made.quality.entries, "items": made.quality.items},
+        )
 
     if run.dry_run:
         return ContentOutcome.DRY_RUN

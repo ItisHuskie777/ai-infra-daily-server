@@ -49,6 +49,15 @@ class DigestStyle(StrEnum):
     DEEP = "deep"
 
 
+class StoryTier(StrEnum):
+    """How much room a story gets in one reader's digest."""
+
+    # With its summary.
+    TOP = "top"
+    # A headline and where it leads.
+    BRIEF = "brief"
+
+
 class FeedbackSignal(StrEnum):
     MORE_LIKE_THIS = "more_like_this"
     LESS_LIKE_THIS = "less_like_this"
@@ -258,6 +267,32 @@ class DigestEventPlacement(Model):
     event: RankedEvent
     section: DigestSection
     item_ids: tuple[str, ...]
+
+
+class TakeView(Model):
+    """A comment quoted word for word, in its own language."""
+
+    quote: str = Field(min_length=1)
+    language: Language
+    author: str
+    url: str
+    stance: str = ""
+
+
+class EntryView(Model):
+    """One story as every reader sees it. The content run writes it to
+    `edition_entries.view_json`; delivery cleans every field again and makes the mail.
+    There is no markup in it."""
+
+    title: str = Field(min_length=1)
+    summary: str
+    language: Language
+    url: str | None
+    # The host of `url`, in ASCII.
+    domain: str | None
+    # From 1: the day of the story that this is.
+    day_number: int = Field(default=1, ge=1)
+    takes: tuple[TakeView, ...] = ()
 
 
 class SourceHealth(Model):
