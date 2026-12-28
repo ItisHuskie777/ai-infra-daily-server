@@ -3,6 +3,7 @@
     uv run python -m scripts.fake_provider --port 8025 --record sent.jsonl
         [--requests-per-second 10] [--latency-ms 0] [--error-rate 0]
         [--throttle-rate 0] [--stall-rate 0] [--stall-seconds 70] [--seed 0]
+        [--api-key KEY]
 
 It listens on the loopback address and sends nothing. `POST /emails/batch` keeps the
 documented limits (https://resend.com/docs/api-reference/emails/send-batch-emails):
@@ -12,7 +13,12 @@ documented limits (https://resend.com/docs/api-reference/emails/send-batch-email
 - a number of requests in any second; beyond it 429 with `Retry-After`;
 - an idempotency key belongs to the first body accepted under it: the same body gets the
   first answer again, another body gets 409 `invalid_idempotent_request`, and a request
-  whose twin is still running gets 409 `concurrent_idempotent_requests`.
+  whose twin is still running gets 409 `concurrent_idempotent_requests`;
+- an `Authorization` header that holds no key gets 400 `validation_error`, the name a
+  faulty message has too, and with `--api-key` any other key gets 401.
+
+`DOCUMENTED` lists every error the provider documents for this endpoint. A test can ask
+for any of them.
 
 `--error-rate` is the share of the requests within the limits that end in a 500. Half
 of them fail before the batch is accepted and half after, when only the answer is lost.
@@ -47,6 +53,7 @@ from collections.abc import Mapping
 from datetime import UTC
 from datetime import datetime
 from pathlib import Path
+from typing import NamedTuple
 from typing import Protocol
 
 import pydantic
@@ -60,6 +67,43 @@ MAX_KEY_LENGTH = 256
 MAX_RECIPIENTS = 50
 _WINDOW_SECONDS = 1.0
 _ADDRESS = re.compile(r"(?:[^<>]*<)?[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+>?")
+
+
+class Documented(NamedTuple):
+    status: int
+    name: str
+    message: str
+
+
+# From https://resend.com/docs/api-reference/errors, in the order there and without what
+# only other endpoints answer.
+DOCUMENTED = (
+    Documented(400, "invalid_idempotency_key", "Keys have 1 to 256 characters."),
+    Documented(400, "validation_error", "An error was found with one or more fields."),
+    Documented(400, "validation_error", "API key is invalid"),
+    Documented(401, "missing_api_key", "Missing API Key"),
+    Documented(401, "restricted_api_key", "This API key is restricted."),
+    Documented(401, "validation_error", "API key is invalid"),
+    Documented(403, "invalid_permission", "Access token is missing required scopes."),
+    Documented(403, "restricted_api_key", "API key is not active"),
+    Documented(403, "suspended_api_key", "This API key is suspended"),
+    Documented(403, "validation_error", "The `example.org` domain is not verified."),
+    Documented(404, "not_found", "The requested endpoint does not exist."),
+    Documented(405, "method_not_allowed", "Method is not allowed for the path."),
+    Documented(409, "concurrent_idempotent_requests", "Another request in progress."),
+    Documented(409, "invalid_idempotent_request", "The key was used for another body."),
+    Documented(409, "resource_locked", "Another request is updating this resource."),
+    Documented(422, "invalid_attachment", "Attachment needs `content` or `path`."),
+    Documented(422, "invalid_parameter", "The `parameter` must be a valid UUID."),
+    Documented(422, "missing_required_field", "Missing one or more required fields."),
+    Documented(422, "missing_required_parameter", "Missing required parameters."),
+    Documented(429, "daily_quota_exceeded", "Daily email sending quota exceeded."),
+    Documented(429, "monthly_quota_exceeded", "Monthly email sending quota exceeded."),
+    Documented(429, "rate_limit_exceeded", "Too many requests."),
+    Documented(500, "application_error", "An unexpected error occurred."),
+    Documented(503, "dns_lookup_failed", "Could not check DNS for the host."),
+    Documented(503, "service_unavailable", "API is temporarily unavailable"),
+)
 
 
 class _Message(pydantic.BaseModel):
@@ -149,6 +193,7 @@ class Provider:
         stall_rate: float = 0,
         stall_seconds: float = 0,
         seed: int,
+        api_key: str | None = None,
         clock: Callable[[], float] = time.monotonic,
         wait: Callable[[float], Awaitable[None]] = asyncio.sleep,
     ) -> None:
@@ -161,12 +206,19 @@ class Provider:
         self._stall_seconds = stall_seconds
         # The outcomes of a test must be repeatable, not hard to guess.
         self._random = random.Random(seed)
+        self._api_key = api_key
         self._clock = clock
         self._wait = wait
+        self._asked_for: deque[Documented] = deque()
         self._admitted: deque[float] = deque()
         self._answers: dict[str, tuple[bytes, Answer]] = {}
         self._running: set[str] = set()
         self.outcomes: Counter[str] = Counter()
+
+    def refuse_next(self, *errors: Documented) -> None:
+        """The next requests get these answers, and nothing of them is accepted."""
+
+        self._asked_for.extend(errors)
 
     async def send_batch(
         self, *, authorisation: str | None, key: str | None, body: bytes
@@ -203,7 +255,9 @@ class Provider:
         finally:
             self._running.discard(key)
 
-    def _refused(self, authorisation: str | None, key: str | None) -> Answer | None:
+    def _refused(  # noqa: PLR0911  # One for each rule.
+        self, authorisation: str | None, key: str | None
+    ) -> Answer | None:
         retry_after = self._seconds_until_admitted()
 
         if retry_after is not None:
@@ -214,8 +268,19 @@ class Provider:
                 headers={"retry-after": str(retry_after)},
             )
 
-        if authorisation is None or not authorisation.startswith("Bearer "):
+        if self._asked_for:
+            return _refusal(*self._asked_for.popleft())
+
+        if authorisation is None:
             return _refusal(401, "missing_api_key", "Missing API key.")
+
+        scheme, _, given = authorisation.partition(" ")
+
+        if scheme != "Bearer" or given.strip() == "":
+            return _refusal(400, "validation_error", "API key is invalid")
+
+        if self._api_key is not None and given != self._api_key:
+            return _refusal(401, "validation_error", "API key is invalid")
 
         if key is not None and not 1 <= len(key) <= MAX_KEY_LENGTH:
             return _refusal(
@@ -396,6 +461,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--stall-rate", type=_share, default=0.0)
     parser.add_argument("--stall-seconds", type=_at_least(0), default=70)
     parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--api-key")
 
     return parser
 
@@ -414,6 +480,7 @@ def main() -> None:
             stall_rate=args.stall_rate,
             stall_seconds=args.stall_seconds,
             seed=args.seed,
+            api_key=args.api_key,
         )
 
         uvicorn.run(

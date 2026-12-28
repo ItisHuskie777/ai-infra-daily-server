@@ -227,6 +227,10 @@ EMAIL_FROM_DIGEST = _text("EMAIL_FROM_DIGEST")
 EMAIL_FROM_TRANSACTIONAL = _text("EMAIL_FROM_TRANSACTIONAL")
 # Messages per second over all workers.
 EMAIL_SENDS_PER_SECOND = _decimal("EMAIL_SENDS_PER_SECOND", 50.0, low=0.1, high=10_000)
+# Resend counts requests for the whole account, and one mail to log in is one too.
+EMAIL_REQUESTS_PER_SECOND = _decimal(
+    "EMAIL_REQUESTS_PER_SECOND", 10.0, low=0.1, high=10_000
+)
 TRANSACTIONAL_SHARE = _decimal("TRANSACTIONAL_SHARE", 0.1, low=0.01, high=0.9)
 EMAIL_BATCH_MAX_BYTES = _integer(
     "EMAIL_BATCH_MAX_BYTES", 8_000_000, low=100_000, high=40_000_000
@@ -411,6 +415,7 @@ OPTIONAL: dict[Command, tuple[str, ...]] = {
         "INTERNAL_PORT",
         "EMAIL_PROVIDER_BASE_URL",
         "EMAIL_SENDS_PER_SECOND",
+        "EMAIL_REQUESTS_PER_SECOND",
         "TRANSACTIONAL_SHARE",
         "EMAIL_BATCH_MAX_BYTES",
         "DELIVERY_WORKERS",

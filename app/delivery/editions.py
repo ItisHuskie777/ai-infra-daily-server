@@ -27,6 +27,9 @@ from app.repositories.edition_reader import StoredEntry
 logger = logging.get_logger(__name__)
 
 _HEADS = 100
+# How long the canary readers have had an edition before everybody gets it although it
+# is held for them alone, when the one everybody may have is stale.
+_SHORTEST_HOLD = timedelta(minutes=10)
 # The editions kept in memory: the two in use, and those of batches that are repeated.
 _KEPT = 4
 _FEEDBACK = (FeedbackSignal.MORE_LIKE_THIS, FeedbackSignal.LESS_LIKE_THIS)
@@ -207,12 +210,23 @@ class Editions:
     async def offers(self, now: datetime) -> Offers:
         heads = await self._ctx.editions.published(limit=_HEADS)
 
-        return Offers(
-            regular=await self._offer(
-                [head for head in heads if head.released_at <= now], now
-            ),
-            canary=await self._offer(heads, now),
+        regular = await self._offer(
+            [head for head in heads if head.released_at <= now], now
         )
+
+        if regular is None or regular.is_stale:
+            sooner = await self._offer(
+                [
+                    head
+                    for head in heads
+                    if min(head.released_at, head.published_at + _SHORTEST_HOLD) <= now
+                ],
+                now,
+            )
+
+            regular = sooner if sooner is not None and not sooner.is_stale else regular
+
+        return Offers(regular=regular, canary=await self._offer(heads, now))
 
     async def _offer(self, heads: Sequence[EditionHead], now: datetime) -> Offer | None:
         """The newest usable edition. An edition that is refused is passed over, and

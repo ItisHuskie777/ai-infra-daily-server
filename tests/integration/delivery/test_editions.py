@@ -4,11 +4,13 @@ from datetime import timedelta
 
 import pytest
 
+from app import settings
 from app.adapters.email import EmailError
 from app.models import EntryView
 from app.models import Language
 from app.repositories import EditionControl
 from app.repositories import EditionControlError
+from app.repositories.deliveries import DeliveryRepository
 from app.result import OnSuccess
 from tests.fakes.delivery import DATE
 from tests.fakes.delivery import DeliveryWorld
@@ -27,6 +29,21 @@ async def _built(world: DeliveryWorld, *users: str) -> None:
     world.email.batches.script(EmailError.THROTTLED)
     await world.deliver()
     assert set((await world.states()).values()) == {"built"}
+
+
+async def _unclear(world: DeliveryWorld, *, was_accepted: bool) -> None:
+    """A batch for ann whose request got no answer."""
+
+    await world.add_user("ann")
+    await world.add_edition()
+    await world.enqueue()
+
+    if was_accepted:
+        world.email.batches.lose_reply()
+    else:
+        world.email.batches.script(EmailError.TIMEOUT)
+
+    await world.deliver()
 
 
 async def _control(world: DeliveryWorld, action: str, id: str) -> OnSuccess[object]:
@@ -78,25 +95,102 @@ class TestWithdrawal:
         assert (ann["state"], ann["edition_id"]) == ("sent", "edition")
         assert '"event-3"' not in str(ann["placements_json"])
         (message,) = world.email.batches.delivered
-        assert "stories/3<" not in message.html
+        assert ">Story 3<" not in message.html
+        assert ">Story 4<" in message.html
         assert "stories/3\n" not in message.text
+        assert "stories/4\n" in message.text
 
-    async def test_a_batch_that_may_be_accepted_keeps_its_bytes(
-        self, world: DeliveryWorld
+    @pytest.mark.parametrize(
+        ("action", "id", "sent_from"),
+        [("hold", "edition", "old"), ("unpublish_event", "event-3", "edition")],
+    )
+    async def test_what_an_operator_does_while_digests_are_built_is_seen(
+        self,
+        world: DeliveryWorld,
+        monkeypatch: pytest.MonkeyPatch,
+        action: str,
+        id: str,
+        sent_from: str,
     ) -> None:
+        """A digest that is still being built cannot be taken back, so it is looked at
+        when it is put into a batch."""
+
         await world.add_user("ann")
+        await world.add_edition("old", age=timedelta(hours=2), first=50)
         await world.add_edition()
         await world.enqueue()
-        world.email.batches.lose_reply()
+        real = DeliveryRepository.store_builds
+        is_done = False
+
+        async def late(*args: object, **kwargs: object) -> list[str]:
+            nonlocal is_done
+
+            if not is_done:
+                await _control(world, action, id)
+
+            is_done = True
+
+            return await real(*args, **kwargs)  # type: ignore[arg-type]
+
+        monkeypatch.setattr(DeliveryRepository, "store_builds", late)
         await world.deliver()
 
-        await _control(world, "revoke", "edition")
+        (message,) = world.email.batches.delivered
+        assert ">Story 3<" not in message.html
+        ann = await world.delivery("ann")
+        assert (ann["state"], ann["edition_id"]) == ("sent", sent_from)
+
+    async def test_a_digest_built_from_an_edition_that_is_too_old_is_made_again(
+        self, world: DeliveryWorld, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(settings, "EDITION_FALLBACK_MAX_AGE_HOURS", 6)
+        await _built(world, "ann")
+        await world.advance(hours=5, minutes=30)
+        await world.add_edition("fresh", first=100)
+
+        await world.deliver()
+
+        ann = await world.delivery("ann")
+        assert (ann["state"], ann["edition_id"]) == ("sent", "fresh")
+
+    @pytest.mark.parametrize(
+        ("action", "id"), [("revoke", "edition"), ("unpublish_event", "event-3")]
+    )
+    @pytest.mark.parametrize("was_accepted", [True, False])
+    async def test_a_batch_that_may_be_accepted_is_not_asked_for_again(
+        self, world: DeliveryWorld, action: str, id: str, *, was_accepted: bool
+    ) -> None:
+        await _unclear(world, was_accepted=was_accepted)
+
+        await _control(world, action, id)
+        await world.advance(minutes=6)
+        await world.deliver()
+        await world.deliver()
+
+        assert len(world.email.batches.attempts) == 1
+        ann = await world.delivery("ann")
+        assert (ann["state"], ann["error"]) == ("unknown", "withdrawn_or_left")
+        assert world.recipients == (["ann"] if was_accepted else [])
+
+    @pytest.mark.parametrize("was_accepted", [True, False])
+    async def test_a_batch_that_may_be_accepted_waits_while_its_edition_is_held(
+        self, world: DeliveryWorld, *, was_accepted: bool
+    ) -> None:
+        await _unclear(world, was_accepted=was_accepted)
+        await _control(world, "hold", "edition")
+        await world.advance(minutes=6)
+        await world.deliver()
+        asked = len(world.email.batches.attempts)
+
+        await _control(world, "release", "edition")
         await world.advance(minutes=6)
         await world.deliver()
 
+        assert asked == 1
         first, second = world.email.batches.attempts
         assert first == second
         assert (await world.delivery("ann"))["state"] == "sent"
+        assert world.recipients == ["ann"]
 
     async def test_a_released_edition_is_sent_again(self, world: DeliveryWorld) -> None:
         await world.add_user("ann")

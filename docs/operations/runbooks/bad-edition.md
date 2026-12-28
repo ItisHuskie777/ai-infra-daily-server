@@ -63,9 +63,9 @@ often has the same story.** The next run, in at most an hour, makes a new editio
 same news too. So unpublish the event first if the story is the problem. Holding or revoking
 alone is right when the edition as a whole is wrong.
 
-Digests that were built and not sent yet go back to the queue and are built again. A batch
-that the provider has, or may have, stays as it is: after a lost reply it is repeated with
-the same bytes, since a changed one could reach a reader twice.
+Digests that were built and not sent yet go back to the queue and are built again. A batch whose
+request got no answer is not repeated: its digests end as `unknown`, since a changed one could
+reach a reader twice. While its edition is only held, it waits, and is repeated after the release.
 
 What `event unpublish` does not cover: later reports join the withdrawn event and stay out,
 but reports that the clustering takes for a new event make an entry of their own. Look at the

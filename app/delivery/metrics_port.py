@@ -23,6 +23,17 @@ def create_app() -> FastAPI:
     async def read_metrics() -> Response:
         return Response(metrics.render(), media_type=metrics.CONTENT_TYPE)
 
+    @app.get("/readyz")
+    async def ready() -> Response:
+        """Once the worker has looked for due digests and gone through its queue."""
+
+        is_ready = min(
+            metrics.LAST_ENQUEUE_TIMESTAMP.last_set,
+            metrics.LAST_TICK_TIMESTAMP.last_set,
+        )
+
+        return Response(status_code=200 if is_ready > 0 else 503)
+
     app.add_middleware(BodyLimit, max_bytes=settings.MAX_REQUEST_BYTES)
     app.add_middleware(SecurityHeaders)
 
@@ -30,7 +41,7 @@ def create_app() -> FastAPI:
 
 
 class MetricsPort:
-    """Serves `/metrics` and nothing else for as long as the block runs, on a thread
+    """Serves `/metrics` and `/readyz` for as long as the block runs, on a thread
     with an event loop of its own: it answers while the worker is busy, and leaves the
     signals of the process to the worker."""
 

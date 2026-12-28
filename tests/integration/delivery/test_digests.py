@@ -209,6 +209,28 @@ class TestDailyCap:
             "SELECT DISTINCT error FROM deliveries WHERE state = 'built'"
         ) == [{"error": "daily_cap"}]
 
+    async def test_the_day_of_the_cap_is_a_whole_day(
+        self, world: DeliveryWorld, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(settings, "DELIVERY_DAILY_CAP", 3)
+
+        for index, hour in enumerate((8, 8, 12, 12, 12)):
+            await world.add_user(f"user-{index}", hour=hour)
+
+        await world.add_edition()
+        await world.morning()
+        await world.advance(hours=4)
+        await world.add_edition("noon", first=100)
+        await world.morning()
+        first_day = len(world.recipients)
+        await world.advance(days=1)
+        await world.add_edition("next", first=200)
+
+        await world.morning()
+
+        assert first_day == 3
+        assert len(world.recipients) == 6
+
 
 class TestFailuresOfTheWorker:
     async def test_a_digest_that_cannot_be_built_costs_only_its_reader(

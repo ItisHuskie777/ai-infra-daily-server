@@ -51,11 +51,12 @@ Watch the ratios for the next hour. If the workers pause again, leave it.
 ## The provider refuses or is away
 
 Alert `AidBreakerOpen`. The workers stopped claiming for most of the last ten minutes, because the
-provider answered with 429 or 5xx, or not at all. They try again by themselves, and no attempt of a digest is used up.
+provider answered with 429, or several times in a row with 5xx or not at all. They try again by themselves, and no attempt of a digest is used up.
 
 - See `aid_email_provider_responses_total` by status, and the provider's status page.
 - 429 without an incident: something else uses the same account, `EMAIL_SENDS_PER_SECOND` is
-  above what was agreed, or `DELIVERY_WORKERS` is below the number of pods.
+  above what was agreed, `EMAIL_REQUESTS_PER_SECOND` is above the limit of the account, or
+  `DELIVERY_WORKERS` is below the number of pods.
 - 5xx or timeouts: wait. Batches whose outcome is open are repeated under the same key, and
   the provider sends them once. Restarting workers does not help.
 - There is no second provider. If it lasts beyond the cutoff, today's digests expire. Tell
@@ -69,6 +70,10 @@ Alert `AidProviderRefusesAccess`. Waiting does not mend this.
   longer verified. Check both on the provider's pages. A new key goes in by
   [secret-rotation.md](secret-rotation.md#resend_api_key). For the domain, compare the DNS
   records with [rollout.md](../rollout.md#gate-dns).
+- `not_authorised` with 400 or 422: the provider refused 20 batches in a row for what is in
+  them, or the key is malformed. The log line `The provider refuses every batch; sending stops
+  for a while.` has its `code`. Nobody is suppressed, and the digests wait until their cutoff.
+  If the key and the domain are right, look for a fault in what a release sends.
 - `quota`: the plan's volume is used up. Somebody with access to billing has to raise it.
   Login mail counts too, so nobody can sign in until then.
 
@@ -77,6 +82,9 @@ Alert `AidProviderRefusesAccess`. Waiting does not mend this.
 Alert `AidEmailConflict`. A batch was repeated under its key with other bytes. The provider
 refused it, so nothing was sent twice, and its digests are counted as sent. The first request
 may or may not have been accepted; the provider's log shows it under the key.
+
+A batch from which a reader was taken out, because they left before the repeat, ends in the same
+way on purpose: its error is `reader_left`, and it raises no alert.
 
 This must not happen, since a batch is repeated from the bytes that were stored. Open a bug
 with the row of `send_batches` (without `payload`), the release, and whether a deployment ran

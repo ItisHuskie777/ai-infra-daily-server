@@ -1,8 +1,10 @@
 from collections.abc import Sequence
+from datetime import datetime
 from enum import StrEnum
 
 from app.adapters.database import ImplementsDatabase
 from app.repositories._common import placeholders
+from app.timestamps import to_iso
 
 
 class SuppressionReason(StrEnum):
@@ -51,3 +53,16 @@ class SuppressionRepository:
         )
 
         return removed > 0
+
+    async def lift(
+        self, reason: SuppressionReason, *, since: datetime, until: datetime
+    ) -> int:
+        """For a fault that suppressed many addresses at once. Returns how many. A
+        complaint is what a reader asked for, so the caller MUST NOT name that reason
+        without theirs."""
+
+        return await self._db.execute(
+            "DELETE FROM suppressions "
+            "WHERE reason = ? AND created_at >= ? AND created_at < ?",
+            (reason, to_iso(since), to_iso(until)),
+        )

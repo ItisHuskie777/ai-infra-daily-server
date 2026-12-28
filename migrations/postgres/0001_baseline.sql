@@ -330,8 +330,12 @@ CREATE TABLE deliveries (
   finished_at TEXT COLLATE "C",
   UNIQUE (user_id, local_date)
 );
-CREATE INDEX deliveries_open ON deliveries (available_at)
+CREATE INDEX deliveries_open ON deliveries (due_at, id)
   WHERE state IN ('queued', 'claimed', 'built');
+-- Digests that may be what killed their workers. There are none on most days, and each
+-- claim looks for them first.
+CREATE INDEX deliveries_suspect ON deliveries (due_at, id)
+  WHERE state IN ('queued', 'claimed', 'built') AND lost_claims >= 1;
 CREATE INDEX deliveries_batch ON deliveries (batch_id);
 
 CREATE TABLE send_batches (

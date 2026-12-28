@@ -34,28 +34,81 @@ class TestSendBudget:
 
 
 class TestBreaker:
-    def test_the_wait_doubles_up_to_five_minutes(self) -> None:
+    def test_it_opens_at_the_third_failure_and_then_for_twice_as_long_each(
+        self,
+    ) -> None:
+        breaker = Breaker()
+        waits: list[float] = []
+        now = 0.0
+
+        for _ in range(11):
+            waits.append(breaker.failed(now=now, asked_at=now))
+            now += waits[-1]
+
+        assert waits == [5, 5, 5, 10, 20, 40, 80, 160, 300, 300, 300]
+        assert breaker.is_probing
+
+    def test_single_failures_do_not_open_it(self) -> None:
         breaker = Breaker()
 
-        waits = [breaker.failed(now=0) for _ in range(9)]
+        for now in range(0, 100, 10):
+            breaker.failed(now=now, asked_at=now)
+            breaker.failed(now=now, asked_at=now)
+            assert not breaker.is_open(now=now)
+            breaker.accepted()
 
-        assert waits == [5, 10, 20, 40, 80, 160, 300, 300, 300]
+        assert not breaker.is_probing
+
+    def test_requests_from_before_it_opened_do_not_keep_it_open(self) -> None:
+        breaker = Breaker()
+
+        for _ in range(3):
+            breaker.failed(now=10, asked_at=9)
+
+        waits = [breaker.failed(now=60, asked_at=now) for now in (7, 8, 9)]
+
+        assert waits == [5, 5, 5]
+        assert not breaker.is_open(now=60)
+        assert breaker.failed(now=61, asked_at=60) == 10
 
     def test_the_provider_says_how_long(self) -> None:
         breaker = Breaker()
 
-        assert breaker.failed(now=100, wait=42) == 42
+        assert breaker.failed(now=100, asked_at=99, wait=42) == 42
         assert breaker.is_open(now=141)
         assert not breaker.is_open(now=142)
-        assert breaker.is_probing
+
+    def test_too_many_requests_pause_all_of_them_and_nothing_is_probed(self) -> None:
+        breaker = Breaker()
+
+        said = breaker.throttled(now=0, asked_at=0, wait=90)
+        is_open = breaker.is_open(now=89)
+
+        waits = [
+            breaker.throttled(now=now, asked_at=now, wait=None) for now in (90, 91)
+        ]
+
+        assert (said, is_open) == (90, True)
+        assert waits == [4, 8]
+        assert not breaker.is_probing
 
     def test_an_accepted_batch_closes_it(self) -> None:
         breaker = Breaker()
-        breaker.failed(now=0)
+
+        for _ in range(3):
+            breaker.failed(now=0, asked_at=0)
+
         breaker.accepted()
 
         assert not breaker.is_probing
-        assert breaker.failed(now=100) == 5
+        assert breaker.failed(now=100, asked_at=100) == 5
+
+    def test_what_somebody_has_to_mend_is_probed_every_five_minutes(self) -> None:
+        breaker = Breaker()
+
+        assert breaker.stopped(now=0) == 300
+        assert breaker.is_open(now=299)
+        assert breaker.is_probing
 
     def test_only_refusals_in_a_row_open_it(self) -> None:
         breaker = Breaker()
@@ -63,10 +116,12 @@ class TestBreaker:
         breaker.accepted()
 
         second = [breaker.refused(now=0) for _ in range(20)]
+        third = [breaker.refused(now=300) for _ in range(5)]
 
         assert first == [False] * 19
         assert second == [*[False] * 19, True]
-        assert breaker.is_open(now=299)
+        assert third == [*[False] * 4, True]
+        assert breaker.is_open(now=599)
 
 
 @pytest.mark.parametrize(("per_second", "expected"), [(10, 100), (0.5, 45), (0.001, 1)])

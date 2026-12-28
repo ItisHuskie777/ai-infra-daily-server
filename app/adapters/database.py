@@ -57,6 +57,14 @@ class ServerState(NamedTuple):
 
 
 @dataclass(frozen=True, slots=True)
+class Given:
+    """Rows of values as a table for one statement: a query and its parameters."""
+
+    source: str
+    params: Params
+
+
+@dataclass(frozen=True, slots=True)
 class Dialect:
     """What the engines do not share; everything else in a repository is one text."""
 
@@ -66,6 +74,38 @@ class Dialect:
     skip_locked: str
     # Ends a SELECT that locks its rows in the order it names; empty on SQLite too.
     for_update: str
+    # Whether a parameter can be an array. A statement on many rows of values has then
+    # one text, and one plan, for any number of them.
+    has_arrays: bool
+
+    def given(self, columns: Mapping[str, str], rows: Sequence[Params]) -> Given:
+        """`columns` are names and types of PostgreSQL, written in a repository. There
+        MUST be at least one row."""
+
+        names = ", ".join(columns)
+
+        if self.has_arrays:
+            arrays = ", ".join(f"?::{kind}[]" for kind in columns.values())
+
+            return Given(
+                source=f"SELECT * FROM unnest({arrays}) AS row ({names})",  # nosec B608
+                params=[
+                    # What the adapter does for a single text: no NUL is let through.
+                    [
+                        value.replace("\x00", "") if isinstance(value, str) else value
+                        for value in column
+                    ]
+                    for column in zip(*rows, strict=True)
+                ],
+            )
+
+        first = ", ".join(f"? AS {name}" for name in columns)
+        others = f" UNION ALL SELECT {', '.join('?' * len(columns))}"
+
+        return Given(
+            source=f"SELECT {first}{others * (len(rows) - 1)}",
+            params=[value for row in rows for value in row],
+        )
 
     def claim(
         self,
@@ -103,7 +143,7 @@ class Dialect:
         )
 
 
-SQLITE = Dialect(name="sqlite", skip_locked="", for_update="")
+SQLITE = Dialect(name="sqlite", skip_locked="", for_update="", has_arrays=False)
 
 
 class ImplementsDatabase(ABC):

@@ -258,6 +258,7 @@ async def world(
     postgres_url: str, monkeypatch: pytest.MonkeyPatch
 ) -> AsyncGenerator[DeliveryWorld]:
     monkeypatch.setattr(settings, "EMAIL_SENDS_PER_SECOND", 10_000.0)
+    monkeypatch.setattr(settings, "EMAIL_REQUESTS_PER_SECOND", 10_000.0)
     monkeypatch.setattr(settings, "CANARY_PERCENT", 0.0)
     built = await delivery.create_world(delivery.postgres(postgres_url))
 

@@ -16,6 +16,7 @@ def quick_settings(monkeypatch: pytest.MonkeyPatch) -> None:
     """A rate that no test waits for, and no canaries by chance."""
 
     monkeypatch.setattr(settings, "EMAIL_SENDS_PER_SECOND", 10_000.0)
+    monkeypatch.setattr(settings, "EMAIL_REQUESTS_PER_SECOND", 10_000.0)
     monkeypatch.setattr(settings, "DELIVERY_WORKERS", 1)
     monkeypatch.setattr(settings, "CANARY_PERCENT", 0.0)
 

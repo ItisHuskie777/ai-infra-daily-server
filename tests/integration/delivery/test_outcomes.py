@@ -123,6 +123,43 @@ class TestNotAccepted:
         assert (first["state"], second["state"]) == ("dissolved", "sent")
         assert counted("aid_delivery_deferred_total", reason=reason) == before + 2
 
+    async def test_a_connection_that_was_never_made_leaves_nothing_open(
+        self, world: DeliveryWorld
+    ) -> None:
+        """Otherwise the batch would be bound to its key, and its edition, readers and
+        rendering to the moment of an attempt that never left."""
+
+        await _ready(world, "ann", "ben")
+        world.email.batches.script(EmailError.UNREACHABLE)
+
+        await world.deliver()
+        waiting = await world.delivery("ann")
+        await _unsubscribe(world, "ben")
+        await world.advance(minutes=1)
+        await world.deliver()
+
+        assert (waiting["state"], waiting["batch_id"]) == ("built", None)
+        assert (waiting["attempts"], waiting["error"]) == (0, "unreachable")
+        assert world.recipients == ["ann"]
+
+    async def test_an_account_deleted_while_the_batch_was_refused_ends_its_digest(
+        self, world: DeliveryWorld
+    ) -> None:
+        await _ready(world, "ann", "ben")
+        world.email.batches.script(EmailError.THROTTLED)
+        await world.deliver()
+
+        await world.database.execute(
+            "UPDATE users SET email = NULL, status = 'deleted' WHERE id = 'ben'"
+        )
+
+        await world.advance(minutes=1)
+        await world.deliver()
+
+        ben = await world.delivery("ben")
+        assert (ben["state"], ben["error"]) == ("cancelled", "not_active")
+        assert world.recipients == ["ann"]
+
     async def test_a_status_that_changed_alone_is_seen_when_the_batch_is_made(
         self, world: DeliveryWorld
     ) -> None:
@@ -192,7 +229,6 @@ class TestUnclear:
         await world.deliver()
         kept = (await world.batches())[0]
         monkeypatch.setattr(settings, "COMPANY_ADDRESS", "Another address")
-        await _unsubscribe(world, "ben")
         await world.advance(minutes=6)
 
         await world.deliver()
@@ -204,6 +240,89 @@ class TestUnclear:
         (batch,) = await world.batches()
         assert (batch["state"], batch["payload"]) == ("sent", None)
         assert set((await world.states()).values()) == {"sent"}
+
+    @pytest.mark.parametrize("has_payload", [True, False])
+    async def test_a_reader_who_left_is_not_in_a_repeat(
+        self, world: DeliveryWorld, *, has_payload: bool
+    ) -> None:
+        await _ready(world, "ann", "ben")
+        world.email.batches.script(EmailError.TIMEOUT)
+        await world.deliver()
+
+        if not has_payload:
+            await world.database.execute("UPDATE send_batches SET payload = NULL")
+
+        await _unsubscribe(world, "ben")
+        await world.advance(minutes=6)
+
+        await world.deliver()
+
+        first, second = world.email.batches.attempts
+        assert first.idempotency_key == second.idempotency_key
+        assert world.recipients == ["ann"]
+        assert (await world.delivery("ann"))["state"] == "sent"
+        assert (await world.delivery("ben"))["state"] == "unknown"
+
+    @pytest.mark.parametrize("has_payload", [True, False])
+    async def test_a_repeat_without_a_reader_brings_nobody_a_second_digest(
+        self, world: DeliveryWorld, *, has_payload: bool
+    ) -> None:
+        """The first request was accepted, so the key makes the second a conflict."""
+
+        await _ready(world, "ann", "ben")
+        world.email.batches.lose_reply()
+        await world.deliver()
+
+        if not has_payload:
+            await world.database.execute("UPDATE send_batches SET payload = NULL")
+
+        await _unsubscribe(world, "ben")
+        await world.advance(minutes=6)
+        before = counted("aid_email_conflicts_total")
+
+        for _ in range(3):
+            await world.deliver()
+            await world.advance(minutes=6)
+
+        assert len(world.email.batches.attempts) == 2
+        assert world.recipients == ["ann", "ben"]
+        ann = await world.delivery("ann")
+        assert (ann["state"], ann["error"]) == ("unknown", "reader_left")
+        # It says that somebody left, not that this service renders badly.
+        assert counted("aid_email_conflicts_total") == before
+
+    async def test_a_batch_whose_readers_all_left_is_not_repeated(
+        self, world: DeliveryWorld
+    ) -> None:
+        await _ready(world, "ann")
+        world.email.batches.script(EmailError.TIMEOUT)
+        await world.deliver()
+        await _unsubscribe(world, "ann")
+        await world.advance(minutes=6)
+
+        await world.deliver()
+
+        assert len(world.email.batches.attempts) == 1
+        assert (await world.delivery("ann"))["state"] == "unknown"
+
+    async def test_the_message_of_a_deleted_reader_is_forgotten_at_once(
+        self, world: DeliveryWorld
+    ) -> None:
+        await _ready(world, "ann", "ben")
+        world.email.batches.script(EmailError.TIMEOUT)
+        await world.deliver()
+        await world.pause()
+        (stored,) = await world.batches()
+
+        await world.database.execute(
+            "UPDATE users SET email = NULL, status = 'deleted' WHERE id = 'ben'"
+        )
+
+        await world.deliver()
+
+        (kept,) = await world.batches()
+        assert stored["payload"] is not None
+        assert (kept["state"], kept["payload"]) == ("sending", None)
 
     async def test_a_worker_that_died_is_followed_by_the_same_bytes(
         self, world: DeliveryWorld
@@ -509,47 +628,87 @@ class TestRefused:
     async def test_halves_find_the_message_at_fault_and_the_others_arrive(
         self, world: DeliveryWorld
     ) -> None:
-        email = PickyEmail("user-0002")
-        world.email = email
+        world.email = PickyEmail("user-0002")
         await _ready(world, *(f"user-{index:04}" for index in range(5)))
+        loop = DigestLoop(world.context(), asyncio.Event())
+        await delivery.drain(loop)
+        others = world.recipients
 
-        for _ in range(4):
-            await world.deliver()
+        # Whoever comes later shows that the provider accepts what is good.
+        for index in range(3):
+            await world.add_user(f"later-{index}")
+            await world.enqueue()
+            await world.advance(minutes=10)
+            await delivery.drain(loop)
 
-        assert world.recipients == ["user-0000", "user-0001", "user-0003", "user-0004"]
+        assert others == ["user-0000", "user-0001", "user-0003", "user-0004"]
+        assert len(world.recipients) == 7
         bad = await world.delivery("user-0002")
-        assert (bad["state"], bad["error"]) == ("failed", "invalid_address")
-        assert bad["attempts"] == 1
-        suppressed = await world.database.fetch_all("SELECT reason FROM suppressions")
-        assert suppressed == [{"reason": "invalid_address"}]
+        assert (bad["state"], bad["error"]) == ("failed", "refused")
 
-    async def test_a_suppressed_address_gets_nothing_the_next_day(
+    async def test_a_refused_address_is_asked_for_again_the_next_day(
         self, world: DeliveryWorld
     ) -> None:
+        """Only a bounce says that an address is bad. A refusal can be the provider's
+        fault, or this service's, and would take the reader off for good."""
+
         world.email = PickyEmail("ben")
         await _ready(world, "ann", "ben")
         await world.deliver()
-        await world.deliver()
+        suppressed = await world.database.fetch_all("SELECT reason FROM suppressions")
         world.email = delivery.RecordingEmail()
         await world.advance(days=1)
         await world.add_edition("next", first=100)
+        await world.deliver()
 
         await world.morning()
 
-        assert world.recipients == ["ann"]
-        ben = await world.delivery("ben", "2026-12-08")
-        assert (ben["state"], ben["error"]) == ("cancelled", "suppressed")
+        assert suppressed == []
+        assert world.recipients == ["ann", "ben"]
 
-    async def test_no_address_is_blamed_while_no_mail_is_accepted(
+    async def test_nobody_is_blamed_while_no_mail_is_accepted(
         self, world: DeliveryWorld
     ) -> None:
         world.email = PickyEmail("ann", "ben")
         await _ready(world, "ann", "ben")
+        loop = DigestLoop(world.context(), asyncio.Event())
 
+        for _ in range(3):
+            await delivery.drain(loop)
+            await world.advance(minutes=10)
+
+        waiting = await world.states()
+        world.email = delivery.RecordingEmail()
+        await world.advance(minutes=30)
         await world.deliver()
 
-        assert (await world.delivery("ann"))["error"] == "refused"
-        assert await world.database.fetch_all("SELECT reason FROM suppressions") == []
+        assert set(waiting.values()) == {"sending"}
+        assert world.recipients == ["ann", "ben"]
+
+    async def test_a_repeat_that_is_refused_is_never_divided(
+        self, world: DeliveryWorld
+    ) -> None:
+        """A half would have a key of its own, and its readers a second digest."""
+
+        await _ready(world, "ann", "ben")
+        world.email.batches.lose_reply()
+        await world.deliver()
+        await world.advance(minutes=6)
+
+        world.email.batches.script(
+            BatchFailure(
+                error=EmailError.PERMANENT_BATCH, status=422, code="validation_error"
+            )
+        )
+
+        for _ in range(3):
+            await world.deliver()
+            await world.advance(minutes=6)
+
+        keys = {attempt.idempotency_key for attempt in world.email.batches.attempts}
+        assert len(keys) == 1
+        assert world.recipients == ["ann", "ben"]
+        assert set((await world.states()).values()) == {"sent"}
 
     async def test_refusals_without_end_stop_the_sending(
         self, world: DeliveryWorld, caplog: pytest.LogCaptureFixture
@@ -557,12 +716,16 @@ class TestRefused:
         users = [f"user-{index:04}" for index in range(40)]
         world.email = PickyEmail(*users)
         await _ready(world, *users)
+        before = counted("aid_email_batches_total", outcome="not_authorised")
 
         await world.deliver()
 
-        states = list((await world.states()).values())
-        assert states.count("failed") < 20
-        assert "expired" not in states
+        # Nobody is blamed: these can all still go out when the account is mended.
+        assert set((await world.states()).values()) <= {"queued", "built", "sending"}
+
+        assert (
+            counted("aid_email_batches_total", outcome="not_authorised") == before + 1
+        )
 
         logged = logs.interface_record(
             caplog, "The provider refuses every batch; sending stops for a while."
@@ -609,6 +772,25 @@ class TestRefused:
         assert world.recipients == []
         ann = await world.delivery("ann")
         assert (ann["state"], ann["edition_id"], ann["attempts"]) == ("queued", None, 0)
+
+    async def test_a_half_loses_a_story_that_was_withdrawn(
+        self, world: DeliveryWorld
+    ) -> None:
+        world.email = PickyEmail("ben")
+        await _ready(world, "ann", "ben")
+        loop = DigestLoop(world.context(), asyncio.Event())
+        await loop.step()
+        await loop.finish()
+
+        async with world.database.atomic():
+            await EditionControl(world.database).unpublish_event("event-3")
+
+        await delivery.drain(loop)
+
+        (message,) = world.email.batches.delivered
+        assert message.to == "ann@example.org"
+        assert ">Story 3<" not in message.html
+        assert ">Story 4<" in message.html
 
     async def test_a_reader_who_left_is_taken_out_of_a_half(
         self, world: DeliveryWorld

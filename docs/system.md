@@ -75,12 +75,15 @@ request to the provider:
 
 1. **Enqueue.** A delivery is made for each active reader whose hour has come, once per reader
    and local day. A unique key makes that safe with many workers.
-2. **Claim and build.** A worker claims deliveries, takes the newest edition that is
-   released, and leaves out what the reader has received before. It chooses
-   by the reader's topics, keywords and sources, and stores what it chose.
+2. **Claim and build.** A worker claims deliveries in the order in which they were due, takes
+   the newest edition that is released, and leaves out what the reader has received before. It
+   chooses by the reader's topics, keywords and sources, and stores what it chose. When the
+   newest released edition is stale, one that is still held for the canary readers is used from
+   ten minutes after its publication on.
 3. **Send.** Up to 100 messages go to the provider under one idempotency key. The bytes are
    stored first, so a batch whose answer was lost is repeated as it was and the provider
-   sends it once.
+   sends it once. A reader who has left since is taken out of the repeat, and a batch with a
+   withdrawn story or edition is not repeated.
 4. **Login mail** goes through its own queue and has its own share of the rate.
 
 ```text
@@ -91,6 +94,18 @@ A delivery can also end as `skipped` (nothing new), `expired` (past its cutoff),
 `cancelled` (the reader left), `failed` or `unknown` (the provider never said). It goes back to
 `queued` when it has to wait: for a newer edition, for the provider, or for tomorrow's share
 of `DELIVERY_DAILY_CAP`.
+
+What the provider's answer means for a batch:
+
+| Answer | The batch |
+| --- | --- |
+| No connection, 429, a quota, a refused key | Was not accepted: it is taken apart, and its digests go into another one |
+| A message is refused | Was not accepted: halves find the message. It fails alone, once other mail was accepted, and its address is not suppressed |
+| 5xx, no answer, anything unclear | May have been accepted: it is asked for again under its key only, never in parts |
+| The key was used with other bytes | Was accepted: its digests end as `unknown` |
+
+After three failures in a row a worker waits, twice as long each time up to five minutes, and
+then asks with one request at a time. After 20 refusals in a row it stops for five minutes too.
 
 Delivery pauses itself when bounces or complaints among the last 1,000 digests pass a limit.
 
