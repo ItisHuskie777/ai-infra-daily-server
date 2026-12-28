@@ -571,6 +571,25 @@ RECORDS: tuple[Record, ...] = (
         "anomaly",
     ),
     Record(
+        "app.sources.isolated_pages",
+        "warning",
+        "Reading linked pages failed.",
+        {"error": "what ended the process that read them"},
+        "The pages that an article links to were not read, so the entry stays without "
+        "its original.",
+        "anomaly",
+    ),
+    Record(
+        "app.sources.page_worker",
+        "error",
+        "The process that reads pages raised.",
+        {},
+        "The process that reads the pages an article links to raised. None of them is "
+        "used.",
+        "anomaly",
+        traceback=True,
+    ),
+    Record(
         "app.sources.worker",
         "error",
         "The process of a source raised.",

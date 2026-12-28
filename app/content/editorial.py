@@ -16,6 +16,7 @@ from app.models import Source
 from app.models import SourceCategory
 from app.models import Topic
 from app.pipeline import _untrusted
+from app.pipeline import addresses
 from app.pipeline import rank
 from app.pipeline import recommend
 from app.pipeline.rank import Rubric
@@ -111,7 +112,7 @@ async def score_window(
     )
 
     events = [
-        allowed
+        addresses.as_published(allowed, sources)
         for event in stored
         if event.id not in withdrawn
         and (

@@ -212,11 +212,12 @@ class EventRepository(ImplementsEventRepository):
         )
 
         members = await self._db.fetch_all(
-            f"{told} SELECT i.event_id, i.source_id, "  # nosec B608
+            f"{told} SELECT i.event_id, i.source_id, i.canonical_url, "  # nosec B608
             "CASE WHEN i.kind IN ('primary', 'media') THEN 1 ELSE 0 END AS is_report, "
             "MIN(i.published_at) AS first, MAX(i.published_at) AS last "
             "FROM told JOIN items i ON i.event_id = told.event_id "
-            "GROUP BY i.event_id, i.source_id, is_report",
+            "GROUP BY i.event_id, i.source_id, i.canonical_url, is_report "
+            "ORDER BY is_report DESC, first, i.source_id",
             (to_iso(since),),
         )
 
@@ -296,7 +297,13 @@ def _to_told(event_id: str, vector: Vector, members: Sequence[Row]) -> ToldEvent
     return ToldEvent(
         event_id=event_id,
         vector=vector,
-        source_ids=frozenset(str(row["source_id"]) for row in members),
+        # Of each address the first that reported it.
+        source_ids=frozenset(
+            {
+                str(row["canonical_url"]): str(row["source_id"])
+                for row in reversed(members)
+            }.values()
+        ),
         first_report_at=min(from_iso(row["first"]) for row in reports),
         last_report_at=max(from_iso(row["last"]) for row in reports),
     )

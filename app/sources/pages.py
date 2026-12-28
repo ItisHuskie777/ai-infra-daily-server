@@ -17,13 +17,15 @@ from app.sources.page import Page
 logger = logging.get_logger(__name__)
 
 
-async def _read_article(http: ImplementsHttp, url: str) -> Page | None:
-    response = await http.get(url, timeout_seconds=settings.SOURCE_PAGE_TIMEOUT_SECONDS)
+async def _read_article(
+    http: ImplementsHttp, url: str, *, timeout_seconds: float
+) -> Page | None:
+    response = await http.get(url, timeout_seconds=timeout_seconds)
 
     if is_error(response) or not response.ok:
         return None
 
-    if "html" not in response.headers.get("content-type", ""):
+    if "html" not in response.headers.get("content-type", "html"):
         return None
 
     # NOTE: Often at another site: DeepMind sends the readers of its largest
@@ -40,7 +42,9 @@ async def read_articles(http: ImplementsHttp, urls: Sequence[str]) -> dict[str, 
     try:
         async with asyncio.timeout(settings.SOURCE_PAGES_SECONDS):
             for url in urls[: settings.SOURCE_PAGES_PER_RUN]:
-                article = await _read_article(http, url)
+                article = await _read_article(
+                    http, url, timeout_seconds=settings.SOURCE_PAGE_TIMEOUT_SECONDS
+                )
 
                 if article is not None:
                     articles[url] = article
@@ -51,6 +55,25 @@ async def read_articles(http: ImplementsHttp, urls: Sequence[str]) -> dict[str, 
         )
 
     return articles
+
+
+async def read_linked(http: ImplementsHttp, urls: Sequence[str]) -> dict[str, Page]:
+    """By address. All at once, since they are pages of different sites."""
+
+    read = await asyncio.gather(
+        *(
+            _read_article(
+                http, url, timeout_seconds=settings.ORIGINAL_FETCH_TIMEOUT_SECONDS
+            )
+            for url in urls
+        )
+    )
+
+    return {
+        url: article
+        for url, article in zip(urls, read, strict=True)
+        if article is not None
+    }
 
 
 def _lacks_text(source: Source, item: SourceItem, known: Collection[str]) -> bool:

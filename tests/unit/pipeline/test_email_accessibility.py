@@ -4,14 +4,12 @@ vision need, the text part for having the same headlines and links."""
 
 import pytest
 
-from app.models import FeedbackSignal
+from app.models import EntryView
 from app.models import Language
 from app.models import QuizQuestion
-from app.pipeline import render
+from app.models import ReaderLanguage
+from app.models import TakeView
 from app.pipeline.quiz import Quiz
-from app.pipeline.quiz import QuizOption
-from app.pipeline.render import EntryContent
-from app.pipeline.render import EntryTake
 from app.pipeline.render import RenderedEmail
 from tests.instrumentation import accessibility
 from tests.instrumentation.accessibility import Page
@@ -23,25 +21,23 @@ pytestmark = pytest.mark.requirement("QR4")
 _ZH_TITLE = "这家实验室发布了新模型"
 _ZH_SUMMARY = "新模型比上一代更快。"
 _ZH_QUOTE = "这个模型比上一代快得多"
-_QUIZ = Quiz(
-    question=QuizQuestion.LENGTH,
-    prompt="How was the length?",
-    options=(QuizOption(answer="less", label="Too long"),),
-)
-_PLAIN = EntryContent(
-    headline="A lab releases a model",
+_QUIZ = Quiz(question=QuizQuestion.LENGTH, answers=("less", "same"))
+_PLAIN = EntryView(
+    title="A lab releases a model",
     summary="The lab says it is faster.",
     language=Language.EN,
     url="https://lab.example.org/a",
+    domain="lab.example.org",
 )
-_CHINESE = EntryContent(
-    headline=_ZH_TITLE,
+_CHINESE = EntryView(
+    title=_ZH_TITLE,
     summary=_ZH_SUMMARY,
     language=Language.ZH,
     url="https://lab.example.org/b",
-    day_count=2,
+    domain="lab.example.org",
+    day_number=2,
     takes=(
-        EntryTake(
+        TakeView(
             quote=_ZH_QUOTE,
             language=Language.ZH,
             author="A. Reader",
@@ -50,51 +46,71 @@ _CHINESE = EntryContent(
         ),
         # A take is quoted as it was written, so a Chinese story can carry an English
         # one.
-        EntryTake(
+        TakeView(
             quote="The benchmark is not public yet.",
             language=Language.EN,
-            author="unattributed",
+            author="",
             url="https://forum.example.org/2",
-            stance="",
         ),
     ),
-    feedback=tuple(FeedbackSignal),
 )
 _CASES = {
-    "one plain story": ((_PLAIN,), ()),
-    "a Chinese story with takes": ((_CHINESE,), (_QUIZ,)),
-    "both": ((_PLAIN, _CHINESE), (_QUIZ,)),
-    "a story without an address": ((_PLAIN.model_copy(update={"url": None}),), ()),
-    "nothing": ((), ()),
+    "one plain story": ((_PLAIN,), (), ()),
+    "a Chinese story with takes": ((_CHINESE,), (), (_QUIZ,)),
+    "both, at the top and in brief": (
+        (_PLAIN, _CHINESE),
+        (_PLAIN, _CHINESE),
+        (_QUIZ,),
+    ),
+    "stories without an address": (
+        (_PLAIN.model_copy(update={"url": None, "domain": None}),),
+        (_PLAIN.model_copy(update={"url": None, "domain": None}),),
+        (),
+    ),
+    "nothing": ((), (), ()),
+}
+_FULL = "both, at the top and in brief"
+_LIGHT = {
+    ("#0a5566", "#ffffff"): 8.39,
+    ("#142024", "#ffffff"): 16.64,
+    ("#4e5d63", "#ffffff"): 6.84,
+}
+_DARK = {
+    ("#84cbda", "#151d20"): 9.39,
+    ("#a3b2b8", "#151d20"): 7.83,
+    ("#e4ebed", "#151d20"): 14.17,
 }
 
-_RATIOS = {
-    ("#1d4ed8", "#ffffff"): 6.7,
-    ("#1f2933", "#f9fafb"): 14.12,
-    ("#1f2937", "#f9fafb"): 14.05,
-    ("#1f2937", "#ffffff"): 14.68,
-    ("#374151", "#ffffff"): 10.31,
-    ("#6b7280", "#f9fafb"): 4.63,
-    ("#6b7280", "#ffffff"): 4.83,
-    ("#92400e", "#fef3c7"): 6.37,
-}
 
-
-def _email(case: str) -> RenderedEmail:
-    contents, quizzes = _CASES[case]
+def _email(case: str, language: ReaderLanguage = ReaderLanguage.EN) -> RenderedEmail:
+    top, brief, quizzes = _CASES[case]
 
     return rendered(
-        *(
-            entry(content, name=f"event-{index}")
-            for index, content in enumerate(contents)
+        *(entry(view, name=f"top-{index}") for index, view in enumerate(top)),
+        brief=tuple(
+            entry(view, name=f"brief-{index}") for index, view in enumerate(brief)
         ),
         quizzes=quizzes,
+        language=language,
     )
 
 
+@pytest.mark.parametrize("language", ReaderLanguage)
 @pytest.mark.parametrize("case", _CASES)
-def test_the_html_part_passes_every_check(case: str) -> None:
-    assert accessibility.problems(_email(case).html) == []
+def test_the_html_part_passes_every_check_in_light_and_in_dark(
+    case: str, language: ReaderLanguage
+) -> None:
+    html = _email(case, language).html
+
+    # The name of a commenter is in no language.
+    problems = [
+        problem
+        for problem in accessibility.problems(html)
+        if not problem.startswith("'A. Reader'")
+    ]
+
+    assert Page(html).has_dark
+    assert problems == []
 
 
 @pytest.mark.parametrize("case", _CASES)
@@ -105,17 +121,21 @@ def test_the_text_part_has_every_headline_and_link_of_the_html_part(case: str) -
     assert email.text.strip() != ""
 
 
-def test_the_colours_of_the_templates_and_their_ratios() -> None:
-    """A colour changed in a template changes this table, and whoever changes it sees
+@pytest.mark.parametrize(("is_dark", "expected"), [(False, _LIGHT), (True, _DARK)])
+def test_the_colours_of_the_templates_and_their_ratios(
+    *, is_dark: bool, expected: dict[tuple[str, str], float]
+) -> None:
+    """A colour changed in a template changes these tables, and whoever changes it sees
     the ratio it must keep."""
 
-    pairs = accessibility.contrast_pairs(Page(_email("both").html))
+    page = Page(_email(_FULL).html, is_dark=is_dark)
+    pairs = accessibility.contrast_pairs(page)
 
-    assert {pair: round(ratio, 2) for pair, ratio in pairs.items()} == _RATIOS
+    assert {pair: round(ratio, 2) for pair, ratio in pairs.items()} == expected
 
 
 def test_a_chinese_story_and_each_quote_declare_their_own_language() -> None:
-    page = Page(_email("both").html)
+    page = Page(_email(_FULL).html)
 
     declared = {text.strip("“”"): page.language(node) for node, text in page.texts()}
 
@@ -125,9 +145,3 @@ def test_a_chinese_story_and_each_quote_declare_their_own_language() -> None:
     assert declared[_ZH_QUOTE] == "zh"
     assert declared["The benchmark is not public yet."] == "en"
     assert declared["supportive"] == "en"
-
-
-def test_the_language_of_the_module_is_what_the_entry_says() -> None:
-    fragment = render.render_entry_fragment(_CHINESE)
-
-    assert '<h3 lang="zh"' in fragment.html

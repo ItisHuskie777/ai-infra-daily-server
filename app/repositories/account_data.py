@@ -90,6 +90,7 @@ class ExportedAccount(Model):
     timezone: str
     delivery_hour: int
     digest_style: str
+    language: str
     interests_json: str
     canary: bool
     soft_bounces: int
@@ -159,6 +160,7 @@ class AccountDataRepository:
         await self._db.execute(
             "UPDATE users SET status = 'deleted', email = NULL, timezone = 'UTC', "
             "delivery_hour = 0, digest_style = 'balanced', interests_json = '{}', "
+            "language = 'en', "
             "interests_version = interests_version + 1, canary = 0, soft_bounces = 0, "
             "verified_at = NULL, updated_at = app_now(), deleted_at = app_now() "
             "WHERE id = ?",

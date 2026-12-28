@@ -16,6 +16,7 @@ from app.models import RssConfig
 from app.models import Source
 from app.sources import fetch_all
 from app.sources.rss import RssAdapter
+from tests.fakes.pages import DirectPageReader
 from tests.fakes.world import StageFakes
 from tests.fakes.world import World
 
@@ -46,12 +47,11 @@ class Network:
 
 
 def _context_with_real_http(world: World, network: Network) -> StageFakes:
-    return dataclasses.replace(
-        world.ctx,
-        http=HttpxClient(
-            httpx.AsyncClient(transport=httpx.MockTransport(network.handler))
-        ),
+    client = HttpxClient(
+        httpx.AsyncClient(transport=httpx.MockTransport(network.handler))
     )
+
+    return dataclasses.replace(world.ctx, http=client, pages=DirectPageReader(client))
 
 
 async def _feed_source(world: World, source_id: str, url: str) -> Source:

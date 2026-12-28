@@ -268,7 +268,7 @@ class TestExport:
 
         assert [exported.status_code, deleted.status_code] == [403, 403]
         assert exported.json() == {"error": "recent_login_required"}
-        assert page.headers["location"] == "/login"
+        assert page.headers["location"] == "/login?to=account"
         assert await site.value("SELECT status FROM users") == "active"
 
 

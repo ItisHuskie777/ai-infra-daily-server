@@ -6,19 +6,17 @@ from typing import Self
 from app import settings
 from app.adapters import clock
 from app.adapters import embeddings
-from app.adapters import http
 from app.adapters import ids
 from app.adapters import llm
-from app.adapters.browser import ImplementsBrowser
 from app.adapters.clock import ImplementsClock
 from app.adapters.database import ImplementsDatabase
 from app.adapters.embeddings import ImplementsEmbeddings
-from app.adapters.http import ImplementsHttp
 from app.adapters.ids import ImplementsIds
 from app.adapters.llm import ImplementsLlm
 from app.adapters.llm import TokenCounter
 from app.content import source_policy
 from app.content.metered_llm import MeteredLlm
+from app.context import ImplementsPageReader
 from app.context import ImplementsSourceAdapter
 from app.repositories import EventRepository
 from app.repositories import ImplementsEventRepository
@@ -43,17 +41,18 @@ from app.repositories.pool_reviews import ImplementsPoolReviewRepository
 from app.repositories.pool_reviews import PoolReviewRepository
 from app.repositories.withdrawals import ImplementsWithdrawalRepository
 from app.repositories.withdrawals import WithdrawalRepository
+from app.sources.isolated_pages import IsolatedPageReader
 
 
 @dataclass(frozen=True, slots=True)
 class ContentContext:
-    """What a content run may use. It reads pages of strangers and talks to the model,
-    so it has no way to a reader, a mail or a key that signs links."""
+    """What a content run may use. It has what strangers wrote and talks to the model,
+    so it has no way to a reader, a mail or a key that signs links, and no client for
+    the web: the processes that read sources and pages have that."""
 
-    http: ImplementsHttp
+    pages: ImplementsPageReader
     llm: MeteredLlm
     embeddings: ImplementsEmbeddings
-    browser: ImplementsBrowser | None
     clock: ImplementsClock
     ids: ImplementsIds
     adapters: Mapping[str, ImplementsSourceAdapter]
@@ -76,11 +75,10 @@ class ContentContext:
     def create(
         cls,
         *,
-        http: ImplementsHttp,
+        pages: ImplementsPageReader,
         llm: ImplementsLlm,
         tokens: TokenCounter,
         embeddings: ImplementsEmbeddings,
-        browser: ImplementsBrowser | None,
         clock: ImplementsClock,
         ids: ImplementsIds,
         adapters: Mapping[str, ImplementsSourceAdapter],
@@ -92,7 +90,7 @@ class ContentContext:
         items = ItemRepository(database)
 
         return cls(
-            http=http,
+            pages=pages,
             llm=MeteredLlm(
                 llm,
                 tokens=tokens,
@@ -101,7 +99,6 @@ class ContentContext:
                 daily_budget=settings.LLM_DAILY_TOKEN_BUDGET,
             ),
             embeddings=embeddings,
-            browser=browser,
             clock=clock,
             ids=ids,
             adapters=adapters,
@@ -121,22 +118,15 @@ class ContentContext:
         )
 
     async def close(self) -> None:
-        if self.browser is not None:
-            await self.browser.close()
-
         await self.embeddings.close()
-        await self.http.close()
         await self.database.close()
 
 
 def default(connect: Callable[[], ImplementsDatabase]) -> ContentContext:
-    # NOTE: Nothing a feed names may reach a provider of the service, so this client is
-    # given no exempt address. The model has a client of its own.
-    http_client = http.create(user_agent=settings.USER_AGENT, post_origins=())
     tokens = TokenCounter()
 
     return ContentContext.create(
-        http=http_client,
+        pages=IsolatedPageReader(),
         llm=llm.create(
             api_key=settings.LLM_API_KEY,
             base_url=settings.LLM_BASE_URL,
@@ -145,8 +135,6 @@ def default(connect: Callable[[], ImplementsDatabase]) -> ContentContext:
         ),
         tokens=tokens,
         embeddings=embeddings.default(),
-        # A source that needs one starts it in the process that reads the source.
-        browser=None,
         clock=clock.default(),
         ids=ids.default(),
         adapters=source_policy.create_adapters(),

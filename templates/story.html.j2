@@ -1,0 +1,13 @@
+<div style="margin:0 0 26px 0;">
+<h3 lang="{{ story.language }}" style="margin:0 0 6px 0;font-size:{{ '22px' if is_lead else '17px' }};line-height:1.35;">{% if story.url %}<a href="{{ story.url }}" style="color:#0a5566;text-decoration:none;">{{ story.title }}</a>{% else %}{{ story.title }}{% endif %}</h3>
+{% if story.summary %}
+<p lang="{{ story.language }}" style="margin:0 0 6px 0;">{{ story.summary }}</p>
+{% endif %}
+{% if story.takes %}
+<p style="margin:10px 0 4px 0;font-size:14px;font-weight:bold;">{{ said.takes }}</p>
+{% for take in story.takes %}
+<blockquote style="margin:0 0 8px 0;padding:0 0 0 12px;border-left:3px solid #c9d2d5;"><span lang="{{ take.language }}">&ldquo;{{ take.quote }}&rdquo;</span><div style="font-size:14px;color:#4e5d63;"><a href="{{ take.url }}" style="color:#4e5d63;">{{ take.author or said.unattributed }}</a>{% if take.stance %} &middot; <span lang="en">{{ take.stance }}</span>{% endif %}</div></blockquote>
+{% endfor %}
+{% endif %}
+<div style="font-size:14px;color:#4e5d63;">{% if story.domain %}<span lang="en">{{ story.domain }}</span> &middot; {% endif %}{% if day_badge %}{{ day_badge }} &middot; {% endif %}<a href="{{ more_url }}" style="color:#4e5d63;white-space:nowrap;">{{ said.more }}</a> &middot; <a href="{{ less_url }}" style="color:#4e5d63;white-space:nowrap;">{{ said.less }}</a></div>
+</div>

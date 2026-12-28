@@ -7,6 +7,7 @@ from app.adapters.database import Row
 from app.models import DigestStyle
 from app.models import Interests
 from app.models import Model
+from app.models import ReaderLanguage
 from app.repositories._common import StoreError
 from app.repositories._common import from_iso
 from app.repositories._common import placeholders
@@ -14,7 +15,7 @@ from app.result import OnSuccess
 
 _COLUMNS = (
     "id, email, status, timezone, delivery_hour, digest_style, interests_json, "
-    "interests_version, canary, created_at"
+    "interests_version, canary, language, created_at"
 )
 
 
@@ -37,6 +38,7 @@ class User(Model):
     interests: Interests
     interests_version: int
     canary: bool
+    language: ReaderLanguage
     created_at: datetime
 
 
@@ -45,6 +47,8 @@ class Preferences(Model):
     delivery_hour: int
     digest_style: DigestStyle
     interests: Interests
+    # None keeps the one that is stored.
+    language: ReaderLanguage | None = None
 
 
 def to_user(row: Row) -> User:
@@ -58,6 +62,7 @@ def to_user(row: Row) -> User:
         interests=Interests.model_validate_json(str(row["interests_json"])),
         interests_version=int(str(row["interests_version"])),
         canary=bool(row["canary"]),
+        language=ReaderLanguage(str(row["language"])),
         created_at=from_iso(row["created_at"]),
     )
 
@@ -76,13 +81,14 @@ class UserRepository:
         timezone: str,
         delivery_hour: int,
         jitter_slot: int,
+        language: ReaderLanguage = ReaderLanguage.EN,
     ) -> None:
         """Changes nothing when the address has a user already."""
 
         await self._db.execute(
             "INSERT INTO users (id, email, status, timezone, delivery_hour, "
-            "digest_style, jitter_slot, created_at, updated_at) "
-            "VALUES (?, ?, 'pending', ?, ?, ?, ?, app_now(), app_now()) "
+            "digest_style, jitter_slot, language, created_at, updated_at) "
+            "VALUES (?, ?, 'pending', ?, ?, ?, ?, ?, app_now(), app_now()) "
             "ON CONFLICT (email) DO NOTHING",
             (
                 user_id,
@@ -91,6 +97,7 @@ class UserRepository:
                 delivery_hour,
                 DigestStyle.BALANCED,
                 jitter_slot,
+                language,
             ),
         )
 
@@ -122,6 +129,25 @@ class UserRepository:
 
         return to_user(rows[0]) if rows else None
 
+    async def set_schedule(
+        self,
+        user_id: str,
+        *,
+        timezone: str,
+        delivery_hour: int,
+        language: ReaderLanguage,
+    ) -> None:
+        """What a reader chooses while subscribing. A preference page that somebody who
+        comes back still has open is out of date afterwards."""
+
+        await self._db.execute(
+            "UPDATE users SET timezone = ?, delivery_hour = ?, language = ?, "
+            "interests_version = interests_version "
+            "+ CASE WHEN status = 'pending' THEN 0 ELSE 1 END, "
+            "updated_at = app_now() WHERE id = ?",
+            (timezone, delivery_hour, language, user_id),
+        )
+
     async def activate(self, user_id: str) -> None:
         await self._db.execute(
             "UPDATE users SET status = 'active', soft_bounces = 0, "
@@ -137,13 +163,15 @@ class UserRepository:
 
         changed = await self._db.execute(
             "UPDATE users SET timezone = ?, delivery_hour = ?, digest_style = ?, "
-            "interests_json = ?, interests_version = interests_version + 1, "
+            "interests_json = ?, language = COALESCE(?, language), "
+            "interests_version = interests_version + 1, "
             "updated_at = app_now() WHERE id = ? AND interests_version = ?",
             (
                 preferences.timezone,
                 preferences.delivery_hour,
                 preferences.digest_style,
                 preferences.interests.model_dump_json(),
+                preferences.language,
                 user_id,
                 version,
             ),

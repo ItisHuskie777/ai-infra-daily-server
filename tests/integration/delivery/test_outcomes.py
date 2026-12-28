@@ -414,6 +414,24 @@ class TestUnclear:
         first, second = world.email.batches.attempts
         assert first == second
 
+    async def test_a_new_language_between_two_attempts_changes_no_byte(
+        self, world: DeliveryWorld
+    ) -> None:
+        await _ready(world, "ann")
+        await world.database.execute("UPDATE users SET language = 'zh'")
+        world.email.batches.script(EmailError.TRANSIENT)
+        await world.deliver()
+        await world.database.execute("UPDATE send_batches SET payload = NULL")
+        await world.database.execute("UPDATE users SET language = 'en'")
+        await world.advance(minutes=6)
+
+        await world.deliver()
+
+        first, second = world.email.batches.attempts
+        assert first == second
+        assert 'lang="zh' in first.messages[0].html
+        assert (await world.delivery("ann"))["language"] == "zh"
+
     async def test_a_batch_that_may_be_accepted_is_not_dissolved_by_a_throttle(
         self, world: DeliveryWorld
     ) -> None:

@@ -1,3 +1,4 @@
+import dataclasses
 import hashlib
 import json
 from collections import Counter
@@ -18,6 +19,8 @@ from app.delivery.select import choose
 from app.keys import DerivedKey
 from app.models import DigestSection
 from app.models import DigestStyle
+from app.models import ReaderLanguage
+from app.models import StoryTier
 from app.models import Topic
 from app.pipeline import quiz
 from app.pipeline import render
@@ -60,6 +63,10 @@ def placed_events(placements_json: str) -> list[tuple[str, str]]:
     """The event id and summary signature of each entry, in the order of the email."""
 
     return [(str(row[0]), str(row[1])) for row in json.loads(placements_json)]
+
+
+def _placed_tiers(placements_json: str) -> list[tuple[str, StoryTier]]:
+    return [(str(row[0]), StoryTier(row[4])) for row in json.loads(placements_json)]
 
 
 def _placements_json(choice: Choice) -> str:
@@ -146,18 +153,61 @@ def pins_for(
     local_date: str,
     due_at: datetime,
     key: DerivedKey,
+    language: ReaderLanguage = ReaderLanguage.EN,
 ) -> DeliveryPins:
-    headline = (
-        None if choice.lead is None else edition.headlines.get(choice.lead.event_id)
-    )
+    first = choice.placements[0].entry if len(choice.placements) > 0 else None
+    headline = None if first is None else edition.headlines.get(first.event_id)
 
     return DeliveryPins(
         edition_id=edition.head.id,
         placements_json=_placements_json(choice),
-        subject=render.subject_for(local_date, headline),
+        subject=render.subject_for(local_date, headline, language),
         link_kid=key.id,
         link_expires_at=due_at + timedelta(days=settings.FEEDBACK_TOKEN_DAYS),
         render_version=render.RENDER_VERSION,
+        language=language,
+    )
+
+
+def _in_one_email(
+    choice: Choice, edition: PreparedEdition, language: ReaderLanguage
+) -> Choice:
+    """Without the stories that would make the email too long, the highest rank first.
+    What is left out here is not stored as received, so it can come tomorrow."""
+
+    # The lead has the rank 0 and is never left out.
+    candidates = sorted(choice.placements[1:], key=lambda one: one.rank, reverse=True)
+
+    sizes = {
+        placement.entry.event_id: render.story_bytes(
+            edition.emails[placement.entry.event_id],
+            placement.tier,
+            is_lead=index == 0,
+            language=language,
+            public_base_url=settings.PUBLIC_BASE_URL,
+        )
+        for index, placement in enumerate(choice.placements)
+    }
+
+    room = render.MAX_HTML_BYTES - render.envelope_bytes(
+        public_base_url=settings.PUBLIC_BASE_URL,
+        company_address=settings.COMPANY_ADDRESS,
+    )
+
+    for placement in candidates:
+        if sum(sizes.values()) <= room:
+            break
+
+        del sizes[placement.entry.event_id]
+
+    kept = [one for one in choice.placements if one.entry.event_id in sizes]
+
+    return dataclasses.replace(
+        choice,
+        placements=tuple(
+            placement._replace(position=position)
+            for position, placement in enumerate(kept)
+        ),
     )
 
 
@@ -184,7 +234,16 @@ def build(
     if len(choice.placements) == 0:
         return None
 
-    pins = pins_for(choice, edition, local_date=local_date, due_at=due_at, key=key)
+    choice = _in_one_email(choice, edition, recipient.language)
+
+    pins = pins_for(
+        choice,
+        edition,
+        local_date=local_date,
+        due_at=due_at,
+        key=key,
+        language=recipient.language,
+    )
 
     return pins, choice
 
@@ -208,19 +267,21 @@ def render_digest(
 ) -> RenderedDigest:
     """The arguments and the settings of the process decide every byte."""
 
-    event_ids = [event_id for event_id, _ in placed_events(pins.placements_json)]
+    placed = _placed_tiers(pins.placements_json)
 
     rendered = render.render_email(
         render.EmailContent(
             user_id=user_id,
-            delivery_id=delivery_id,
             local_date=local_date,
             subject=pins.subject,
+            language=pins.language,
             entries=tuple(
-                edition.emails[id] for id in event_ids if id in edition.emails
+                (edition.emails[id], tier)
+                for id, tier in placed
+                if id in edition.emails
             ),
             quizzes=quiz.quizzes_for_stories(
-                [edition.topics[id] for id in event_ids if id in edition.topics],
+                [edition.topics[id] for id, _ in placed if id in edition.topics],
                 date=local_date,
             ),
         ),

@@ -1,5 +1,6 @@
 import asyncio
 from collections.abc import Callable
+from collections.abc import Mapping
 from collections.abc import Sequence
 
 from pydantic import BaseModel
@@ -11,13 +12,14 @@ from app.models import DigestEventPlacement
 from app.models import ItemKind
 from app.models import Language
 from app.models import Model
+from app.models import Source
 from app.models import SourceItem
 from app.models import StoredItem
 from app.pipeline import _items
 from app.pipeline import _untrusted
+from app.pipeline import addresses
 from app.result import is_error
 from app.sources import normalise
-from app.sources import page
 from app.sources.page import Page
 from app.sources.page import PageLink
 
@@ -95,7 +97,7 @@ def _describe(index: int, candidate: _Candidate) -> str:
 
     return "\n".join(
         [
-            f"[{index}] {candidate.url}",
+            f"[{index}] {_untrusted.fence(candidate.url)}",
             f"  linked as: {_untrusted.fence(candidate.linked_as or '(bare address)')}",
             f"  title: {_untrusted.fence(candidate.page.title)}",
             f"  text: {_fenced_excerpt(body, _CANDIDATE_EXCERPT)}",
@@ -141,26 +143,14 @@ def _pick(candidates: Sequence[_Candidate], index: int | None) -> _Candidate | N
     return candidates[index]
 
 
-async def _read(ctx: StageContext, url: str) -> Page | None:
-    response = await ctx.http.get(
-        url, timeout_seconds=settings.ORIGINAL_FETCH_TIMEOUT_SECONDS
-    )
-
-    if is_error(response) or not response.ok:
-        return None
-
-    if "html" not in response.headers.get("content-type", "html"):
-        return None
-
-    return page.read_page(response.text, base_url=response.url)
-
-
 async def _candidates(ctx: StageContext, links: Sequence[PageLink]) -> list[_Candidate]:
     chosen = shortlist(links)
-    pages = await asyncio.gather(*(_read(ctx, link.url) for link in chosen))
+    pages = await ctx.pages.read(list(dict.fromkeys(link.url for link in chosen)))
     candidates: list[_Candidate] = []
 
-    for link, read in zip(chosen, pages, strict=True):
+    for link in chosen:
+        read = pages.get(link.url)
+
         if read is None or read.title == "":
             continue
 
@@ -219,7 +209,7 @@ async def _trace(
 
 
 async def _find_original(ctx: StageContext, item: StoredItem) -> SourceItem | None:
-    read = await _read(ctx, item.url)
+    read = (await ctx.pages.read([item.url])).get(item.url)
 
     if read is None or len(read.links) == 0:
         return None
@@ -259,10 +249,22 @@ async def _find_original(ctx: StageContext, item: StoredItem) -> SourceItem | No
 
 
 async def _store(
-    ctx: StageContext, original: SourceItem, event_id: str
+    ctx: StageContext,
+    sources: Mapping[str, Source],
+    original: SourceItem,
+    event_id: str,
 ) -> StoredItem | None:
-    """The original as a stored item of the event. A page another source already
-    brought in keeps the event it has."""
+    """The original as a stored item of the event. When its publisher is a source too,
+    that item is the original, with the event it has."""
+
+    known = await ctx.items.list_by_addresses([original.canonical_url])
+
+    speaker = addresses.speaker_of(
+        [item for item in known if item.event_id is not None], sources
+    )
+
+    if speaker is not None:
+        return speaker
 
     await ctx.items.insert_new([original], first_seen_at=ctx.clock.now())
     stored = await ctx.items.find_by_ids([original.id])
@@ -294,16 +296,31 @@ async def _original_of(
 
 
 async def _led_by(
-    ctx: StageContext, placement: DigestEventPlacement, found: SourceItem | None
+    ctx: StageContext,
+    sources: Mapping[str, Source],
+    placement: DigestEventPlacement,
+    found: SourceItem | None,
 ) -> DigestEventPlacement:
     """The placement led by the original found for it, or unchanged without one."""
 
     if found is None:
         return placement
 
-    original = await _store(ctx, found, placement.event.id)
+    original = await _store(ctx, sources, found, placement.event.id)
 
-    return placement if original is None else lead_with(placement, original)
+    if original is None:
+        return placement
+
+    led = lead_with(placement, original)
+    event = addresses.as_published(led.event, sources)
+    left = {item.id for item in event.items}
+
+    return led.model_copy(
+        update={
+            "event": event,
+            "item_ids": tuple(id_ for id_ in led.item_ids if id_ in left),
+        }
+    )
 
 
 def lead_with(
@@ -330,15 +347,27 @@ def without_shared_originals(
     after: Sequence[DigestEventPlacement],
 ) -> list[DigestEventPlacement]:
     """Pure: drops an entry whose original is already carried by another entry of the
-    edition."""
+    edition, by whichever source."""
 
-    carried = {item_id for placement in before for item_id in placement.item_ids}
+    carried = {
+        item.canonical_url
+        for placement in before
+        for item in placement.event.items
+        if item.id in placement.item_ids
+    }
+
     kept: list[DigestEventPlacement] = []
 
     for old, new in zip(before, after, strict=True):
-        added = [item_id for item_id in new.item_ids if item_id not in old.item_ids]
+        own = {item.canonical_url for item in old.event.items}
 
-        if any(item_id in carried for item_id in added):
+        added = {
+            item.canonical_url
+            for item in new.event.items
+            if item.id in new.item_ids and item.id not in old.item_ids
+        } - own
+
+        if not carried.isdisjoint(added):
             continue
 
         carried.update(added)
@@ -372,12 +401,13 @@ async def attach(
             return await _original_of(ctx, placement)
 
     found = await asyncio.gather(*(traced(placement) for placement in placements))
-
     # NOTE: Stored one entry after the other, in the order given. Two entries
     # can trace to the same page; the page then belongs to the first of them, which
     # is the one that is kept, whichever lookup answered first.
+    sources = {source.id: source for source in await ctx.sources.list_all()}
+
     results = [
-        await _led_by(ctx, placement, original)
+        await _led_by(ctx, sources, placement, original)
         for placement, original in zip(placements, found, strict=True)
     ]
 

@@ -35,6 +35,8 @@ class PreferenceError(ServiceError):
     TOO_MANY_INTERESTS = "too_many_interests"
     INVALID_INTEREST = "invalid_interest"
     INVALID_TOPIC_WEIGHT = "invalid_topic_weight"
+    # A value of the form that its page does not offer.
+    INVALID_CHOICE = "invalid_choice"
     # Somebody else saved in the meantime, another tab or a link in an email.
     VERSION_CONFLICT = "version_conflict"
     UNKNOWN_SOURCE = "unknown_source"

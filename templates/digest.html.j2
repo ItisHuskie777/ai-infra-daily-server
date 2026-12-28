@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="{{ language }}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="supported-color-schemes" content="light dark">
+<title>{{ subject }}</title>
+<style>
+:root { color-scheme: light dark; supported-color-schemes: light dark; }
+@media (prefers-color-scheme: dark) {
+body, .page { background-color: #151d20 !important; color: #e4ebed !important; }
+.page h3 a, .page p a, .page .answer { color: #84cbda !important; }
+.page .soft, .page .soft a, .page h3.thin, .page p span, .page div div, .page div div a { color: #a3b2b8 !important; }
+.page .rule { border-color: #e4ebed !important; }
+.page .thin, .page blockquote { border-color: #35434a !important; }
+.page .answer { border-color: #7f9097 !important; }
+}
+</style>
+<!--[if mso]><style>body, p, h1, h2, h3, div, a { font-family: 'Segoe UI', 'Microsoft YaHei', Arial, sans-serif !important; }</style><![endif]-->
+</head>
+<body style="margin:0;padding:0;background-color:#ffffff;color:#142024;">
+<div style="display:none;max-height:0;overflow:hidden;">{% for story in preheader %}<span lang="{{ story.language }}">{{ story.title }}</span>{% if not loop.last %} / {% endif %}{% endfor %}</div>
+<!--[if mso]><table role="presentation" align="center" width="600" cellpadding="0" cellspacing="0"><tr><td width="600" style="padding:16px;"><![endif]-->
+<div class="page" style="max-width:600px;margin:0 auto;padding:16px;box-sizing:border-box;font-family:'Segoe UI',-apple-system,BlinkMacSystemFont,Roboto,'PingFang SC','Microsoft YaHei',Arial,sans-serif;color:#142024;font-size:16px;line-height:1.55;background-color:#ffffff;">
+<h1 lang="en" style="margin:0;font-size:18px;line-height:1.35;">{{ digest_name }}</h1>
+<p class="soft rule" style="margin:0 0 24px 0;padding:0 0 10px 0;border-bottom:3px solid #142024;font-size:14px;color:#4e5d63;">{{ date }} &middot; {{ counts }}</p>
+{% if top %}
+<h2 style="margin:0 0 14px 0;font-size:18px;line-height:1.35;">{{ said.top }}</h2>
+{% for part in top %}
+{{ part|safe }}
+{% endfor %}
+{% elif not brief %}
+<p>{{ said.empty }}</p>
+{% endif %}
+{% if brief %}
+<h2 class="rule" style="margin:36px 0 4px 0;padding-top:10px;border-top:3px solid #142024;font-size:18px;line-height:1.35;">{{ said.brief }}</h2>
+{% for title, parts in brief %}
+<h3 class="thin" style="margin:18px 0 8px 0;font-size:14px;line-height:1.35;color:#4e5d63;">{{ title }}</h3>
+{% for part in parts %}
+{{ part|safe }}
+{% endfor %}
+{% endfor %}
+{% endif %}
+{% if quizzes %}
+<h2 class="rule" style="margin:36px 0 4px 0;padding-top:10px;border-top:3px solid #142024;font-size:18px;line-height:1.35;">{{ said.quiz }}</h2>
+<p class="soft" style="margin:0 0 12px 0;font-size:14px;color:#4e5d63;">{{ said.quiz_hint }}</p>
+{% for quiz in quizzes %}
+<p style="margin:0 0 6px 0;font-weight:bold;">{{ quiz.prompt }}</p>
+<p style="margin:0 0 14px 0;line-height:2.6;">
+{% for answer in quiz.answers %}
+<a class="answer" href="{{ answer.url }}" style="display:inline-block;margin:0 6px 0 0;padding:0 12px;border:1px solid #6b7a80;border-radius:3px;color:#0a5566;line-height:2.1;text-decoration:none;">{{ answer.label }}</a>{% if not loop.last %}<!--[if mso]> | <![endif]-->{% endif %}
+
+{% endfor %}
+</p>
+{% endfor %}
+{% endif %}
+<div class="thin" style="margin:32px 0 0 0;padding-top:12px;border-top:1px solid #c9d2d5;">
+<p class="soft" style="margin:0 0 6px 0;font-size:14px;color:#4e5d63;">{{ why }}</p>
+<p class="soft" style="margin:0 0 6px 0;font-size:14px;color:#4e5d63;"><a href="{{ preferences_url }}" style="color:#4e5d63;">{{ said.preferences }}</a> &middot; <a href="{{ unsubscribe_url }}" style="color:#4e5d63;">{{ said.unsubscribe }}</a></p>
+<p class="soft" lang="en" style="margin:0;font-size:14px;color:#4e5d63;">{{ company_address }}</p>
+</div>
+</div>
+<!--[if mso]></td></tr></table><![endif]-->
+</body>
+</html>

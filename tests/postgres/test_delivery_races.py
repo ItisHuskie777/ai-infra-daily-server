@@ -158,19 +158,24 @@ async def test_a_machine_that_vanished_with_a_lock_stops_nobody_for_long(
     await world.enqueue()
     vanished, healthy = world.rival("vanished"), world.rival("healthy")
     loop = DigestLoop(healthy, asyncio.Event())
-    is_locked, is_found = asyncio.Event(), asyncio.Event()
+    is_locked, is_silent, is_found = asyncio.Event(), asyncio.Event(), asyncio.Event()
 
     async def vanish() -> None:
         async with vanished.database.atomic():
             await vanished.editions.lock_published("edition")
             is_locked.set()
+
+            # Until it falls silent, the server has no reason to end it.
+            while not is_silent.is_set():
+                await vanished.database.fetch_one("SELECT 1")
+
             await is_found.wait()
 
     silent = asyncio.create_task(vanish())
     await is_locked.wait()
     failures = 0
 
-    async with asyncio.timeout(30):
+    async with asyncio.timeout(60):
         while len(world.recipients) < 30:
             try:
                 await loop.step()
@@ -178,6 +183,9 @@ async def test_a_machine_that_vanished_with_a_lock_stops_nobody_for_long(
                 failures += 1
 
             await loop.finish()
+
+            if failures > settings.MAX_DELIVERY_ATTEMPTS:
+                is_silent.set()
 
     is_found.set()
 

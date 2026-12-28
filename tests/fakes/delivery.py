@@ -35,6 +35,7 @@ from app.models import DigestSection
 from app.models import EntryView
 from app.models import ItemKind
 from app.models import Language
+from app.models import ReaderLanguage
 from app.outbox_payload import OutboxPayload
 from app.repositories.system_flags import SystemFlag
 from app.timestamps import to_iso
@@ -306,13 +307,22 @@ class DeliveryWorld:
         )
 
     async def add_mail(
-        self, id: str, *, kind: str = "login", minutes: float = 15
+        self,
+        id: str,
+        *,
+        kind: str = "login",
+        minutes: float = 15,
+        code: str = "",
+        language: ReaderLanguage = ReaderLanguage.EN,
     ) -> None:
         now = await self.database.now()
         expires_at = now + timedelta(minutes=minutes)
 
         payload = OutboxPayload(
-            url=f"https://digest.example.org/{kind}?token={id}", expires_at=expires_at
+            url=f"https://digest.example.org/{kind}?token={id}",
+            expires_at=expires_at,
+            code=code,
+            language=language,
         )
 
         await self.database.execute(
