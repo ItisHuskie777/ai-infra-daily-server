@@ -86,7 +86,8 @@ request to the provider:
    the newest edition that is released, and leaves out what the reader has received before. It
    chooses by the reader's topics, keywords and sources, and stores what it chose. When the
    newest released edition is stale, one that is still held for the canary readers is used from
-   ten minutes after its publication on.
+   ten minutes after its publication on, but not before the least hold in `edition_rules`. That
+   is 30 minutes at first, so an operator has to lower it before a late edition comes sooner.
 3. **Send.** Up to 100 messages go to the provider under one idempotency key. The bytes are
    stored first, so a batch whose answer was lost is repeated as it was and the provider
    sends it once. A reader who has left since is taken out of the repeat, and a batch with a
@@ -127,6 +128,9 @@ time it was sent, however late the provider reports on it.
   shows a page; only the button on it changes something, because mail scanners open links.
 - Addresses that bounced or complained are kept as a keyed hash and get no more mail, also
   after the account is deleted. `aid admin user unsuppress` lifts that.
+- After a fault that suppressed many addresses, `lift_suppressions` lifts those of one reason and
+  time. It gives a subscription back only if the audit log says last that the suppression ended
+  it. Whoever unsubscribed, before or after, stays away, and a complaint is never lifted.
 - The webhook of the provider reports bounces, complaints and deliveries.
 
 | Path | For |

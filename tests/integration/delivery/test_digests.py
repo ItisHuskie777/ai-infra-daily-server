@@ -309,3 +309,22 @@ class TestFailuresOfTheWorker:
 
         assert world.recipients == ["ann"]
         logs.interface_record(caplog, "The delivery loop failed; trying again.")
+
+
+async def test_no_story_comes_back_within_the_days_of_the_lookback(
+    world: DeliveryWorld,
+) -> None:
+    await world.add_user("ann")
+    await world.add_edition("first")
+    await world.morning()
+    await world.advance(days=settings.REPEAT_LOOKBACK_DAYS)
+    await world.add_edition("second", entries=24)
+
+    await world.morning()
+
+    first, second = (message.html for message in world.email.batches.delivered)
+    told = {number for number in range(24) if f">Story {number}<" in first}
+    retold = {number for number in range(24) if f">Story {number}<" in second}
+    assert told
+    assert retold
+    assert told.isdisjoint(retold)

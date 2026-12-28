@@ -1,5 +1,6 @@
 from collections.abc import Sequence
 from datetime import datetime
+from datetime import timedelta
 
 from app.adapters.database import ImplementsDatabase
 from app.adapters.database import Row
@@ -75,6 +76,18 @@ class EditionReader:
             )
             for row in rows
         ]
+
+    async def least_hold(self) -> timedelta:
+        """How long an edition is for the canary readers alone, whatever is urgent. The
+        operators set it."""
+
+        row = await self._db.fetch_one("SELECT min_hold_seconds FROM edition_rules")
+
+        return (
+            timedelta.max
+            if row is None
+            else timedelta(seconds=int(str(row["min_hold_seconds"])))
+        )
 
     async def load(self, edition_id: str) -> StoredEdition | None:
         """In any state: a batch that may have been accepted is repeated as it was."""

@@ -25,12 +25,14 @@ from app.pipeline import render
 from app.repositories.edition_reader import EditionHead
 from app.repositories.edition_reader import StoredEdition
 from app.repositories.edition_reader import StoredEntry
+from app.repositories.system_flags import SystemFlag
 
 logger = logging.get_logger(__name__)
 
 _HEADS = 100
 # How long the canary readers have had an edition before everybody gets it although it
-# is held for them alone, when the one everybody may have is stale.
+# is held for them alone, when the one everybody may have is stale. The operators can
+# ask for longer: see `least_hold`.
 _SHORTEST_HOLD = timedelta(minutes=10)
 # The editions kept in memory: the two in use, and those of batches that are repeated.
 _KEPT = 4
@@ -220,12 +222,14 @@ class Editions:
             [head for head in heads if head.released_at <= now], now
         )
 
-        if regular is None or regular.is_stale:
+        if (regular is None or regular.is_stale) and not await self._is_paused():
+            hold = max(_SHORTEST_HOLD, await self._ctx.editions.least_hold())
+
             sooner = await self._offer(
                 [
                     head
                     for head in heads
-                    if min(head.released_at, head.published_at + _SHORTEST_HOLD) <= now
+                    if head.released_at <= now or now - head.published_at >= hold
                 ],
                 now,
             )
@@ -233,6 +237,11 @@ class Editions:
             regular = sooner if sooner is not None and not sooner.is_stale else regular
 
         return Offers(regular=regular, canary=await self._offer(heads, now))
+
+    async def _is_paused(self) -> bool:
+        """An operator who stops the publishing wants no edition to come out sooner."""
+
+        return await self._ctx.flags.is_set(SystemFlag.PUBLISH_PAUSED)
 
     async def _offer(self, heads: Sequence[EditionHead], now: datetime) -> Offer | None:
         """The newest usable edition. An edition that is refused is passed over, and

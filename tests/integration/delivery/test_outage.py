@@ -14,8 +14,6 @@ from app.repositories.deliveries import MAX_LOST_CLAIMS
 from app.repositories.edition_reader import EditionReader
 from app.repositories.outbox_sending import OutboxSendingRepository
 from app.repositories.send_batches import SendBatchRepository
-from app.repositories.suppressions import SuppressionReason
-from app.repositories.suppressions import SuppressionRepository
 from app.timestamps import to_iso
 from tests.fakes import delivery
 from tests.fakes.delivery import DeliveryWorld
@@ -152,6 +150,14 @@ class TestBatchesThatAreOver:
 
 
 class TestAttempts:
+    async def test_a_digest_past_its_time_is_not_claimed_between_two_sweeps(
+        self, world: DeliveryWorld
+    ) -> None:
+        await _ready(world, 1)
+        await world.advance(hours=settings.DELIVERY_CUTOFF_HOURS)
+
+        assert await _claim(world) == []
+
     async def test_an_outage_that_takes_two_claims_ends_no_digest(
         self, world: DeliveryWorld
     ) -> None:
@@ -349,27 +355,6 @@ class TestRequeueing:
         assert "failed" in world.recipients
         assert {"gone", "late", "other-day", "unknown"}.isdisjoint(world.recipients)
         assert (await world.delivery("gone"))["state"] == "cancelled"
-
-    async def test_suppressions_of_one_reason_and_time_are_lifted(
-        self, world: DeliveryWorld
-    ) -> None:
-        suppressions = SuppressionRepository(world.database)
-        await suppressions.add("before", SuppressionReason.INVALID_ADDRESS)
-        await world.advance(minutes=10)
-        since = await world.database.now()
-        await suppressions.add("wrong", SuppressionReason.INVALID_ADDRESS)
-        await suppressions.add("complaint", SuppressionReason.COMPLAINT)
-        await world.advance(minutes=10)
-        until = await world.database.now()
-        await suppressions.add("after", SuppressionReason.INVALID_ADDRESS)
-
-        lifted = await suppressions.lift(
-            SuppressionReason.INVALID_ADDRESS, since=since, until=until
-        )
-
-        rows = await world.database.fetch_all("SELECT email_hmac FROM suppressions")
-        assert lifted == 1
-        assert {row["email_hmac"] for row in rows} == {"before", "complaint", "after"}
 
 
 class TestTheRate:

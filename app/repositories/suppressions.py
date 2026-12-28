@@ -91,13 +91,14 @@ class SuppressionRepository:
 
     async def lift(
         self, reason: SuppressionReason, *, since: datetime, until: datetime
-    ) -> int:
-        """For a fault that suppressed many addresses at once. Returns how many. A
-        complaint is what a reader asked for, so the caller MUST NOT name that reason
-        without theirs."""
+    ) -> set[str]:
+        """Removes those made in the time for the reason, and returns their hashes."""
 
-        return await self._db.execute(
+        rows = await self._db.execute_returning(
             "DELETE FROM suppressions "
-            "WHERE reason = ? AND created_at >= ? AND created_at < ?",
+            "WHERE reason = ? AND created_at >= ? AND created_at < ? "
+            "RETURNING email_hmac",
             (reason, to_iso(since), to_iso(until)),
         )
+
+        return {str(row["email_hmac"]) for row in rows}
