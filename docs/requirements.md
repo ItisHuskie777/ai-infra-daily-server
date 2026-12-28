@@ -34,8 +34,9 @@ each reader's own.
 
 ## FR2 Normalisation and duplicates
 
-- FR2.1 The identity of an item comes from its canonical address, without tracking parameters.
-  One article seen on two days or in two sources is one item.
+- FR2.1 The identity of an item comes from its canonical address, without tracking parameters,
+  and from who names that address. One article seen on two days is one item. What another source
+  says at the same address is an item beside it and never takes its place.
 - FR2.2 A reader never gets an item twice.
 - FR2.3 Items that tell the same are found by the similarity of their vectors.
 

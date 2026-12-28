@@ -5,8 +5,8 @@ from urllib.parse import quote
 import pydantic
 
 from app import logging
-from app.context import ImplementsSourceAdapter
-from app.context import StageContext
+from app.context import FetchContext
+from app.context import ImplementsSourceReader
 from app.models import Comment
 from app.models import Engagement
 from app.models import HackerNewsConfig
@@ -16,6 +16,7 @@ from app.models import SourceItem
 from app.models import SourceKind
 from app.result import OnSuccess
 from app.result import is_error
+from app.sources import identity
 from app.sources import normalise
 from app.sources._common import FetchError
 from app.sources._common import answered
@@ -95,7 +96,7 @@ def _to_comment(comment: _AlgoliaComment) -> Comment | None:
 
 
 async def _fetch_top_comments(
-    ctx: StageContext, story_id: str, limit: int
+    ctx: FetchContext, story_id: str, limit: int
 ) -> list[Comment]:
     if limit == 0:
         return []
@@ -126,7 +127,7 @@ async def _fetch_top_comments(
 
 
 async def _build_story(
-    ctx: StageContext,
+    ctx: FetchContext,
     source: Source,
     config: HackerNewsConfig,
     hit: _Hit,
@@ -139,6 +140,7 @@ async def _build_story(
 
     return normalise.build_item(
         source_id=source.id,
+        origin=identity.origin_of(source),
         kind=ItemKind.DISCUSSION,
         url=_item_url(hit.objectID),
         canonical_source=story_url,
@@ -152,7 +154,7 @@ async def _build_story(
     )
 
 
-class HackerNewsAdapter(ImplementsSourceAdapter):
+class HackerNewsAdapter(ImplementsSourceReader):
     @property
     @override
     def kind(self) -> SourceKind:
@@ -160,7 +162,7 @@ class HackerNewsAdapter(ImplementsSourceAdapter):
 
     @override
     async def fetch(
-        self, ctx: StageContext, source: Source
+        self, ctx: FetchContext, source: Source
     ) -> OnSuccess[list[SourceItem]]:
         if not isinstance(source.config, HackerNewsConfig):
             return FetchError.UNSUPPORTED
