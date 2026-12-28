@@ -105,16 +105,6 @@ class RecipientRepository:
 
         return found
 
-    async def suppress_invalid(self, email_hmac: str) -> None:
-        """An earlier reason stays: a complaint weighs more than a bad address."""
-
-        await self._db.execute(
-            "INSERT INTO suppressions (email_hmac, reason, created_at) "
-            "VALUES (?, 'invalid_address', app_now()) "
-            "ON CONFLICT (email_hmac) DO NOTHING",
-            (email_hmac,),
-        )
-
     async def _source_choices(
         self, user_ids: Sequence[str]
     ) -> dict[str, list[SourceChoice]]:

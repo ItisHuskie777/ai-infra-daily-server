@@ -30,12 +30,14 @@ from app.repositories.deliveries import ClaimedDelivery
 from app.repositories.deliveries import DeliveryPins
 from app.repositories.recipients import Recipient
 from app.repositories.system_flags import SystemFlag
-from app.result import is_error
 
 logger = logging.get_logger(__name__)
 
 # Batches of one worker that wait for the provider at the same time.
 _MAX_IN_FLIGHT = 4
+# For so long the breaker is waited for with digests in hand. To give them back and
+# build them again costs about as much.
+_SHORT_WAIT_SECONDS = 2.0
 _SWEEP_LIMIT = 1_000
 _BATCHES_GIVEN_UP_AT_ONCE = 100
 _RETRY_SECONDS = 60.0
@@ -92,7 +94,8 @@ class DigestLoop:
 
         self._editions = Editions(ctx)
         self._sender = Sender(ctx, self._breaker)
-        self._in_flight: set[asyncio.Task[None]] = set()
+        # Each with the time it was launched at.
+        self._in_flight: dict[asyncio.Task[None], float] = {}
         # What the summaries of the last days were written from. It never changes.
         self._summarised: dict[tuple[str, str], SummarisedEntry] = {}
         self._swept_at: float | None = None
@@ -134,11 +137,7 @@ class DigestLoop:
             return False
 
         if self._free_slots() == 0:
-            await asyncio.wait(
-                self._in_flight,
-                timeout=self._ctx.timings.idle,
-                return_when=asyncio.FIRST_COMPLETED,
-            )
+            await self._wait_for_an_answer()
 
             return True
 
@@ -150,14 +149,26 @@ class DigestLoop:
         return await self._deliver(now) or has_repeated
 
     def _free_slots(self) -> int:
-        largest = 1 if self._breaker.is_probing else _MAX_IN_FLIGHT
+        if not self._breaker.is_probing:
+            return max(0, _MAX_IN_FLIGHT - len(self._in_flight))
 
-        return max(0, largest - len(self._in_flight))
+        # Requests from before it opened can hang for a minute, and their answers no
+        # longer count.
+        probes = sum(not self._breaker.is_older(at) for at in self._in_flight.values())
+
+        return max(0, 1 - probes)
+
+    async def _wait_for_an_answer(self) -> None:
+        await asyncio.wait(
+            self._in_flight,
+            timeout=self._ctx.timings.idle,
+            return_when=asyncio.FIRST_COMPLETED,
+        )
 
     def _launch(self, opened: OpenBatch) -> None:
         task = asyncio.create_task(_send_guarded(self._sender, opened))
-        self._in_flight.add(task)
-        task.add_done_callback(self._in_flight.discard)
+        self._in_flight[task] = time.monotonic()
+        task.add_done_callback(self._in_flight.pop)
 
     async def _end_overdue(self, now: datetime) -> None:
         """Runs while delivery is paused too: a digest whose time is over is over."""
@@ -196,6 +207,7 @@ class DigestLoop:
                     batch, was_asked=batch.state == "sending", error="too_late"
                 )
 
+        await self._ctx.batches.forget_deleted_readers()
         # Not before: a sweep that failed is made again by the next round.
         self._swept_at = started
 
@@ -210,7 +222,7 @@ class DigestLoop:
         for _ in range(self._free_slots()):
             size = await self._ctx.batches.next_size(created_after=created_after)
 
-            if size == 0 or not await self._wait_for_budget(size):
+            if size == 0 or not await self._wait_for_turn(size):
                 break
 
             claimed = await self._ctx.batches.claim(
@@ -238,19 +250,34 @@ class DigestLoop:
         self._budget.take(len(opened.addressed), now=time.monotonic())
         self._launch(opened)
 
-    async def _wait_for_budget(self, messages: int) -> bool:
-        """False when the worker was stopped, or the breaker opened, before the rate
-        allowed so many messages."""
+    async def _wait_for_turn(self, messages: int) -> bool:
+        """Until another request may be under way, and both rates allow it. It takes the
+        request from the budget. False when the worker was stopped, or the breaker
+        opened for longer than a moment."""
+
+        requests = self._ctx.requests
 
         while True:
             now = time.monotonic()
+            closed_in = self._breaker.seconds_open(now=now)
 
-            if self._stop.is_set() or self._breaker.is_open(now=now):
+            if self._stop.is_set() or closed_in > _SHORT_WAIT_SECONDS:
                 return False
 
-            wait = self._budget.seconds_until(messages, now=now)
+            if closed_in == 0 and self._free_slots() == 0:
+                await self._wait_for_an_answer()
+
+                continue
+
+            wait = max(
+                closed_in,
+                self._budget.seconds_until(messages, now=now),
+                requests.seconds_until(1, now=now),
+            )
 
             if wait <= 0:
+                requests.take(1, now=now)
+
                 return True
 
             await pause(self._stop, min(wait, self._ctx.timings.idle))
@@ -290,7 +317,7 @@ class DigestLoop:
         ready = _in_batches(built)
 
         for index, group in enumerate(ready):
-            if not await self._wait_for_budget(len(group)):
+            if not await self._wait_for_turn(len(group)):
                 await self._give_back([one for rest in ready[index:] for one in rest])
 
                 return
@@ -364,13 +391,15 @@ class DigestLoop:
         received = await self._received(user_ids, now)
         orders: list[_Order] = []
         rebuild: list[ClaimedDelivery] = []
+        ownerless: list[ClaimedDelivery] = []
         unpublished: dict[str, frozenset[str]] = {}
 
         for delivery in claimed:
             recipient = recipients.get(delivery.user_id)
 
-            # The account went away after the claim, and its deliveries go with it.
             if recipient is None or recipient.email is None:
+                ownerless.append(delivery)
+
                 continue
 
             edition = await self._edition_for(delivery, recipient, offers, now)
@@ -396,6 +425,13 @@ class DigestLoop:
                 )
             )
 
+        # The account was deleted while the digest was with the provider, which then did
+        # not take it. A deletion at any other time takes the deliveries along.
+        ended = await ctx.deliveries.end(
+            ownerless, state="cancelled", error="not_active"
+        )
+
+        metrics.DELIVERIES.increment(len(ended), state="cancelled")
         await ctx.deliveries.requeue(rebuild)
         made = await asyncio.to_thread(self._make_all, orders)
 
@@ -522,27 +558,27 @@ class DigestLoop:
         return made
 
     async def _store_builds(self, made: Sequence[_Made]) -> list[BuiltDigest]:
-        built: list[BuiltDigest] = []
-
-        for one in made:
-            stored = await self._ctx.deliveries.store_build(
-                one.delivery, one.pins, seconds=self._ctx.timings.claim
+        stored = set(
+            await self._ctx.deliveries.store_builds(
+                [(one.delivery, one.pins) for one in made],
+                seconds=self._ctx.timings.claim,
             )
+        )
 
-            if is_error(stored):
-                continue
-
-            built.append(
-                BuiltDigest(
-                    delivery=one.delivery,
-                    edition_id=one.pins.edition_id,
-                    event_ids=frozenset(
-                        event_id
-                        for event_id, _ in build.placed_events(one.pins.placements_json)
-                    ),
-                    digest=one.digest,
-                )
+        built = [
+            BuiltDigest(
+                delivery=one.delivery,
+                edition_id=one.pins.edition_id,
+                event_ids=frozenset(
+                    event_id
+                    for event_id, _ in build.placed_events(one.pins.placements_json)
+                ),
+                digest=one.digest,
             )
+            for one in made
+            # Another worker has the claim of the others by now.
+            if one.delivery.id in stored
+        ]
 
         metrics.DELIVERIES.increment(len(built), state="built")
 

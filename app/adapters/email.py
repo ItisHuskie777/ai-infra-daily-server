@@ -1,5 +1,7 @@
+import asyncio
 from abc import ABC
 from abc import abstractmethod
+from collections.abc import Mapping
 from collections.abc import Sequence
 from typing import override
 
@@ -22,11 +24,15 @@ RESEND_BASE_URL = "https://api.resend.com"
 MAX_BATCH_MESSAGES = 100
 MAX_IDEMPOTENCY_KEY_LENGTH = 256
 _BATCH_TIMEOUT_SECONDS = 60.0
-_QUOTA_ERRORS = frozenset({"daily_quota_exceeded", "monthly_quota_exceeded"})
+# The timeout above is for each phase and never trips on a server that drips bytes. This
+# bounds the whole request. It is below the time a worker may hold a batch, and below
+# the time it waits when it is stopped.
+_TOTAL_TIMEOUT_SECONDS = 70.0
 
 
 class EmailError(ServiceError):
     NOT_CONFIGURED = "not_configured"
+    UNREACHABLE = "unreachable"
     TRANSIENT = "transient"
     THROTTLED = "throttled"
     QUOTA = "quota"
@@ -38,6 +44,54 @@ class EmailError(ServiceError):
     @override
     def service(self) -> str:
         return "email"
+
+
+# What the provider documents (https://resend.com/docs/api-reference/errors) for the
+# request that sends mail, by status and name, and whose fault it is:
+#
+# - PERMANENT_BATCH: a message's. Nothing was accepted, and the others can go without
+#   it.
+# - NOT_AUTHORISED, QUOTA: the account's or the program's. Nothing was accepted, and
+#   nothing will be until somebody mends it.
+# - THROTTLED: nobody's. Nothing was accepted.
+# - TRANSIENT: unknown. The batch may have been accepted.
+DOCUMENTED_ERRORS: Mapping[tuple[int, str], EmailError] = {
+    (400, "invalid_idempotency_key"): EmailError.NOT_AUTHORISED,
+    # Also the answer to a key that is not one: see `_names_the_key`.
+    (400, "validation_error"): EmailError.PERMANENT_BATCH,
+    (401, "missing_api_key"): EmailError.NOT_AUTHORISED,
+    (401, "restricted_api_key"): EmailError.NOT_AUTHORISED,
+    (401, "validation_error"): EmailError.NOT_AUTHORISED,
+    (403, "invalid_permission"): EmailError.NOT_AUTHORISED,
+    (403, "restricted_api_key"): EmailError.NOT_AUTHORISED,
+    (403, "suspended_api_key"): EmailError.NOT_AUTHORISED,
+    (403, "validation_error"): EmailError.NOT_AUTHORISED,
+    (404, "not_found"): EmailError.NOT_AUTHORISED,
+    (405, "method_not_allowed"): EmailError.NOT_AUTHORISED,
+    # Another request with this key is still running.
+    (409, "concurrent_idempotent_requests"): EmailError.TRANSIENT,
+    (409, "invalid_idempotent_request"): EmailError.CONFLICT,
+    (409, "resource_locked"): EmailError.TRANSIENT,
+    (422, "invalid_attachment"): EmailError.PERMANENT_BATCH,
+    (422, "invalid_parameter"): EmailError.PERMANENT_BATCH,
+    (422, "missing_required_field"): EmailError.PERMANENT_BATCH,
+    (422, "missing_required_parameter"): EmailError.PERMANENT_BATCH,
+    (429, "daily_quota_exceeded"): EmailError.QUOTA,
+    (429, "monthly_quota_exceeded"): EmailError.QUOTA,
+    (429, "rate_limit_exceeded"): EmailError.THROTTLED,
+    (500, "application_error"): EmailError.TRANSIENT,
+    (503, "dns_lookup_failed"): EmailError.TRANSIENT,
+    (503, "service_unavailable"): EmailError.TRANSIENT,
+}
+# Whoever writes these, they say that the request was not taken. Any other status
+# without a name from the list above leaves the outcome open.
+_UNDOCUMENTED_ERRORS: Mapping[int, EmailError] = {
+    401: EmailError.NOT_AUTHORISED,
+    403: EmailError.NOT_AUTHORISED,
+    413: EmailError.PERMANENT_BATCH,
+    429: EmailError.THROTTLED,
+}
+_FAULTY_REQUEST = frozenset({400, 422})
 
 
 class EmailMessage(Model):
@@ -65,9 +119,12 @@ class BatchFailure(Model):
 
     - TRANSIENT, TIMEOUT: the provider may have accepted it. Repeat the same messages
       under the same key.
+    - UNREACHABLE: no connection was made, so the provider has not seen it.
     - THROTTLED, QUOTA: nothing was accepted. `retry_after_seconds` is what the
       provider asked for, if it did.
-    - PERMANENT_BATCH: nothing was accepted, and a message in it is at fault.
+    - PERMANENT_BATCH: nothing was accepted, and a message in it is probably at fault.
+      The provider answers a key that is not one in nearly the same way, so this alone
+      is no proof against an address.
     - CONFLICT: the key was used before for other messages. Never repeat it.
     - NOT_AUTHORISED, NOT_CONFIGURED: nothing was accepted, and no message is at fault:
       the key or the sending domain is. Stop sending; do not split the batch."""
@@ -99,6 +156,7 @@ class _BatchReply(pydantic.BaseModel):
 
 class _ErrorReply(pydantic.BaseModel):
     name: str
+    message: str = ""
 
 
 def _payload(message: EmailMessage) -> dict[str, object]:
@@ -116,28 +174,46 @@ def _payload(message: EmailMessage) -> dict[str, object]:
     return payload
 
 
-def _error_name(body: bytes) -> str | None:
+def _error_reply(body: bytes) -> _ErrorReply | None:
     try:
-        return _ErrorReply.model_validate_json(body).name
+        return _ErrorReply.model_validate_json(body)
     except pydantic.ValidationError:
         # NOTE: A proxy in front of the provider answers with a page and not with JSON.
         return None
 
 
-def _batch_error(status: int, name: str | None) -> EmailError:
-    match status:
-        case 401 | 403:
-            return EmailError.NOT_AUTHORISED
-        case 409 if name == "invalid_idempotent_request":
-            return EmailError.CONFLICT
-        # NOTE: The other 409 says that a request with this key is still running, so
-        # its outcome is open, as after a timeout.
-        case 408 | 409:
-            return EmailError.TRANSIENT
-        case 429:
-            return EmailError.QUOTA if name in _QUOTA_ERRORS else EmailError.THROTTLED
-        case _ if 400 <= status < 500:
-            return EmailError.PERMANENT_BATCH
+def _names_the_key(reply: _ErrorReply) -> bool:
+    """The provider has one name for a faulty message and for an `Authorization` header
+    that holds no valid key; only its text tells them apart."""
+
+    return reply.name == "validation_error" and reply.message.lower().startswith(
+        "api key"
+    )
+
+
+def _batch_error(status: int, reply: _ErrorReply | None) -> EmailError:
+    otherwise = _UNDOCUMENTED_ERRORS.get(status, EmailError.TRANSIENT)
+
+    if reply is None:
+        return otherwise
+
+    if _names_the_key(reply):
+        return EmailError.NOT_AUTHORISED
+
+    # A name that is new in the provider's list. Without the provider's form the answer
+    # can be the page of a proxy, which knows nothing of the outcome.
+    if status in _FAULTY_REQUEST:
+        otherwise = EmailError.PERMANENT_BATCH
+
+    return DOCUMENTED_ERRORS.get((status, reply.name), otherwise)
+
+
+def _transport_error(error: ServiceError) -> EmailError:
+    match error:
+        case HttpError.TIMEOUT:
+            return EmailError.TIMEOUT
+        case HttpError.UNREACHABLE | HttpError.FORBIDDEN_ADDRESS:
+            return EmailError.UNREACHABLE
         case _:
             return EmailError.TRANSIENT
 
@@ -195,33 +271,35 @@ class ResendEmail(ImplementsEmail):
         ):
             return BatchFailure(error=EmailError.PERMANENT_BATCH)
 
-        response = await self._http.post_json(
-            f"{self._base_url}/emails/batch",
-            [_payload(message) for message in messages],
-            headers={
-                "authorization": f"Bearer {self._api_key}",
-                "idempotency-key": idempotency_key,
-            },
-            timeout_seconds=_BATCH_TIMEOUT_SECONDS,
-        )
+        try:
+            async with asyncio.timeout(_TOTAL_TIMEOUT_SECONDS):
+                response = await self._http.post_json(
+                    f"{self._base_url}/emails/batch",
+                    [_payload(message) for message in messages],
+                    headers={
+                        "authorization": f"Bearer {self._api_key}",
+                        "idempotency-key": idempotency_key,
+                    },
+                    timeout_seconds=_BATCH_TIMEOUT_SECONDS,
+                )
+        except TimeoutError:
+            logger.warning("Email provider took too long to finish its answer.")
+
+            return BatchFailure(error=EmailError.TIMEOUT)
 
         if is_error(response):
-            return BatchFailure(
-                error=EmailError.TIMEOUT
-                if response is HttpError.TIMEOUT
-                else EmailError.TRANSIENT
-            )
+            return BatchFailure(error=_transport_error(response))
 
         if response.ok:
             return _sent_batch(response.body, len(messages))
 
-        name = _error_name(response.body)
+        reply = _error_reply(response.body)
 
         failure = BatchFailure(
-            error=_batch_error(response.status, name),
+            error=_batch_error(response.status, reply),
             retry_after_seconds=_retry_after(response),
             status=response.status,
-            code=name,
+            code=None if reply is None else reply.name,
         )
 
         # NOTE: The body is left out: a refusal can quote the address it refuses.

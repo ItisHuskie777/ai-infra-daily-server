@@ -2,6 +2,8 @@ import asyncio
 import time
 from collections.abc import Sequence
 from datetime import UTC
+from datetime import datetime
+from datetime import timedelta
 
 from app import logging
 from app import settings
@@ -59,6 +61,16 @@ _WORDING = {
 }
 
 
+def mails_per_second() -> float:
+    """What this worker may send of the share that the digests leave."""
+
+    return (
+        settings.EMAIL_SENDS_PER_SECOND
+        * settings.TRANSACTIONAL_SHARE
+        / settings.DELIVERY_WORKERS
+    )
+
+
 def message_for(mail: OutboxMail) -> EmailMessage:
     """Equal mails give equal bytes, since a mail can be asked for twice."""
 
@@ -102,7 +114,15 @@ class OutboxLoop:
     """Goes on while digests are paused: the flag is about digests, and nobody could
     log in or leave otherwise."""
 
-    __slots__ = ("_breaker", "_budget", "_ctx", "_purged_at", "_stop")
+    __slots__ = (
+        "_accepted_at",
+        "_breaker",
+        "_budget",
+        "_ctx",
+        "_purged_at",
+        "_refused_at",
+        "_stop",
+    )
 
     def __init__(self, ctx: DeliveryContext, stop: asyncio.Event) -> None:
         self._ctx = ctx
@@ -110,12 +130,7 @@ class OutboxLoop:
         # Apart from that of the digests: a refused digest domain or a digest rate that
         # is too high says nothing about these.
         self._breaker = pace.Breaker()
-
-        per_second = (
-            settings.EMAIL_SENDS_PER_SECOND
-            * settings.TRANSACTIONAL_SHARE
-            / settings.DELIVERY_WORKERS
-        )
+        per_second = mails_per_second()
 
         self._budget = pace.SendBudget(
             per_second=per_second,
@@ -124,6 +139,10 @@ class OutboxLoop:
         )
 
         self._purged_at: float | None = None
+        # When this loop last made a request that was accepted, and when each mail was
+        # first refused, by the clock of the database.
+        self._accepted_at: datetime | None = None
+        self._refused_at: dict[str, datetime] = {}
 
     async def run(self) -> None:
         while not self._stop.is_set():
@@ -144,6 +163,11 @@ class OutboxLoop:
         if self._purged_at is None or now - self._purged_at > _PURGE_SECONDS:
             self._purged_at = now
             await self._ctx.outbox.purge(keep_seconds=_KEEP_SECONDS)
+            oldest = await self._ctx.database.now() - timedelta(seconds=_KEEP_SECONDS)
+
+            self._refused_at = {
+                id: at for id, at in self._refused_at.items() if at > oldest
+            }
 
         if self._breaker.is_open(now=now):
             return False
@@ -192,10 +216,14 @@ class OutboxLoop:
             if self._breaker.is_open(now=now):
                 return False
 
-            wait = self._budget.seconds_until(1, now=now)
+            wait = max(
+                self._budget.seconds_until(1, now=now),
+                self._ctx.requests.seconds_until(1, now=now),
+            )
 
             if wait <= 0:
                 self._budget.take(1, now=now)
+                self._ctx.requests.take(1, now=now)
 
                 return True
 
@@ -205,7 +233,9 @@ class OutboxLoop:
 
     async def _send(self, mail: OutboxMail) -> None:
         # It may have expired while it waited for the rate.
-        if mail.expires_at <= await self._ctx.database.now():
+        now = await self._ctx.database.now()
+
+        if mail.expires_at <= now:
             await self._ctx.outbox.remove(mail)
 
             return
@@ -223,19 +253,23 @@ class OutboxLoop:
         sending.count_answer(outcome, seconds=time.monotonic() - started)
 
         if isinstance(outcome, BatchFailure):
-            await self._failed(mail, outcome)
+            await self._failed(mail, outcome, asked_at=started)
 
             return
 
         self._breaker.accepted()
+        self._accepted_at = now
         await self._store_end(mail)
 
     async def _store_end(self, mail: OutboxMail) -> None:
         await sending.stored(self._ctx, lambda: self._ctx.outbox.remove(mail))
 
-    async def _failed(self, mail: OutboxMail, failure: BatchFailure) -> None:
+    async def _failed(
+        self, mail: OutboxMail, failure: BatchFailure, *, asked_at: float
+    ) -> None:
         now = time.monotonic()
         wait = failure.retry_after_seconds
+        breaker = self._breaker
 
         match failure.error:
             case EmailError.CONFLICT:
@@ -244,30 +278,44 @@ class OutboxLoop:
 
                 return
             case EmailError.PERMANENT_BATCH:
-                self._breaker.refused(now=now)
-
-                await sending.suppress_if_invalid(
-                    self._ctx,
-                    mail.email,
-                    failure,
-                    now=await self._ctx.database.now(),
-                )
-
-                await self._ctx.outbox.fail(mail)
+                await self._refused(mail)
 
                 return
             case EmailError.NOT_AUTHORISED | EmailError.NOT_CONFIGURED:
-                wait = self._breaker.failed(now=now, wait=sending.LONG_WAIT_SECONDS)
+                wait = breaker.stopped(now=now)
 
                 logger.error(
                     "The provider refuses the account mails; they wait.",
                     extra={"error": failure.error, "wait_seconds": wait},
                 )
             case EmailError.QUOTA:
-                wait = self._breaker.failed(
-                    now=now, wait=wait or sending.LONG_WAIT_SECONDS
-                )
+                wait = breaker.stopped(now=now, wait=wait)
+            case EmailError.THROTTLED:
+                wait = breaker.throttled(now=now, asked_at=asked_at, wait=wait)
             case _:
-                wait = self._breaker.failed(now=now, wait=wait)
+                wait = breaker.failed(now=now, asked_at=asked_at, wait=wait)
 
         await self._ctx.outbox.release(mail, delay_seconds=wait)
+
+    async def _refused(self, mail: OutboxMail) -> None:
+        """The mail is at fault only if this process has had another one accepted since
+        it was refused first. Until then the key or the domain may be, and the mail
+        waits for as long as its link works."""
+
+        first = self._refused_at.get(mail.id)
+
+        if first is None:
+            self._refused_at[mail.id] = await self._ctx.database.now()
+
+            if self._breaker.refused(now=time.monotonic()):
+                sending.count_refusals()
+                logger.error("The provider refuses every account mail; they wait.")
+        elif self._accepted_at is not None and self._accepted_at > first:
+            del self._refused_at[mail.id]
+            await self._ctx.outbox.fail(mail)
+
+            return
+
+        await self._ctx.outbox.release(
+            mail, delay_seconds=sending.wait_after_refusal(mail.attempts)
+        )

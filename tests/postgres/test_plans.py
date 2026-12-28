@@ -106,6 +106,8 @@ def _literal(value: object) -> str:
     match value:
         case None:
             return "NULL"
+        case list():
+            return f"ARRAY[{', '.join(_literal(one) for one in value)}]"
         case str():
             return "'" + value.replace("'", "''") + "'"
         case _:
@@ -121,6 +123,39 @@ def _passed_over(node: dict[str, object]) -> int:
     assert isinstance(children, list)
 
     return round(here) + sum(_passed_over(child) for child in children)
+
+
+def _scanned(node: dict[str, object]) -> int:
+    """The most rows of `deliveries` that one scan returned."""
+
+    children = node.get("Plans", [])
+    assert isinstance(children, list)
+
+    is_scan = (
+        node.get("Relation Name") == "deliveries" and node["Node Type"] != "ModifyTable"
+    )
+
+    here = float(str(node.get("Actual Rows", 0))) if is_scan else 0
+
+    return max(round(here), *(_scanned(child) for child in children), 0)
+
+
+async def _read(
+    connection: asyncpg.Connection[asyncpg.Record], sql: str, params: Sequence[object]
+) -> int:
+    values = ", ".join(_literal(value) for value in params)
+    transaction = connection.transaction()
+    await transaction.start()
+    await connection.execute(f"PREPARE asked AS {postgres.translate(sql)}")
+
+    text = await connection.fetchval(
+        f"EXPLAIN (ANALYZE, FORMAT JSON) EXECUTE asked ({values})"
+    )
+
+    await transaction.rollback()
+    await connection.execute("DEALLOCATE asked")
+
+    return _scanned(json.loads(text)[0]["Plan"])
 
 
 async def _worst(
@@ -174,7 +209,8 @@ async def _change_deliveries(database: _Recording) -> None:
         render_version=1,
     )
 
-    await repository.store_build(many[0], pins, seconds=180)
+    await repository.store_builds([(one, pins) for one in many], seconds=180)
+    await repository.mark_sent("batch", {one.id: "message" for one in many})
     await repository.end(many, state="skipped", error=None)
     await repository.release(many[:7], delay_seconds=0)
     await repository.requeue(many[:1])
@@ -193,6 +229,7 @@ async def _change_batches(database: _Recording) -> None:
         epoch=1,
         payload_sha256=None,
         payload=None,
+        created_at=MORNING,
     )
 
     await repository.lock(batch)
@@ -231,6 +268,40 @@ async def test_a_change_of_one_row_never_reads_every_open_one(
         sql: await _worst(connection, sql, params) for sql, params in database.asked
     }
 
-    assert len(passed_over) == 12
+    assert len(passed_over) == 13
     # The other digests of one reader may be read, but not those of every reader.
     assert {sql: rows for sql, rows in passed_over.items() if rows > _OPEN / 10} == {}
+
+
+async def test_a_claim_reads_the_first_in_turn_and_not_the_whole_backlog(
+    postgres_url: str, connection: asyncpg.Connection[asyncpg.Record]
+) -> None:
+    await connection.execute(
+        "UPDATE deliveries SET state = 'queued', claimed_by = NULL, "
+        "expires_at = '9999' WHERE local_date = 'now'"
+    )
+
+    database = _Recording(postgres_url)
+
+    await DeliveryRepository(database).claim(
+        "worker",
+        limit=100,
+        seconds=180,
+        max_attempts=5,
+        regular_due_by=MORNING,
+        canary_due_by=MORNING,
+        canary_bound="",
+    )
+
+    passed_over = [
+        await _worst(connection, sql, params) for sql, params in database.asked
+    ]
+
+    assert len(passed_over) == 2
+    assert max(passed_over) <= _OPEN / 10
+
+    # Read and sorted, a backlog would not show above.
+    assert [await _read(connection, sql, params) for sql, params in database.asked] == [
+        0,
+        100,
+    ]

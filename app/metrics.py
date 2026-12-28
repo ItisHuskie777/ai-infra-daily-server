@@ -82,6 +82,7 @@ DELIVERY_STATES = (
 OPEN_DELIVERY_STATES = ("queued", "claimed", "built", "sending")
 DEFER_REASONS = (
     "stale_edition",
+    "unreachable",
     "throttled",
     "quota",
     "breaker_open",
@@ -90,6 +91,7 @@ DEFER_REASONS = (
 )
 BATCH_OUTCOMES = (
     "sent",
+    "unreachable",
     "transient",
     "throttled",
     "quota",
@@ -164,11 +166,12 @@ class Counter:
 
 
 class Gauge:
-    __slots__ = ("_labels", "_metric", "name")
+    __slots__ = ("_labels", "_last", "_metric", "name")
 
     def __init__(self, name: str, text: str, /, **labels: Sequence[str]) -> None:
         self.name = name
         self._labels = _Labels(labels)
+        self._last = 0.0
 
         self._metric = prometheus_client.Gauge(
             name, text, tuple(labels), registry=_REGISTRY
@@ -182,12 +185,17 @@ class Gauge:
         checked = self._labels.checked(labels)
         metric = self._metric.labels(**checked) if checked else self._metric
         metric.set(value)
+        self._last = value
 
     def read_from(self, source: Callable[[], float]) -> None:
         """Asks for the value at each scrape, for what changes too often to be set. It
         may be asked on another thread."""
 
         self._metric.set_function(source)
+
+    @property
+    def last_set(self) -> float:
+        return self._last
 
 
 class Histogram:
@@ -298,6 +306,10 @@ DELIVERY_DEFERRED = Counter(
     "aid_delivery_deferred_total",
     "Deliveries put back for a reason that is not their own.",
     reason=DEFER_REASONS,
+)
+LAST_ENQUEUE_TIMESTAMP = Gauge(
+    "aid_last_enqueue_timestamp_seconds",
+    "When this worker last looked for due digests without a failure; 0 before that.",
 )
 LAST_TICK_TIMESTAMP = Gauge(
     "aid_last_tick_timestamp_seconds", "When this worker last finished a loop."
