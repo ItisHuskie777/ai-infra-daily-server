@@ -55,6 +55,8 @@ class PageLink(Model):
 class Page(Model):
     """What an article page says about itself and what its body links to."""
 
+    # Where it was in the end, after every redirect.
+    url: str
     title: str
     description: str
     text: str
@@ -234,6 +236,7 @@ def read_page(markup: str, *, base_url: str) -> Page:
         links = parser.links
 
     return Page(
+        url=base_url,
         title=_flat(parser.meta.get("og:title") or "".join(parser.title_parts)),
         description=_flat(
             parser.meta.get("og:description") or parser.meta.get("description") or ""
