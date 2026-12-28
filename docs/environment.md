@@ -3,7 +3,10 @@
 Every setting is an environment variable, read once at the start of a command by
 `app/settings.py`. A process is given only what its command uses. `aid config check` lists
 what is missing or malformed for each command and prints no value; `--command NAME` checks
-one. A command that lacks something ends with exit code 3.
+one. A command that lacks something ends with exit code 3. The check also reports names that are
+nearly a setting and values from the examples here, which do not stop a command from starting; with
+`--database` it asks the database for the version of the schema, for a synchronous standby
+(`deliver`) and for the minimum hold of an edition (`content`).
 
 A setting without a default is empty until it is set. **Required** marks the ones a command
 in the last column does not start without. A list is separated by commas. In a list of keys
@@ -23,6 +26,18 @@ takes a shorter list, in [operations/compose.md](operations/compose.md).
 | `DATABASE_POOL_MIN` | Connections kept open | `1` | serve, deliver, content, maintain, admin, import-legacy |
 | `DATABASE_POOL_MAX` | Most connections of one process. Four fifths of `max_connections` is the most all processes should add up to | `10` | serve, deliver, content, maintain, admin, import-legacy |
 
+`DATABASE_URL` for a server on a network ends in
+`?sslmode=verify-full&sslrootcert=/path/to/ca.crt`. The file has the certificate of the authority
+that signed the server's. It has to be named: no command looks into the system's list, and
+`sslrootcert=system` is not known here. Name one host, which follows the writable server. A
+connection to a standby is refused, whatever `target_session_attrs` says. A pooler in front has to
+keep a session together: PgBouncer in the mode `transaction` or `statement` is not supported, since
+the service sets limits for a session and `aid migrate` holds a lock in it.
+
+| Setting | What it does | Default | Read by |
+| --- | --- | --- | --- |
+| `DATABASE_REPLICATION` | What keeps a commit when the database server is lost. `synchronous`: a standby has it, which the workers check. `storage`: the volume of a managed service keeps a second copy, which nothing here can check. `none`: there is one server and no failover | `synchronous` | deliver |
+
 ## Keys
 
 | Setting | What it does | Default | Read by |
@@ -39,7 +54,7 @@ takes a shorter list, in [operations/compose.md](operations/compose.md).
 | `PUBLIC_BASE_URL` | Address readers open; every link in an email starts with it. `https`, or plain HTTP on loopback | **Required** | serve, deliver, import-legacy |
 | `API_HOST` | Address the server listens on | `127.0.0.1` | serve |
 | `API_PORT` | Port of the pages and the API | `8000` | serve |
-| `INTERNAL_PORT` | Port of `/metrics`, and of `/internal` in `serve`. Must differ from `API_PORT` | `9090` | serve, deliver |
+| `INTERNAL_PORT` | Port of `/metrics`, and of `/internal` in `serve`. Must differ from `API_PORT`. It is open on every address of the machine, whatever `API_HOST` says, since Prometheus is another machine: close it with a network policy or a firewall | `9090` | serve, deliver |
 | `TRUSTED_PROXIES` | Networks whose `X-Forwarded-For` is believed. List. Only the pods of the ingress, such as `192.0.2.0/24`: whoever is inside a listed network can claim any address, so never a whole private network | | serve |
 
 ## Accounts
@@ -69,6 +84,7 @@ takes a shorter list, in [operations/compose.md](operations/compose.md).
 | `EMAIL_FROM_TRANSACTIONAL` | Sender of login mail. Must be on another subdomain | **Required** | deliver |
 | `COMPANY_ADDRESS` | Postal address in the footer of each digest | **Required** | deliver |
 | `EMAIL_SENDS_PER_SECOND` | Messages per second over all workers | `50.0` | deliver |
+| `EMAIL_REQUESTS_PER_SECOND` | Requests per second the provider takes from the account. The workers together stay a tenth below it | `10.0` | deliver |
 | `TRANSACTIONAL_SHARE` | Part of that rate kept for login mail | `0.1` | deliver |
 | `EMAIL_BATCH_MAX_BYTES` | Largest request to the provider | `8000000` | deliver |
 
@@ -86,7 +102,7 @@ takes a shorter list, in [operations/compose.md](operations/compose.md).
 | `COMPLAINT_PAUSE_RATIO` | The same for complaints. At most `0.0008` | `0.0006` | deliver |
 | `CANARY_PERCENT` | Percentage of readers who get an edition first | `1.0` | deliver |
 | `CANARY_LEAD_MINUTES` | How much earlier those readers are due | `30` | deliver |
-| `CANARY_HOLD_MINUTES` | How long a new edition is held for all other readers. The row in `edition_rules` is the least, 30 minutes at first | `30` | content |
+| `CANARY_HOLD_MINUTES` | How long a new edition is held for all other readers. The database has a minimum of its own (`edition_rules`, 30 minutes at first), which `aid admin editions min-hold` sets. The longer one counts, and `aid config check --database` reports a difference | `30` | content |
 | `EDITION_MAX_AGE_HOURS` | Age above which a digest waits for a newer edition | `6` | deliver |
 | `EDITION_DEFER_MINUTES` | Longest such wait | `60` | deliver |
 | `EDITION_FALLBACK_MAX_AGE_HOURS` | Age above which an edition is not sent, even after the wait | `24` | deliver |

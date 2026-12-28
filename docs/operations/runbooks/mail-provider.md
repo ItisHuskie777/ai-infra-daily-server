@@ -1,7 +1,7 @@
 # The mail provider refuses, readers complain, login mail waits
 
 ```bash
-aid() { kubectl -n ai-infra-daily exec deploy/aid-api -- aid "$@"; }
+aid() { kubectl -n ai-infra-daily exec deploy/aid-operator -- aid "$@"; }
 ```
 
 ## Delivery is paused
@@ -10,8 +10,8 @@ Alerts `AidDeliveryPaused`, and before it `AidBouncesOrComplaintsRising`.
 
 Find out who set the flag:
 
-```sql
-SELECT name, value, updated_at, updated_by FROM system_flags;
+```bash
+aid admin status
 ```
 
 An operator: ask them. A worker (`aid deliver`): of the digests sent in the last 20 hours, or since
@@ -35,8 +35,7 @@ the provider's log only:
   remove them:
 
   ```bash
-  pod=$(kubectl -n ai-infra-daily get pods -l app.kubernetes.io/name=aid-api \
-    --field-selector=status.phase=Running -o jsonpath='{.items[0].metadata.name}')
+  pod=deploy/aid-operator
   kubectl -n ai-infra-daily exec -i "$pod" -- sh -c 'cat > /tmp/left.txt' < left.txt
   kubectl -n ai-infra-daily exec "$pod" -- \
     aid admin users deprovision --file /tmp/left.txt --actor <name>
@@ -56,15 +55,26 @@ aid admin resume delivery_paused --actor <name>
 Only digests sent after that count from then on. Events about the earlier ones may still come for
 hours and do not pause it again.
 
+If a fault, here or at the provider, reported many addresses as bounced, lift those of its time
+together (UTC), and remove them from the list of the provider as below. A reader whose subscription
+the bounce ended is subscribed again, but for one who left as well. Complaints are left out:
+
+```bash
+aid admin suppressions lift --reason hard_bounce \
+  --since 2026-12-24T08:00 --until 2026-12-24T09:30 --actor "$(whoami)"
+```
+
 An address suppressed by mistake, or one that works again, is on two lists. Remove it from both,
 or the provider goes on refusing it and the service suppresses it again:
 
 1. On the page "Suppressions" of the provider, for the whole account.
 2. `aid admin user unsuppress <email> --actor <name>`.
 
- A reader who was suspended can sign in
-after `aid admin user unsuspend <email> --actor <name>`. The digests start only when they sign up
-again and press "Subscribe". Both are written to the audit log.
+After temporary bounces the reader is still subscribed, and digests go on at once; without the
+command they do so when the hold ends. After a hard bounce or a complaint the reader is unsubscribed,
+and digests start only when they sign up again and press "Subscribe". The command says which it is. A
+reader who was suspended can sign in after `aid admin user unsuspend <email> --actor <name>`. Both are
+written to the audit log.
 
 Watch `aid_mail_unwelcome_level` for the next hour; at 1 the workers pause. If they do so again,
 leave it.
@@ -76,11 +86,12 @@ Gmail or Google Workspace stop getting digests.
 ## The provider refuses or is away
 
 Alert `AidBreakerOpen`. The workers stopped claiming for most of the last ten minutes, because the
-provider answered with 429 or 5xx, or not at all. They try again by themselves, and no attempt of a digest is used up.
+provider answered with 429, or several times in a row with 5xx or not at all. They try again by themselves, and no attempt of a digest is used up.
 
 - See `aid_email_provider_responses_total` by status, and the provider's status page.
 - 429 without an incident: something else uses the same account, `EMAIL_SENDS_PER_SECOND` is
-  above what was agreed, or `DELIVERY_WORKERS` is below the number of pods.
+  above what was agreed, `EMAIL_REQUESTS_PER_SECOND` is above the limit of the account, or
+  `DELIVERY_WORKERS` is below the number of pods.
 - 5xx or timeouts: wait. Batches whose outcome is open are repeated under the same key, and
   the provider sends them once. Restarting workers does not help.
 - There is no second provider. If it lasts beyond the cutoff, today's digests expire. Tell
@@ -94,6 +105,10 @@ Alert `AidProviderRefusesAccess`. Waiting does not mend this.
   longer verified. Check both on the provider's pages. A new key goes in by
   [secret-rotation.md](secret-rotation.md#resend_api_key). For the domain, compare the DNS
   records with [rollout.md](../rollout.md#gate-dns).
+- `not_authorised` with 400 or 422: the provider refused 20 batches in a row for what is in
+  them, or the key is malformed. The log line `The provider refuses every batch; sending stops
+  for a while.` has its `code`. Nobody is suppressed, and the digests wait until their cutoff.
+  If the key and the domain are right, look for a fault in what a release sends.
 - `quota`: the plan's volume is used up. Somebody with access to billing has to raise it.
   Login mail counts too, so nobody can sign in until then.
 
@@ -102,6 +117,9 @@ Alert `AidProviderRefusesAccess`. Waiting does not mend this.
 Alert `AidEmailConflict`. A batch was repeated under its key with other bytes. The provider
 refused it, so nothing was sent twice, and its digests are counted as sent. The first request
 may or may not have been accepted; the provider's log shows it under the key.
+
+A batch from which a reader was taken out, because they left before the repeat, ends in the same
+way on purpose: its error is `reader_left`, and it raises no alert.
 
 This must not happen, since a batch is repeated from the bytes that were stored. Open a bug
 with the row of `send_batches` (without `payload`), the release, and whether a deployment ran

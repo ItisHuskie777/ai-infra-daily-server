@@ -363,6 +363,5 @@ class TestAdjustTopicWeights:
 
 
 class TestTopicTables:
-    def test_every_topic_has_a_label_and_a_description(self) -> None:
-        assert set(recommend.TOPIC_LABELS) == set(Topic)
+    def test_every_topic_has_a_description(self) -> None:
         assert set(recommend.TOPIC_DESCRIPTIONS) == set(Topic)

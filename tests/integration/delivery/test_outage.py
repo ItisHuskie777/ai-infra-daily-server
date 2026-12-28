@@ -150,6 +150,14 @@ class TestBatchesThatAreOver:
 
 
 class TestAttempts:
+    async def test_a_digest_past_its_time_is_not_claimed_between_two_sweeps(
+        self, world: DeliveryWorld
+    ) -> None:
+        await _ready(world, 1)
+        await world.advance(hours=settings.DELIVERY_CUTOFF_HOURS)
+
+        assert await _claim(world) == []
+
     async def test_an_outage_that_takes_two_claims_ends_no_digest(
         self, world: DeliveryWorld
     ) -> None:
@@ -306,7 +314,100 @@ class TestAttempts:
         assert world.recipients == ["ann", "ben"]
 
 
+class TestRequeueing:
+    async def test_the_failed_digests_of_a_day_go_out_after_all(
+        self, world: DeliveryWorld
+    ) -> None:
+        """After a fault of this service, and never one that may have arrived."""
+
+        users = ("built", "failed", "gone", "late", "other-day", "unknown")
+
+        for user in users:
+            await world.add_user(user)
+
+        await world.add_edition()
+        await world.enqueue()
+
+        await world.database.execute(
+            "UPDATE deliveries SET state = 'failed', error = 'build_failed', "
+            "attempts = 5, lost_claims = 2, finished_at = app_now()"
+        )
+
+        for sql in (
+            "UPDATE deliveries SET state = 'unknown' WHERE user_id = 'unknown'",
+            "UPDATE deliveries SET state = 'built' WHERE user_id = 'built'",
+            "UPDATE deliveries SET expires_at = app_now() WHERE user_id = 'late'",
+            "UPDATE deliveries SET local_date = '2026-12-06' "
+            "WHERE user_id = 'other-day'",
+            "UPDATE users SET status = 'unsubscribed' WHERE id = 'gone'",
+        ):
+            await world.database.execute(sql)
+
+        async with world.database.atomic():
+            count = await world.context().deliveries.requeue_failed(delivery.DATE)
+
+        queued = await world.delivery("failed")
+        await world.deliver()
+
+        assert count == 2
+        assert (queued["attempts"], queued["lost_claims"]) == (0, 0)
+        assert (queued["error"], queued["finished_at"]) == (None, None)
+        assert "failed" in world.recipients
+        assert {"gone", "late", "other-day", "unknown"}.isdisjoint(world.recipients)
+        assert (await world.delivery("gone"))["state"] == "cancelled"
+
+
 class TestTheRate:
+    async def test_no_request_is_made_before_the_provider_allows_another(
+        self, world: DeliveryWorld, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Whatever the rate of messages: small batches meet this limit first."""
+
+        monkeypatch.setattr(settings, "EMAIL_REQUESTS_PER_SECOND", 0.01)
+        await _ready(world, 2)
+        await world.add_mail("login")
+        ctx = world.context()
+        stop = asyncio.Event()
+        asyncio.get_running_loop().call_later(0.3, stop.set)
+
+        await asyncio.gather(DigestLoop(ctx, stop).step(), OutboxLoop(ctx, stop).step())
+
+        assert world.email.batches.attempts == []
+        assert set((await world.states()).values()) == {"built"}
+
+    async def test_one_request_at_a_time_asks_whether_the_provider_is_back(
+        self, world: DeliveryWorld, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(settings, "EMAIL_BATCH_MAX_BYTES", 1)
+        await _ready(world, 6)
+        stop = asyncio.Event()
+        loop = DigestLoop(world.context(), stop)
+
+        for _ in range(3):
+            loop._breaker.failed(now=-100, asked_at=-100)
+
+        is_answered = asyncio.Event()
+        real = world.email.send_batch
+        asked = 0
+
+        async def slow(*args: object, **kwargs: object) -> object:
+            nonlocal asked
+            asked += 1
+            await is_answered.wait()
+
+            return await real(*args, **kwargs)  # type: ignore[arg-type]
+
+        monkeypatch.setattr(world.email, "send_batch", slow)
+        step = asyncio.create_task(loop.step())
+        await asyncio.wait({step}, timeout=0.5)
+        asked_while_probing = asked
+        is_answered.set()
+        await step
+        await loop.finish()
+
+        assert asked_while_probing == 1
+        assert asked > 1
+
     async def test_a_half_that_waited_for_the_rate_was_never_asked_for(
         self, world: DeliveryWorld, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -322,7 +423,7 @@ class TestTheRate:
             return False
 
         with monkeypatch.context() as patched:
-            patched.setattr(DigestLoop, "_wait_for_budget", stopped)
+            patched.setattr(DigestLoop, "_wait_for_turn", stopped)
             await loop.step()
 
         states = [batch["state"] for batch in await world.batches()]

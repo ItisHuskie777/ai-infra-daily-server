@@ -20,11 +20,12 @@ sources -> aid content -> edition -> aid deliver -> mail provider -> reader
 | Command | Kind of process | Database role |
 | --- | --- | --- |
 | `aid migrate` | Runs to its end before each release | `aid_migrator`, which owns the schema |
-| `aid serve` | Always running, any number | `aid_app` |
+| `aid serve` | Always running, any number | `aid_api`, which cannot change an edition or read a queued mail |
 | `aid deliver` | Always running, exactly `DELIVERY_WORKERS` of them | `aid_app` |
 | `aid content` | Once an hour | `aid_content`, which cannot read accounts or addresses, and deletes nothing |
 | `aid maintain` | Once a day | `aid_maintain` |
-| `aid admin`, `aid import-legacy` | An operator's shell | `aid_app` |
+| `aid admin`, `aid import-legacy` | An operator's shell | `aid_operator`, the only one that changes sources, editions and the minimum hold |
+| `psql` | A person who looks for a fault | `aid_readonly`, which sees no address |
 
 The commands share nothing but the database. PostgreSQL is the only engine of the service.
 SQLite implements the same interface for the tests.
@@ -80,15 +81,19 @@ request to the provider:
 
 1. **Enqueue.** A delivery is made for each active reader whose hour has come, once per reader
    and local day. A unique key makes that safe with many workers.
-2. **Claim and build.** A worker claims deliveries, takes the newest edition that is
-   released, and leaves out what the reader has received before. It chooses
-   by the reader's topics, keywords and sources, and stores what it chose. The first stories
-   come with a summary and the others as a line. When the HTML would be longer than 95 kB, the
-   stories that matter least to the reader are left out and not stored, so they can come the
-   next day. The text of each story is cleaned again here, and rendered once for all readers.
+2. **Claim and build.** A worker claims deliveries in the order in which they were due, takes
+   the newest edition that is released, and leaves out what the reader has received before. It
+   chooses by the reader's topics, keywords and sources, and stores what it chose. The first
+   stories come with a summary and the others as a line. When the HTML would be longer than 95 kB,
+   the stories that matter least to the reader are left out and not stored, so they can come the
+   next day. The text of each story is cleaned again here, and rendered once for all readers. When the
+   newest released edition is stale, one that is still held for the canary readers is used from
+   ten minutes after its publication on, but not before the least hold in `edition_rules`. That
+   is 30 minutes at first, so an operator has to lower it before a late edition comes sooner.
 3. **Send.** Up to 100 messages go to the provider under one idempotency key. The bytes are
    stored first, so a batch whose answer was lost is repeated as it was and the provider
-   sends it once.
+   sends it once. A reader who has left since is taken out of the repeat, and a batch with a
+   withdrawn story or edition is not repeated.
 4. **Login mail** goes through its own queue and has its own share of the rate.
 
 ```text
@@ -99,6 +104,18 @@ A delivery can also end as `skipped` (nothing new), `expired` (past its cutoff),
 `cancelled` (the reader left), `failed` or `unknown` (the provider never said). It goes back to
 `queued` when it has to wait: for a newer edition, for the provider, or for tomorrow's share
 of `DELIVERY_DAILY_CAP`.
+
+What the provider's answer means for a batch:
+
+| Answer | The batch |
+| --- | --- |
+| No connection, 429, a quota, a refused key | Was not accepted: it is taken apart, and its digests go into another one |
+| A message is refused | Was not accepted: halves find the message. It fails alone, once other mail was accepted, and its address is not suppressed |
+| 5xx, no answer, anything unclear | May have been accepted: it is asked for again under its key only, never in parts |
+| The key was used with other bytes | Was accepted: its digests end as `unknown` |
+
+After three failures in a row a worker waits, twice as long each time up to five minutes, and
+then asks with one request at a time. After 20 refusals in a row it stops for five minutes too.
 
 The workers pause the digests, or sign-up, when too many of the digests or of the account mails
 of the last 20 hours bounced or drew a complaint (`app/delivery/watch.py`). A mail counts by the
@@ -121,6 +138,9 @@ time it was sent, however late the provider reports on it.
   that of the account. The text of the consent has a version for each language.
 - Addresses that bounced or complained are kept as a keyed hash and get no more mail, also
   after the account is deleted. `aid admin user unsuppress` lifts that.
+- After a fault that suppressed many addresses, `lift_suppressions` lifts those of one reason and
+  time. It gives a subscription back only if the audit log says last that the suppression ended
+  it. Whoever unsubscribed, before or after, stays away, and a complaint is never lifted.
 - The webhook of the provider reports bounces, complaints and deliveries.
 
 | Path | For |
@@ -129,7 +149,7 @@ time it was sent, however late the provider reports on it.
 | `/feedback`, `/quiz`, `/unsubscribe` | Links in a digest |
 | `/api/me`, `/api/me/sources`, `/api/me/deliveries`, `/api/me/export` | The same as JSON |
 | `/webhooks/resend` | The mail provider |
-| `/healthz`, `/readyz` | The process is alive; the database answers and its schema fits |
+| `/healthz`, `/readyz` | The process is alive; the database can be written and its schema fits |
 | `/metrics`, `/internal/flags` | The internal port only |
 
 ## Safety of requests

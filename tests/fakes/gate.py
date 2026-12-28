@@ -64,6 +64,7 @@ from app.adapters.database import Dialect
 from app.adapters.database import ImplementsDatabase
 from app.adapters.database import Params
 from app.adapters.database import Row
+from app.adapters.database import ServerState
 from app.adapters.http import HttpResponse
 from app.context import StageContext
 from app.models import Source
@@ -537,6 +538,10 @@ class GatedDatabase(ImplementsDatabase):
     async def close(self) -> None:
         with self._gate.working():
             await self._inner.close()
+
+    @override
+    async def server_state(self) -> ServerState:
+        return await self._inner.server_state()
 
     @override
     async def execute(self, sql: str, params: Params = ()) -> int:

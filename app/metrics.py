@@ -82,6 +82,7 @@ DELIVERY_STATES = (
 OPEN_DELIVERY_STATES = ("queued", "claimed", "built", "sending")
 DEFER_REASONS = (
     "stale_edition",
+    "unreachable",
     "throttled",
     "quota",
     "breaker_open",
@@ -90,6 +91,7 @@ DEFER_REASONS = (
 )
 BATCH_OUTCOMES = (
     "sent",
+    "unreachable",
     "transient",
     "throttled",
     "quota",
@@ -102,6 +104,7 @@ BATCH_OUTCOMES = (
 EMAIL_EVENT_TYPES = ("delivered", "bounced_hard", "bounced_soft", "complained")
 FLAGS = ("delivery_paused", "publish_paused", "signup_paused")
 LEASES = ("content",)
+ODD_SOURCE_STATES = ("quarantined", "silent")
 MAIL_STREAMS = ("digest", "account")
 UNWELCOME_EVENTS = ("bounce", "complaint")
 MAIL_BUDGETS = ("sign_up", "login", "known_browser", "unsubscribe")
@@ -167,11 +170,12 @@ class Counter:
 
 
 class Gauge:
-    __slots__ = ("_labels", "_metric", "name")
+    __slots__ = ("_labels", "_last", "_metric", "name")
 
     def __init__(self, name: str, text: str, /, **labels: Sequence[str]) -> None:
         self.name = name
         self._labels = _Labels(labels)
+        self._last = 0.0
 
         self._metric = prometheus_client.Gauge(
             name, text, tuple(labels), registry=_REGISTRY
@@ -185,12 +189,17 @@ class Gauge:
         checked = self._labels.checked(labels)
         metric = self._metric.labels(**checked) if checked else self._metric
         metric.set(value)
+        self._last = value
 
     def read_from(self, source: Callable[[], float]) -> None:
         """Asks for the value at each scrape, for what changes too often to be set. It
         may be asked on another thread."""
 
         self._metric.set_function(source)
+
+    @property
+    def last_set(self) -> float:
+        return self._last
 
 
 class Histogram:
@@ -302,6 +311,10 @@ DELIVERY_DEFERRED = Counter(
     "Deliveries put back for a reason that is not their own.",
     reason=DEFER_REASONS,
 )
+LAST_ENQUEUE_TIMESTAMP = Gauge(
+    "aid_last_enqueue_timestamp_seconds",
+    "When this worker last looked for due digests without a failure; 0 before that.",
+)
 LAST_TICK_TIMESTAMP = Gauge(
     "aid_last_tick_timestamp_seconds", "When this worker last finished a loop."
 )
@@ -337,12 +350,24 @@ ACCOUNT_MAIL_LIMITED = Counter(
     "Requests for account mail that found an hourly budget spent.",
     budget=MAIL_BUDGETS,
 )
+ODD_SOURCES = Gauge(
+    "aid_odd_sources",
+    "Sources that rest after they broke a limit, or have had nothing new for long.",
+    state=ODD_SOURCE_STATES,
+)
 BREAKER_OPEN = Gauge("aid_breaker_open", "1 while this worker has stopped claiming.")
 OUTBOX_DEPTH = Gauge("aid_outbox_depth", "Transactional messages waiting.")
 OUTBOX_OLDEST_SECONDS = Gauge(
     "aid_outbox_oldest_seconds", "Age of the oldest waiting transactional message."
 )
 
+READY = Gauge(
+    "aid_ready", "1 when the API last told a readiness probe that it can serve."
+)
+DB_FAILOVER_UNSAFE = Gauge(
+    "aid_database_failover_unsafe",
+    "1 while a failover of the database would lose commits: no standby is synchronous.",
+)
 DB_POOL_IN_USE = Gauge("aid_db_pool_in_use", "Database connections in use.")
 DB_POOL_SIZE = Gauge("aid_db_pool_size", "Open database connections.")
 FLAG = Gauge("aid_flag", "1 while the system flag is set.", name=FLAGS)

@@ -14,10 +14,12 @@ groups:
       - record: aid:deliveries_on_time:increase2h
         expr: sum(increase(aid_delivery_lateness_seconds_bucket{le="2700.0"}[2h]))
 
+      # Three digests that were late or never came, so that a pilot of a few readers is
+      # covered too; `increase` does not give whole numbers.
       - alert: AidDigestObjectiveMissed
         expr: |
           aid:deliveries_on_time:increase2h / aid:deliveries_ended:increase2h < 0.99
-          and aid:deliveries_ended:increase2h > 500
+          and aid:deliveries_ended:increase2h - aid:deliveries_on_time:increase2h > 2.5
           unless on () max(max_over_time(aid_delivery_held_by_cap[2h])) == 1
         for: 5m
         labels:
@@ -191,6 +193,22 @@ groups:
           description: "Age: {{ $value | humanizeDuration }}."
           runbook: docs/operations/runbooks/edition-stale.md#the-edition-is-old
 
+      # The gate refuses a thin edition when the run is at fault and lets it pass when the news
+      # is few. This is for a person to see whether it judged well. 0 is a worker that has
+      # not read the figure yet.
+      - alert: AidEditionThin
+        expr: |
+          max(aid_edition_entries) > 0
+          and max(aid_edition_entries)
+            < 0.5 * quantile_over_time(0.5, max(aid_edition_entries)[2d:5m])
+        for: 15m
+        labels:
+          severity: ticket
+        annotations:
+          summary: The newest edition has less than half as many entries as usual.
+          description: "It has {{ $value }}."
+          runbook: docs/operations/runbooks/edition-stale.md#the-edition-is-thin
+
       # A run that lost its lease was first counted as abandoned, and has an alert below.
       - alert: AidContentRunsFailing
         expr: |
@@ -203,6 +221,26 @@ groups:
         annotations:
           summary: At least two content runs of the last three hours published nothing.
           runbook: docs/operations/runbooks/edition-stale.md#runs-end-without-an-edition
+
+      # One breach of the limits is over after 6 hours of rest. Longer means that the source
+      # broke them again; in the hour in which it is tried it does not count as resting.
+      - alert: AidSourceQuarantined
+        expr: max(max_over_time(aid_odd_sources{state="quarantined"}[2h])) > 0
+        for: 9h
+        labels:
+          severity: ticket
+        annotations:
+          summary: A source breaks the limits of the process that reads it each time.
+          runbook: docs/operations/runbooks/edition-stale.md#a-source-rests-or-is-silent
+
+      - alert: AidSourceSilent
+        expr: max(aid_odd_sources{state="silent"}) > 0
+        for: 2h
+        labels:
+          severity: ticket
+        annotations:
+          summary: A source answers and has published nothing for 60 days; it may have moved.
+          runbook: docs/operations/runbooks/edition-stale.md#a-source-rests-or-is-silent
 
       - alert: AidContentLeaseLost
         expr: max(increase(aid_lease_lost_total{name="content"}[1h])) > 0
@@ -328,3 +366,75 @@ groups:
         annotations:
           summary: Sign-up is paused.
           runbook: docs/operations/runbooks/service-unavailable.md#sign-up-is-paused
+
+  - name: aid-platform
+    rules:
+      # The number of `replicas` in deploy/k8s/base/deliver.yaml. Digests still go out, at
+      # half the rate, and nothing is left for the next failure.
+      - alert: AidDeliveryWorkerMissing
+        expr: count(up{job="aid-deliver"} == 1) < 2
+        for: 15m
+        labels:
+          severity: ticket
+        annotations:
+          summary: Fewer than two delivery workers have run for a quarter of an hour.
+          runbook: docs/operations/runbooks/digests-late.md#a-worker-is-stalled-or-gone
+
+      # The workers look every 30 seconds. While none of them can, nobody is given a digest
+      # and nothing waits, so AidDigestsWaiting is silent. A worker that never could shows 0.
+      - alert: AidDigestsNotQueued
+        expr: time() - max(aid_last_enqueue_timestamp_seconds{job="aid-deliver"}) > 600
+        for: 2m
+        labels:
+          severity: page
+        annotations:
+          summary: No worker has been able to look for due digests for ten minutes.
+          runbook: docs/operations/runbooks/digests-late.md#digests-are-not-queued
+
+      # The pods answer, so AidApiDown is silent, and the ingress sends them nobody.
+      - alert: AidApiNotReady
+        expr: max(aid_ready{job="aid-api"}) == 0
+        for: 2m
+        labels:
+          severity: page
+        annotations:
+          summary: No pod of the API is ready; nobody can sign in or unsubscribe.
+          runbook: docs/operations/runbooks/service-unavailable.md#no-pod-of-the-api-is-ready
+
+      - alert: AidDatabaseNotSynchronous
+        expr: max(aid_database_failover_unsafe{job="aid-deliver"}) == 1
+        for: 10m
+        labels:
+          severity: ticket
+        annotations:
+          summary: No standby is synchronous; a failover now would send digests twice.
+          runbook: docs/operations/runbooks/service-unavailable.md#no-standby-is-synchronous
+
+      # As a reader sees it: DNS, the certificate, the ingress and the page.
+      - alert: AidSiteUnreachable
+        expr: min(probe_success{job="aid-outside"}) == 0
+        for: 3m
+        labels:
+          severity: page
+        annotations:
+          summary: The site does not answer from outside the cluster.
+          runbook: docs/operations/runbooks/service-unavailable.md#the-site-is-not-reached-from-outside
+
+      - alert: AidOutsideProbeMissing
+        expr: absent(probe_success{job="aid-outside"})
+        for: 1h
+        labels:
+          severity: ticket
+        annotations:
+          summary: Nothing checks the site from outside the cluster.
+          runbook: docs/operations/runbooks/service-unavailable.md#the-site-is-not-reached-from-outside
+
+      - alert: AidCertificateExpiring
+        expr: min(probe_ssl_earliest_cert_expiry{job="aid-outside"}) - time() < 14 * 86400
+        for: 1h
+        labels:
+          severity: ticket
+        annotations:
+          summary: The certificate of the site ends within two weeks and was not renewed.
+          description: "Left: {{ $value | humanizeDuration }}."
+          runbook: docs/operations/runbooks/service-unavailable.md#the-site-is-not-reached-from-outside

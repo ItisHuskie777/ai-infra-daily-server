@@ -1,5 +1,8 @@
 import math
 
+# The way to the provider can bring two requests closer together than they were made.
+_SHARE_OF_REQUESTS = 0.9
+
 
 class SendBudget:
     """The share of the send rate one worker has, as a bucket that fills with time. It
@@ -34,44 +37,90 @@ class SendBudget:
 
 
 class Breaker:
-    """Stops a worker from asking a provider that is failing or has said to wait."""
+    """Stops a worker from asking a provider that is failing or has said to wait. One
+    failure among good answers says little, so only several in a row open it."""
 
-    __slots__ = ("_failures", "_open_until", "_refusals")
+    __slots__ = ("_failures", "_open_until", "_opened_at", "_refusals", "_throttles")
 
+    _FAILURES_IN_A_ROW = 3
     _FIRST_WAIT = 5.0
     _LONGEST_WAIT = 300.0
+    _LONGEST_THROTTLE = 60.0
     # One bad address in a full batch is found with eight refusals, between which other
     # halves are accepted. This many in a row mean that the messages are not at fault.
     _REFUSALS_IN_A_ROW = 20
+    # So many more open it again, until something is accepted.
+    _REFUSALS_AFTER_OPENING = 5
 
     def __init__(self) -> None:
         self._open_until = 0.0
+        self._opened_at = -math.inf
         self._failures = 0
         self._refusals = 0
+        self._throttles = 0
 
     def is_open(self, *, now: float) -> bool:
         return now < self._open_until
 
+    def seconds_open(self, *, now: float) -> float:
+        return max(0.0, self._open_until - now)
+
     @property
     def is_probing(self) -> bool:
-        """After a failure one batch at a time, until one is accepted."""
+        """After failures opened it: one request at a time until one is accepted."""
 
-        return self._failures > 0
+        return self._failures >= self._FAILURES_IN_A_ROW
+
+    def is_older(self, asked_at: float) -> bool:
+        """Whether a request was made before the last opening. What becomes of it says
+        nothing about the provider after that."""
+
+        return asked_at < self._opened_at
 
     def accepted(self) -> None:
         self._failures = 0
         self._refusals = 0
+        self._throttles = 0
 
-    def failed(self, *, now: float, wait: float | None = None) -> float:
-        """Returns for how long it stays open: as long as the provider asked, or twice
-        as long as the last time."""
+    def failed(
+        self, *, now: float, asked_at: float, wait: float | None = None
+    ) -> float:
+        """An error of the provider, or no answer. Returns how long to wait before the
+        same is asked again: as the provider said, or twice as long at each failure
+        after it has opened."""
+
+        if self.is_older(asked_at):
+            return max(self._FIRST_WAIT, self.seconds_open(now=now))
 
         self._failures += 1
-        doubled = self._FIRST_WAIT * 2 ** min(self._failures - 1, 10)
-        seconds = min(doubled, self._LONGEST_WAIT) if wait is None else max(wait, 1.0)
-        self._open_until = max(self._open_until, now + seconds)
 
-        return seconds
+        if wait is not None:
+            return self._open(now, wait)
+
+        if not self.is_probing:
+            return self._FIRST_WAIT
+
+        doublings = min(self._failures - self._FAILURES_IN_A_ROW, 10)
+
+        return self._open(now, min(self._FIRST_WAIT * 2**doublings, self._LONGEST_WAIT))
+
+    def throttled(self, *, now: float, asked_at: float, wait: float | None) -> float:
+        """The provider works and has had enough for now, so nothing is probed after
+        the time it asked for."""
+
+        if not self.is_older(asked_at):
+            self._throttles += 1
+
+        doubled = min(2.0 ** min(self._throttles, 10), self._LONGEST_THROTTLE)
+
+        return self._open(now, doubled if wait is None else wait)
+
+    def stopped(self, *, now: float, wait: float | None = None) -> float:
+        """Nothing will be accepted until somebody mends it."""
+
+        self._failures = max(self._failures, self._FAILURES_IN_A_ROW)
+
+        return self._open(now, self._LONGEST_WAIT if wait is None else wait)
 
     def refused(self, *, now: float) -> bool:
         """Notes a batch the provider refused for what is in it. True when so many were
@@ -82,10 +131,26 @@ class Breaker:
         if self._refusals < self._REFUSALS_IN_A_ROW:
             return False
 
-        self._refusals = 0
-        self.failed(now=now, wait=self._LONGEST_WAIT)
+        self._refusals -= self._REFUSALS_AFTER_OPENING
+        self.stopped(now=now)
 
         return True
+
+    def _open(self, now: float, seconds: float) -> float:
+        lasting = max(seconds, 1.0)
+        self._open_until = max(self._open_until, now + lasting)
+        self._opened_at = now
+
+        return lasting
+
+
+def request_budget(*, per_second: float, workers: int, now: float) -> SendBudget:
+    """The share one worker has of the requests the provider takes, whatever is in
+    them. None are saved up, so that no second has more than its share."""
+
+    return SendBudget(
+        per_second=per_second * _SHARE_OF_REQUESTS / workers, capacity=1, now=now
+    )
 
 
 def claim_size(*, per_second: float, claim_seconds: float, largest: int) -> int:

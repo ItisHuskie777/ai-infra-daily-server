@@ -1,8 +1,10 @@
 from collections.abc import Sequence
+from datetime import datetime
 from enum import StrEnum
 
 from app.adapters.database import ImplementsDatabase
 from app.repositories._common import placeholders
+from app.timestamps import to_iso
 
 _DAY_SECONDS = 86_400.0
 _ENDED_HOLDS_AT_ONCE = 100
@@ -13,7 +15,6 @@ class SuppressionReason(StrEnum):
     SOFT_BOUNCE = "soft_bounce"
     COMPLAINT = "complaint"
     INVALID_ADDRESS = "invalid_address"
-    MANUAL = "manual"
 
 
 class SuppressionRepository:
@@ -87,3 +88,17 @@ class SuppressionRepository:
         )
 
         return removed > 0
+
+    async def lift(
+        self, reason: SuppressionReason, *, since: datetime, until: datetime
+    ) -> set[str]:
+        """Removes those made in the time for the reason, and returns their hashes."""
+
+        rows = await self._db.execute_returning(
+            "DELETE FROM suppressions "
+            "WHERE reason = ? AND created_at >= ? AND created_at < ? "
+            "RETURNING email_hmac",
+            (reason, to_iso(since), to_iso(until)),
+        )
+
+        return {str(row["email_hmac"]) for row in rows}

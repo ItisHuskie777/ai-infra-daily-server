@@ -91,6 +91,7 @@ class TestOneClick:
                 keyrings=rotated,
             ),
             store=site.store,
+            operated=site.operated,
         )
 
         shown = await after.browser().get("/unsubscribe", params={"token": token})

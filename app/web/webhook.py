@@ -20,6 +20,7 @@ from app.repositories.users import UserStatus
 from app.result import OnSuccess
 from app.result import ServiceError
 from app.result import is_error
+from app.web import account
 from app.web import privacy
 from app.web.context import WebContext
 
@@ -194,9 +195,18 @@ async def _suppress(
     await ctx.suppressions.add(keys.mac(ctx.keys.email[0], email), reason)
 
     if user is not None:
-        await ctx.users.change_status(
+        has_ended = await ctx.users.change_status(
             user.id, UserStatus.UNSUBSCRIBED, only_from=(UserStatus.ACTIVE,)
         )
+
+        if has_ended:
+            await ctx.audit_log.add(
+                ctx.ids.new(),
+                actor="provider",
+                action=account.SUPPRESSED,
+                target=user.id,
+                detail={"reason": reason.value},
+            )
 
         await ctx.deliveries.cancel_open(user.id)
 

@@ -182,6 +182,7 @@ def _environments(
 
     if not is_limited:
         deliver["EMAIL_SENDS_PER_SECOND"] = "10000"
+        deliver["EMAIL_REQUESTS_PER_SECOND"] = "1000"
 
     return stage.environments | {"deliver": deliver}
 

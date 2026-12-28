@@ -302,8 +302,7 @@ CREATE TABLE rate_limits (
 CREATE TABLE suppressions (
   email_hmac TEXT COLLATE "C" NOT NULL PRIMARY KEY,
   reason TEXT COLLATE "C" NOT NULL
-    CHECK (reason IN ('hard_bounce', 'soft_bounce', 'complaint', 'invalid_address',
-      'manual')),
+    CHECK (reason IN ('hard_bounce', 'soft_bounce', 'complaint', 'invalid_address')),
   created_at TEXT COLLATE "C" NOT NULL,
   -- Set for a hold after soft bounces, which stops digests only. NULL is for good.
   expires_at TEXT COLLATE "C"
@@ -351,8 +350,12 @@ CREATE TABLE deliveries (
   finished_at TEXT COLLATE "C",
   UNIQUE (user_id, local_date)
 );
-CREATE INDEX deliveries_open ON deliveries (available_at)
+CREATE INDEX deliveries_open ON deliveries (due_at, id)
   WHERE state IN ('queued', 'claimed', 'built');
+-- Digests that may be what killed their workers. There are none on most days, and each
+-- claim looks for them first.
+CREATE INDEX deliveries_suspect ON deliveries (due_at, id)
+  WHERE state IN ('queued', 'claimed', 'built') AND lost_claims >= 1;
 CREATE INDEX deliveries_batch ON deliveries (batch_id);
 
 CREATE TABLE send_batches (
@@ -455,3 +458,4 @@ CREATE TABLE audit_log (
   detail_json TEXT COLLATE "C" NOT NULL DEFAULT '{}',
   created_at TEXT COLLATE "C" NOT NULL
 );
+CREATE INDEX audit_log_target ON audit_log (target, created_at);
