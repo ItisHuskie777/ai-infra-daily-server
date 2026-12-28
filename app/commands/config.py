@@ -15,6 +15,16 @@ from app.web import readiness
 
 _MINUTE = timedelta(minutes=1)
 _COMMANDS: tuple[Command, ...] = tuple(settings.REQUIRED)
+# As `deploy/postgres/roles.sh` makes them.
+_ROLES: dict[Command, str] = {
+    "migrate": "aid_migrator",
+    "serve": "aid_api",
+    "deliver": "aid_app",
+    "content": "aid_content",
+    "maintain": "aid_maintain",
+    "admin": "aid_operator",
+    "import-legacy": "aid_operator",
+}
 
 
 def configure(parser: argparse.ArgumentParser) -> None:
@@ -50,6 +60,19 @@ def configure(parser: argparse.ArgumentParser) -> None:
 async def _look_at(database: ImplementsDatabase, checked: list[Command]) -> list[str]:
     state = await database.server_state()
     problems: list[str] = []
+    roles = {_ROLES[command] for command in checked}
+
+    # One address cannot be right for commands with different roles.
+    if len(roles) == 1 and state.role not in roles:
+        problems.append(
+            f"the address signs in as {state.role}, and this command runs as "
+            f"{roles.pop()}"
+        )
+
+    if not await database.confirms_commits():
+        problems.append(
+            "it confirms no commit within seconds; its synchronous standby may be away"
+        )
 
     if "deliver" in checked and failover.loses_commits(state):
         problems.append(

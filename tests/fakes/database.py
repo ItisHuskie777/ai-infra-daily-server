@@ -215,6 +215,10 @@ class FaultyDatabase(ImplementsDatabase):
         return await self._inner.server_state()
 
     @override
+    async def confirms_commits(self) -> bool:
+        return await self._inner.confirms_commits()
+
+    @override
     async def migrate(self, directory: Path) -> OnSuccess[list[str]]:
         return await self._inner.migrate(directory)
 

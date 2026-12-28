@@ -36,7 +36,7 @@ the service sets limits for a session and `aid migrate` holds a lock in it.
 
 | Setting | What it does | Default | Read by |
 | --- | --- | --- | --- |
-| `DATABASE_REPLICATION` | What keeps a commit when the database server is lost. `synchronous`: a standby has it, which the workers check. `storage`: the volume of a managed service keeps a second copy, which nothing here can check. `none`: there is one server and no failover | `synchronous` | deliver |
+| `DATABASE_REPLICATION` | What keeps a commit when the database server is lost. `synchronous`: a standby has it, which the workers check. `storage`: the volume of a managed service keeps a second copy, which nothing here can check. `none`: there is one server and no failover. The commands of the operator take it for `aid admin status` | `synchronous` | deliver, admin, import-legacy |
 
 ## Keys
 

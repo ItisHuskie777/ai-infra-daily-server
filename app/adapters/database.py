@@ -54,6 +54,8 @@ class ServerState(NamedTuple):
     is_writable: bool
     # Whether a commit waits until a standby has it too.
     replicates_synchronously: bool
+    # The database role of this connection; empty on SQLite, which has none.
+    role: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -211,6 +213,12 @@ class ImplementsDatabase(ABC):
         so that the next statement can reach the one that took its place."""
 
     @abstractmethod
+    async def confirms_commits(self) -> bool:
+        """Commits something that no table shows, and says whether the server confirmed
+        it within seconds. With its synchronous standby away a server answers every
+        read and confirms nothing."""
+
+    @abstractmethod
     async def migrate(self, directory: Path) -> OnSuccess[list[str]]:
         """Applies every `*.sql` file not yet recorded, in name order, each in its own
         transaction unless its first line says otherwise; returns the names applied.
@@ -360,7 +368,13 @@ class SqliteDatabase(ImplementsDatabase):
     async def server_state(self) -> ServerState:
         await self.fetch_one("SELECT 1")
 
-        return ServerState(is_writable=True, replicates_synchronously=False)
+        return ServerState(is_writable=True, replicates_synchronously=False, role="")
+
+    @override
+    async def confirms_commits(self) -> bool:
+        """There is no other server to wait for."""
+
+        return True
 
     @override
     async def migrate(self, directory: Path) -> OnSuccess[list[str]]:

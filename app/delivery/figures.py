@@ -82,6 +82,9 @@ class FiguresLoop:
             await pause(self._stop, self._ctx.timings.figures)
 
     async def refresh(self) -> None:
+        # First: while commits hang, what follows can fail for want of a connection.
+        confirms = await self._ctx.database.confirms_commits()
+        metrics.DB_COMMITS_HANG.set(int(not confirms))
         now = await self._ctx.database.now()
         await self._read_queues(now)
         await self._read_content(now)

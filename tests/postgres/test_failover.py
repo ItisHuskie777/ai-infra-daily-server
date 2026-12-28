@@ -1,6 +1,7 @@
 """What a failover of the database costs, with a real standby. Each test starts two
 servers of its own, whatever `TEST_DATABASE_URL` says, so all of them are slow."""
 
+import argparse
 import asyncio
 import subprocess
 from collections import Counter
@@ -12,7 +13,11 @@ from pathlib import Path
 import asyncpg
 import pytest
 
+from app import settings
 from app.adapters.postgres import PostgresDatabase
+from app.commands import config
+from app.repositories.system_flags import SystemFlag
+from app.repositories.system_flags import SystemFlagRepository
 from app.repositories.users import UserRepository
 from tests.fakes import delivery
 from tests.fakes import standby
@@ -97,6 +102,37 @@ class TestReadOnlyServer:
             await database.connect()
 
         await database.close()
+
+
+async def test_a_standby_that_is_away_holds_every_commit_and_is_noticed(
+    pair: Pair, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    primary, _ = await _make_database(pair)
+    await pair.make_synchronous()
+    monkeypatch.setattr(settings, "DATABASE_URL", f"{primary}?role=aid_operator")
+    check = argparse.Namespace(checked=["admin"], database=True, allow_examples=True)
+    database = PostgresDatabase(primary, command_timeout_seconds=1)
+
+    assert await database.confirms_commits()
+    assert await config.run(check) == 0
+
+    await pair.stop_replicating()
+
+    assert not await database.confirms_commits()
+    assert await config.run(check) == 3
+    assert "it confirms no commit" in capsys.readouterr().out
+
+    # What docs/operations/runbooks/service-unavailable.md says about a pause.
+    flags = SystemFlagRepository(database)
+
+    with pytest.raises(TimeoutError):
+        await flags.change(SystemFlag.DELIVERY_PAUSED, is_set=True, actor="somebody")
+
+    assert await flags.is_set(SystemFlag.DELIVERY_PAUSED)
+    await stores.run(primary, "ALTER SYSTEM SET synchronous_standby_names = ''")
+    await stores.run(primary, "SELECT pg_reload_conf()")
+    assert await database.confirms_commits()
+    await database.close()
 
 
 @pytest.mark.parametrize("is_synchronous", [True, False])

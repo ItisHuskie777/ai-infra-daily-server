@@ -544,6 +544,10 @@ class GatedDatabase(ImplementsDatabase):
         return await self._inner.server_state()
 
     @override
+    async def confirms_commits(self) -> bool:
+        return await self._inner.confirms_commits()
+
+    @override
     async def execute(self, sql: str, params: Params = ()) -> int:
         await self._gate.passage(_statement(sql), lane=DATABASE_LANE)
 
