@@ -189,6 +189,15 @@ RECORDS: tuple[Record, ...] = (
     Record(
         "app.adapters.email",
         "warning",
+        "Email provider took too long to finish its answer.",
+        {},
+        "The answer did not end in time. The batch may have been accepted, so it is "
+        "asked for again under its key.",
+        "anomaly",
+    ),
+    Record(
+        "app.adapters.email",
+        "warning",
         "Email provider accepted a batch without an id per message.",
         {
             "messages": "number of messages in the batch",
@@ -870,6 +879,14 @@ RECORDS: tuple[Record, ...] = (
         "The provider refuses the account mails; they wait.",
         {"error": "the EmailError", "wait_seconds": "time until the next attempt"},
         "The key or the transactional domain was refused.",
+        "anomaly",
+    ),
+    Record(
+        "app.delivery.outbox",
+        "error",
+        "The provider refuses every account mail; they wait.",
+        {},
+        "Twenty in a row were refused as messages, so the fault is not in one of them.",
         "anomaly",
     ),
     Record(

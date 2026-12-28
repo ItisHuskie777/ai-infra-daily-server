@@ -379,17 +379,20 @@ class TestRepairs:
 
         period = "--since 2026-12-24T08:00 --until 2026-12-24T10:00+01:00"
 
-        assert await _run(site, f"suppressions lift --reason hard_bounce {period}") == 0
+        command = f"suppressions lift --reason hard_bounce {period}"
+        assert await _run(site, command) == 1
+        assert "EMAIL_HMAC_KEYS" in capsys.readouterr().out
+
+        assert await _run(site, command, keyrings=site.ctx.keys) == 0
 
         said = capsys.readouterr().out
-        assert "1 address(es) may get mail again" in said
-        assert "sign up again" in said
+        assert "1 address(es) may get mail again, and 0 reader(s)" in said
 
         assert await site.store.fetch_all(
             "SELECT email_hmac FROM suppressions ORDER BY email_hmac"
         ) == [{"email_hmac": "later"}, {"email_hmac": "other"}]
 
-        assert await _audit(site) == [("ops", "suppressions.lift", "hard_bounce")]
+        assert await _audit(site) == [("ops", "suppressions.lift", None)]
 
 
 class TestLeavers:

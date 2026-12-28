@@ -56,7 +56,8 @@ Only digests sent after that count from then on. Events about the earlier ones m
 hours and do not pause it again.
 
 If a fault, here or at the provider, reported many addresses as bounced, lift those of its time
-together (UTC), and remove them from the list of the provider as below. Complaints are left out:
+together (UTC), and remove them from the list of the provider as below. A reader whose subscription
+the bounce ended is subscribed again, but for one who left as well. Complaints are left out:
 
 ```bash
 aid admin suppressions lift --reason hard_bounce \

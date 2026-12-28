@@ -267,8 +267,7 @@ CREATE TABLE rate_limits (
 CREATE TABLE suppressions (
   email_hmac TEXT NOT NULL PRIMARY KEY,
   reason TEXT NOT NULL
-    CHECK (reason IN ('hard_bounce', 'soft_bounce', 'complaint', 'invalid_address',
-      'manual')),
+    CHECK (reason IN ('hard_bounce', 'soft_bounce', 'complaint', 'invalid_address')),
   created_at TEXT NOT NULL,
   expires_at TEXT
 );

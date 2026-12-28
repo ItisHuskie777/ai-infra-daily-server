@@ -33,6 +33,7 @@ from app.result import OnSuccess
 from app.result import is_error
 from app.web import account
 from app.web import context
+from app.web import lifting
 from app.web.context import WebContext
 
 type _Actions = argparse._SubParsersAction[argparse.ArgumentParser]
@@ -610,27 +611,23 @@ async def _requeue(ctx: WebContext, args: argparse.Namespace) -> int:
 
 
 async def _lift(ctx: WebContext, args: argparse.Namespace) -> int:
-    reason = SuppressionReason(args.reason)
+    if len(ctx.keys.email) == 0:
+        return _failed("EMAIL_HMAC_KEYS is needed to find the readers")
 
-    async with ctx.database.atomic():
-        count = await ctx.suppressions.lift(reason, since=args.since, until=args.until)
+    lifted = await lifting.lift_suppressions(
+        ctx,
+        SuppressionReason(args.reason),
+        since=args.since,
+        until=args.until,
+        actor=args.actor,
+    )
 
-        await ctx.audit_log.add(
-            ctx.ids.new(),
-            actor=args.actor,
-            action="suppressions.lift",
-            target=reason,
-            detail={
-                "count": count,
-                "since": args.since.isoformat(),
-                "until": args.until.isoformat(),
-            },
-        )
+    if is_error(lifted):
+        return _failed("a complaint is the word of a reader and is not lifted here")
 
     return _done(
-        f"{count} address(es) may get mail again; a reader whom the bounce "
-        "unsubscribed gets digests only after they sign up again and confirm, and "
-        "the provider has a list of its own"
+        f"{lifted.addresses} address(es) may get mail again, and {lifted.readers} "
+        "reader(s) are subscribed again; the provider has a list of its own"
     )
 
 

@@ -215,7 +215,7 @@ class TestApiRole:
             "UPDATE editions SET state = 'published'",
             "UPDATE edition_entries SET unpublished = 0",
             "DELETE FROM users",
-            "SELECT id FROM audit_log",
+            "SELECT actor FROM audit_log",
             "CREATE TABLE mine (v TEXT)",
         ],
     )
@@ -416,6 +416,7 @@ _WORKER_RIGHTS = {
         "deliveries",
         "edition_entries",
         "edition_pairs",
+        "edition_rules",
         "editions",
         "email_events",
         "event_summaries",

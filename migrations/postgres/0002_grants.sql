@@ -42,13 +42,14 @@ GRANT SELECT (id, kind, user_id, email, state, created_at, expires_at), INSERT, 
 -- The address of a feed can contain a key.
 GRANT SELECT (id, name, category, language, enabled) ON sources TO aid_api;
 GRANT SELECT ON event_summaries TO aid_api;
-GRANT INSERT ON audit_log TO aid_api;
+-- For the export of a reader, and for what ended their subscription. Not who did it.
+GRANT SELECT (id, action, target, created_at), INSERT ON audit_log TO aid_api;
 
 -- The delivery workers. They see the readers and change none, and see no session and no
 -- link that lets somebody sign in, but for the mails they send.
 GRANT SELECT ON
   users, user_sources, suppressions, event_summaries, editions, edition_entries,
-  edition_pairs, runs, source_runs, email_events, rate_limits
+  edition_pairs, edition_rules, runs, source_runs, email_events, rate_limits
 TO aid_app;
 GRANT SELECT (id, enabled) ON sources TO aid_app;
 GRANT SELECT, INSERT, UPDATE ON deliveries, send_batches, system_flags TO aid_app;
