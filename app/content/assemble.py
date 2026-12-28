@@ -1,6 +1,8 @@
 from collections.abc import Mapping
 from collections.abc import Sequence
+from collections.abc import Set
 from datetime import datetime
+from datetime import timedelta
 
 import numpy
 
@@ -17,14 +19,18 @@ from app.models import Source
 from app.models import StoredItem
 from app.models import TakeView
 from app.models import Thread
+from app.pipeline import _items
 from app.pipeline import recommend
 from app.pipeline import render
 from app.pipeline.render import WebLink
 from app.repositories.editions import EditionEntry
+from app.repositories.editions import EditionPair
 from app.repositories.event_summaries import StoredSummary
+from app.repositories.events import ToldEvent
 from app.vectors import Vector
 
 _NEUTRAL_WEIGHT = 1.0
+_PAPERS = "\x00papers"
 
 
 def _link_of(placement: DigestEventPlacement, summary: StoredSummary) -> WebLink | None:
@@ -94,7 +100,10 @@ def _signals(
             for id_ in source_ids
         },
         coverage_factor=recommend.coverage_boost(len(source_ids)),
-        substance_factor=recommend.substance(sum(len(item.text) for item in items)),
+        substance_factor=recommend.substance(
+            sum(len(item.text) for item in items),
+            has_primary=recommend.has_primary(items),
+        ),
         published_at=max(item.published_at for item in items),
         item_kinds={item.id: item.kind for item in items},
         keywords_text=pool.keywords_text(
@@ -161,18 +170,103 @@ def create_entries(
     ]
 
 
-def similar_pairs(vectors: Mapping[str, Vector]) -> list[tuple[str, str]]:
-    """The entries close enough to tell one story, each pair once in id order."""
+def told_by(
+    placements: Sequence[DigestEventPlacement], vectors: Mapping[str, Vector]
+) -> list[ToldEvent]:
+    """The entries of this edition as those of earlier ones are read from the store."""
 
-    ids = sorted(vectors)
+    told: list[ToldEvent] = []
 
-    if len(ids) < 2:
+    for placement in placements:
+        vector = vectors.get(placement.event.id)
+
+        if vector is None:
+            continue
+
+        items = _ordered_items(placement)
+        reports = [i for i in items if i.kind in _items.REPORT_KINDS] or items
+        times = [item.published_at for item in reports]
+
+        told.append(
+            ToldEvent(
+                event_id=placement.event.id,
+                vector=vector,
+                source_ids=frozenset(item.source_id for item in items),
+                first_report_at=min(times),
+                last_report_at=max(times),
+            )
+        )
+
+    return told
+
+
+def _is_follow_up(first: ToldEvent, second: ToldEvent) -> bool:
+    """Whether the later of the two is news to those who had the earlier one. Vectors
+    cannot tell a late report from a new turn of the story, but a new turn is reported
+    by many at once and after the reports of the first have ended."""
+
+    earlier, later = sorted((first, second), key=lambda event: event.first_report_at)
+    quiet = timedelta(hours=settings.FOLLOW_UP_AFTER_HOURS)
+
+    return (
+        len(later.source_ids) >= settings.FOLLOW_UP_MIN_SOURCES
+        and later.first_report_at >= earlier.last_report_at + quiet
+    )
+
+
+def _origin(event: ToldEvent, paper_sources: Set[str]) -> str | None:
+    """The one source of the event, all paper feeds being one, or None."""
+
+    origins = {
+        _PAPERS if source_id in paper_sources else source_id
+        for source_id in event.source_ids
+    }
+
+    return origins.pop() if len(origins) == 1 else None
+
+
+def pairs_of(
+    current: Sequence[ToldEvent],
+    earlier: Sequence[ToldEvent],
+    *,
+    paper_sources: Set[str],
+) -> list[EditionPair]:
+    """The entries close enough to stand for each other, each pair once in id order,
+    and with them the events of earlier editions whose story an entry repeats. Two
+    papers, or two posts of one source, are alike in their manner; they have to be
+    closer than that to be one story."""
+
+    if len(current) == 0:
         return []
 
-    matrix = numpy.stack([vectors[id_] for id_ in ids])
-    close = matrix @ matrix.T >= settings.REDUNDANCY_SIMILARITY_THRESHOLD
+    own = {event.event_id for event in current}
+    others = [*current, *(event for event in earlier if event.event_id not in own)]
 
-    return [
-        (ids[first], ids[second])
-        for first, second in numpy.argwhere(numpy.triu(close, k=1))
-    ]
+    close = (
+        numpy.stack([event.vector for event in current])
+        @ numpy.stack([event.vector for event in others]).T
+    )
+
+    origins = [_origin(event, paper_sources) for event in others]
+    pairs: list[EditionPair] = []
+
+    for row, column in numpy.argwhere(
+        close >= settings.REDUNDANCY_SIMILARITY_THRESHOLD
+    ):
+        # An entry meets each other entry twice, and itself once.
+        if column <= row:
+            continue
+
+        first, second = current[row], others[column]
+        has_one_origin = origins[row] is not None and origins[row] == origins[column]
+
+        is_repeat = (
+            not has_one_origin
+            or close[row, column] >= settings.SAME_ORIGIN_SIMILARITY_THRESHOLD
+        ) and not _is_follow_up(first, second)
+
+        if is_repeat or column < len(current):
+            event_a, event_b = sorted((first.event_id, second.event_id))
+            pairs.append(EditionPair(event_a, event_b, is_repeat))
+
+    return sorted(pairs)

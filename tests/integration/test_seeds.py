@@ -12,6 +12,7 @@ from app.models import SOURCE_WEIGHT_MIN
 from app.models import RssConfig
 from app.models import SourceCategory
 from app.sources import registry
+from tests.fakes.http import TableHttp
 from tests.fakes.world import World
 from tests.fakes.world import build_world
 
@@ -30,10 +31,11 @@ class TestDefaultSources:
         assert len(ids) >= 40
 
     def test_every_kind_has_an_adapter(self) -> None:
-        kinds = {source.kind for source in SOURCES}
+        adapters = registry.create_adapters(TableHttp(), known=())
 
-        assert kinds <= {*registry.ADAPTERS, "reddit"}
-        assert all(kind == adapter.kind for kind, adapter in registry.ADAPTERS.items())
+        assert {source.kind for source in SOURCES} <= set(adapters)
+        assert set(adapters) == set(source_policy.create_adapters())
+        assert all(kind == adapter.kind for kind, adapter in adapters.items())
 
     def test_every_weight_is_inside_the_range_and_follows_the_category(self) -> None:
         by_category = {
@@ -59,7 +61,7 @@ class TestDefaultSources:
 
         for url in feeds:
             parts = urlsplit(url)
-            assert parts.scheme in {"http", "https"}
+            assert parts.scheme == "https"
             assert parts.hostname
 
     def test_no_source_needs_the_login_of_a_person(self) -> None:

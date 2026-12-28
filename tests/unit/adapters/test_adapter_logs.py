@@ -291,7 +291,7 @@ class TestHttpPost:
 
         answer = await client_over(handler).post_json("https://api.example/emails", {})
 
-        assert answer is HttpError.NETWORK
+        assert answer is HttpError.UNREACHABLE
 
         assert logs.interface_record(caplog, "HTTP request failed.") == {
             "url": "https://api.example/emails"

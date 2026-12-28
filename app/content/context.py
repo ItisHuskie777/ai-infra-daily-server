@@ -4,7 +4,6 @@ from dataclasses import dataclass
 from typing import Self
 
 from app import settings
-from app.adapters import browser
 from app.adapters import clock
 from app.adapters import embeddings
 from app.adapters import http
@@ -54,7 +53,6 @@ class ContentContext:
     http: ImplementsHttp
     llm: MeteredLlm
     embeddings: ImplementsEmbeddings
-    # None when no source that needs one may be used.
     browser: ImplementsBrowser | None
     clock: ImplementsClock
     ids: ImplementsIds
@@ -147,9 +145,10 @@ def default(connect: Callable[[], ImplementsDatabase]) -> ContentContext:
         ),
         tokens=tokens,
         embeddings=embeddings.default(),
-        browser=browser.default() if source_policy.cookies_in_use() else None,
+        # A source that needs one starts it in the process that reads the source.
+        browser=None,
         clock=clock.default(),
         ids=ids.default(),
-        adapters=source_policy.create_adapters(http_client),
+        adapters=source_policy.create_adapters(),
         connect=connect,
     )

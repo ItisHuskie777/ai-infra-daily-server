@@ -122,7 +122,7 @@ def fetch(body: bytes | str, **source: object) -> list[SourceItem] | FetchError:
 def expected_items(feed: list[Entry]) -> list[tuple[str, str, datetime, str]]:
     return [
         (
-            normalise.item_id_for(normalise.canonicalise_url(link)),
+            normalise.item_id_for(normalise.canonicalise_url(link), origin="alpha"),
             title,
             EXPECTED_DATE[date] or START,
             body,

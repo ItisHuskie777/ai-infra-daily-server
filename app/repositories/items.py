@@ -57,6 +57,16 @@ class ImplementsItemRepository(ABC):
     async def find_by_ids(self, ids: Sequence[str]) -> list[StoredItem]: ...
 
     @abstractmethod
+    async def list_by_addresses(
+        self, canonical_urls: Sequence[str]
+    ) -> list[StoredItem]:
+        """All that any source says is at one of the addresses."""
+
+    @abstractmethod
+    async def list_addresses(self, source_id: str, *, limit: int) -> list[str]:
+        """The canonical addresses of the newest items of the source."""
+
+    @abstractmethod
     async def list_unembedded(self, *, limit: int) -> list[StoredItem]: ...
 
     @abstractmethod
@@ -73,6 +83,12 @@ class ImplementsItemRepository(ABC):
 
     @abstractmethod
     async def list_by_event(self, event_id: str) -> list[StoredItem]: ...
+
+    @abstractmethod
+    async def list_by_events(
+        self, event_ids: Sequence[str]
+    ) -> dict[str, list[StoredItem]]:
+        """By event, each in the order of `list_by_event`."""
 
     @abstractmethod
     async def assign_event(self, item_ids: Sequence[str], event_id: str) -> None: ...
@@ -151,6 +167,34 @@ class ItemRepository(ImplementsItemRepository):
         return [by_id[item_id] for item_id in ids if item_id in by_id]
 
     @override
+    async def list_by_addresses(
+        self, canonical_urls: Sequence[str]
+    ) -> list[StoredItem]:
+        found: list[StoredItem] = []
+
+        for chunk in id_lists(canonical_urls):
+            rows = await self._db.fetch_all(
+                f"SELECT {_COLUMNS} FROM items "  # nosec B608
+                f"WHERE canonical_url IN ({placeholders(len(chunk))}) "
+                "ORDER BY published_at, source_id, id",
+                chunk,
+            )
+
+            found.extend(to_stored_item(row) for row in rows)
+
+        return found
+
+    @override
+    async def list_addresses(self, source_id: str, *, limit: int) -> list[str]:
+        rows = await self._db.fetch_all(
+            "SELECT canonical_url FROM items WHERE source_id = ? "
+            "ORDER BY published_at DESC, id LIMIT ?",
+            (source_id, limit),
+        )
+
+        return [str(row["canonical_url"]) for row in rows]
+
+    @override
     async def list_unembedded(self, *, limit: int) -> list[StoredItem]:
         rows = await self._db.fetch_all(
             f"SELECT {_COLUMNS} FROM items WHERE embedding IS NULL "  # nosec B608
@@ -182,7 +226,7 @@ class ItemRepository(ImplementsItemRepository):
         )
 
         return [
-            EmbeddedItem(to_stored_item(row), _to_vector(row["embedding"]))
+            EmbeddedItem(to_stored_item(row), to_vector(row["embedding"]))
             for row in rows
         ]
 
@@ -193,7 +237,7 @@ class ItemRepository(ImplementsItemRepository):
             (item_id,),
         )
 
-        return None if row is None else _to_vector(row["embedding"])
+        return None if row is None else to_vector(row["embedding"])
 
     @override
     async def list_by_event(self, event_id: str) -> list[StoredItem]:
@@ -204,6 +248,25 @@ class ItemRepository(ImplementsItemRepository):
         )
 
         return [to_stored_item(row) for row in rows]
+
+    @override
+    async def list_by_events(
+        self, event_ids: Sequence[str]
+    ) -> dict[str, list[StoredItem]]:
+        found: dict[str, list[StoredItem]] = {}
+
+        for chunk in id_lists(event_ids):
+            rows = await self._db.fetch_all(
+                f"SELECT {_COLUMNS} FROM items "  # nosec B608
+                f"WHERE event_id IN ({placeholders(len(chunk))}) "
+                "ORDER BY published_at, source_id, id",
+                chunk,
+            )
+
+            for row in rows:
+                found.setdefault(str(row["event_id"]), []).append(to_stored_item(row))
+
+        return found
 
     @override
     async def assign_event(self, item_ids: Sequence[str], event_id: str) -> None:
@@ -264,5 +327,5 @@ def to_stored_item(row: Row) -> StoredItem:
     )
 
 
-def _to_vector(blob: object) -> Vector:
+def to_vector(blob: object) -> Vector:
     return numpy.frombuffer(bytes(blob), dtype="<f4").astype(numpy.float32)  # type: ignore[call-overload]  # The column is a BLOB.

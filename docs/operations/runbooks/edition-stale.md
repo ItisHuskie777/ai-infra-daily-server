@@ -47,7 +47,7 @@ Alert `AidContentRunsFailing`; `lease_lost` has an alert of its own. By the outc
 
 | Outcome | Meaning | Action |
 | --- | --- | --- |
-| `gated` | The edition was too thin, or too much of it was made without the model | Read `detail`. Look at the model below, then at the sources |
+| `gated` | The edition was too thin, or too much of it was made without the model | Read `detail`. Look at the model below, then at the sources. `far_below_median` never means a quiet week: many sources failed, or few entries came of many items |
 | `deadline` | The run was not done after 45 minutes | Find the slow stage in `aid_content_stage_seconds`. Summaries that were finished are kept, so the next run has less to do |
 | `lease_lost` | Another run took over | See below |
 | `failed`, `crashed`, `abandoned` | An error, or the process was killed | The log has it. Exit code 3 is the configuration; `OOMKilled` is memory |
@@ -61,7 +61,10 @@ GROUP BY source_id ORDER BY failed DESC LIMIT 20;
 ```
 
 One failing source is normal. If all fail, the pod cannot reach the internet: compare the
-network policies with the last change. A source that breaks runs is switched off with
+network policies with the last change. `out_of_memory`, `out_of_processor_time`,
+`too_much_output` and `crashed` mean that what a source sent broke the limits of the process
+that reads it. It is then left alone for 6 hours, with the error `quarantined`. If it does so
+again, look at what it sends, and switch it off with
 `aid admin source disable <id> --actor <name>`.
 
 Do not lower the gate to get an edition out in the morning. A thin edition reaches everybody,

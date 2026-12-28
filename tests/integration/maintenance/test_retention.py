@@ -309,7 +309,7 @@ class TestEditions:
 
 
 class TestContent:
-    async def test_a_summary_stays_while_an_edition_takes_its_headline_from_it(
+    async def test_a_summary_stays_while_an_edition_names_it(
         self, ctx: MaintenanceContext
     ) -> None:
         store = ctx.database
@@ -409,12 +409,27 @@ class TestContent:
             store, "items", id="loose", published_at=ago(days=100), first_seen_at=old
         )
 
+        # Published long ago and found now: the next run is still to look at it.
+        await rows.add(
+            store,
+            "items",
+            id="found-lately",
+            published_at=ago(days=100),
+            first_seen_at=ago(days=1),
+        )
+
         await rows.add(store, "editions", id="newest", at=old)
         await rows.add(store, "edition_entries", edition_id="newest", event_id="shown")
 
         await _purge(ctx)
 
-        assert await left(store, "items") == ["lately", "shown", "undated"]
+        assert await left(store, "items") == [
+            "found-lately",
+            "lately",
+            "shown",
+            "undated",
+        ]
+
         assert await left(store, "events") == ["lately", "shown", "undated"]
         assert await left(store, "threads") == ["lately", "shown", "undated"]
 

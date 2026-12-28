@@ -18,10 +18,29 @@ class FetchError(ServiceError):
     NOT_ALLOWED = "not_allowed"
     BLOCKED = "blocked"
     RATE_LIMITED = "rate_limited"
+    ADAPTER_RAISED = "adapter_raised"
+    # What a source did to the process that read it.
+    OUT_OF_MEMORY = "out_of_memory"
+    OUT_OF_PROCESSOR_TIME = "out_of_processor_time"
+    TOO_MUCH_OUTPUT = "too_much_output"
+    CRASHED = "crashed"
+    # It is not read for some hours after one of those.
+    QUARANTINED = "quarantined"
 
     @override
     def service(self) -> str:
         return "sources"
+
+
+# A source that did one of these to its process is left alone for a while.
+BREACHES = frozenset(
+    {
+        FetchError.OUT_OF_MEMORY,
+        FetchError.OUT_OF_PROCESSOR_TIME,
+        FetchError.TOO_MUCH_OUTPUT,
+        FetchError.CRASHED,
+    }
+)
 
 
 def answered(response: OnSuccess[HttpResponse]) -> TypeIs[HttpResponse]:

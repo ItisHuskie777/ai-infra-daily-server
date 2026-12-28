@@ -83,7 +83,10 @@ class TestSubstance:
     def test_thin_content_is_held_back_below_200_characters(
         self, length: int, factor: float
     ) -> None:
-        assert recommend.substance(length) == factor
+        assert recommend.substance(length, has_primary=False) == factor
+
+    def test_a_short_announcement_of_who_made_it_is_not_held_back(self) -> None:
+        assert recommend.substance(0, has_primary=True) == 1.0
 
 
 class TestFreshness:

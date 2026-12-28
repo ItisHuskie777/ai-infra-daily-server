@@ -33,8 +33,8 @@ For each run:
    comment list), falling back to `#detail-title`, `#detail-desc` and `.comment-item`.
 4. Each note becomes a `SourceItem` of kind `commentary`. The canonical URL is
    `https://www.xiaohongshu.com/explore/{noteId}` with the `xsec_*` parameters stripped, and the
-   item id is its sha-256. Comments are sorted by likes and cut to `comment_limit`. Language is
-   detected from the title and body with `zh` as the hint when detection is inconclusive.
+   item id is a hash of the source and this address. Comments are sorted by likes and cut to
+   `comment_limit`. Language is detected from the title and body with `zh` as the hint when detection is inconclusive.
 5. A note page that fails to render or looks like a login wall still produces an item from the
    feed card alone (no body, no comments).
 

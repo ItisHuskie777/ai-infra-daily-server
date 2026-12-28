@@ -202,6 +202,15 @@ RECORDS: tuple[Record, ...] = (
         "anomaly",
     ),
     Record(
+        "app.adapters.http",
+        "warning",
+        "HTTP response in an unreadable coding.",
+        {"url": "the URL asked for"},
+        "The body of an answer is compressed in a way that was not asked for, more "
+        "than once, or is damaged. It was dropped.",
+        "anomaly",
+    ),
+    Record(
         "app.adapters.llm",
         "warning",
         "LLM reply did not match the schema.",
@@ -323,6 +332,18 @@ RECORDS: tuple[Record, ...] = (
         "The content run was cancelled.",
         {},
         "The process was asked to stop during a run; what is stored is kept.",
+        "anomaly",
+    ),
+    Record(
+        "app.content.run",
+        "warning",
+        "The edition is small because there was little news.",
+        {
+            "entries": "how many the edition has",
+            "items": "how many items the scored events had",
+        },
+        "An edition far below the usual size was published, since the sources "
+        "answered and the usual part of the items became entries.",
         "anomaly",
     ),
     Record(
@@ -539,6 +560,33 @@ RECORDS: tuple[Record, ...] = (
             "an exception, or None",
         },
         "A source is recorded as unhealthy for this run.",
+        "anomaly",
+    ),
+    Record(
+        "app.sources.fetch_all",
+        "warning",
+        "A source has published nothing for long.",
+        {"source": "id of the source", "detail": "the day of its newest item"},
+        "The source answers, and its newest item is months old: it has moved or ended.",
+        "anomaly",
+    ),
+    Record(
+        "app.sources.worker",
+        "error",
+        "The process of a source raised.",
+        {"source": "id of the source"},
+        "An adapter raised in the process that reads its source. The source is then "
+        "recorded as `adapter_raised`.",
+        "anomaly",
+        traceback=True,
+    ),
+    Record(
+        "app.sources.pages",
+        "warning",
+        "Reading the pages of a source took too long.",
+        {"read": "number of pages that were read in time"},
+        "The time for the pages of new articles was over. The rest keep the text of "
+        "the feed.",
         "anomaly",
     ),
     Record(

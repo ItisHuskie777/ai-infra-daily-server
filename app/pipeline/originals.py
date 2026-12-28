@@ -86,6 +86,10 @@ def _excerpt(text: str, limit: int) -> str:
     return text if len(text) <= limit else f"{text[:limit]}…"
 
 
+def _fenced_excerpt(text: str, limit: int) -> str:
+    return _untrusted.fence(_excerpt(text, limit), limit=limit + 1)
+
+
 def _describe(index: int, candidate: _Candidate) -> str:
     body = candidate.page.text or candidate.page.description
 
@@ -94,7 +98,7 @@ def _describe(index: int, candidate: _Candidate) -> str:
             f"[{index}] {candidate.url}",
             f"  linked as: {_untrusted.fence(candidate.linked_as or '(bare address)')}",
             f"  title: {_untrusted.fence(candidate.page.title)}",
-            f"  text: {_untrusted.fence(_excerpt(body, _CANDIDATE_EXCERPT))}",
+            f"  text: {_fenced_excerpt(body, _CANDIDATE_EXCERPT)}",
         ]
     )
 
@@ -107,8 +111,7 @@ def _build_prompt(article: _Article, candidates: Sequence[_Candidate]) -> str:
             "elsewhere first.",
             "",
             f"Article title: {_untrusted.fence(article.title)}",
-            "Article text: "
-            f"{_untrusted.fence(_excerpt(article.text, _ARTICLE_EXCERPT))}",
+            f"Article text: {_fenced_excerpt(article.text, _ARTICLE_EXCERPT)}",
             "",
             "Linked pages, numbered:",
             *(

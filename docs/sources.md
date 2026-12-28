@@ -7,7 +7,8 @@ switched on, nor its weight.
 
 | Kind | Default sources | How it is read |
 | --- | --- | --- |
-| `rss` | 31 | RSS and Atom feeds: vendor blogs, media, papers, personal blogs |
+| `rss` | 30 | RSS and Atom feeds: vendor blogs, media, papers, personal blogs |
+| `sitemap` | 1 | The list of pages of a publisher without a feed, then its new articles |
 | `bluesky` | 9 | Author feeds from the public API |
 | `hn` | 4 | Hacker News through the Algolia API, with the top comments |
 | `youtube` | 3 | The Atom feed of each channel |
@@ -32,6 +33,38 @@ are stored.
 A reader mutes a source or gives it a weight in the preferences. That concerns this reader's
 digest only.
 
+## How a source is read
+
+Each source is read by a process of its own (`app/sources/worker.py`), started for one fetch.
+It has no setting that holds a secret, except the credentials for that site where it needs some.
+It gets 512 MB of memory and 40 seconds of processor time, a browser 2 GB and 90 seconds, and
+each source has a deadline. A process that goes over is killed, and the other sources go on. What
+a source gave is stored as soon as it ends.
+
+| `error` in `source_runs` | Meaning |
+| --- | --- |
+| `fetch_failed` | No usable answer, or the deadline, which `detail` then says |
+| `parse_failed` | The answer was no feed |
+| `adapter_raised` | A fault of the service; the log has the traceback |
+| `out_of_memory`, `out_of_processor_time`, `too_much_output`, `crashed` | The process broke a limit or died |
+| `quarantined` | One of the four above happened in the last 6 hours, so the source was not asked |
+
+A source that rests counts as failed for `EDITION_MAX_SOURCE_FAILURE_RATIO`: its news is missing
+from the edition like that of any source that failed. If a fault of the service itself made many
+sources rest, they are read again 6 hours after the last failure.
+
+A source that answers and whose newest item is more than 60 days old stays healthy. Its
+`detail` names the day of that item, and the log has a warning, since a feed that moved often
+goes on answering.
+
+Several vendors publish headlines without a text. For a source of the category `vendor`, the
+page of a new article at the vendor's own site is read once, at most 10 in a run and one after
+another.
+
+The identity of an item is its address together with who names it. An announcement and a
+discussion of it at Hacker News are therefore two items at one address, whichever was seen
+first. The lists of Hacker News count as one, and so do the feeds of one archive of papers.
+
 ## Reddit
 
 Anonymous requests are refused or limited to about one a minute, so Reddit is read through its
@@ -44,6 +77,11 @@ is for the operator to check.
 All 47 feeds that are switched on by default returned items on that day, from a residential
 connection and from a server. That was version 3, which used the same adapters for them.
 Feeds move, so look at `source_runs` for the present state.
+
+On 2026-12-28 two feeds had changed. `semianalysis` had moved to
+`https://newsletter.semianalysis.com/feed`; the old address still answers and ends in September
+2025. `anthropic-news` was read from a private person's copy, since Anthropic publishes no feed.
+It is now read from the sitemap of the site.
 
 An earlier audit the same day found ten broken seeds. What replaced them:
 

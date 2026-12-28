@@ -2,6 +2,7 @@ import asyncio
 import ipaddress
 import json
 import socket
+import zlib
 from abc import ABC
 from abc import abstractmethod
 from collections.abc import Collection
@@ -29,6 +30,20 @@ _DEFAULT_PORTS = {"http": 80, "https": 443}
 _CREDENTIAL_HEADERS = frozenset({"authorization", "cookie"})
 _MAX_ADDRESSES_TRIED = 3
 _NAT64 = ipaddress.ip_network("64:ff9b::/96")
+# The only IPv6 addresses given to hosts of the public internet. The older forms that
+# carry an IPv4 address lie outside of it, but for 6to4.
+_IPV6_UNICAST = ipaddress.ip_network("2000::/3")
+# Public by number and yet no host of the internet: 6to4, its relay, and the address at
+# which a virtual machine in Azure finds the services of its own host.
+_NEVER_CONNECTED = (
+    ipaddress.ip_network("2002::/16"),
+    ipaddress.ip_network("192.88.99.0/24"),
+    ipaddress.ip_network("168.63.129.16/32"),
+)
+# The one coding that is asked for. Servers may stack codings, and a few kilobytes in
+# several layers unpack to gigabytes, so an answer in any other form is refused.
+_GZIP = frozenset({"gzip", "x-gzip"})
+_NO_CODING = frozenset({"", "identity"})
 # The per-phase timeout never trips on a server that drips bytes; this bounds the whole
 # request.
 _TOTAL_TIMEOUT_FACTOR = 3
@@ -39,6 +54,7 @@ class HttpError(ServiceError):
     UNREACHABLE = "unreachable"
     TIMEOUT = "timeout"
     TOO_LARGE = "too_large"
+    UNREADABLE = "unreadable"
     FORBIDDEN_ADDRESS = "forbidden_address"
     TOO_MANY_REDIRECTS = "too_many_redirects"
 
@@ -213,6 +229,7 @@ class HttpxClient(ImplementsHttp, ImplementsFormPost):
             content=content,
             headers={
                 **(headers or {}),
+                "accept-encoding": "gzip",
                 "host": target.netloc.decode("ascii"),
                 # NOTE: Connections are pooled by address, and one address serves many
                 # sites behind a CDN; a reused connection would carry the wrong
@@ -222,6 +239,13 @@ class HttpxClient(ImplementsHttp, ImplementsFormPost):
             timeout=timeout_seconds,
             extensions={"sni_hostname": target.raw_host.decode("ascii")},
         )
+
+        return await self._exchanged(request, url=url, timeout_seconds=timeout_seconds)
+
+    async def _exchanged(
+        self, request: httpx.Request, *, url: str, timeout_seconds: float
+    ) -> OnSuccess[HttpResponse]:
+        """UNREACHABLE says that no connection was made, so nothing was sent."""
 
         try:
             async with asyncio.timeout(timeout_seconds * _TOTAL_TIMEOUT_FACTOR):
@@ -235,7 +259,8 @@ class HttpxClient(ImplementsHttp, ImplementsFormPost):
                     await response.aclose()
         except httpx.ConnectError, httpx.ConnectTimeout:
             logger.debug(
-                "HTTP connection failed.", extra={"url": url, "address": address}
+                "HTTP connection failed.",
+                extra={"url": url, "address": request.url.host},
             )
 
             return HttpError.UNREACHABLE
@@ -248,10 +273,15 @@ class HttpxClient(ImplementsHttp, ImplementsFormPost):
 
             return HttpError.NETWORK
 
-        if body is None:
+        if body is HttpError.TOO_LARGE:
             logger.warning("HTTP response too large.", extra={"url": url})
 
-            return HttpError.TOO_LARGE
+            return body
+
+        if is_error(body):
+            logger.warning("HTTP response in an unreadable coding.", extra={"url": url})
+
+            return body
 
         return HttpResponse(
             status=response.status_code,
@@ -277,20 +307,22 @@ class HttpxClient(ImplementsHttp, ImplementsFormPost):
                 timeout_seconds=timeout_seconds,
             )
 
-        try:
-            response = await self._client.post(
-                url, json=payload, headers=dict(headers or {}), timeout=timeout_seconds
-            )
-        except httpx.TimeoutException:
-            logger.warning("HTTP request timed out.", extra={"url": url})
+        request = self._client.build_request(
+            "POST",
+            url,
+            json=payload,
+            headers={**(headers or {}), "accept-encoding": "gzip"},
+            timeout=timeout_seconds,
+        )
 
-            return HttpError.TIMEOUT
-        except httpx.HTTPError:
+        response = await self._exchanged(
+            request, url=url, timeout_seconds=timeout_seconds
+        )
+
+        if response is HttpError.UNREACHABLE:
             logger.warning("HTTP request failed.", extra={"url": url})
 
-            return HttpError.NETWORK
-
-        return _to_response(response)
+        return response
 
     @override
     async def post_form(
@@ -341,19 +373,47 @@ class HttpxClient(ImplementsHttp, ImplementsFormPost):
         await self._client.aclose()
 
 
-async def _read_capped(response: httpx.Response) -> bytes | None:
-    chunks: list[bytes] = []
-    size = 0
+async def _read_capped(response: httpx.Response) -> OnSuccess[bytes]:
+    """The body, unpacked here and not by the client: the client unpacks a whole chunk
+    in memory before anyone can count what came out."""
 
-    async for chunk in response.aiter_bytes():
-        size += len(chunk)
+    coding = response.headers.get("content-encoding", "").strip().lower()
 
-        if size > settings.MAX_RESPONSE_BYTES:
-            return None
+    if coding not in _GZIP | _NO_CODING:
+        return HttpError.UNREADABLE
 
-        chunks.append(chunk)
+    inflater = zlib.decompressobj(wbits=31) if coding in _GZIP else None
+    limit = settings.MAX_RESPONSE_BYTES
+    body = bytearray()
+    received = 0
 
-    return b"".join(chunks)
+    # NOTE: The stream itself, since `aiter_raw` refuses a response made in a test.
+    async for chunk in _stream_of(response):
+        received += len(chunk)
+
+        if received > limit:
+            return HttpError.TOO_LARGE
+
+        if inflater is None:
+            body += chunk
+        else:
+            try:
+                # NOTE: One byte more than may come, and never 0, which means no limit.
+                body += inflater.decompress(chunk, limit - len(body) + 1)
+            except zlib.error:
+                return HttpError.UNREADABLE
+
+        if len(body) > limit:
+            return HttpError.TOO_LARGE
+
+    return bytes(body)
+
+
+def _stream_of(response: httpx.Response) -> httpx.AsyncByteStream:
+    stream = response.stream
+    assert isinstance(stream, httpx.AsyncByteStream)
+
+    return stream
 
 
 async def is_public_url(url: str) -> bool:
@@ -436,24 +496,26 @@ async def _public_addresses(url: str) -> tuple[str, ...]:
 
 def _is_public(address: str) -> bool:
     """A unicast address on the public internet. `is_global` alone also accepts
-    multicast groups and NAT64 addresses, and a NAT64 address reaches whatever IPv4
-    address its last four bytes name, which can be a private one."""
+    multicast groups, the retired site-local addresses and several forms that reach
+    whatever IPv4 address their last bytes name, which can be a private one."""
 
     parsed = ipaddress.ip_address(address)
 
-    if isinstance(parsed, ipaddress.IPv6Address) and parsed in _NAT64:
+    if isinstance(parsed, ipaddress.IPv6Address) and (
+        parsed in _NAT64 or parsed.ipv4_mapped is not None
+    ):
         parsed = ipaddress.IPv4Address(int(parsed) & 0xFFFFFFFF)
 
+    if any(
+        parsed.version == network.version and parsed in network
+        for network in _NEVER_CONNECTED
+    ):
+        return False
+
+    if isinstance(parsed, ipaddress.IPv6Address):
+        return parsed.is_global and parsed in _IPV6_UNICAST
+
     return parsed.is_global and not parsed.is_multicast
-
-
-def _to_response(response: httpx.Response) -> HttpResponse:
-    return HttpResponse(
-        status=response.status_code,
-        url=str(response.url),
-        headers={key.lower(): value for key, value in response.headers.items()},
-        body=response.content,
-    )
 
 
 def create(*, user_agent: str, post_origins: Collection[str]) -> HttpxClient:

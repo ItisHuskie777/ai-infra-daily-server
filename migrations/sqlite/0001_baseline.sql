@@ -7,7 +7,8 @@ CREATE TABLE sources (
   id TEXT NOT NULL PRIMARY KEY,
   name TEXT NOT NULL,
   kind TEXT NOT NULL
-    CHECK (kind IN ('rss', 'hn', 'reddit', 'bluesky', 'youtube', 'xiaohongshu', 'x')),
+    CHECK (kind IN ('rss', 'hn', 'reddit', 'bluesky', 'youtube', 'xiaohongshu', 'x',
+      'sitemap')),
   category TEXT NOT NULL
     CHECK (category IN ('media', 'vendor', 'author', 'community', 'paper')),
   language TEXT NOT NULL CHECK (language IN ('en', 'zh', 'other')),
@@ -72,6 +73,7 @@ CREATE TABLE items (
   event_id TEXT REFERENCES events (id)
 );
 CREATE INDEX items_published ON items (published_at);
+CREATE INDEX items_address ON items (canonical_url);
 CREATE INDEX items_event ON items (event_id);
 CREATE INDEX items_source ON items (source_id, published_at);
 
@@ -142,12 +144,23 @@ CREATE TABLE edition_entries (
   PRIMARY KEY (edition_id, event_id)
 );
 
+-- Events that are alike: one mail shows one of them. Who has had one of a repeat has had
+-- the other, and one of the two can be of an earlier edition.
 CREATE TABLE edition_pairs (
   edition_id TEXT NOT NULL REFERENCES editions (id) ON DELETE CASCADE,
   event_a TEXT NOT NULL,
   event_b TEXT NOT NULL,
+  is_repeat INTEGER NOT NULL DEFAULT 1 CHECK (is_repeat IN (0, 1)),
   PRIMARY KEY (edition_id, event_a, event_b)
 );
+
+-- One row: what the content run cannot change about its own editions. Readers other than
+-- the canaries wait at least this long for one, however the run is configured.
+CREATE TABLE edition_rules (
+  id TEXT NOT NULL PRIMARY KEY CHECK (id = 'current'),
+  min_hold_seconds INTEGER NOT NULL CHECK (min_hold_seconds >= 0)
+);
+INSERT INTO edition_rules (id, min_hold_seconds) VALUES ('current', 1800);
 
 CREATE TABLE runs (
   id TEXT NOT NULL PRIMARY KEY,
