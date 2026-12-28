@@ -26,7 +26,14 @@ async def _read_or_misbehave(
     if misdeed is None:
         return await _real(http, urls)
 
-    page = Page(title="Seen", description="", text=misdeed(), published=None, links=())
+    page = Page(
+        url="https://a.example.org/",
+        title="Seen",
+        description="",
+        text=misdeed(),
+        published=None,
+        links=(),
+    )
 
     # An answer for a page that nobody asked about comes along.
     return {urls[0]: page, "https://vendor.example.org/a": page}

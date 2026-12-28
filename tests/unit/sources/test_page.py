@@ -316,7 +316,7 @@ class TestMetadata:
 
     def test_an_empty_page(self) -> None:
         assert read("") == page.Page(
-            title="", description="", text="", published=None, links=()
+            url=BASE, title="", description="", text="", published=None, links=()
         )
 
     def test_furniture_goes_on_after_a_nested_piece_of_furniture_closes(self) -> None:
