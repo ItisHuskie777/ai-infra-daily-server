@@ -260,8 +260,8 @@ _PAGES = PageTexts(
     unsubscribe_sent="If this address gets the daily email, a mail with a link to stop "
     "it is on its way.",
     older_link_title="This link belongs to an older subscription",
-    older_link="That subscription was deleted, so there was nothing to stop. If the daily "
-    "email still comes, enter your address and we send you a new link.",
+    older_link="That subscription was deleted, so there was nothing to stop. If the "
+    "daily email still comes, enter your address and we send you a new link.",
     unsubscribed_title="Unsubscribed",
     unsubscribed=(
         "The daily email is off. One that is already on its way may still arrive.",
