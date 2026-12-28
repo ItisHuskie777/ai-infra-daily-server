@@ -17,6 +17,7 @@ from tests.fakes.embeddings import HashEmbeddings
 from tests.fakes.http import TableHttp
 from tests.fakes.ids import SequentialIds
 from tests.fakes.llm import ScriptedLlm
+from tests.fakes.pages import DirectPageReader
 from tests.fakes.world import START
 from tests.fakes.world import StageFakes
 from tests.unit.sources.conftest import make_source
@@ -37,6 +38,7 @@ async def test_the_content_role_can_fetch_store_and_let_a_source_rest(
 
     ctx = StageFakes(
         http=TableHttp(),
+        pages=DirectPageReader(TableHttp()),
         llm=ScriptedLlm(),
         embeddings=HashEmbeddings(),
         browser=None,

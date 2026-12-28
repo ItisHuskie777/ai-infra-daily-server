@@ -23,7 +23,7 @@ from app.adapters.browser import RenderedPage
 from app.adapters.http import HttpError
 from app.adapters.http import HttpResponse
 from app.adapters.http import ImplementsHttp
-from app.context import ImplementsSourceAdapter
+from app.context import ImplementsSourceReader
 from app.models import BlueskyConfig
 from app.models import Comment
 from app.models import Engagement
@@ -63,7 +63,7 @@ NOTE_ID = "0123456789abcdef01234567"
 
 
 def fetch(
-    adapter: ImplementsSourceAdapter,
+    adapter: ImplementsSourceReader,
     config: SourceConfig,
     http: ImplementsHttp,
     *,

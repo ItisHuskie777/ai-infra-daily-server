@@ -42,7 +42,9 @@ each reader's own.
 
 ## FR3 Events
 
-- FR3.1 Items of a rolling window of 72 hours are grouped into events by similarity.
+- FR3.1 Items of a rolling window of 72 hours are grouped into events by similarity, and items
+  with one address always. What the publisher of an address says of it comes before what anyone
+  else says.
 - FR3.2 Within an event, items are labelled as primary source, media coverage, commentary or
   discussion.
 - FR3.3 The digest shows events. An entry links to its primary source first.

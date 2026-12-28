@@ -20,6 +20,7 @@ from app.models import StoredItem
 from app.models import TakeView
 from app.models import Thread
 from app.pipeline import _items
+from app.pipeline import addresses
 from app.pipeline import recommend
 from app.pipeline import render
 from app.pipeline.render import WebLink
@@ -99,7 +100,7 @@ def _signals(
             id_: sources[id_].weight if id_ in sources else _NEUTRAL_WEIGHT
             for id_ in source_ids
         },
-        coverage_factor=recommend.coverage_boost(len(source_ids)),
+        coverage_factor=recommend.coverage_boost(len(addresses.coverage(items))),
         substance_factor=recommend.substance(
             sum(len(item.text) for item in items),
             has_primary=recommend.has_primary(items),
@@ -191,7 +192,7 @@ def told_by(
             ToldEvent(
                 event_id=placement.event.id,
                 vector=vector,
-                source_ids=frozenset(item.source_id for item in items),
+                source_ids=addresses.coverage(items),
                 first_report_at=min(times),
                 last_report_at=max(times),
             )

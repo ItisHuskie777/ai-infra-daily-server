@@ -350,6 +350,8 @@ ORIGINAL_ARTICLES_PER_EVENT = 2
 ORIGINAL_MAX_STEPS = 2
 ORIGINAL_LOOKUP_CONCURRENCY = 2
 ORIGINAL_FETCH_TIMEOUT_SECONDS = 10.0
+# For the process that reads the pages one article links to, its start included.
+ORIGINAL_PAGES_SECONDS = 45.0
 # Recommendation score: relevance x source weight x the factors below.
 TOPIC_WEIGHT_STEP = 0.15
 SOURCE_WEIGHT_STEP_UP = 0.1

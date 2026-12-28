@@ -8,6 +8,8 @@ from app import settings
 from app.content.clean_text import clean_text
 from app.content.context import ContentContext
 from app.models import DigestEventPlacement
+from app.models import EventWithItems
+from app.models import ItemKind
 from app.models import StoredItem
 from app.pipeline import _items
 from app.pipeline import render
@@ -34,11 +36,33 @@ def signature_of(item_ids: Sequence[str]) -> str:
     return hashlib.sha256(material.encode()).hexdigest()[:_SIGNATURE_LENGTH]
 
 
-def _tells(summary: StoredSummary, items: Sequence[StoredItem]) -> bool:
+def _is_from_others(
+    known: set[str], fresh: Sequence[StoredItem], event: EventWithItems
+) -> bool:
+    """Whether the text tells what others said of an address whose publisher is among
+    the new items. The others are out of the event by now, or beside it as a
+    discussion."""
+
+    told_of = {item.canonical_url for item in event.items if item.id in known}
+    left_out = known - {item.id for item in event.items}
+
+    return any(
+        item.kind is not ItemKind.DISCUSSION
+        and (len(left_out) > 0 or item.canonical_url in told_of)
+        for item in fresh
+    )
+
+
+def _tells(
+    summary: StoredSummary, items: Sequence[StoredItem], event: EventWithItems
+) -> bool:
     """Whether the text still covers the entry: nothing of weight came after it."""
 
     known = set(summary.item_ids)
     fresh = [item for item in items if item.id not in known]
+
+    if _is_from_others(known, fresh, event):
+        return False
 
     return len(fresh) < settings.FOLLOW_UP_MIN_NEW_ITEMS and not any(
         item.kind in _items.REPORT_KINDS for item in fresh
@@ -59,7 +83,7 @@ def usable(
 
     items = _items.chosen_items(placement)
 
-    return next((text for text in stored if _tells(text, items)), None)
+    return next((text for text in stored if _tells(text, items, placement.event)), None)
 
 
 def _takes_of(summary: EventSummary) -> tuple[SummaryTake, ...]:

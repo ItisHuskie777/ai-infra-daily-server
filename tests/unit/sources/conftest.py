@@ -2,7 +2,7 @@ import asyncio
 
 from app.adapters.browser import ImplementsBrowser
 from app.adapters.database import SqliteDatabase
-from app.context import ImplementsSourceAdapter
+from app.context import ImplementsSourceReader
 from app.models import Language
 from app.models import RssConfig
 from app.models import Source
@@ -15,6 +15,7 @@ from tests.fakes.embeddings import HashEmbeddings
 from tests.fakes.http import TableHttp
 from tests.fakes.ids import SequentialIds
 from tests.fakes.llm import ScriptedLlm
+from tests.fakes.pages import DirectPageReader
 from tests.fakes.world import START
 from tests.fakes.world import StageFakes
 
@@ -30,6 +31,7 @@ def light_context(
 
     return StageFakes(
         http=http,
+        pages=DirectPageReader(http),
         llm=ScriptedLlm(),
         embeddings=HashEmbeddings(),
         browser=browser,
@@ -58,7 +60,7 @@ def make_source(
 
 
 def fetch_now(
-    adapter: ImplementsSourceAdapter, ctx: StageFakes, source: Source
+    adapter: ImplementsSourceReader, ctx: StageFakes, source: Source
 ) -> OnSuccess[list[SourceItem]]:
     """Runs one fetch to its end from a synchronous Hypothesis test, which cannot
     await; each call gets its own event loop."""

@@ -10,6 +10,7 @@ from app.models import Model
 from app.models import Source
 from app.models import StoredItem
 from app.models import Topic
+from app.pipeline import addresses
 
 _NEUTRAL_WEIGHT = 1.0
 _SECONDS_PER_HOUR = 3600.0
@@ -80,7 +81,7 @@ def signals_for(
             for item in event.items
         ),
         topics=tuple(topics),
-        distinct_sources=len({item.source_id for item in event.items}),
+        distinct_sources=len(addresses.coverage(event.items)),
         text_length=sum(len(item.text) for item in event.items),
         age_hours=max(0.0, (now - newest).total_seconds() / _SECONDS_PER_HOUR),
         has_primary=has_primary(event.items),
