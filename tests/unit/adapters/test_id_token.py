@@ -167,6 +167,33 @@ class TestClaims:
     ) -> None:
         assert verify(fake.signed({**GOOD, **changes}, RSA_KEY)) is error
 
+    @pytest.mark.parametrize(
+        ("given", "seconds"),
+        [
+            (_SECONDS - 60, _SECONDS - 60),
+            (_SECONDS - 0.5, _SECONDS - 0.5),
+            (0, 0),
+            # A time to come would stay recent for longer.
+            (_SECONDS + 86_400, _SECONDS),
+            (10**400, _SECONDS),
+            (-1, None),
+            (True, None),
+            (str(_SECONDS), None),
+            (None, None),
+        ],
+        ids=lambda value: str(value)[:12],
+    )
+    def test_the_time_of_the_login_is_read_and_never_lies_ahead(
+        self, given: object, seconds: float | None
+    ) -> None:
+        claims = verify(fake.signed({**GOOD, "auth_time": given}, RSA_KEY))
+
+        assert not is_error(claims)
+
+        assert claims.authenticated_at == (
+            None if seconds is None else datetime.fromtimestamp(seconds, tz=UTC)
+        )
+
     @pytest.mark.parametrize("name", ["iss", "aud", "sub", "exp", "iat"])
     def test_a_claim_that_must_be_there_is_missed(self, name: str) -> None:
         claims = {key: value for key, value in GOOD.items() if key != name}

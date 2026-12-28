@@ -38,18 +38,21 @@ def _refused(error: OidcError) -> Response:
 
 
 @router.get("/oidc/start")
-async def start(ctx: Ctx, to: str = "") -> Response:
+async def start(request: Request, ctx: Ctx, to: str = "") -> Response:
     """A link and not a form, since a browser does not let a form lead to another site
     under the content security policy of these pages. It changes nothing here."""
 
     if ctx.identity_provider is None:
         return _redirect("/login")
 
-    intent = Intent.DIGEST if to == Intent.DIGEST else Intent.LOGIN
+    intent = oidc.intent_of(to, is_for_account=access.is_for_account(request))
     flow = oidc.new_flow(ctx, intent)
 
     url = await ctx.identity_provider.login_url(
-        state=flow.state, nonce=flow.nonce, challenge=flow.challenge
+        state=flow.state,
+        nonce=flow.nonce,
+        challenge=flow.challenge,
+        max_age=oidc.MAX_AGE if intent is Intent.ACCOUNT else None,
     )
 
     if is_error(url):

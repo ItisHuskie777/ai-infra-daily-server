@@ -350,6 +350,42 @@ class TestCertificate:
         assert url is ProviderError.UNAVAILABLE
 
 
+class TestTimeOfTheLogin:
+    async def test_the_wish_for_a_new_proof_is_sent_only_when_there_is_one(
+        self, provider: OidcProvider
+    ) -> None:
+        plain = await _start(provider)
+
+        wished = await provider.login_url(
+            state="state",
+            nonce="nonce",
+            challenge=fake.challenge_of(VERIFIER),
+            max_age=timedelta(minutes=5),
+        )
+
+        assert not is_error(plain)
+        assert "max_age" not in plain
+        assert wished == f"{plain}&max_age=300"
+
+    @pytest.mark.parametrize("is_claim_known", [True, False])
+    async def test_only_a_provider_that_cannot_tell_is_believed_without_the_time(
+        self,
+        provider: OidcProvider,
+        remote: FakeIdentityProvider,
+        clock: SteppingClock,
+        *,
+        is_claim_known: bool,
+    ) -> None:
+        if not is_claim_known:
+            remote.discovery = {"claims_supported": ["sub"]}
+
+        claims = await _login(provider, remote)
+
+        assert not is_error(claims)
+        expected = None if is_claim_known else clock.now()
+        assert claims.authenticated_at == expected
+
+
 class TestPrivateAddress:
     """The host of the issuer may be inside the network, if the operator says so."""
 

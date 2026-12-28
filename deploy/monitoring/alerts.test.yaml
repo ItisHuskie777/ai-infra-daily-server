@@ -1373,3 +1373,31 @@ tests:
             exp_annotations:
               summary: Readers cannot log in through the identity provider.
               runbook: docs/operations/single-sign-on.md#when-login-does-not-work
+
+  - name: a guest tries four times, and then a claim is missing for everybody who is new
+    interval: 1m
+    input_series:
+      - series: aid_oidc_logins_total{job="aid-api",instance="a",outcome="session"}
+        values: "0+20x240"
+      - series: aid_oidc_logins_total{job="aid-deliver",instance="b",outcome="session"}
+        values: "0x240"
+      - series: aid_oidc_logins_total{job="aid-api",instance="a",outcome="address_unverified"}
+        values: "0x10 1 2 3 4x107 4+1x120"
+      - series: aid_oidc_logins_total{job="aid-deliver",instance="b",outcome="address_unverified"}
+        values: "0x240"
+      - series: aid_oidc_logins_total{job="aid-api",instance="a",outcome="address_missing"}
+        values: "0x240"
+      - series: aid_oidc_logins_total{job="aid-deliver",instance="b",outcome="address_missing"}
+        values: "0x240"
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: AidCompanyAddressRefused
+        exp_alerts: []
+      - eval_time: 150m
+        alertname: AidCompanyAddressRefused
+        exp_alerts:
+          - exp_labels:
+              severity: ticket
+            exp_annotations:
+              summary: The identity provider sends no address that can be believed, so new readers are refused.
+              runbook: docs/operations/single-sign-on.md#which-address-is-believed

@@ -357,6 +357,17 @@ groups:
           summary: Readers cannot log in through the identity provider.
           runbook: docs/operations/single-sign-on.md#when-login-does-not-work
 
+      # Readers with an account of old do not count here, so a claim that is missing shows only
+      # in those who come for the first time. One guest who tries a few times is below it.
+      - alert: AidCompanyAddressRefused
+        expr: sum(increase(aid_oidc_logins_total{outcome=~"address_missing|address_unverified"}[1h])) > 5
+        for: 5m
+        labels:
+          severity: ticket
+        annotations:
+          summary: The identity provider sends no address that can be believed, so new readers are refused.
+          runbook: docs/operations/single-sign-on.md#which-address-is-believed
+
       # DATABASE_POOL_MAX is 10 for both commands in deploy/k8s/base.
       - alert: AidDatabasePoolFull
         expr: max by (job, instance) (aid_db_pool_in_use) >= 9

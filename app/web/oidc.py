@@ -15,6 +15,7 @@ from app.adapters.id_token import Claims
 from app.adapters.identity_provider import ProviderError
 from app.models import Model
 from app.models import ReaderLanguage
+from app.repositories import sessions
 from app.repositories.identities import Identity
 from app.repositories.login_tokens import LoginPurpose
 from app.repositories.system_flags import SystemFlag
@@ -32,11 +33,13 @@ logger = logging.get_logger(__name__)
 
 # How long somebody may take at the provider, with a second factor to look for.
 FLOW_LIFETIME = timedelta(minutes=10)
+# Shorter than `sessions.RECENT`, so that some minutes are left to use the page.
+MAX_AGE = timedelta(minutes=5)
 _GOOGLE = "https://accounts.google.com"
 _ACTOR = "user"
 # Microsoft does not say which of these it sends.
 _TRUE = frozenset({"1", "true"})
-_GUEST = "1"
+_MEMBER = "0"
 
 
 class OidcError(ServiceError):
@@ -68,6 +71,8 @@ class Intent(StrEnum):
     LOGIN = "login"
     # From the start page: also starts the digest again for somebody who stopped it.
     DIGEST = "digest"
+    # From the account page, where an export and a deletion need a recent proof.
+    ACCOUNT = "account"
 
 
 class Flow(Model):
@@ -109,6 +114,15 @@ _PROVIDER_FAILURES: Mapping[ServiceError, OidcError] = {
     ProviderError.BUSY: OidcError.BUSY,
     ProviderError.CODE_REFUSED: OidcError.START_AGAIN,
 }
+
+
+def intent_of(to: str, *, is_for_account: bool) -> Intent:
+    """`to` is in the address, where anybody can write."""
+
+    if to == Intent.DIGEST:
+        return Intent.DIGEST
+
+    return Intent.ACCOUNT if is_for_account else Intent.LOGIN
 
 
 def new_flow(ctx: WebContext, intent: Intent) -> Flow:
@@ -177,16 +191,17 @@ def failure_of(error: ServiceError) -> OidcError:
     return _PROVIDER_FAILURES.get(error, OidcError.MISCONFIGURED)
 
 
-def _is_guest(claims: Claims) -> bool:
+def _may_be_guest(claims: Claims) -> bool:
     """Of a tenant of Microsoft: somebody whose home is elsewhere, and whose address the
-    administrators of this tenant did not write."""
+    administrators of this tenant did not write. Both claims are optional there, so a
+    token has to say that it is of a member."""
 
     if claims.tenant is None:
         return False
 
     home = claims.home_provider
 
-    return str(claims.account_kind) == _GUEST or (
+    return str(claims.account_kind) != _MEMBER or (
         home is not None
         and home != claims.issuer
         and str(claims.tenant) not in str(home)
@@ -211,7 +226,7 @@ def _is_vouched_for(claims: Claims, address: str) -> bool:
     return (
         claims.email_verified is True
         or str(claims.is_domain_verified).lower() in _TRUE
-        or (settings.OIDC_TRUST_EMAIL and not _is_guest(claims))
+        or (settings.OIDC_TRUST_EMAIL and not _may_be_guest(claims))
     )
 
 
@@ -388,6 +403,22 @@ async def _ask_consent(
     return Entered(user_id=user.id, consent_token=token)
 
 
+def _why_not_recent(ctx: WebContext, claims: Claims) -> OidcError | None:
+    """Letting the reader in all the same would send them round in a circle: the account
+    page would ask for this login again."""
+
+    proven_at = claims.authenticated_at
+
+    if proven_at is None:
+        logger.warning("The identity provider does not say when somebody logged in.")
+
+        return OidcError.MISCONFIGURED
+
+    is_recent = ctx.clock.now() - proven_at < sessions.RECENT
+
+    return None if is_recent else OidcError.START_AGAIN
+
+
 async def enter(
     ctx: WebContext,
     claims: Claims,
@@ -399,6 +430,11 @@ async def enter(
 ) -> OnSuccess[Entered]:
     """What a checked token opens. `login_nonce` binds the page for the consent to this
     browser. `replaces` is the token of the session the browser has now."""
+
+    refusal = _why_not_recent(ctx, claims) if intent is Intent.ACCOUNT else None
+
+    if refusal is not None:
+        return refusal
 
     async with ctx.database.atomic():
         user = await _user_of(ctx, claims, language)
@@ -414,7 +450,11 @@ async def enter(
         session_token = tokens.new()
 
         await sign_in.add_session(
-            ctx, user.id, session_token=session_token, replaces=replaces
+            ctx,
+            user.id,
+            session_token=session_token,
+            replaces=replaces,
+            authenticated_at=claims.authenticated_at,
         )
 
     logger.info(

@@ -2,8 +2,10 @@
 The files are made with the migrations of version 3, kept beside the fakes."""
 
 import argparse
+import asyncio
 import json
 import sqlite3
+from collections.abc import Iterator
 from contextlib import closing
 from html import unescape
 from pathlib import Path
@@ -12,10 +14,13 @@ import pytest
 
 from app import keys
 from app import settings
+from app.adapters.database import ImplementsDatabase
 from app.adapters.database import SqliteDatabase
+from app.adapters.postgres import PostgresDatabase
 from app.commands import _common
 from app.commands import import_legacy
 from app.models import DigestStyle
+from tests.fakes import stores
 from tests.instrumentation import logs
 from tests.web.site import ANN
 from tests.web.site import CONSENT
@@ -106,6 +111,26 @@ def _file(
 @pytest.fixture
 def old(tmp_path: Path) -> Path:
     return _file(tmp_path / "old.sqlite3", profile=_PROFILE, interests=_INTERESTS)
+
+
+@pytest.fixture(params=["sqlite", pytest.param("postgres", marks=pytest.mark.postgres)])
+def unmigrated(
+    request: pytest.FixtureRequest, tmp_path: Path
+) -> Iterator[ImplementsDatabase]:
+    """Closed by the command that opens it."""
+
+    if request.param == "sqlite":
+        yield SqliteDatabase(str(tmp_path / "empty.sqlite3"))
+
+        return
+
+    server = request.getfixturevalue("postgres_server")
+    name = stores.new_name()
+    asyncio.run(stores.create(server, name, options="TEMPLATE template0"))
+
+    yield PostgresDatabase(stores.address_of(server, name))
+
+    asyncio.run(stores.drop(server, name))
 
 
 async def _add_sources(site: Site) -> None:
@@ -345,15 +370,14 @@ class TestRefusal:
     async def test_a_failure_of_the_database_is_told_without_the_address(
         self,
         old: Path,
-        tmp_path: Path,
+        unmigrated: ImplementsDatabase,
         monkeypatch: pytest.MonkeyPatch,
         caplog: pytest.LogCaptureFixture,
         capsys: pytest.CaptureFixture[str],
     ) -> None:
         """The database of the service was never migrated."""
 
-        empty = SqliteDatabase(str(tmp_path / "empty.sqlite3"))
-        monkeypatch.setattr(_common, "open_database", lambda: empty)
+        monkeypatch.setattr(_common, "open_database", lambda: unmigrated)
 
         code = await import_legacy.run(argparse.Namespace(database=old, email=ANN))
 

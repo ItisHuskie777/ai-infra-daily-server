@@ -297,7 +297,10 @@ CREATE TABLE sessions (
   user_id TEXT COLLATE "C" NOT NULL REFERENCES users (id) ON DELETE CASCADE,
   created_at TEXT COLLATE "C" NOT NULL,
   expires_at TEXT COLLATE "C" NOT NULL,
-  last_seen_at TEXT COLLATE "C" NOT NULL
+  last_seen_at TEXT COLLATE "C" NOT NULL,
+  -- When the person proved who they are, which can be long before the session. NULL when
+  -- the identity provider did not say.
+  authenticated_at TEXT COLLATE "C"
 );
 CREATE INDEX sessions_user ON sessions (user_id);
 CREATE INDEX sessions_expiry ON sessions (expires_at);

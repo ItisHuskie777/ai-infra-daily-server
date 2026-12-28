@@ -47,6 +47,9 @@ again without a question. On a shared computer, readers log out of the company a
 
 ## Which address is believed
 
+Alert `AidCompanyAddressRefused`: more than five logins in an hour had no address that is believed.
+Whoever is linked already still gets in, so look at the claims of the token, not at the provider.
+
 The first login finds an account by its address, so a wrong address opens the account of somebody
 else. The provider has to vouch for it:
 
@@ -61,7 +64,7 @@ An address with `email_verified: false` is refused in every case. The claims `pr
 
 | Provider | `OIDC_ISSUER` | Addresses |
 | --- | --- | --- |
-| Microsoft Entra ID | `https://login.microsoftonline.com/<tenant id>/v2.0`. The shared addresses `common`, `organizations` and `consumers` are refused | It sends no `email_verified`. Add the optional claims `email` and `xms_edov` to the ID token. If `xms_edov` does not come, `OIDC_TRUST_EMAIL=true` is the other way; add `acct` then, by which guests are refused |
+| Microsoft Entra ID | `https://login.microsoftonline.com/<tenant id>/v2.0`. The shared addresses `common`, `organizations` and `consumers` are refused | It sends no `email_verified`. Add the optional claims `email` and `xms_edov` to the ID token. If `xms_edov` does not come, `OIDC_TRUST_EMAIL=true` is the other way. It needs the optional claim `acct` too: only a token with `acct` 0, a member of the tenant, is believed, and without the claim everybody is refused. Add `auth_time` as well, see [below](#export-and-deletion) |
 | Okta | `https://<name>.okta.com`, or that of an authorization server | `email_verified` belongs to the primary address |
 | Google Workspace | `https://accounts.google.com` | Besides `email_verified`, the claim `hd` has to be one of `SIGNUP_ALLOWED_DOMAINS`: a private Google account can keep a company address after its owner has left |
 | Keycloak | `https://<host>/realms/<realm>` | Turn on "Verify email", or let administrators alone change addresses. Otherwise the realm says `email_verified: false` or lets a user take any address |
@@ -73,6 +76,23 @@ What this relies on, read on 29 December 2026:
 [OpenID Connect at Google](https://developers.google.com/identity/openid-connect/openid-connect);
 [the API of Okta](https://developer.okta.com/docs/api/openapi/okta-oauth/guides/overview/);
 [OpenID Connect in Keycloak](https://www.keycloak.org/securing-apps/oidc-layers).
+
+## Export and deletion
+
+Both need somebody who proved in the last 15 minutes who they are, and the provider logs a browser in
+again without a question. So the login that the account page asks for has `max_age` of five minutes, and
+the claim `auth_time` has to show that the provider kept to it. A session from any other login allows
+neither.
+
+- Microsoft Entra ID: add the optional claim `auth_time` to the ID token. Its documents do not say whether
+  it comes without that when `max_age` is sent; try "Log in again" on the account page.
+- A provider that names `auth_time` in `claims_supported` of its discovery document and leaves it out of
+  the token: the login for the account page ends with `misconfigured`, and the log says so.
+- Google neither takes `max_age` nor names the claim. There each login counts as a proof, so whoever sits
+  at an unlocked browser can export and delete. The same holds for any provider that does not name it.
+
+If it cannot be mended at the provider, `aid admin user export` and `aid admin user delete` do the same
+for a reader who writes to `SUPPORT_EMAIL`.
 
 ## A provider inside the network
 
@@ -141,7 +161,7 @@ value is the reason that the reader sees.
 | Outcome | What it is |
 | --- | --- |
 | `unavailable` | The provider does not answer, or not as it should. The log says `The identity provider cannot be used.` with a reason |
-| `misconfigured` | The two do not fit together. `invalid_client`: the secret is wrong or has expired, see [secret-rotation.md](runbooks/secret-rotation.md#oidc_client_secret). `ID token refused.` names the check. `The identity provider refused a login request.`: the redirect address or a scope is not registered |
+| `misconfigured` | The two do not fit together. `invalid_client`: the secret is wrong or has expired, see [secret-rotation.md](runbooks/secret-rotation.md#oidc_client_secret). `ID token refused.` names the check. `The identity provider does not say when somebody logged in.`: see [export and deletion](#export-and-deletion). `The identity provider refused a login request.`: the redirect address or a scope is not registered |
 | `address_missing`, `address_unverified`, `domain` | See [which address is believed](#which-address-is-believed). Many of them after the switch mean that a claim is missing |
 | `address_taken`, `closed` | See [the first login](#the-first-login-of-somebody-with-an-account); an operator suspended the account |
 | `cancelled` | The reader stopped, or may not use the application |

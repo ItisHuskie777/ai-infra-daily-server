@@ -151,6 +151,9 @@ class FakeIdentityProvider:
     token_claims: Claims = field(default_factory=dict)
     forge: Callable[[Claims], str] | None = None
     status: int = 200
+    # When the person last typed a password there. Whoever comes later than `max_age`
+    # after that types it again, and only that wish puts the time into the token.
+    typed_at: float = field(default_factory=time.time)
     answers: dict[str, tuple[int, bytes]] = field(default_factory=dict)
     # Cleared, it holds every answer of the token endpoint back.
     gate: asyncio.Event = field(default_factory=asyncio.Event)
@@ -205,6 +208,7 @@ class FakeIdentityProvider:
                 "response_types_supported": ["code"],
                 "id_token_signing_alg_values_supported": ["RS256"],
                 "token_endpoint_auth_methods_supported": ["client_secret_basic"],
+                "claims_supported": ["sub", "auth_time"],
                 **self.discovery,
             },
             KEYS: {"keys": [published(self.private, self.key_id, alg="RS256")]},
@@ -246,6 +250,10 @@ class FakeIdentityProvider:
             }
 
         now = int(time.time())
+        max_age = code.fields.get("max_age")
+
+        if max_age is not None and now - self.typed_at > int(max_age):
+            self.typed_at = now
 
         claims: Claims = {
             "iss": self.issuer,
@@ -253,6 +261,7 @@ class FakeIdentityProvider:
             "iat": now,
             "exp": now + 300,
             "nonce": code.fields["nonce"],
+            **({} if max_age is None else {"auth_time": int(self.typed_at)}),
             **code.claims,
             **self.token_claims,
         }
