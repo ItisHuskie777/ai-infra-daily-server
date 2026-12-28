@@ -451,3 +451,4 @@ CREATE TABLE audit_log (
   detail_json TEXT COLLATE "C" NOT NULL DEFAULT '{}',
   created_at TEXT COLLATE "C" NOT NULL
 );
+CREATE INDEX audit_log_target ON audit_log (target, created_at);

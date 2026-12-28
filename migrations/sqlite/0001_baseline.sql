@@ -408,3 +408,4 @@ CREATE TABLE audit_log (
   detail_json TEXT NOT NULL DEFAULT '{}',
   created_at TEXT NOT NULL
 );
+CREATE INDEX audit_log_target ON audit_log (target, created_at);

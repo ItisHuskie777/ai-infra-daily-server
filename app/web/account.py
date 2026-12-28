@@ -9,6 +9,11 @@ logger = logging.get_logger(__name__)
 # `aid admin users deleted` reads this action back from the audit log.
 DELETED = "user.delete"
 _SELF = "user"
+_UNSUBSCRIBED = "user.unsubscribe"
+# The provider reported that the address is dead, and that ended the subscription.
+SUPPRESSED = "user.suppress"
+# Which of these came last says who ended a subscription.
+ENDINGS = (SUPPRESSED, _UNSUBSCRIBED, "user.suspend", "user.unsuspend", DELETED)
 
 
 async def delete(ctx: WebContext, user_id: str, *, actor: str = _SELF) -> bool:
@@ -59,9 +64,15 @@ async def unsubscribe(ctx: WebContext, user_id: str) -> bool:
 
         await ctx.deliveries.cancel_open(user_id)
 
-        if changed:
+        # A suppression that is lifted gives the subscription back, but not to a reader
+        # who has asked for the end of it too.
+        is_own_wish = changed or (
+            await ctx.audit_log.last_action_on(user_id, ENDINGS) == SUPPRESSED
+        )
+
+        if is_own_wish:
             await ctx.audit_log.add(
-                ctx.ids.new(), actor=_SELF, action="user.unsubscribe", target=user_id
+                ctx.ids.new(), actor=_SELF, action=_UNSUBSCRIBED, target=user_id
             )
 
     logger.info("Unsubscribed.", extra={"user_id": user_id, "is_change": changed})
