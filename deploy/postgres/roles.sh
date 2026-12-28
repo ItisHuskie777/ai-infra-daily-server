@@ -24,7 +24,7 @@ set -eu
 
 run_psql() {
     psql --no-psqlrc --quiet --set ON_ERROR_STOP=1 \
-        --username "${POSTGRES_USER:-${PGUSER:-postgres}}" --dbname postgres "$@"
+        --username "${POSTGRES_USER:-${PGUSER:-postgres}}" --dbname postgres
 }
 
 run_psql <<'SQL'
