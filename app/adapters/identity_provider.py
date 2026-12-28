@@ -82,9 +82,16 @@ class ProviderError(ServiceError):
 class ImplementsIdentityProvider(ABC):
     @abstractmethod
     async def login_url(
-        self, *, state: str, nonce: str, challenge: str
+        self,
+        *,
+        state: str,
+        nonce: str,
+        challenge: str,
+        max_age: timedelta | None = None,
     ) -> OnSuccess[str]:
-        """Where to send the browser. `challenge` is that of PKCE, by S256."""
+        """Where to send the browser. `challenge` is that of PKCE, by S256. A person who
+        proved longer ago than `max_age` who they are is asked again. The browser can
+        take that wish out, so `Claims.authenticated_at` has to be looked at too."""
 
     @abstractmethod
     async def redeem(
@@ -107,6 +114,7 @@ class _Discovery(Model):
     # The defaults are those of the standard.
     token_endpoint_auth_methods_supported: tuple[str, ...] = (_BASIC,)
     authorization_response_iss_parameter_supported: bool = False
+    claims_supported: tuple[str, ...] = ()
 
 
 class _TokenAnswer(Model):
@@ -179,7 +187,12 @@ class OidcProvider(ImplementsIdentityProvider):
 
     @override
     async def login_url(
-        self, *, state: str, nonce: str, challenge: str
+        self,
+        *,
+        state: str,
+        nonce: str,
+        challenge: str,
+        max_age: timedelta | None = None,
     ) -> OnSuccess[str]:
         known = await self._current()
 
@@ -198,6 +211,11 @@ class OidcProvider(ImplementsIdentityProvider):
                 "nonce": nonce,
                 "code_challenge": challenge,
                 "code_challenge_method": "S256",
+                **(
+                    {}
+                    if max_age is None
+                    else {"max_age": str(int(max_age.total_seconds()))}
+                ),
             }
         )
 
@@ -254,6 +272,16 @@ class OidcProvider(ImplementsIdentityProvider):
             logger.warning("ID token refused.", extra={"reason": claims.value})
 
             return ProviderError.TOKEN_REFUSED
+
+        # NOTE: Google can neither ask a person again nor say when it last did. There a
+        # login counts as a proof, or nobody could delete their account. A provider that
+        # knows the claim and leaves it out is not believed: the browser decides whether
+        # `max_age` reaches it.
+        if (
+            claims.authenticated_at is None
+            and "auth_time" not in known.discovery.claims_supported
+        ):
+            return claims.model_copy(update={"authenticated_at": self._clock.now()})
 
         return claims
 

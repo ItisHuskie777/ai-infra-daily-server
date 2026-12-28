@@ -15,7 +15,7 @@ notice for readers. Every decision marked **open** belongs to the company and ha
 | Which stories were sent, when, with what result | `deliveries` | To send nothing twice | 30 days; the list of stories 14 days |
 | Answers to feedback and quiz links | `reactions` | To choose the stories | With the account |
 | Bounces, complaints and delivery reports, with the time and the sending domain of the mail | `email_events` | To stop mail that is not wanted | 90 days, or with the account |
-| Sessions, login tokens (only as hashes) | `sessions`, `login_tokens` | To sign in | Until they expire: 30 days and 15 minutes at most; 10 hours with a login through the company |
+| Sessions, with the time of the last login, and login tokens (only as hashes) | `sessions`, `login_tokens` | To sign in | Until they expire: 30 days and 15 minutes at most; 10 hours with a login through the company |
 | With a login through the company: the name of the provider and its own identifier for the person | `identities` | To find the account at the next login | With the account |
 | Of an attempt to log in there: three random numbers | Cookie `__Host-oidc`, in the browser only | To accept only an answer that this browser asked for | 10 minutes, or until the answer |
 | A random number for the browser, the user id, and a keyed hash of both with the address, as proof that this browser was logged in to the account | Cookie `__Host-known`, in the browser only | So that strangers cannot use up the login mails of a reader | One year, also after logout, or until the account is deleted there. Without the account it proves nothing |

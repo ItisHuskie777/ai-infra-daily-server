@@ -172,7 +172,8 @@ OpenID Connect with the authorization code flow, PKCE and a client secret, in th
 4. `app/web/oidc.py` finds the user by issuer and subject in `identities`. Only an identity that is
    not there yet is linked by its address, once, and only by one the provider vouches for.
 5. Whoever has not agreed to the digest gets a login token and the page that asks. The others get a
-   session of ten hours.
+   session of ten hours. It keeps the time at which the person last proved who they are, from the claim
+   `auth_time`: an export and a deletion go by that and not by the age of the session.
 
 Every callback is answered with a redirect, so the code does not stay in the address bar; a refusal
 is one of the fixed words of `OidcError`, which `/login` turns into a text.

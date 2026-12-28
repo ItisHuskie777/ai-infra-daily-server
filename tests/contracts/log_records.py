@@ -82,6 +82,15 @@ RECORDS: tuple[Record, ...] = (
     Record(
         "app.web.oidc",
         "warning",
+        "The identity provider does not say when somebody logged in.",
+        {},
+        "It names the claim auth_time in its discovery document and leaves it out of "
+        "the token. A login for the account page was refused.",
+        "anomaly",
+    ),
+    Record(
+        "app.web.oidc",
+        "warning",
         "The identity provider refused a login request.",
         {},
         "The provider sent a browser back with an error that no reader causes, such "

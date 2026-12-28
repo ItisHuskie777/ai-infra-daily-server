@@ -207,12 +207,14 @@ def set_return_to_account(response: Response) -> None:
     _set_cookie(response, RETURN_COOKIE, "account", seconds=_LOGIN_SECONDS)
 
 
+def is_for_account(request: Request) -> bool:
+    return request.cookies.get(RETURN_COOKIE) == "account"
+
+
 def path_after_login(request: Request) -> str:
     """One of two paths, never the value of the cookie."""
 
-    is_account = request.cookies.get(RETURN_COOKIE) == "account"
-
-    return "/account" if is_account else "/preferences"
+    return "/account" if is_for_account(request) else "/preferences"
 
 
 def set_language(response: Response, language: ReaderLanguage) -> None:

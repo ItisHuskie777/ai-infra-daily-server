@@ -68,6 +68,7 @@ def _claims(subject: str, email: str = ANN) -> Claims:
     return Claims(
         issuer="https://login.example.org",
         subject=subject,
+        authenticated_at=None,
         email=email,
         email_verified=True,
         is_domain_verified=None,

@@ -365,6 +365,25 @@ class TestFirstLink:
             == user_id
         )
 
+    async def test_a_login_link_from_before_does_not_open_the_linked_account(
+        self, company: Company, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Whoever had the address before may still have the mail."""
+
+        old = await _by_mail(company, monkeypatch, ANN)
+        monkeypatch.setattr(settings, "OIDC_ISSUER", "")
+        await company.site.ask(old, "/login", ANN)
+        url = await company.site.mail(ANN)
+        monkeypatch.setattr(settings, "OIDC_ISSUER", company.provider.issuer)
+        await company.log_in(company.site.browser(), ANNS)
+
+        entered = await company.site.follow(old, url)
+
+        assert entered.status_code == 400
+        assert access.SESSION_COOKIE not in entered.cookies
+        assert await company.site.value("SELECT count(*) FROM login_tokens") == 0
+        assert await company.site.value("SELECT count(*) FROM sessions") == 1
+
     async def test_after_that_the_address_opens_it_no_more(
         self, company: Company
     ) -> None:
@@ -490,11 +509,129 @@ class TestFirstLink:
         assert await company.site.value("SELECT count(*) FROM sessions") == 0
 
 
+async def _may_export(browser: httpx.AsyncClient) -> bool:
+    answer = await browser.get("/api/me/export")
+    assert answer.status_code in {200, 403}
+
+    return answer.status_code == 200
+
+
+class TestRecentProof:
+    """An export and a deletion need somebody who proved a moment ago who they are, and
+    a provider logs a browser in again without a question."""
+
+    @pytest.fixture
+    async def ann(self, company: Company) -> httpx.AsyncClient:
+        """Her browser, an hour after she typed her password."""
+
+        company.provider.typed_at -= 3_600
+
+        return await company.join(ANNS)
+
+    async def _delete(
+        self, company: Company, browser: httpx.AsyncClient
+    ) -> httpx.Response:
+        return await browser.post(
+            "/account",
+            data={
+                "csrf": await company.site.csrf(browser),
+                "action": "delete",
+                "sure": "yes",
+            },
+            headers=ORIGIN,
+        )
+
+    @pytest.mark.parametrize("to", ["", "digest", "account"])
+    async def test_a_login_without_a_question_is_none(
+        self, company: Company, ann: httpx.AsyncClient, to: str
+    ) -> None:
+        back = await company.log_in(ann, ANNS, to=to)
+        refused = await self._delete(company, ann)
+
+        assert back.headers["location"] == "/preferences"
+        assert not await _may_export(ann)
+        assert refused.headers["location"] == "/login?to=account"
+        assert await company.site.value("SELECT status FROM users") == "active"
+
+    async def test_nor_is_a_new_consent(
+        self, company: Company, ann: httpx.AsyncClient
+    ) -> None:
+        csrf = await company.site.csrf(ann)
+
+        await ann.post(
+            "/account", data={"csrf": csrf, "action": "unsubscribe"}, headers=ORIGIN
+        )
+
+        await company.subscribe(ann, await company.log_in(ann, ANNS))
+
+        assert await company.site.value("SELECT status FROM users") == "active"
+        assert not await _may_export(ann)
+
+    async def test_the_way_from_the_account_page_asks_for_the_password(
+        self, company: Company, ann: httpx.AsyncClient
+    ) -> None:
+        await ann.get("/login?to=account")
+        url = await company.press(ann, to="")
+        back = await company.come_back(ann, company.provider.log_in(url, ANNS))
+        may_export = await _may_export(ann)
+        deleted = await self._delete(company, ann)
+
+        assert dict(parse_qsl(urlsplit(url).query))["max_age"] == "300"
+        assert back.headers["location"] == "/account"
+        assert may_export
+        assert deleted.status_code == 200
+        assert await company.site.value("SELECT status FROM users") == "deleted"
+
+    @pytest.mark.parametrize(
+        ("is_time_told", "error"),
+        [(False, OidcError.MISCONFIGURED), (True, OidcError.START_AGAIN)],
+    )
+    async def test_a_browser_that_takes_the_wish_out_gains_nothing(
+        self,
+        company: Company,
+        ann: httpx.AsyncClient,
+        caplog: pytest.LogCaptureFixture,
+        error: OidcError,
+        *,
+        is_time_told: bool,
+    ) -> None:
+        if is_time_told:
+            company.provider.token_claims = {"auth_time": company.provider.typed_at}
+
+        await ann.get("/login?to=account")
+        url = (await company.press(ann, to="")).replace("&max_age=300", "")
+        back = await company.come_back(ann, company.provider.log_in(url, ANNS))
+
+        warnings = logs.interface_records(
+            caplog, "The identity provider does not say when somebody logged in."
+        )
+
+        assert _refused(back, error)
+        assert not await _may_export(ann)
+        assert len(warnings) == (0 if is_time_told else 1)
+
+    async def test_where_the_provider_cannot_tell_readers_can_still_delete(
+        self, company: Company
+    ) -> None:
+        """As at Google, which has neither `max_age` nor the claim."""
+
+        company.provider.discovery = {"claims_supported": ["sub", "email"]}
+        company.provider.token_claims = {"auth_time": None}
+        browser = await company.join(ANNS)
+        await browser.get("/login?to=account")
+
+        await company.log_in(browser, ANNS, to="")
+
+        assert await _may_export(browser)
+        assert (await self._delete(company, browser)).status_code == 200
+
+
 def _claims(**changes: object) -> Claims:
     return Claims.model_validate(
         {
             "issuer": "https://login.example.org",
             "subject": "s",
+            "authenticated_at": None,
             "email": ANN,
             "email_verified": None,
             "is_domain_verified": None,
@@ -522,14 +659,32 @@ class TestTrustedAddress:
     @pytest.mark.parametrize(
         ("changes", "is_trusted"),
         [
-            ({}, True),
             ({"account_kind": 0}, True),
-            ({"home_provider": MICROSOFT}, True),
-            ({"home_provider": "https://sts.windows.net/tenant-1/"}, True),
+            ({"account_kind": "0"}, True),
+            ({"account_kind": 0, "home_provider": MICROSOFT}, True),
+            (
+                {
+                    "account_kind": 0,
+                    "home_provider": "https://sts.windows.net/tenant-1/",
+                },
+                True,
+            ),
+            # Nothing says whether it is a member: the claims are optional.
+            ({}, False),
+            ({"home_provider": MICROSOFT}, False),
+            ({"account_kind": False}, False),
             ({"account_kind": 1}, False),
-            ({"home_provider": "https://sts.windows.net/tenant-2/"}, False),
-            ({"home_provider": "live.com"}, False),
-            ({"email_verified": False}, False),
+            (
+                {
+                    "account_kind": 0,
+                    "home_provider": "https://sts.windows.net/tenant-2/",
+                },
+                False,
+            ),
+            ({"account_kind": 0, "home_provider": "live.com"}, False),
+            ({"account_kind": 0, "email_verified": False}, False),
+            # Another provider has neither tenants nor these claims.
+            ({"tenant": None}, True),
         ],
         ids=str,
     )
@@ -541,7 +696,7 @@ class TestTrustedAddress:
         is_trusted: bool,
     ) -> None:
         monkeypatch.setattr(settings, "OIDC_TRUST_EMAIL", True)
-        claims = _claims(issuer=self.MICROSOFT, tenant="tenant-1", **changes)
+        claims = _claims(**{"issuer": self.MICROSOFT, "tenant": "tenant-1", **changes})
 
         expected = ANN if is_trusted else OidcError.ADDRESS_UNVERIFIED
         assert oidc.trusted_address(claims) == expected
@@ -616,6 +771,8 @@ class TestChanges:
     ) -> None:
         browser = await company.join(ANNS)
         before = await company.site.user_id()
+        await browser.get("/login?to=account")
+        await company.log_in(browser, ANNS, to="")
         csrf = await company.site.csrf(browser)
 
         await browser.post(

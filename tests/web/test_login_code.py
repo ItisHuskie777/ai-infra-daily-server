@@ -1,10 +1,14 @@
 """The code in a login mail, typed on another device: it opens the browser that asked,
 and nothing else tells anybody more than a wrong code does."""
 
+import dataclasses
+from datetime import timedelta
+
 import httpx
 
 from app import settings
 from app.web import access
+from tests.fakes.clock import SteppingClock
 from tests.web.site import ANN
 from tests.web.site import BOB
 from tests.web.site import ORIGIN
@@ -95,6 +99,23 @@ class TestGuessing:
         assert access.LOGIN_COOKIE not in browser.cookies
 
         # Whoever kept the cookie gets no further.
+        browser.cookies.set(access.LOGIN_COOKIE, nonce, domain="news.example.org")
+        assert (await _type(browser, code)).status_code == 400
+        assert access.SESSION_COOKIE not in browser.cookies
+
+    async def test_a_full_hour_gives_no_new_attempts(self, site: Site) -> None:
+        clock = SteppingClock(site.ctx.clock.now().replace(minute=59))
+        site.ctx = dataclasses.replace(site.ctx, clock=clock)
+        browser = await _asked(site)
+        code = await site.code(ANN)
+        nonce = browser.cookies[access.LOGIN_COOKIE]
+
+        for _ in range(4):
+            assert "does not match" in (await _type(browser, _WRONG)).text
+
+        clock.advance(timedelta(minutes=2))
+
+        assert "does not match" not in (await _type(browser, _WRONG)).text
         browser.cookies.set(access.LOGIN_COOKIE, nonce, domain="news.example.org")
         assert (await _type(browser, code)).status_code == 400
         assert access.SESSION_COOKIE not in browser.cookies

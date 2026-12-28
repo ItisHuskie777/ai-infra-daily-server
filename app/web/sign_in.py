@@ -1,3 +1,4 @@
+from datetime import datetime
 from datetime import timedelta
 from typing import override
 
@@ -149,7 +150,12 @@ def _is_offered(schedule: Schedule) -> bool:
 
 
 async def add_session(
-    ctx: WebContext, user_id: str, *, session_token: str, replaces: str | None
+    ctx: WebContext,
+    user_id: str,
+    *,
+    session_token: str,
+    replaces: str | None,
+    authenticated_at: datetime | None,
 ) -> None:
     """MUST be called in an `atomic` block that has locked the user. `replaces` is the
     token of the session the browser has now, which ends here."""
@@ -158,7 +164,10 @@ async def add_session(
         await ctx.sessions.delete(tokens.digest(replaces))
 
     await ctx.sessions.add(
-        tokens.digest(session_token), user_id=user_id, lifetime=session_lifetime()
+        tokens.digest(session_token),
+        user_id=user_id,
+        authenticated_at=authenticated_at,
+        lifetime=session_lifetime(),
     )
 
 
@@ -229,7 +238,15 @@ async def open_session(
                 ip=ip,
             )
 
-        await add_session(ctx, user.id, session_token=session_token, replaces=replaces)
+        # NOTE: With an identity provider this is the page for the consent, which a
+        # login without a question may have led to. A link in a mail is a proof itself.
+        await add_session(
+            ctx,
+            user.id,
+            session_token=session_token,
+            replaces=replaces,
+            authenticated_at=None if settings.uses_oidc() else ctx.clock.now(),
+        )
 
     logger.info(
         "Signed in.", extra={"user_id": link.user_id, "purpose": link.purpose.value}

@@ -69,6 +69,7 @@ class ExportedSession(Model):
     created_at: str
     expires_at: str
     last_seen_at: str
+    authenticated_at: str | None
 
 
 class ExportedIdentity(Model):

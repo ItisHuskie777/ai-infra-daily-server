@@ -1,14 +1,16 @@
+from datetime import datetime
 from datetime import timedelta
 
 from app.adapters.database import ImplementsDatabase
 from app.models import Model
 from app.repositories.users import User
 from app.repositories.users import to_user
+from app.timestamps import to_iso
 
 IDLE = timedelta(days=14)
 LIFETIME = timedelta(days=30)
 # Export and deletion need a login no older than this.
-_RECENT = timedelta(minutes=15)
+RECENT = timedelta(minutes=15)
 _TOUCH_INTERVAL = timedelta(minutes=10)
 
 
@@ -28,12 +30,25 @@ class SessionRepository:
         self._db = db
 
     async def add(
-        self, token_hash: str, *, user_id: str, lifetime: timedelta = LIFETIME
+        self,
+        token_hash: str,
+        *,
+        user_id: str,
+        authenticated_at: datetime | None,
+        lifetime: timedelta = LIFETIME,
     ) -> None:
+        """Without `authenticated_at` the session allows no export and no deletion."""
+
         await self._db.execute(
             "INSERT INTO sessions (token_hash, user_id, created_at, expires_at, "
-            "last_seen_at) VALUES (?, ?, app_now(), app_now_plus(?), app_now())",
-            (token_hash, user_id, lifetime.total_seconds()),
+            "last_seen_at, authenticated_at) "
+            "VALUES (?, ?, app_now(), app_now_plus(?), app_now(), ?)",
+            (
+                token_hash,
+                user_id,
+                lifetime.total_seconds(),
+                None if authenticated_at is None else to_iso(authenticated_at),
+            ),
         )
 
     async def find(
@@ -44,7 +59,7 @@ class SessionRepository:
         configuration."""
 
         row = await self._db.fetch_one(
-            "SELECT s.created_at > app_now_plus(?) AS is_recent, "
+            "SELECT s.authenticated_at > app_now_plus(?) AS is_recent, "
             "s.last_seen_at < app_now_plus(?) AS is_stale, "
             "u.id, u.email, u.status, u.timezone, u.delivery_hour, u.digest_style, "
             "u.interests_json, u.interests_version, u.canary, u.language, "
@@ -55,7 +70,7 @@ class SessionRepository:
             "AND s.created_at > app_now_plus(?) "
             "AND u.status IN ('active', 'unsubscribed')",
             (
-                -_RECENT.total_seconds(),
+                -RECENT.total_seconds(),
                 -_TOUCH_INTERVAL.total_seconds(),
                 token_hash,
                 -IDLE.total_seconds(),

@@ -1,6 +1,7 @@
 import hmac
 import re
 from collections.abc import Mapping
+from datetime import UTC
 from datetime import datetime
 from typing import Literal
 from typing import NamedTuple
@@ -70,6 +71,8 @@ class Claims(Model):
 
     issuer: str
     subject: str
+    # When the person last proved who they are. None when the token does not say.
+    authenticated_at: datetime | None
     email: str | None
     # As the provider wrote it, since each has its own way to say or leave out these.
     email_verified: object
@@ -94,6 +97,7 @@ class _Payload(Model):
     nbf: float | None = None
     azp: str | None = None
     nonce: str = ""
+    auth_time: object = None
     email: object = None
     email_verified: object = None
     xms_edov: object = None
@@ -260,6 +264,16 @@ def _broken_rule(
     return next((error for error, is_kept in rules.items() if not is_kept), None)
 
 
+def _authenticated_at(payload: _Payload, now: datetime) -> datetime | None:
+    given = payload.auth_time
+
+    if isinstance(given, bool) or not isinstance(given, int | float) or given < 0:
+        return None
+
+    # The clocks may differ, and a time to come would stay recent for longer.
+    return datetime.fromtimestamp(min(given, now.timestamp()), tz=UTC)
+
+
 def verify(
     token: str,
     keys: SigningKeys,
@@ -294,6 +308,7 @@ def verify(
     return Claims(
         issuer=issuer,
         subject=payload.sub,
+        authenticated_at=_authenticated_at(payload, now),
         email=payload.email if isinstance(payload.email, str) else None,
         email_verified=payload.email_verified,
         is_domain_verified=payload.xms_edov,

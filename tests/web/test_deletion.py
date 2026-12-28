@@ -238,7 +238,10 @@ async def _session(site: Site, user_id: str) -> str:
 
     token = tokens.new()
     site.private.add(token)
-    await site.ctx.sessions.add(tokens.digest(token), user_id=user_id)
+
+    await site.ctx.sessions.add(
+        tokens.digest(token), user_id=user_id, authenticated_at=site.ctx.clock.now()
+    )
 
     return token
 

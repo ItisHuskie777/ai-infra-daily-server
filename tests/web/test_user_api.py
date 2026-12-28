@@ -251,7 +251,10 @@ class TestExport:
     async def test_export_and_deletion_need_a_recent_login(self, site: Site) -> None:
         browser = await site.member()
         headers = await _headers(browser)
-        await site.store.execute("UPDATE sessions SET created_at = app_now_plus(-960)")
+
+        await site.store.execute(
+            "UPDATE sessions SET authenticated_at = app_now_plus(-960)"
+        )
 
         exported = await browser.get("/api/me/export")
         deleted = await browser.delete("/api/me", headers=headers)
