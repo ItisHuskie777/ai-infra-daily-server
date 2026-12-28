@@ -147,6 +147,27 @@ class TestNotAccepted:
         assert (waiting["attempts"], waiting["error"]) == (0, "unreachable")
         assert world.recipients == ["ann"]
 
+    async def test_a_digest_whose_link_key_is_gone_is_built_again(
+        self, world: DeliveryWorld, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Its row names the key of its links, and a repeat is rendered from the row."""
+
+        await _ready(world, "ann")
+        world.email.batches.script(EmailError.UNREACHABLE)
+        await world.deliver()
+        before = await world.delivery("ann")
+        monkeypatch.setattr(settings, "SECRET_KEYS", ("another-key-" + "k" * 32,))
+        await world.advance(minutes=6)
+
+        await world.deliver()
+        await world.advance(minutes=6)
+        await world.deliver()
+
+        after = await world.delivery("ann")
+        assert world.recipients == ["ann"]
+        assert before["link_kid"] is not None
+        assert after["link_kid"] == delivery.keyrings().link[0].kid
+
     async def test_an_account_deleted_while_the_batch_was_refused_ends_its_digest(
         self, world: DeliveryWorld
     ) -> None:
