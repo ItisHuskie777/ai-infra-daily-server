@@ -24,9 +24,9 @@ RESEND_BASE_URL = "https://api.resend.com"
 MAX_BATCH_MESSAGES = 100
 MAX_IDEMPOTENCY_KEY_LENGTH = 256
 _BATCH_TIMEOUT_SECONDS = 60.0
-# The timeout above is for each phase and never trips on a server that drips bytes. This
-# bounds the whole request. It is below the time a worker may hold a batch, and below
-# the time it waits when it is stopped.
+# The timeout above is for each phase and never trips on a server that drips bytes, and
+# the HTTP client allows three times as long for the whole. This bounds the request. It is
+# below the time a worker may hold a batch, and below the time it waits when it is stopped.
 _TOTAL_TIMEOUT_SECONDS = 70.0
 
 
