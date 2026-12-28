@@ -1,6 +1,7 @@
 """A primary and its streaming standby here, for tests that lose the first."""
 
 import asyncio
+import contextlib
 import os
 import signal
 import subprocess
@@ -67,7 +68,9 @@ class Pair:
             await connection.close()
 
         for process in _processes(Path(data)):
-            os.kill(process, signal.SIGKILL)
+            # One that served a connection can have ended since they were listed.
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(process, signal.SIGKILL)
 
     def promote(self) -> None:
         subprocess.run(
