@@ -55,14 +55,14 @@ the service sets limits for a session and `aid migrate` holds a lock in it.
 | `API_HOST` | Address the server listens on | `127.0.0.1` | serve |
 | `API_PORT` | Port of the pages and the API | `8000` | serve |
 | `INTERNAL_PORT` | Port of `/metrics`, and of `/internal` in `serve`. Must differ from `API_PORT`. It is open on every address of the machine, whatever `API_HOST` says, since Prometheus is another machine: close it with a network policy or a firewall | `9090` | serve, deliver |
-| `TRUSTED_PROXIES` | Networks whose `X-Forwarded-For` is believed. List such as `10.0.0.0/8` | | serve |
+| `TRUSTED_PROXIES` | Networks whose `X-Forwarded-For` is believed. List. Only the pods of the ingress, such as `192.0.2.0/24`: whoever is inside a listed network can claim any address, so never a whole private network | | serve |
 
 ## Accounts
 
 | Setting | What it does | Default | Read by |
 | --- | --- | --- | --- |
 | `SIGNUP_ALLOWED_DOMAINS` | Domains whose addresses may sign up. List, or `*` alone for everybody | **Required** | serve |
-| `SIGNUP_MAILS_PER_HOUR` | Account mails per hour for the whole service, counted apart for sign-up, login, login from a browser the reader has used before, and unsubscribing | `2000` | serve |
+| `SIGNUP_MAILS_PER_HOUR` | Above it people are asked to try later. Account mails per hour for the whole service, counted apart for sign-up, login, login from a browser the reader has used before, and unsubscribing | `2000` | serve |
 | `SIGNUP_MAILS_PER_ADDRESS_PER_HOUR` | What one client may ask for in the name of one address, counted apart for sign-up, login and unsubscribing. A browser the reader has used before has as many logins of its own, and after them those of any client | `3` | serve |
 | `SIGNUP_MAILS_PER_ADDRESS_PER_DAY` | What all clients together may ask for in the name of one address. Also the logins of one known browser in a day, and of all known browsers of an address in an hour | `10` | serve |
 | `SIGNUP_ADDRESSES_PER_IP_PER_HOUR` | Different addresses per hour from one client. A company that signs up faster from behind one address needs this and `SIGNUP_MAILS_PER_HOUR` raised | `1000` | serve |
@@ -71,7 +71,8 @@ the service sets limits for a session and `aid migrate` holds a lock in it.
 | `PRIVACY_URL` | Address of the privacy notice | **Required** | serve |
 | `DEFAULT_TIMEZONE` | Timezone of a new account that names none | `UTC` | serve, import-legacy |
 | `DEFAULT_DELIVERY_HOUR` | Delivery hour of a new account | `8` | serve, import-legacy |
-| `SOFT_BOUNCE_LIMIT` | Temporary bounces after which an address gets no more digests | `3` | serve |
+| `SOFT_BOUNCE_LIMIT` | Temporary bounces in a row after which an address gets no digests for some days | `3` | serve |
+| `SOFT_BOUNCE_HOLD_DAYS` | Days without digests after `SOFT_BOUNCE_LIMIT`. The subscription stays, and login mail still goes out | `3` | serve |
 
 ## Email
 
@@ -97,8 +98,8 @@ the service sets limits for a session and `aid migrate` holds a lock in it.
 | `DELIVERY_CUTOFF_HOURS` | Hours after its due time at which a digest is given up | `6` | deliver |
 | `MIN_DELIVERY_GAP_HOURS` | Least time between two digests of a reader. At most 24 - `DELIVERY_CUTOFF_HOURS` - 1 | `12` | deliver |
 | `MAX_DELIVERY_ATTEMPTS` | Attempts to hand over a digest | `5` | deliver |
-| `BOUNCE_PAUSE_RATIO` | Part of the recent digests that bounce at which delivery pauses itself | `0.05` | deliver |
-| `COMPLAINT_PAUSE_RATIO` | The same for complaints | `0.003` | deliver |
+| `BOUNCE_PAUSE_RATIO` | Part of the digests of the last 20 hours that bounce, softly too, at which they pause themselves; the same for account mail and sign-up. At most `0.04`, the limit of the provider | `0.03` | deliver |
+| `COMPLAINT_PAUSE_RATIO` | The same for complaints. At most `0.0008` | `0.0006` | deliver |
 | `CANARY_PERCENT` | Percentage of readers who get an edition first | `1.0` | deliver |
 | `CANARY_LEAD_MINUTES` | How much earlier those readers are due | `30` | deliver |
 | `CANARY_HOLD_MINUTES` | How long a new edition is held for all other readers. The database has a minimum of its own (`edition_rules`, 30 minutes at first), which `aid admin editions min-hold` sets. The longer one counts, and `aid config check --database` reports a difference | `30` | content |

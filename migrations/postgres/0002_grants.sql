@@ -32,9 +32,9 @@ GRANT SELECT ON schema_migrations
 
 -- The API, the one process that strangers reach. It makes no digest, changes no edition
 -- and no source, and cannot read the link in a mail that waits.
-GRANT SELECT, INSERT, UPDATE
-  ON users, rate_limits, suppressions, system_flags TO aid_api;
-GRANT SELECT, INSERT, UPDATE, DELETE ON login_tokens, sessions, user_sources TO aid_api;
+GRANT SELECT, INSERT, UPDATE ON users, rate_limits, system_flags TO aid_api;
+GRANT SELECT, INSERT, UPDATE, DELETE
+  ON login_tokens, sessions, suppressions, user_sources TO aid_api;
 GRANT SELECT, INSERT, DELETE ON consents, email_events, reactions TO aid_api;
 GRANT SELECT, DELETE, UPDATE (state, finished_at) ON deliveries TO aid_api;
 GRANT SELECT (id, kind, user_id, email, state, created_at, expires_at), INSERT, DELETE
@@ -48,7 +48,7 @@ GRANT INSERT ON audit_log TO aid_api;
 -- link that lets somebody sign in, but for the mails they send.
 GRANT SELECT ON
   users, user_sources, suppressions, event_summaries, editions, edition_entries,
-  edition_pairs, runs, email_events
+  edition_pairs, runs, email_events, rate_limits
 TO aid_app;
 GRANT SELECT, INSERT, UPDATE ON deliveries, send_batches, system_flags TO aid_app;
 GRANT SELECT, UPDATE, DELETE ON outbox TO aid_app;
@@ -237,5 +237,5 @@ GRANT SELECT (id, state, attempts, claim_epoch, claimed_by, available_at,
   payload_sha256, created_at, finished_at, error) ON send_batches TO aid_readonly;
 GRANT SELECT (id, kind, state, attempts, available_at, expires_at, created_at, sent_at)
   ON outbox TO aid_readonly;
-GRANT SELECT (reason, created_at) ON suppressions TO aid_readonly;
+GRANT SELECT (reason, created_at, expires_at) ON suppressions TO aid_readonly;
 GRANT SELECT (actor, action, target, created_at) ON audit_log TO aid_readonly;

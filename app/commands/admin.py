@@ -408,7 +408,7 @@ def _what_is_next(user: User | None) -> str:
 
     match user.status:
         case UserStatus.ACTIVE:
-            return f"user {user.id} is active and gets the next digest"
+            return f"user {user.id} is still subscribed and gets the next digest"
         case UserStatus.UNSUBSCRIBED:
             return (
                 f"user {user.id} stays unsubscribed and gets no digest until they sign "
@@ -456,7 +456,13 @@ async def _unsuppress(ctx: WebContext, args: argparse.Namespace) -> int:
     if not removed:
         return _failed("the address is not suppressed")
 
-    return _done(f"the address may get mail again; {_what_is_next(user)}")
+    print(f"the address may get mail again; {_what_is_next(user)}")
+
+    # Temporary bounces leave the subscription, and the provider goes on sending.
+    if user is None or user.status is not UserStatus.ACTIVE:
+        print("the provider has a list of its own: remove the address there too")
+
+    return _common.OK
 
 
 async def _set_canary(ctx: WebContext, user: User, actor: str, *, canary: bool) -> int:
@@ -623,7 +629,8 @@ async def _lift(ctx: WebContext, args: argparse.Namespace) -> int:
 
     return _done(
         f"{count} address(es) may get mail again; a reader whom the bounce "
-        "unsubscribed gets digests only after they sign up again and confirm"
+        "unsubscribed gets digests only after they sign up again and confirm, and "
+        "the provider has a list of its own"
     )
 
 

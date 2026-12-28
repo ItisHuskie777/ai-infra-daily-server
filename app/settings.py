@@ -116,7 +116,7 @@ def _networks(name: str) -> tuple[Network, ...]:
             networks.append(ipaddress.ip_network(entry))
         except ValueError:
             # NOTE: The ipaddress module has no parser that does not raise.
-            _INVALID[name] = "must be a list of addresses or networks (10.0.0.0/8)"
+            _INVALID[name] = "must be a list of addresses or networks (192.0.2.0/24)"
 
     return tuple(networks)
 
@@ -251,9 +251,15 @@ DELIVERY_JITTER_MINUTES = _integer("DELIVERY_JITTER_MINUTES", 15, low=1, high=60
 DELIVERY_CUTOFF_HOURS = _integer("DELIVERY_CUTOFF_HOURS", 6, low=1, high=22)
 MIN_DELIVERY_GAP_HOURS = _integer("MIN_DELIVERY_GAP_HOURS", 12, low=0, high=22)
 MAX_DELIVERY_ATTEMPTS = _integer("MAX_DELIVERY_ATTEMPTS", 5, low=1, high=100)
-BOUNCE_PAUSE_RATIO = _decimal("BOUNCE_PAUSE_RATIO", 0.05, low=0.001, high=1)
-COMPLAINT_PAUSE_RATIO = _decimal("COMPLAINT_PAUSE_RATIO", 0.003, low=0.0001, high=1)
+# The provider may stop an account from 4 % bounces and 0.08 % complaints, so no higher
+# value is accepted. Read on 2026-12-28:
+# https://resend.com/docs/knowledge-base/account-quotas-and-limits
+BOUNCE_PAUSE_RATIO = _decimal("BOUNCE_PAUSE_RATIO", 0.03, low=0.001, high=0.04)
+COMPLAINT_PAUSE_RATIO = _decimal(
+    "COMPLAINT_PAUSE_RATIO", 0.0006, low=0.0001, high=0.0008
+)
 SOFT_BOUNCE_LIMIT = _integer("SOFT_BOUNCE_LIMIT", 3, low=1, high=100)
+SOFT_BOUNCE_HOLD_DAYS = _integer("SOFT_BOUNCE_HOLD_DAYS", 3, low=1, high=30)
 
 # Keys. In each list the first entry is used for new values and all are accepted.
 SECRET_KEYS = _list("SECRET_KEYS")
@@ -426,6 +432,7 @@ OPTIONAL: dict[Command, tuple[str, ...]] = {
         "SIGNUP_ADDRESSES_PER_IP_PER_HOUR",
         "SIGNUP_REQUESTS_PER_IP_PER_HOUR",
         "SOFT_BOUNCE_LIMIT",
+        "SOFT_BOUNCE_HOLD_DAYS",
         "DEFAULT_TIMEZONE",
         "DEFAULT_DELIVERY_HOUR",
     ),
@@ -547,7 +554,7 @@ def _secret_problems(name: str, secrets: Sequence[str]) -> list[str]:
     return problems
 
 
-def _domain_of(sender: str) -> str:
+def domain_of(sender: str) -> str:
     return parseaddr(sender)[1].rpartition("@")[2].lower()
 
 
@@ -652,7 +659,7 @@ def _sender_problems() -> list[str]:
     problems = [
         f"{name} must be an address, or a name with an address in angle brackets"
         for name, sender in senders.items()
-        if sender != "" and _DOMAIN.fullmatch(_domain_of(sender)) is None
+        if sender != "" and _DOMAIN.fullmatch(domain_of(sender)) is None
     ]
 
     if problems or "" in senders.values():
@@ -660,7 +667,7 @@ def _sender_problems() -> list[str]:
 
     # NOTE: Mail providers judge a sending domain as a whole, so complaints about the
     # digest must not stop the login mails.
-    if _domain_of(EMAIL_FROM_DIGEST) == _domain_of(EMAIL_FROM_TRANSACTIONAL):
+    if domain_of(EMAIL_FROM_DIGEST) == domain_of(EMAIL_FROM_TRANSACTIONAL):
         return [
             "EMAIL_FROM_TRANSACTIONAL must use another subdomain than EMAIL_FROM_DIGEST"
         ]

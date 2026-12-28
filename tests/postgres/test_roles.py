@@ -191,6 +191,7 @@ _API_RIGHTS = {
         "outbox",
         "reactions",
         "sessions",
+        "suppressions",
         "user_sources",
     },
 }
@@ -419,6 +420,7 @@ _WORKER_RIGHTS = {
         "email_events",
         "event_summaries",
         "outbox",
+        "rate_limits",
         "runs",
         "schema_migrations",
         "send_batches",

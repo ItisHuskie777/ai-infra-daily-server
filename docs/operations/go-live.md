@@ -19,7 +19,7 @@ Write the date and a name beside it, in a copy.
       the number of readers expected.
 - [ ] Both images come from `.github/workflows/release.yml`, and `cosign verify` accepts them with
       the identity of that workflow.
-- [ ] The Job `aid-check` of the release ended well, and each of its five containers printed `ok`.
+- [ ] The Job `aid-check` of the release ended well, and each of its six containers printed `ok`.
 
 ## Database
 
@@ -65,6 +65,8 @@ Write the date and a name beside it, in a copy.
 - [ ] The internal port is reached by Prometheus and by nothing else: from a pod in another
       namespace, `aid-api-internal.ai-infra-daily:9090` does not answer, and
       `https://digest.example.org/metrics` is not found.
+- [ ] `TRUSTED_PROXIES` is the range of the ingress pods and nothing wider: whoever is inside it can
+      claim any address.
 - [ ] The address in the consent record of a test sign-up is that of the client and not of
       the proxy, and a forged `X-Forwarded-For` does not change it.
 - [ ] A drained node and a killed delivery worker cost no digest and sent none twice.
@@ -85,7 +87,10 @@ Write the date and a name beside it, in a copy.
 
 - [ ] Every line of the DNS gate in [rollout.md](rollout.md#gate-dns) is true.
 - [ ] The webhook of the provider points at `/webhooks/resend`, and a test event was counted
-      in `aid_email_events_total`.
+      in `aid_email_events_total`. It sends the event types `sent`, `delivered`, `delivery_delayed`,
+      `bounced`, `complained`, `failed` and `suppressed`.
+- [ ] Both sending domains are in Google Postmaster Tools, and somebody looks at the spam rate there
+      while readers are added: no alert covers it.
 - [ ] A mail to a test address that bounces suppressed that address.
 - [ ] `EMAIL_SENDS_PER_SECOND` is the rate the provider agreed to for the account.
 

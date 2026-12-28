@@ -166,6 +166,7 @@ class TestUsers:
         assert await site.value("SELECT status FROM users") == "unsubscribed"
         assert f"user {user_id} stays unsubscribed" in said
         assert "sign up again" in said
+        assert "the provider has a list of its own" in said
 
         await site.member()
 
@@ -174,7 +175,7 @@ class TestUsers:
     @pytest.mark.parametrize(
         ("status", "said"),
         [
-            ("active", "gets the next digest"),
+            ("active", "still subscribed and gets the next digest"),
             ("pending", "has not confirmed"),
             ("suspended", "is suspended and gets nothing"),
         ],

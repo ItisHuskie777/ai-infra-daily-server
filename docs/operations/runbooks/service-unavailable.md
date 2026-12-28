@@ -141,10 +141,23 @@ Otherwise today's digests go out a second time, and also to people who have left
 
 ## Sign-up is paused
 
-Alert `AidSignupPaused`. The flag was set against abuse, by an operator. `aid admin status` says by
-whom. When the requests have stopped:
+Alert `AidSignupPaused`. `aid admin status` says who set the flag. While it is set, nobody new can
+sign up, and no confirmation mail goes out, also not by way of the login page. Readers log in as
+usual.
+
+- An operator set it against abuse: ask them.
+- A worker (`aid deliver`) set it: too many account mails of the last 20 hours bounced or drew a
+  complaint. The usual cause is somebody who signs up invented addresses, or the addresses of
+  other people. The confirmation mails that waited were removed. Look at the client addresses in
+  the logs of the ingress and block them there, narrow `SIGNUP_ALLOWED_DOMAINS`, or lower
+  `SIGNUP_ADDRESSES_PER_IP_PER_HOUR`.
+
+When the requests have stopped:
 
 ```bash
 kubectl -n ai-infra-daily exec deploy/aid-operator -- \
   aid admin resume signup_paused --actor "$(whoami)"
 ```
+
+Only mails sent after that count from then on, so events that are still to come about earlier ones
+do not pause it again.

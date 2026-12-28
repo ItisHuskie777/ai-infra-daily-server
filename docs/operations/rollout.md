@@ -21,6 +21,16 @@ by the mail provider for each domain.
       `dkim=pass` and `dmarc=pass` in `Authentication-Results`.
 - [ ] The headers of that digest have `List-Unsubscribe` and `List-Unsubscribe-Post`, and
       the button of the mail client unsubscribes.
+- [ ] Both sending domains are verified in
+      [Google Postmaster Tools](https://postmaster.google.com), and somebody looks at the spam rate
+      there. Gmail sends no complaint to the provider, so neither the webhook nor the automatic
+      pause ever sees one.
+- [ ] Both DKIM domains are enrolled in Yahoo's
+      [Complaint Feedback Loop](https://senders.yahooinc.com/complaint-feedback-loop/), if readers
+      use Yahoo or AOL.
+- [ ] The webhook at the provider sends the events `sent`, `delivered`, `delivery_delayed`,
+      `bounced`, `complained`, `failed` and `suppressed`, and nothing else uses the account: the
+      provider judges all of its mail together.
 - [ ] Open and click tracking are off for both domains at the provider.
 
 ```bash
@@ -36,28 +46,60 @@ sender failing. That is the decision of whoever owns the domain.
 | Stage | Readers | `DELIVERY_DAILY_CAP` | At least |
 | --- | --- | --- | --- |
 | 0 | The team, as canaries | 100 | 3 working days |
-| 1 | 500 | 500 | 1 week |
-| 2 | 5,000 | 5,000 | 1 week |
+| 1 | Up to 2,000 | By the table below | 7 days of sending |
+| 2 | Up to 50,000 | By the table below | 10 days of sending |
 | 3 | All | 0 (no limit) | |
 
-The durations are proposals; the numbers of readers come from the design. Ask the provider
-whether it wants a slower rise between stage 2 and 3, for example by doubling the cap daily.
+The first seven days are the
+[schedule of the provider for a new domain](https://resend.com/guides/email/deliverability/warm-up)
+(read 2026-12-28). After them each day is at most 1.5 times the one before, which goes on at the
+pace of that schedule and is a proposal: ask the provider about it. Google gives no numbers and asks
+to [increase slowly](https://support.google.com/a/answer/81126).
+
+| Day | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Cap | 150 | 250 | 400 | 700 | 1,000 | 1,500 | 2,000 | 2,800 | 4,000 |
+
+| Day | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Cap | 5,000 | 7,500 | 11,000 | 16,000 | 23,000 | 32,000 | 42,000 | 50,000 |
+
+- A day counts only if digests went out on it. After a day with too many bounces or complaints, stay
+  at the last good cap for some days.
+- The provider also spreads the mails of a day over its hours, 50 in an hour on day 4. This service
+  sends all of them at the delivery hour. Lower `EMAIL_SENDS_PER_SECOND` to spread them within
+  `DELIVERY_CUTOFF_HOURS`: 0.1 is 360 in an hour. Account mail shares that rate, so login mail
+  waits longer too.
+- A domain that has sent mail like this for months can start higher; the same page has the numbers.
+- Invite no more people than the cap of the day. Above 5,000 mails a day, Gmail, Yahoo and
+  Outlook.com ask for SPF, DKIM, DMARC and the unsubscribe button, which the gate above covers.
 
 The cap limits the digests of a day over all workers. It is a safety net and not a way to
 choose who takes part: readers above it get no digest that day, and `AidDailyCapReached` says so.
 Limit the audience by
 `SIGNUP_ALLOWED_DOMAINS` and by whom you tell.
 
-A company often reaches the service from one IP address. In an hour, one client can ask for
-mail to 1,000 different addresses (`SIGNUP_ADDRESSES_PER_IP_PER_HOUR`), and 2,000 sign-up mails
-go out in all (`SIGNUP_MAILS_PER_HOUR`). Before telling more people than that at once, raise
-both, and set them back afterwards. Whoever is refused sees a page that says so.
+### Sign-ups at once
+
+2,000 sign-up mails go out in an hour (`SIGNUP_MAILS_PER_HOUR`), so 50,000 people who sign up on one
+morning need 25 hours. Whoever comes after the limit gets no mail and is asked to try again later,
+and `AidAccountMailLimitReached` is raised. In an hour, one client can ask for mail to 1,000
+different addresses (`SIGNUP_ADDRESSES_PER_IP_PER_HOUR`), and a company often reaches the service
+from one address.
+
+Tell people in groups that fit the table above; then neither limit is met. The mails of a sign-up are
+sent from a new domain too, so a higher limit for one large announcement works against the warm-up.
+If both have to be raised, set them back afterwards.
 
 Go to the next stage only if, over the whole stage:
 
 - the objective for digests was met on every day ([slo.md](slo.md));
-- hard bounces stayed under 2 % and complaints under 0.1 % (the workers pause themselves at
-  5 % and 0.3 %);
+- `aid_mail_unwelcome_level` stayed under 0.5, which is 1.5 % bounces and 0.03 % complaints, or two
+  bounces and no complaint among a hundred readers (the workers pause themselves at 1);
+- the spam rate in Postmaster Tools stayed under 0.1 %, which
+  [Google asks for](https://support.google.com/a/answer/81126), and never came to 0.3 %. It is a day
+  or two late, and with few readers it is empty; then ask the readers with Gmail whether the digest
+  was in the inbox;
 - no delivery ended `unknown` without an explanation;
 - every page that was raised was answered with its runbook, and the runbook was right;
 - nobody reported two digests on one day.

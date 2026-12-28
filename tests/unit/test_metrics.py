@@ -40,6 +40,8 @@ FROZEN = {
     "aid_db_pool_in_use": set(),
     "aid_db_pool_size": set(),
     "aid_flag": {"name"},
+    "aid_mail_unwelcome_level": {"mail", "event"},
+    "aid_account_mail_limited_total": {"budget"},
     "aid_lease_lost_total": {"name"},
     "aid_last_tick_timestamp_seconds": set(),
     "aid_last_content_success_timestamp_seconds": set(),

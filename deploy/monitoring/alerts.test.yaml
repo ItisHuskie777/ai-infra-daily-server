@@ -68,6 +68,14 @@ tests:
         values: "0x600"
       - series: aid_email_events_total{job="aid-api",instance="b",type="complained"}
         values: "0x600"
+      - series: aid_mail_unwelcome_level{job="aid-deliver",instance="a",mail="digest",event="bounce"}
+        values: "_ 0.3x599"
+      - series: aid_mail_unwelcome_level{job="aid-deliver",instance="a",mail="account",event="bounce"}
+        values: "_ 0.4x599"
+      - series: aid_account_mail_limited_total{job="aid-deliver",instance="a",budget="sign_up"}
+        values: "0x600"
+      - series: aid_account_mail_limited_total{job="aid-api",instance="b",budget="sign_up"}
+        values: "0x600"
       - series: aid_outbox_oldest_seconds{job="aid-deliver",instance="a"}
         values: "0 60x599"
       - series: aid_outbox_oldest_seconds{job="aid-api",instance="b"}
@@ -262,6 +270,15 @@ tests:
         alertname: AidBouncesOrComplaintsRising
         exp_alerts: []
       - eval_time: 70m
+        alertname: AidAccountMailLimitReached
+        exp_alerts: []
+      - eval_time: 310m
+        alertname: AidAccountMailLimitReached
+        exp_alerts: []
+      - eval_time: 600m
+        alertname: AidAccountMailLimitReached
+        exp_alerts: []
+      - eval_time: 70m
         alertname: AidProviderEventsMissing
         exp_alerts: []
       - eval_time: 310m
@@ -428,6 +445,29 @@ tests:
               runbook: docs/operations/runbooks/digests-late.md#the-objective-is-missed
       - eval_time: 70m
         alertname: AidDailyCapReached
+        exp_alerts: []
+
+  - name: of forty readers four got their digest late on one day, and two on the next
+    interval: 1m
+    input_series:
+      - series: aid_deliveries_total{job="aid-deliver",instance="a",state="sent"}
+        values: "0x9 0+10x4 40x200 40+10x4 80x60"
+      - series: aid_delivery_lateness_seconds_bucket{job="aid-deliver",instance="a",le="2700.0"}
+        values: "0x9 0+9x4 36x200 36+9.5x4 74x60"
+      - series: aid_delivery_held_by_cap{job="aid-deliver",instance="a"}
+        values: "0x280"
+    alert_rule_test:
+      - eval_time: 70m
+        alertname: AidDigestObjectiveMissed
+        exp_alerts:
+          - exp_labels:
+              severity: page
+            exp_annotations:
+              summary: Less than 99 % of the digests of the last two hours were on time.
+              description: "On time: 90%."
+              runbook: docs/operations/runbooks/digests-late.md#the-objective-is-missed
+      - eval_time: 260m
+        alertname: AidDigestObjectiveMissed
         exp_alerts: []
 
   - name: one sweep that ends thousands of digests is seen although nothing failed before
@@ -623,7 +663,7 @@ tests:
       - eval_time: 15m
         alertname: AidPublishPaused
         exp_alerts: []
-      - eval_time: 15m
+      - eval_time: 9m
         alertname: AidSignupPaused
         exp_alerts: []
       - eval_time: 90m
@@ -634,13 +674,13 @@ tests:
             exp_annotations:
               summary: Publishing has been paused for an hour, so the edition ages.
               runbook: docs/operations/runbooks/bad-edition.md#publishing-is-paused
-      - eval_time: 90m
+      - eval_time: 15m
         alertname: AidSignupPaused
         exp_alerts:
           - exp_labels:
               severity: ticket
             exp_annotations:
-              summary: Sign-up has been paused for an hour.
+              summary: Sign-up is paused.
               runbook: docs/operations/runbooks/service-unavailable.md#sign-up-is-paused
 
   - name: the provider answers no request, and each attempt closes the breaker for a minute
@@ -730,35 +770,66 @@ tests:
               description: "Its digests are counted as sent and never repeated. A conflict means that a rendering was not repeatable, which is a fault of the program."
               runbook: docs/operations/runbooks/mail-provider.md#a-batch-ended-in-a-conflict
 
-  - name: four in a hundred digests bounce
+  - name: one of a hundred readers complains, and invented addresses bounce
     interval: 1m
     input_series:
-      - series: aid_deliveries_total{job="aid-deliver",instance="a",state="sent"}
-        values: "0+95x60"
-      - series: aid_deliveries_total{job="aid-api",instance="b",state="sent"}
-        values: "0x60"
-      - series: aid_email_events_total{job="aid-deliver",instance="a",type="bounced_hard"}
-        values: "0x60"
-      - series: aid_email_events_total{job="aid-api",instance="b",type="bounced_hard"}
-        values: "0+4x60"
+      - series: aid_mail_unwelcome_level{job="aid-deliver",instance="a",mail="digest",event="complaint"}
+        values: "_ 0x18 0.5x40"
+      - series: aid_mail_unwelcome_level{job="aid-deliver",instance="c",mail="digest",event="complaint"}
+        values: "_ 0x59"
+      - series: aid_mail_unwelcome_level{job="aid-deliver",instance="a",mail="account",event="bounce"}
+        values: "_ 0x18 0.4 0.8x39"
     alert_rule_test:
-      - eval_time: 60m
+      - eval_time: 19m
+        alertname: AidBouncesOrComplaintsRising
+        exp_alerts: []
+      - eval_time: 25m
         alertname: AidBouncesOrComplaintsRising
         exp_alerts:
           - exp_labels:
               severity: ticket
+              mail: digest
+              event: complaint
             exp_annotations:
-              summary: Bounces or complaints are half way to the limit that pauses delivery.
+              summary: Bounces or complaints are half way to the limit that pauses digests or sign-up.
+              description: "Mail: digest, by complaint: 50% of the limit."
               runbook: docs/operations/runbooks/mail-provider.md#delivery-is-paused
-      - eval_time: 60m
-        alertname: AidProviderEventsMissing
-        exp_alerts: []
+          - exp_labels:
+              severity: ticket
+              mail: account
+              event: bounce
+            exp_annotations:
+              summary: Bounces or complaints are half way to the limit that pauses digests or sign-up.
+              description: "Mail: account, by bounce: 80% of the limit."
+              runbook: docs/operations/runbooks/mail-provider.md#delivery-is-paused
 
-  - name: the webhook is silent
+  - name: the sign-up mails of an hour are used up
+    interval: 1m
+    input_series:
+      - series: aid_account_mail_limited_total{job="aid-api",instance="b",budget="sign_up"}
+        values: "0x29 1+1x5 6x40"
+      - series: aid_account_mail_limited_total{job="aid-deliver",instance="a",budget="sign_up"}
+        values: "0x75"
+    alert_rule_test:
+      - eval_time: 29m
+        alertname: AidAccountMailLimitReached
+        exp_alerts: []
+      - eval_time: 32m
+        alertname: AidAccountMailLimitReached
+        exp_alerts:
+          - exp_labels:
+              severity: ticket
+              budget: sign_up
+            exp_annotations:
+              summary: An hourly limit of account mail is reached, and people are told to try again later.
+              description: "Limit: sign_up."
+              runbook: docs/operations/runbooks/mail-provider.md#the-hourly-limit-of-account-mail-is-reached
+
+  - name: the webhook is silent, with a hundred readers
     interval: 1m
     input_series:
       - series: aid_deliveries_total{job="aid-deliver",instance="a",state="sent"}
-        values: "0+100x60"
+        values: "0x9 0+25x4 100x46"
       - series: aid_deliveries_total{job="aid-api",instance="b",state="sent"}
         values: "0x60"
       - series: aid_email_events_total{job="aid-deliver",instance="a",type="delivered"}
@@ -774,9 +845,6 @@ tests:
             exp_annotations:
               summary: Digests were sent, and the provider's webhook reported nothing.
               runbook: docs/operations/runbooks/mail-provider.md#the-webhook-is-silent
-      - eval_time: 60m
-        alertname: AidBouncesOrComplaintsRising
-        exp_alerts: []
 
   - name: a login mail waits
     interval: 1m
