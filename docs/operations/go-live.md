@@ -25,7 +25,7 @@ Write the date and a name beside it, in a copy.
 
 - [ ] `SELECT datcollate FROM pg_database WHERE datname = 'aid'` gives `C`.
 - [ ] `max_connections` is above the sum in [kubernetes.md](kubernetes.md#scaling).
-- [ ] The role `aid_content` is refused by `SELECT 1 FROM users`.
+- [ ] The role `aid_content` is refused by `SELECT 1 FROM users` and by `DELETE FROM editions`.
 - [ ] A backup was restored into another server by the procedure in `../privacy.md`, and it
       took an acceptable time.
 - [ ] The failover of the database was tried while digests were being sent in staging.

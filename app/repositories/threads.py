@@ -1,5 +1,6 @@
 from abc import ABC
 from abc import abstractmethod
+from collections.abc import Sequence
 from datetime import datetime
 from typing import override
 
@@ -8,6 +9,8 @@ from app.adapters.database import Row
 from app.models import Thread
 from app.repositories._common import StoreError
 from app.repositories._common import from_iso
+from app.repositories._common import id_lists
+from app.repositories._common import placeholders
 from app.repositories._common import to_iso
 from app.result import OnSuccess
 
@@ -21,6 +24,9 @@ class ImplementsThreadRepository(ABC):
 
     @abstractmethod
     async def find_by_id(self, thread_id: str) -> OnSuccess[Thread]: ...
+
+    @abstractmethod
+    async def find_many(self, thread_ids: Sequence[str]) -> dict[str, Thread]: ...
 
     @abstractmethod
     async def list_active(self, *, since: datetime) -> list[Thread]: ...
@@ -64,6 +70,21 @@ class ThreadRepository(ImplementsThreadRepository):
             return StoreError.NOT_FOUND
 
         return _to_thread(row)
+
+    @override
+    async def find_many(self, thread_ids: Sequence[str]) -> dict[str, Thread]:
+        found: dict[str, Thread] = {}
+
+        for chunk in id_lists(thread_ids):
+            rows = await self._db.fetch_all(
+                "SELECT * FROM threads "  # nosec B608  # Question marks only.
+                f"WHERE id IN ({placeholders(len(chunk))})",
+                chunk,
+            )
+
+            found.update((str(row["id"]), _to_thread(row)) for row in rows)
+
+        return found
 
     @override
     async def list_active(self, *, since: datetime) -> list[Thread]:

@@ -8,12 +8,10 @@ from app import settings
 from app import vectors
 from app.context import StageContext
 from app.models import Event
-from app.models import EventWithItems
 from app.models import Model
 from app.models import SourceCategory
 from app.models import StoredItem
 from app.repositories import EmbeddedItem
-from app.result import is_error
 from app.vectors import Vector
 
 logger = logging.get_logger(__name__)
@@ -123,10 +121,6 @@ def event_id_for(item_id: str) -> str:
     return f"evt-{item_id[:32]}"
 
 
-def _to_event(event: EventWithItems) -> Event:
-    return Event.model_validate(event.model_dump(exclude={"items"}))
-
-
 async def _load_event(
     ctx: StageContext, state: _RunState, event_id: str
 ) -> Event | None:
@@ -135,13 +129,10 @@ async def _load_event(
     if cached is not None:
         return cached
 
-    found = await ctx.events.find_by_id(event_id)
+    event = (await ctx.events.find_many([event_id])).get(event_id)
 
-    if is_error(found):
-        return None
-
-    event = _to_event(found)
-    state.events[event_id] = event
+    if event is not None:
+        state.events[event_id] = event
 
     return event
 

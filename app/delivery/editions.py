@@ -1,5 +1,6 @@
 import asyncio
 import json
+from collections.abc import Mapping
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -18,6 +19,7 @@ from app.models import EntryView
 from app.models import FeedbackSignal
 from app.models import ItemKind
 from app.models import Topic
+from app.pipeline import _words
 from app.pipeline import recommend
 from app.pipeline import render
 from app.repositories.edition_reader import EditionHead
@@ -73,7 +75,9 @@ class _Refusal(pydantic.BaseModel):
     problem: str
 
 
-def _entry(stored: StoredEntry, published_at: datetime) -> Entry:
+def _entry(
+    stored: StoredEntry, published_at: datetime, repeats: Mapping[str, frozenset[str]]
+) -> Entry:
     signals = EntrySignals.model_validate_json(stored.signals_json)
     age = published_at - signals.published_at
 
@@ -88,7 +92,7 @@ def _entry(stored: StoredEntry, published_at: datetime) -> Entry:
         * recommend.freshness(age / timedelta(hours=1)),
         sources=tuple(sorted(signals.source_weights.items())),
         lead_source_id=signals.lead_source_id,
-        keywords_text=signals.keywords_text,
+        keywords_text=_words.text_of(signals.keywords_text),
         title_key=stored.title_key,
         item_ids=frozenset(json.loads(stored.item_ids_json)),
         report_ids=frozenset(
@@ -96,6 +100,7 @@ def _entry(stored: StoredEntry, published_at: datetime) -> Entry:
         ),
         has_voice=signals.individual_voice,
         is_community_only=set(signals.item_kinds.values()) == {ItemKind.DISCUSSION},
+        repeats=repeats.get(stored.event_id, frozenset()),
     )
 
 
@@ -133,13 +138,14 @@ def _fragment(view: EntryView) -> render.EntryFragment:
 
 
 def prepare(stored: StoredEdition) -> PreparedEdition | _Refusal:
+    repeats = _similar(stored.repeats)
     entries: list[Entry] = []
     emails: dict[str, render.EmailEntry] = {}
     headlines: dict[str, str] = {}
 
     for row in stored.entries:
         try:
-            entry = _entry(row, stored.head.published_at)
+            entry = _entry(row, stored.head.published_at, repeats)
         except ValueError:
             # NOTE: Neither pydantic nor json has a reader that does not raise.
             return _Refusal(event_id=row.event_id, problem="signals")

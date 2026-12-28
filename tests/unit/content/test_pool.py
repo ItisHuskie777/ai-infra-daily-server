@@ -104,3 +104,59 @@ def test_delivery_finds_a_keyword_that_the_pool_matched_at_the_end_of_the_text()
 
     assert matched in text
     assert len(text) <= 600
+
+
+def test_a_source_that_floods_its_feed_leaves_room_for_the_others(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(settings, "POOL_EVENTS_PER_SOURCE", 4)
+
+    flood = [
+        ranked_event(
+            f"flood{number}",
+            [
+                stored_item(
+                    f"flood{number}", source_id="flood", title="A quokka, a quoll"
+                )
+            ],
+            score=0.95,
+        )
+        for number in range(30)
+    ]
+
+    shared = ranked_event(
+        "shared",
+        [stored_item("x", source_id="flood"), stored_item("y", source_id="lab")],
+        score=0.5,
+    )
+
+    events = [*flood, shared, *_other_sources(5)]
+
+    ids = _ids(pool.build(events, ["quokka", "quoll"]))
+
+    assert sum("flood" in id_ for id_ in ids) == 4
+    assert len(ids) == 10
+
+
+def _other_sources(count: int) -> list[RankedEvent]:
+    return [
+        ranked_event(
+            f"other{number}",
+            [stored_item(f"other{number}", source_id=f"other-{number}")],
+            score=0.4,
+        )
+        for number in range(count)
+    ]
+
+
+def test_a_keyword_is_found_at_the_beginning_of_a_word() -> None:
+    events = [
+        *_events("big", 20, score=0.9),
+        *_events("in", 1, score=0.0, title="Cloud storage"),
+        *_events("word", 1, score=0.0, title="Better RAG, faster"),
+    ]
+
+    ids = _ids(pool.build(events, ["rag"]))
+
+    assert "evt-word0" in ids
+    assert "evt-in0" not in ids

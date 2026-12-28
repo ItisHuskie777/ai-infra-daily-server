@@ -86,7 +86,7 @@ takes a shorter list, in [operations/compose.md](operations/compose.md).
 | `COMPLAINT_PAUSE_RATIO` | The same for complaints | `0.003` | deliver |
 | `CANARY_PERCENT` | Percentage of readers who get an edition first | `1.0` | deliver |
 | `CANARY_LEAD_MINUTES` | How much earlier those readers are due | `30` | deliver |
-| `CANARY_HOLD_MINUTES` | How long a new edition is held for all other readers | `30` | content |
+| `CANARY_HOLD_MINUTES` | How long a new edition is held for all other readers. The row in `edition_rules` is the least, 30 minutes at first | `30` | content |
 | `EDITION_MAX_AGE_HOURS` | Age above which a digest waits for a newer edition | `6` | deliver |
 | `EDITION_DEFER_MINUTES` | Longest such wait | `60` | deliver |
 | `EDITION_FALLBACK_MAX_AGE_HOURS` | Age above which an edition is not sent, even after the wait | `24` | deliver |
@@ -125,7 +125,8 @@ takes a shorter list, in [operations/compose.md](operations/compose.md).
 | `POOL_TOPIC_FLOOR` | Places kept per topic after them | `10` | content |
 | `EDITION_MIN_ENTRIES` | Entries below which an edition is refused | `20` | content |
 | `EDITION_MIN_SECTIONS_WITH_ENTRIES` | Sections that must have an entry | `3` | content |
-| `EDITION_MIN_MEDIAN_RATIO` | Least size, as a part of the median of the last seven days | `0.5` | content |
+| `EDITION_MIN_MEDIAN_RATIO` | Size, as a part of the median of the last two days, below which an edition is refused when the run is at fault. It is, when the entries per item are below the same part of their median, or by the next setting | `0.5` | content |
+| `EDITION_MAX_SOURCE_FAILURE_RATIO` | Part of the sources that failed, above which the run is at fault | `0.3` | content |
 | `EDITION_MAX_SUMMARY_FAILURE_RATIO` | Largest part of summaries that may have failed | `0.2` | content |
 | `EDITION_MAX_HEURISTIC_RATIO` | Largest part of events scored without the model | `0.5` | content |
 | `EDITION_RETENTION_HOURS` | How long an edition is kept | `72` | maintain |

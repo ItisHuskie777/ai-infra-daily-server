@@ -11,8 +11,14 @@ RULE = (
 )
 
 
-def fence(text: str) -> str:
-    """Wraps scraped text for a prompt; tags inside the text are removed so it cannot
-    close the fence early."""
+# Of a title. One text of a megabyte would make the prompt too long for the model, and
+# the other events of the batch would go without an answer, in this run and the next.
+TITLE_LIMIT = 300
+NAME_LIMIT = 80
 
-    return f"<{_TAG}>{_TAG_PATTERN.sub(' ', text)}</{_TAG}>"
+
+def fence(text: str, *, limit: int = TITLE_LIMIT) -> str:
+    """Wraps scraped text for a prompt, cut to `limit` characters; tags inside the text
+    are removed so it cannot close the fence early."""
+
+    return f"<{_TAG}>{_TAG_PATTERN.sub(' ', text[:limit])}</{_TAG}>"

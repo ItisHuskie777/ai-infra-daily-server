@@ -327,6 +327,18 @@ RECORDS: tuple[Record, ...] = (
     ),
     Record(
         "app.content.run",
+        "warning",
+        "The edition is small because there was little news.",
+        {
+            "entries": "how many the edition has",
+            "items": "how many items the scored events had",
+        },
+        "An edition far below the usual size was published, since the sources "
+        "answered and the usual part of the items became entries.",
+        "anomaly",
+    ),
+    Record(
+        "app.content.run",
         "error",
         "The content run published nothing.",
         {
