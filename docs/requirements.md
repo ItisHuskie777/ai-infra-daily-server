@@ -113,6 +113,9 @@ each reader's own.
   that asked. Both live for 15 minutes and work once. Five wrong codes end the attempt.
 - FR8.2a The pages and the frame of the email are in English or Chinese. The browser's language
   decides first, and the reader can change it.
+- FR8.2b With an identity provider configured, signing in goes through it (OpenID Connect) and no
+  mail is sent for it. An account is found by issuer and subject. An address opens one only at the
+  first login, and only if the provider vouches for it.
 - FR8.3 The answer to a sign-up or sign-in does not tell whether an address is known.
 - FR8.4 Every digest can be unsubscribed from in one step, with the button of the mail client too.
 - FR8.5 A reader can export and delete what is stored about them.

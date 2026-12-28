@@ -112,6 +112,7 @@ The operator commands take `--actor NAME`:
 | `event unpublish`, `republish` | Takes one event out of every edition, or puts it back |
 | `user suspend`, `unsuspend` | Stops all digests to a reader, or lets them sign in again |
 | `user unsuppress` | Lets an address that bounced or complained get mail again |
+| `user unlink` | Lets a person with a new account at the identity provider have their account here |
 | `user canary`, `export`, `delete` | Gives a reader each edition first, prints or deletes their data |
 | `users deprovision`, `deleted` | Deletes the accounts of a list, or prints the ids of deleted ones |
 | `source add`, `enable`, `disable` | Manages the [sources](docs/sources.md) |
@@ -181,8 +182,10 @@ uv run python -m scripts.smoke_test --migrator-url URL --app-url URL
   `DELIVERY_CUTOFF_HOURS` they are given up.
 - The pages and the frame of the email are in English or Chinese, as the reader chooses. Summaries
   are in one of the two after the language of the source, and are not translated.
-- There is no page to read a digest in the browser, no single sign-on, and no web interface
-  for administrators.
+- There is no page to read a digest in the browser, and no web interface for administrators.
+- Login through a company's identity provider (OpenID Connect) is optional. It was tested with a
+  provider made for the tests, not with a real one, and it does not end the digest of somebody who
+  leaves the company; see [single-sign-on.md](docs/operations/single-sign-on.md#when-somebody-leaves).
 - Reddit needs credentials. X and Xiaohongshu need a person's cookie and a written approval.
   All of them are off by default.
 - An article is traced to its original only through the links in its text.

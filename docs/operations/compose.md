@@ -23,7 +23,9 @@ ignores it. Compose stops and names the variable when one of these is missing:
 | `LLM_API_KEY`, `LLM_BASE_URL`, `LLM_MODEL` | The model provider |
 
 Optional: `OPERATOR_TOKENS`, `TRUSTED_PROXIES`, `DEFAULT_TIMEZONE`, `EMAIL_SENDS_PER_SECOND`,
-`DELIVERY_DAILY_CAP`, `LINK_DOMAIN_BLOCKLIST`, `API_PUBLISH_PORT`, `INTERNAL_PUBLISH_PORT`.
+`DELIVERY_DAILY_CAP`, `LINK_DOMAIN_BLOCKLIST`, `API_PUBLISH_PORT`, `INTERNAL_PUBLISH_PORT`, and
+`OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `OIDC_TRUST_EMAIL` and
+`OIDC_ALLOW_PRIVATE_ADDRESS` for a [login through the company](single-sign-on.md).
 
 ## Running
 

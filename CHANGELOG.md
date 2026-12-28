@@ -28,6 +28,8 @@ Items, digests, feedback and secrets are not taken along.
 
 - Accounts: sign-up for chosen domains, sign-in by a link or a typed code, preferences, export,
   deletion.
+- Login through the identity provider of the company (OpenID Connect), instead of by mail. Off by
+  default.
 - Pages and emails in English and Chinese, and in dark colours where the reader uses them.
 - An hourly edition for all readers, behind a gate, and a digest chosen for each from it.
 - Delivery workers with claims, one shared send rate, idempotent batches, and a pause on

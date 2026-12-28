@@ -11,6 +11,7 @@ from app.commands import _common
 from app.commands import admin
 from app.keys import Keyrings
 from app.repositories.audit_log import AuditLogRepository
+from app.repositories.identities import Identity
 from app.repositories.suppressions import SuppressionReason
 from tests.fakes import rows
 from tests.fakes.database import FaultyDatabase
@@ -101,6 +102,19 @@ class TestUsers:
             ("ops", "user.suspend", user_id),
             ("ops", "user.unsuspend", user_id),
         ]
+
+    async def test_an_account_can_be_given_to_a_new_identity(self, site: Site) -> None:
+        browser = await site.member()
+        user_id = await site.user_id()
+        identity = Identity(issuer="https://login.example.org", subject="ann-1")
+        await site.ctx.identities.add(identity, user_id=user_id)
+
+        assert await _run(site, f"user unlink {ANN}") == 0
+        assert await _run(site, f"user unlink {ANN}") == 1
+
+        assert await site.ctx.identities.find_user(identity) is None
+        assert (await browser.get("/api/me")).status_code == 401
+        assert await _audit(site) == [("ops", "user.unlink", user_id)]
 
     async def test_only_a_suspension_can_be_undone(self, site: Site) -> None:
         await site.member()

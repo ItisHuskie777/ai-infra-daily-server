@@ -5,7 +5,8 @@ What version 4.0 leaves out on purpose. None of it is promised for a date.
 | Left out | What there is instead |
 | --- | --- |
 | A second mail provider, or SMTP | Resend only. When it is away, digests wait and then expire |
-| Single sign-on (OIDC) | Login by a link in an email |
+| News from the identity provider that somebody has left (SCIM, logout by the provider) | A [login through the company](operations/single-sign-on.md) refuses them, and sessions end after 10 hours. The digest goes on until the mailbox refuses it or `aid admin users deprovision` gets a list |
+| Several identity providers, or login by mail beside one | One provider, which replaces the login by mail |
 | A web interface for administrators, and any HTTP route that lists users or changes roles | `aid admin` in a shell, and `POST /internal/flags` on the internal port |
 | Automatic scaling of pods | Fixed numbers. The delivery workers share one send rate, so their number is part of the configuration |
 | A page to read a digest in the browser | The email |

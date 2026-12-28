@@ -61,7 +61,7 @@ class TestTheCanaries:
             if name.isupper() and name not in secrets.SECRET_SETTINGS
         ]
 
-        assert len(found) == 16
+        assert len(found) == 17
         assert len(set(found.values())) == len(found)
 
         for label, value in found.items():

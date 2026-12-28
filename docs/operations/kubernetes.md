@@ -226,7 +226,8 @@ kubectl -n ai-infra-daily exec "$pod" -- rm /tmp/v3.sqlite3
 ```
 
 Do this after the first content run, which adds the sources; choices for a source that is not
-there are passed over. The link in the mail works for 15 minutes. Delete `v3-import.sqlite3` too:
+there are passed over. The link in the mail works for 15 minutes; with a
+[login through the company](single-sign-on.md) there is no mail, and the first login finds the account. Delete `v3-import.sqlite3` too:
 it has the old owner's address, and the addresses of feeds can contain a key.
 
 ## Scaling

@@ -74,6 +74,20 @@ the service sets limits for a session and `aid migrate` holds a lock in it.
 | `SOFT_BOUNCE_LIMIT` | Temporary bounces in a row after which an address gets no digests for some days | `3` | serve |
 | `SOFT_BOUNCE_HOLD_DAYS` | Days without digests after `SOFT_BOUNCE_LIMIT`. The subscription stays, and login mail still goes out | `3` | serve |
 
+## Login through the identity provider
+
+Empty, readers log in by mail. [operations/single-sign-on.md](operations/single-sign-on.md) explains
+how to set it up, and when `OIDC_TRUST_EMAIL` may be used.
+
+| Setting | What it does | Default | Read by |
+| --- | --- | --- | --- |
+| `OIDC_ISSUER` | Address of the provider, letter by letter as it writes it. `https`, or plain HTTP on loopback. Switches the login by mail off | | serve, import-legacy |
+| `OIDC_CLIENT_ID` | Name of this service at the provider. Needed with `OIDC_ISSUER` | | serve |
+| `OIDC_CLIENT_SECRET` | Its secret there. Needed with `OIDC_ISSUER` | | serve |
+| `OIDC_TRUST_EMAIL` | `true` believes an address about which the provider says neither yes nor no. Only where nobody but administrators can write addresses there | `false` | serve |
+| `OIDC_ALLOW_PRIVATE_ADDRESS` | `true` lets the host and port of `OIDC_ISSUER`, and no other, have an address inside the network | `false` | serve |
+| `OIDC_CA_FILE` | File with certificates (PEM) that are believed for the provider besides the public ones | | serve |
+
 ## Email
 
 | Setting | What it does | Default | Read by |

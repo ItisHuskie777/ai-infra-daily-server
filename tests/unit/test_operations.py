@@ -229,6 +229,7 @@ class TestManifests:
             "/unsubscribe",
             "/feedback",
             "/quiz",
+            "/oidc",
         }
 
         assert (

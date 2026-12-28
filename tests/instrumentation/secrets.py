@@ -14,6 +14,7 @@ Each secret setting lets its holder do something as the service:
 - `RESEND_WEBHOOK_SECRETS`: forges bounce reports. `OPERATOR_TOKENS`: pauses delivery.
 - `XIAOHONGSHU_COOKIE`, `X_COOKIE` and `REDDIT_CLIENT_SECRET`: act as the accounts the
   sources are read with.
+- `OIDC_CLIENT_SECRET`: exchanges the codes of the identity provider for tokens.
 
 The other settings are not: addresses, names, a path.
 
@@ -51,6 +52,7 @@ SECRET_SETTINGS = (
     "X_COOKIE",
     "LLM_API_KEY",
     "REDDIT_CLIENT_SECRET",
+    "OIDC_CLIENT_SECRET",
     "SECRET_KEYS",
     "EMAIL_HMAC_KEYS",
     "RESEND_WEBHOOK_SECRETS",

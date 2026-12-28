@@ -1,8 +1,6 @@
-from typing import Annotated
 from urllib.parse import urlencode
 
 from fastapi import APIRouter
-from fastapi import Query
 from fastapi import Request
 from fastapi.responses import RedirectResponse
 from starlette.responses import Response
@@ -40,9 +38,7 @@ def _refused(error: OidcError) -> Response:
 
 
 @router.get("/oidc/start")
-async def start(
-    request: Request, ctx: Ctx, to: Annotated[str, Query(max_length=20)] = ""
-) -> Response:
+async def start(ctx: Ctx, to: str = "") -> Response:
     """A link and not a form, since a browser does not let a form lead to another site
     under the content security policy of these pages. It changes nothing here."""
 

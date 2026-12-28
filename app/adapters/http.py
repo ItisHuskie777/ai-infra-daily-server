@@ -36,6 +36,7 @@ _IPV6_UNICAST = ipaddress.ip_network("2000::/3")
 # Public by number and yet no host of the internet: 6to4, its relay, and the address at
 # which a virtual machine in Azure finds the services of its own host.
 _NEVER_CONNECTED = (
+    ipaddress.ip_network("fd00:ec2::/32"),
     ipaddress.ip_network("2002::/16"),
     ipaddress.ip_network("192.88.99.0/24"),
     ipaddress.ip_network("168.63.129.16/32"),

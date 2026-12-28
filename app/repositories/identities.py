@@ -31,6 +31,13 @@ class IdentityRepository:
 
         return None if row is None else Identity.model_validate(dict(row))
 
+    async def delete_of(self, user_id: str) -> bool:
+        deleted = await self._db.execute(
+            "DELETE FROM identities WHERE user_id = ?", (user_id,)
+        )
+
+        return deleted == 1
+
     async def add(self, identity: Identity, *, user_id: str) -> bool:
         """False when the identity or the user is linked already. Nothing is changed
         then: a link is never moved."""
