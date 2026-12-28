@@ -22,6 +22,7 @@ class DigestTexts:
     top_count_one: str
     top_count: str
     brief_count: str
+    count_joiner: str
     minutes: str
     day_badge: str
     takes: str

@@ -3,8 +3,8 @@
 # A token is base64url without padding of `<body><tag>`. The tag is the first 16 bytes
 # of HMAC-SHA-256 over the body. The body has fixed fields in a fixed order, so equal
 # claims give equal bytes, which the delivery needs: a retried batch has to be the same
-# as the first. The layout and the codes below are the contract; links already sent depend on
-# them, so a code is never given to another meaning.
+# as the first. The layout and the codes below are the contract; links already sent
+# depend on them, so a code is never given to another meaning.
 #
 #     1  purpose                     all
 #     4  id of the signing key       all
@@ -63,6 +63,8 @@ _QUESTIONS = {
 _BASE64URL = re.compile(r"[A-Za-z0-9_-]+")
 # Far above any token written here; longer input is refused before it is decoded.
 _MAX_TOKEN_LENGTH = 1_024
+# Of the path and the token of a link in a story, when the ids are UUIDs.
+MAX_FEEDBACK_LINK_LENGTH = 110
 _KEY_LENGTH = 4
 _TAG_LENGTH = 16
 _SOURCE_TAG_LENGTH = 4

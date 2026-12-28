@@ -20,7 +20,7 @@ from app.web.context import WebContext
 
 logger = logging.get_logger(__name__)
 
-# The versions of the text a reader agrees to on the page that the link in the mail opens,
+# The versions of the text a reader agrees to on the page behind the link in the mail,
 # and the language each is written in. A change of a text needs a new version, which is
 # stored with every consent.
 _CONSENTS = {

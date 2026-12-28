@@ -17,6 +17,7 @@ _DIGEST = DigestTexts(
     top_count_one="1 条要闻",
     top_count="{count} 条要闻",
     brief_count="{count} 条简讯",
+    count_joiner="，",
     minutes="约 {count} 分钟",
     day_badge="第 {day} 天",
     takes="不同看法",

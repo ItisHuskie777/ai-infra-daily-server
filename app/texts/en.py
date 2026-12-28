@@ -17,6 +17,7 @@ _DIGEST = DigestTexts(
     top_count_one="1 story",
     top_count="{count} stories",
     brief_count="{count} in brief",
+    count_joiner=", ",
     minutes="{count} min",
     day_badge="Day {day}",
     takes="Different takes",
