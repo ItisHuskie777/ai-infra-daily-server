@@ -11,7 +11,6 @@ from app import settings
 from app.content import assemble
 from app.content import editorial
 from app.content import gate
-from app.content import link_policy
 from app.content import pool
 from app.content import review
 from app.content import source_policy
@@ -29,6 +28,7 @@ from app.models import Source
 from app.models import SourceCategory
 from app.pipeline import cluster
 from app.pipeline import embed
+from app.pipeline import link_policy
 from app.pipeline import originals
 from app.pipeline import rank
 from app.pipeline import select

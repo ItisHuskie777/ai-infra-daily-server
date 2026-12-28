@@ -408,7 +408,7 @@ class DeliveryRepository:
                     pins.link_kid,
                     to_iso(pins.link_expires_at),
                     pins.render_version,
-                    pins.language,
+                    pins.language.value,
                 )
                 for delivery, pins in builds
             ],

@@ -54,8 +54,8 @@ TO aid_app;
 GRANT SELECT (id, enabled) ON sources TO aid_app;
 GRANT SELECT, INSERT, UPDATE ON deliveries, send_batches, system_flags TO aid_app;
 GRANT SELECT, UPDATE, DELETE ON outbox TO aid_app;
--- PostgreSQL asks for these two rights to lock a row.
-GRANT UPDATE (state) ON editions TO aid_app;
+-- PostgreSQL asks for these two rights to lock a row. Nothing reads the run of an edition.
+GRANT UPDATE (run_id) ON editions TO aid_app;
 GRANT UPDATE (updated_at) ON users TO aid_app;
 
 -- The commands of an operator, the only ones that change a source, what was published, or

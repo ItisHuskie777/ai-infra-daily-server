@@ -294,6 +294,19 @@ class TestOneDigestADay:
         assert made == 0
         assert await world.states() == {f"ann:{DATE}": state}
 
+    async def test_the_next_date_comes_when_the_gap_is_over(
+        self, world: DeliveryWorld
+    ) -> None:
+        """Noon on Kiritimati is at 22:00 UTC, 14 hours after ann's digest."""
+
+        await _digest_in_state(world, "sent", hours=14)
+
+        await world.database.execute(
+            "UPDATE users SET timezone = 'Pacific/Kiritimati', delivery_hour = 12"
+        )
+
+        assert await world.enqueue() == 1
+
     @pytest.mark.parametrize(
         ("state", "hours"), [("sent", 2.5), ("sending", 2.5), ("unknown", 7)]
     )
