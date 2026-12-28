@@ -22,7 +22,7 @@ sources -> aid content -> edition -> aid deliver -> mail provider -> reader
 | `aid migrate` | Runs to its end before each release | `aid_migrator`, which owns the schema |
 | `aid serve` | Always running, any number | `aid_app` |
 | `aid deliver` | Always running, exactly `DELIVERY_WORKERS` of them | `aid_app` |
-| `aid content` | Once an hour | `aid_content`, which cannot read accounts or addresses |
+| `aid content` | Once an hour | `aid_content`, which cannot read accounts or addresses, and deletes nothing |
 | `aid maintain` | Once a day | `aid_maintain` |
 | `aid admin`, `aid import-legacy` | An operator's shell | `aid_app` |
 
@@ -44,12 +44,12 @@ transaction.
 | cluster | Joins items about one happening into an event |
 | threads | Links an event to an earlier one that it continues |
 | score | The model rates new events against `EDITORIAL_BRIEF` and names their topics. Without an answer, simple rules do |
-| pool | Takes the best of each section and topic, and events that match keywords of readers |
+| pool | Takes the best of each section and topic, and events that match keywords of readers. What one source alone reports has at most 60 places |
 | review | The model names entries that tell the same story, and they are merged |
 | originals | Traces Chinese articles to what they were translated from |
 | summarise | The model writes a headline and a summary per entry |
-| assemble | Renders each entry once, and stores the pairs that are alike |
-| gate | Refuses an edition that is too thin, or that was made without the model for too large a part |
+| assemble | Stores the title, summary and link of each entry, and the pairs that are alike, also with stories of earlier editions |
+| gate | Refuses an edition that is too thin, or that was made without the model for too large a part. One that is small for these days passes when the news is few, and not when the run is at fault |
 | publish | Makes it the current edition; most readers get it `CANARY_HOLD_MINUTES` later |
 
 Scores and texts are stored as they come, so a run that is stopped has not wasted them. An
@@ -63,6 +63,13 @@ An operator can take an event back with `aid admin event unpublish`. The mark is
 `publish` checks the draft again in its own transaction. The command and the writes of a run
 take the same lock, that of the run's lease, so one of the two always sees the other. Items of
 a source that is switched off are left out as well, with the texts written from them.
+
+The run reads pages of strangers, so its role has no right to write an edition. It calls four
+functions of the migrator (`migrations/postgres/0002_grants.sql`), which store a draft, refuse or
+delete one, and publish it. `publish_edition` does nothing while `publish_paused` is set or for
+anything but a draft, takes out what was withdrawn, and holds the edition for the time asked for
+or that of `edition_rules`, whichever is longer. Only the role of the operators changes that
+row. What was published can be changed by neither the run nor these functions.
 
 Text from the internet is data for the model: it is marked as such in the prompt, answers are
 checked against a schema, and addresses are removed from what the model writes.

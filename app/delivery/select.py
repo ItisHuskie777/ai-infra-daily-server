@@ -1,4 +1,6 @@
 import math
+from collections import Counter
+from collections.abc import Container
 from collections.abc import Mapping
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -9,9 +11,12 @@ from app.models import DigestSection
 from app.models import DigestStyle
 from app.models import StoryTier
 from app.models import Topic
+from app.pipeline import _words
 from app.pipeline import recommend
 
 _NEUTRAL_WEIGHT = 1.0
+_PLACES = {section: place for place, section in enumerate(DigestSection)}
+_NO_EVENTS: frozenset[str] = frozenset()
 # What a keyword of the reader is worth, as in the scoring without the model.
 _KEYWORD_BONUS = 0.15
 _KEYWORD_PENALTY = 0.25
@@ -32,6 +37,7 @@ class Entry(NamedTuple):
     # The sources and their global weights.
     sources: tuple[tuple[str, float], ...]
     lead_source_id: str | None
+    # As `_words.text_of` makes it.
     keywords_text: str
     title_key: str
     item_ids: frozenset[str]
@@ -39,6 +45,9 @@ class Entry(NamedTuple):
     report_ids: frozenset[str]
     has_voice: bool
     is_community_only: bool
+    # Events that tell this story, in this edition or an earlier one: who had one of
+    # them has had this.
+    repeats: frozenset[str] = _NO_EVENTS
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,68 +69,144 @@ class History:
     title_keys: frozenset[str] = frozenset()
     # Events received with a summary that is no longer stored.
     event_ids: frozenset[str] = frozenset()
+    # Every event received.
+    received: frozenset[str] = frozenset()
 
 
 class Placement(NamedTuple):
+    """`position` counts from 0 in the order of the mail: the top stories by score, then
+    the brief ones by section. `rank` counts from 0 too, with the brief stories by score
+    as well: a mail that has to be shorter loses the highest rank first."""
+
     entry: Entry
     position: int
     tier: StoryTier
+    rank: int
 
 
 @dataclass(frozen=True, slots=True)
 class Choice:
     placements: tuple[Placement, ...]
-    # The entry with the highest score, for the subject.
+    # The first of the top stories, for the subject.
     lead: Entry | None
 
 
-def _source_weight(entry: Entry, taste: Taste) -> float | None:
-    """The best weight among the sources the reader has not muted, or None when all
-    are muted."""
-
-    best: float | None = None
-
-    for source_id, weight in entry.sources:
-        if source_id in taste.muted_sources:
-            continue
-
-        weighted = weight * taste.source_weights.get(source_id, _NEUTRAL_WEIGHT)
-
-        if best is None or weighted > best:
-            best = weighted
-
-    return best
+class _Ranked(NamedTuple):
+    score: float
+    entry: Entry
+    # The reader's weight for its topics.
+    affinity: float
 
 
-def _relevance(entry: Entry, taste: Taste) -> float:
-    if not taste.liked_words and not taste.avoided_words:
-        return entry.relevance
+class _Reader:
+    """The taste of one reader, ready to be asked about every entry."""
 
-    text = entry.keywords_text
-    liked = sum(word in text for word in taste.liked_words)
-    avoided = sum(word in text for word in taste.avoided_words)
+    __slots__ = ("_affinities", "_avoided", "_liked", "_strongest", "_taste")
 
-    return min(
-        1.0,
-        max(
-            0.0,
-            entry.relevance + _KEYWORD_BONUS * liked - _KEYWORD_PENALTY * avoided,
-        ),
-    )
+    def __init__(self, taste: Taste) -> None:
+        self._taste = taste
+        self._affinities: dict[tuple[Topic, ...], float] = {}
+        self._liked = [_words.needles(word) for word in taste.liked_words]
+        self._avoided = [_words.needles(word) for word in taste.avoided_words]
+
+        # NOTE: Weights compare topics with each other. Who turns every topic down has
+        # said nothing about any, and must not end up with an empty digest.
+        self._strongest = min(
+            _NEUTRAL_WEIGHT,
+            max(taste.topic_weights.get(topic, _NEUTRAL_WEIGHT) for topic in Topic),
+        )
+
+    def _affinity(self, topics: tuple[Topic, ...]) -> float:
+        found = self._affinities.get(topics)
+
+        if found is None:
+            found = (
+                recommend.topic_affinity(topics, self._taste.topic_weights)
+                / self._strongest
+            )
+
+            self._affinities[topics] = found
+
+        return found
+
+    def _source_weights(self, entry: Entry) -> tuple[float, float] | None:
+        """The best weight among the sources the reader has not muted, and the best of
+        the reader's own; None when all are muted."""
+
+        best = own = 0.0
+
+        for source_id, weight in entry.sources:
+            if source_id in self._taste.muted_sources:
+                continue
+
+            set_by_reader = self._taste.source_weights.get(source_id, _NEUTRAL_WEIGHT)
+            best = max(best, weight * set_by_reader)
+            own = max(own, set_by_reader)
+
+        return None if own == 0 else (best, own)
+
+    def rank(self, entry: Entry) -> _Ranked | None:
+        """None for an entry that does not matter to the reader."""
+
+        text = entry.keywords_text
+        relevance = entry.relevance
+        floor = settings.MIN_READER_RELEVANCE
+
+        if self._liked and (liked := _matches(self._liked, text)):
+            relevance += _KEYWORD_BONUS * liked
+            # The reader has asked for it by name.
+            floor /= 2
+
+        # Most entries end here, before the questions that take longer.
+        if relevance < floor:
+            return None
+
+        if self._avoided:
+            relevance -= _KEYWORD_PENALTY * _matches(self._avoided, text)
+
+        relevance = min(1.0, relevance)
+        affinity = self._affinity(entry.topics)
+        # NOTE: A weight can turn a story away and cannot bring in one that is no news;
+        # a weight above the neutral one moves the order and the share of a section.
+        mattering = relevance * min(affinity, _NEUTRAL_WEIGHT)
+
+        if mattering < floor:
+            return None
+
+        weights = self._source_weights(entry)
+
+        if weights is None:
+            return None
+
+        best, own = weights
+
+        if own < _NEUTRAL_WEIGHT and (
+            mattering * max(own, settings.TOPIC_WEIGHT_MIN) < floor
+        ):
+            return None
+
+        return _Ranked(relevance * best * affinity * entry.factor, entry, affinity)
+
+
+def _matches(words: Sequence[tuple[str, ...]], text: str) -> int:
+    count = 0
+
+    for needles in words:
+        for needle in needles:
+            if needle in text:
+                count += 1
+
+                break
+
+    return count
 
 
 def score(entry: Entry, taste: Taste) -> float:
-    weight = _source_weight(entry, taste)
+    """0 for an entry that the reader does not get at all."""
 
-    if weight is None:
-        return 0.0
+    ranked = _Reader(taste).rank(entry)
 
-    return (
-        _relevance(entry, taste)
-        * weight
-        * recommend.topic_affinity(entry.topics, taste.topic_weights)
-        * entry.factor
-    )
+    return 0.0 if ranked is None else ranked.score
 
 
 def is_new(entry: Entry, history: History) -> bool:
@@ -132,6 +217,7 @@ def is_new(entry: Entry, history: History) -> bool:
         (entry.event_id, entry.summary_signature) in history.summaries
         or entry.event_id in history.event_ids
         or entry.title_key in history.title_keys
+        or not entry.repeats.isdisjoint(history.received)
     ):
         return False
 
@@ -146,112 +232,241 @@ def is_new(entry: Entry, history: History) -> bool:
 
 
 def _without_repeats(
-    ranked: Sequence[Entry], similar: Mapping[str, frozenset[str]]
-) -> list[Entry]:
+    ranked: Sequence[_Ranked], similar: Mapping[str, frozenset[str]]
+) -> list[_Ranked]:
     """Walking down the ranking, an entry that tells the story of one already kept is
     dropped."""
 
-    kept: list[Entry] = []
+    kept: list[_Ranked] = []
     held_back: set[str] = set()
 
-    for entry in ranked:
-        if entry.event_id in held_back:
+    for candidate in ranked:
+        event_id = candidate.entry.event_id
+
+        if event_id in held_back:
             continue
 
-        kept.append(entry)
-        held_back.update(similar.get(entry.event_id, ()))
+        kept.append(candidate)
+        held_back.update(similar.get(event_id, ()))
 
     return kept
 
 
-def _prefer_variety(queue: Sequence[Entry]) -> list[Entry]:
-    """In the order given, but entries from forums alone, and entries led by one
-    source, go to the back once a category has a few of them."""
+def _section_share(candidate: _Ranked, limit: int) -> float:
+    """More for a section whose topics the reader wants more of."""
 
-    preferred: list[Entry] = []
-    overflow: list[Entry] = []
-    community = 0
+    share = limit * settings.DIGEST_SECTION_SHARE
+
+    return share * max(_NEUTRAL_WEIGHT, candidate.affinity)
+
+
+def _source_limit(limit: int) -> int:
+    """One source can have two stories of the first rank on one day."""
+
+    return max(2, math.ceil(limit * settings.DIGEST_SOURCE_SHARE))
+
+
+def _prefer_variety(
+    queue: Sequence[_Ranked], *, limit: int
+) -> tuple[list[_Ranked], list[_Ranked]]:
+    """In the order given: what a selection of `limit` can take without giving one
+    section, one source or the forums more than their share, and the rest."""
+
+    preferred: list[_Ranked] = []
+    overflow: list[_Ranked] = []
+    per_section: dict[DigestSection, int] = {}
     per_source: dict[str | None, int] = {}
+    of_forums = 0
+    source_limit = _source_limit(limit)
+    forum_limit = math.ceil(limit * settings.DIGEST_COMMUNITY_SHARE)
 
-    for entry in queue:
+    for place, candidate in enumerate(queue):
+        if len(preferred) == limit:
+            overflow.extend(queue[place:])
+
+            break
+
+        entry = candidate.entry
+        in_section = per_section.get(entry.section, 0)
         led = per_source.get(entry.lead_source_id, 0)
 
         if (
-            entry.is_community_only
-            and community >= settings.COMMUNITY_EVENTS_PER_CATEGORY
-        ) or led >= settings.EVENTS_PER_SOURCE_PER_CATEGORY:
-            overflow.append(entry)
+            in_section >= _section_share(candidate, limit)
+            or led >= source_limit
+            or (entry.is_community_only and of_forums >= forum_limit)
+        ):
+            overflow.append(candidate)
 
             continue
 
-        community += entry.is_community_only
+        per_section[entry.section] = in_section + 1
         per_source[entry.lead_source_id] = led + 1
-        preferred.append(entry)
+        of_forums += entry.is_community_only
+        preferred.append(candidate)
 
-    return [*preferred, *overflow]
+    return preferred, overflow
 
 
-def _with_voice_share(queue: Sequence[Entry], *, limit: int) -> list[Entry]:
-    """The first `limit`, in which entries with an individual voice take the last
-    places of others until they have their share."""
+def _up_to_a_number_per_section(
+    queue: Sequence[_Ranked], *, top: Sequence[_Ranked], limit: int
+) -> list[_Ranked]:
+    counts = Counter(candidate.entry.section for candidate in top)
+    chosen: list[_Ranked] = []
 
-    chosen = set(range(min(limit, len(queue))))
-    voices = sum(queue[index].has_voice for index in chosen)
-    wanted = math.ceil(limit * settings.INDIVIDUAL_VOICE_MIN_SHARE)
-    reserve = [index for index in range(limit, len(queue)) if queue[index].has_voice]
-    replaceable = [index for index in sorted(chosen) if not queue[index].has_voice]
+    for candidate in queue:
+        section = candidate.entry.section
 
-    for index in reserve[: max(0, wanted - voices)]:
-        if not replaceable:
+        if len(chosen) == limit:
             break
 
-        chosen.remove(replaceable.pop())
-        chosen.add(index)
+        if counts[section] < settings.DIGEST_LONG_PER_SECTION:
+            counts[section] += 1
+            chosen.append(candidate)
 
-    return [queue[index] for index in sorted(chosen)]
+    return chosen
+
+
+def _with_voice_share(
+    brief: Sequence[_Ranked],
+    reserve: Sequence[_Ranked],
+    *,
+    top: Sequence[_Ranked],
+    limit: int,
+    within_section: bool,
+) -> list[_Ranked]:
+    """Entries with an individual voice take the last places of others until they have
+    their share of the whole digest. One of a section or a source that has its own share
+    already takes the place of another of the same."""
+
+    chosen = list(brief)
+    total = len(top) + len(chosen)
+    shown = [candidate.entry for candidate in (*top, *chosen)]
+    voices = sum(entry.has_voice for entry in shown)
+    missing = math.ceil(total * settings.INDIVIDUAL_VOICE_MIN_SHARE) - voices
+
+    if missing <= 0:
+        return chosen
+
+    sections = Counter(entry.section for entry in shown)
+    sources = Counter(entry.lead_source_id for entry in shown)
+    source_limit = _source_limit(limit)
+
+    for candidate in reserve:
+        if missing <= 0:
+            break
+
+        entry = candidate.entry
+
+        is_section_full = within_section or sections[entry.section] >= _section_share(
+            candidate, limit
+        )
+
+        is_source_full = sources[entry.lead_source_id] >= source_limit
+
+        place = next(
+            (
+                index
+                for index in range(len(chosen) - 1, -1, -1)
+                if not (other := chosen[index].entry).has_voice
+                and (not is_section_full or other.section is entry.section)
+                and (not is_source_full or other.lead_source_id == entry.lead_source_id)
+            ),
+            None,
+        )
+
+        if place is None:
+            continue
+
+        other = chosen[place].entry
+        sections[other.section] -= 1
+        sources[other.lead_source_id] -= 1
+        sections[entry.section] += 1
+        sources[entry.lead_source_id] += 1
+        chosen[place] = candidate
+        missing -= 1
+
+    return chosen
+
+
+def _tiers(
+    ranked: Sequence[_Ranked], style: DigestStyle
+) -> tuple[list[_Ranked], list[_Ranked]]:
+    """The top stories and the brief ones, neither in the order of the mail."""
+
+    limit = settings.DIGEST_MAX_STORIES[style]
+    preferred, overflow = _prefer_variety(ranked, limit=limit)
+
+    first, second = _prefer_variety(
+        [*preferred, *overflow], limit=settings.DIGEST_TOP_STORIES[style]
+    )
+
+    top = [*first, *second][: settings.DIGEST_TOP_STORIES[style]]
+    is_long = style is DigestStyle.DEEP
+    placed = {candidate.entry.event_id for candidate in top}
+    left = [c for c in preferred if c.entry.event_id not in placed]
+    rest = [*left, *(c for c in overflow if c.entry.event_id not in placed)]
+
+    brief = (
+        _up_to_a_number_per_section(rest, top=top, limit=limit - len(top))
+        if is_long
+        else rest[: limit - len(top)]
+    )
+
+    placed.update(candidate.entry.event_id for candidate in brief)
+
+    reserve = [
+        candidate
+        for candidate in rest
+        if candidate.entry.has_voice and candidate.entry.event_id not in placed
+    ]
+
+    return top, _with_voice_share(
+        brief, reserve, top=top, limit=limit, within_section=is_long
+    )
+
+
+def _by_score(candidate: _Ranked) -> tuple[float, str]:
+    return -candidate.score, candidate.entry.event_id
 
 
 def choose(
     entries: Sequence[Entry],
     *,
     similar: Mapping[str, frozenset[str]],
-    unpublished: frozenset[str],
+    unpublished: Container[str],
     taste: Taste,
     history: History,
 ) -> Choice:
-    scored = [
-        (score(entry, taste), entry)
-        for entry in entries
-        if entry.event_id not in unpublished and is_new(entry, history)
-    ]
+    reader = _Reader(taste)
 
     ranked = [
-        entry
-        for _, entry in sorted(
-            (pair for pair in scored if pair[0] >= settings.MIN_RECOMMENDATION_SCORE),
-            key=lambda pair: (-pair[0], pair[1].event_id),
-        )
+        candidate
+        for entry in entries
+        if (candidate := reader.rank(entry)) is not None
+        and entry.event_id not in unpublished
+        and is_new(entry, history)
     ]
 
-    queues: dict[DigestSection, list[Entry]] = {}
+    ranked.sort(key=_by_score)
+    top, brief = _tiers(_without_repeats(ranked, similar), taste.style)
+    top.sort(key=_by_score)
+    brief.sort(key=_by_score)
+    ranks = {c.entry.event_id: rank for rank, c in enumerate([*top, *brief])}
 
-    for entry in _without_repeats(ranked, similar):
-        queues.setdefault(entry.section, []).append(entry)
-
-    limit = settings.DIGEST_EVENTS_PER_CATEGORY[taste.style]
+    brief.sort(
+        key=lambda candidate: (_PLACES[candidate.entry.section], *_by_score(candidate))
+    )
 
     placements = [
-        Placement(entry, position, StoryTier.TOP)
-        for section in DigestSection
-        if section in queues
-        for position, entry in enumerate(
-            _with_voice_share(_prefer_variety(queues[section]), limit=limit)
+        Placement(
+            c.entry,
+            place,
+            StoryTier.TOP if place < len(top) else StoryTier.BRIEF,
+            ranks[c.entry.event_id],
         )
+        for place, c in enumerate([*top, *brief])
     ]
 
-    chosen = {placement.entry.event_id for placement in placements}
-
     return Choice(
-        placements=tuple(placements),
-        lead=next((entry for entry in ranked if entry.event_id in chosen), None),
+        placements=tuple(placements), lead=top[0].entry if len(top) > 0 else None
     )

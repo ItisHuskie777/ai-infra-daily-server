@@ -1,6 +1,7 @@
 import asyncio
 import json
 from datetime import datetime
+from datetime import timedelta
 
 import pytest
 
@@ -12,6 +13,7 @@ from app.models import ItemKind
 from app.pipeline.embed import build_embedding_text
 from app.repositories.system_flags import SystemFlag
 from app.repositories.system_flags import SystemFlagRepository
+from tests.fakes import rows
 from tests.fakes.content_world import FULL_EDITION
 from tests.fakes.content_world import GROUPS
 from tests.fakes.content_world import ContentWorld
@@ -40,6 +42,20 @@ async def _user_with_interests(world: ContentWorld, *, keyword: str) -> None:
     await world.database.execute(
         "INSERT INTO pool_keywords (keyword, users) VALUES (?, 7)", (keyword,)
     )
+
+
+async def _earlier_editions(world: ContentWorld, *, items: int) -> None:
+    """Three, each four times the size of the one that the run will make."""
+
+    for number in range(3):
+        await rows.add(
+            world.database,
+            "editions",
+            id=f"earlier-{number}",
+            state="published",
+            entry_count=FULL_EDITION * 4,
+            stats_json=json.dumps({"items": items}),
+        )
 
 
 class TestPublish:
@@ -73,7 +89,7 @@ class TestPublish:
         assert signals.relevance == pytest.approx(0.7)
         assert signals.source_weights == {"alpha": 1.0}
         assert signals.lead_source_id == "alpha"
-        assert signals.keywords_text.startswith("a scripted headline")
+        assert signals.keywords_text.startswith(" a scripted headline ")
         assert list(signals.item_kinds) == json.loads(str(rows[0]["item_ids_json"]))
 
     async def test_all_but_canary_readers_wait_for_the_hold(
@@ -288,6 +304,51 @@ class TestGate:
             bad.edition_id: "gated",
         }
 
+    @pytest.mark.parametrize(
+        ("items", "outcome"),
+        [
+            # A quarter of the usual news, and a quarter of the usual edition.
+            (FULL_EDITION * 4, ContentOutcome.PUBLISHED),
+            # As much news as ever, of which the run lost three quarters.
+            (FULL_EDITION, ContentOutcome.GATED),
+        ],
+    )
+    async def test_a_quiet_week_is_told_from_a_broken_run(
+        self,
+        items: int,
+        outcome: ContentOutcome,
+        content: ContentWorld,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        await _earlier_editions(content, items=items)
+
+        result = await content.run()
+
+        said = logs.interface_records(
+            caplog, "The edition is small because there was little news."
+        )
+
+        assert result.figures.outcome is outcome
+
+        assert said == (
+            [{"entries": FULL_EDITION, "items": FULL_EDITION}]
+            if outcome is ContentOutcome.PUBLISHED
+            else []
+        )
+
+    async def test_most_sources_failing_stops_a_small_edition(
+        self, content: ContentWorld
+    ) -> None:
+        await _earlier_editions(content, items=FULL_EDITION * 4)
+
+        for name in ("beta", "gamma"):
+            await content.add_source(name)
+            content.adapter.fail(name)
+
+        result = await content.run()
+
+        assert result.figures.reasons == ("far_below_median",)
+
     async def test_a_total_model_outage_publishes_nothing(
         self, content: ContentWorld, caplog: pytest.LogCaptureFixture
     ) -> None:
@@ -324,6 +385,37 @@ class TestGate:
         assert result.figures.outcome is ContentOutcome.GATED
         assert content.llm.calls == []
         assert set(result.figures.llm_calls["score"]) == {"budget_spent"}
+
+
+class TestRepeats:
+    async def test_a_twin_of_a_story_of_an_earlier_edition_is_marked(
+        self, content: ContentWorld
+    ) -> None:
+        """Too far apart to be one event and too close to be two stories."""
+
+        await content.add_source("beta")
+        (first,) = content.publish_items(title="First report", story="one")
+        content.embeddings.plant(build_embedding_text(first), unit(0))
+        await content.run()
+        content.clock.advance(timedelta(hours=1))
+
+        (second,) = content.publish_items(
+            title="Second report", story="two", source_id="beta"
+        )
+
+        content.embeddings.plant(build_embedding_text(second), planted(0.69))
+
+        result = await content.run()
+
+        assert result.figures.outcome is ContentOutcome.PUBLISHED
+
+        found = await content.rows(
+            "SELECT a.title AS a, b.title AS b FROM edition_pairs p "
+            "JOIN events a ON a.id = p.event_a JOIN events b ON b.id = p.event_b "
+            "WHERE p.is_repeat = 1"
+        )
+
+        assert [{row["a"], row["b"]} for row in found] == [{first.title, second.title}]
 
 
 class TestReaders:

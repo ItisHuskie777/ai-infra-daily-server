@@ -40,6 +40,7 @@ from app.models import DigestStyle
 from app.models import EntryView
 from app.models import ItemKind
 from app.models import Language
+from app.models import StoryTier
 from app.models import Topic
 from app.pipeline.select import title_key
 from app.timestamps import to_iso
@@ -475,17 +476,20 @@ async def _write_readers(
 def _placements(chance: random.Random, edition: Edition, style: DigestStyle) -> str:
     """What a reader of that style was sent, chosen by lot."""
 
-    budget = settings.DIGEST_EVENTS_PER_CATEGORY[style]
-    placed: list[tuple[str, str, str, int]] = []
+    limit = min(settings.DIGEST_MAX_STORIES[style], len(edition.stories))
+    top = settings.DIGEST_TOP_STORIES[style]
 
-    for section in DigestSection:
-        offered = [story for story in edition.stories if story.section is section]
-        chosen = chance.sample(offered, k=min(budget, len(offered)))
-
-        placed.extend(
-            (story.event_id, story.signature, section.value, position)
-            for position, story in enumerate(chosen)
+    placed = [
+        (
+            story.event_id,
+            story.signature,
+            story.section.value,
+            position,
+            StoryTier.TOP if position < top else StoryTier.BRIEF,
+            position,
         )
+        for position, story in enumerate(chance.sample(edition.stories, k=limit))
+    ]
 
     return json.dumps(placed, separators=(",", ":"))
 

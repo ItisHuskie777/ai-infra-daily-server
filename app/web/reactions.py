@@ -12,8 +12,6 @@ from app.models import Model
 from app.models import QuizQuestion
 from app.pipeline import quiz
 from app.pipeline import recommend
-from app.pipeline import taste
-from app.pipeline.taste import Direction
 from app.repositories.reactions import Reaction
 from app.repositories.reactions import ReactionKind
 from app.repositories.users import Preferences
@@ -98,11 +96,14 @@ def _preferences_of(user: User) -> Preferences:
 
 
 async def _learn_from_story(
-    ctx: WebContext, user: User, reaction: Reaction, direction: Direction
+    ctx: WebContext, user: User, reaction: Reaction, *, is_more: bool
 ) -> OnSuccess[_Learned]:
+    """Moves the weights of the source and the topics, which the reader sees on the
+    preferences page. The words of a headline teach nothing: most are general, and the
+    lists of words are the reader's own."""
+
     event_id, source_id = reaction.event_id, reaction.source_id
     story = None if event_id is None else await ctx.reactions.event_taste(event_id)
-    is_more = direction == "more"
     is_source_known = False
 
     if source_id is not None:
@@ -127,12 +128,11 @@ async def _learn_from_story(
 
     if story is not None:
         topic_step = settings.TOPIC_WEIGHT_STEP * (1 if is_more else -1)
-        preferred = taste.with_preference(interests, story.headline, direction)
 
-        interests = preferred.model_copy(
+        interests = interests.model_copy(
             update={
                 "topic_weights": recommend.adjust_topic_weights(
-                    preferred.topic_weights, story.topics, topic_step
+                    interests.topic_weights, story.topics, topic_step
                 )
             }
         )
@@ -148,9 +148,9 @@ async def _learn_from_feedback(
 ) -> OnSuccess[_Learned]:
     match reaction.signal:
         case FeedbackSignal.MORE_LIKE_THIS:
-            return await _learn_from_story(ctx, user, reaction, "more")
+            return await _learn_from_story(ctx, user, reaction, is_more=True)
         case FeedbackSignal.LESS_LIKE_THIS:
-            return await _learn_from_story(ctx, user, reaction, "less")
+            return await _learn_from_story(ctx, user, reaction, is_more=False)
         case FeedbackSignal.MUTE_SOURCE if reaction.source_id is not None:
             if not await ctx.user_sources.set_muted(
                 user.id, reaction.source_id, muted=True
