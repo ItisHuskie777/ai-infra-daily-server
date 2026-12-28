@@ -236,17 +236,20 @@ async def _place_by_likeness(
     if nearest is None or not await _join_event(ctx, state, item, nearest.event_id):
         return await _create_event_for(ctx, state, item)
 
-    extra = {
-        "item_id": item.id,
-        "event_id": nearest.event_id,
-        "score": round(nearest.score, 4),
-    }
+    score = round(nearest.score, 4)
 
     if nearest.score >= settings.DUPLICATE_SIMILARITY_THRESHOLD:
         state.near_duplicates += 1
-        logger.info("Item is a near-duplicate of an event member (FR2.3).", extra=extra)
+
+        logger.info(
+            "Item is a near-duplicate of an event member (FR2.3).",
+            extra={"item_id": item.id, "event_id": nearest.event_id, "score": score},
+        )
     else:
-        logger.debug("Assigned item to event.", extra=extra)
+        logger.debug(
+            "Assigned item to event.",
+            extra={"item_id": item.id, "event_id": nearest.event_id, "score": score},
+        )
 
     return nearest.event_id
 

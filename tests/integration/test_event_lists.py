@@ -21,6 +21,7 @@ def _vector(value: float) -> bytes:
 async def _sources(store: ImplementsDatabase) -> None:
     await rows.add(store, "sources", id="alpha")
     await rows.add(store, "sources", id="beta")
+    await rows.add(store, "sources", id="gamma")
 
 
 async def test_events_and_threads_are_found_past_the_limit_of_one_statement(
