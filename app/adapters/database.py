@@ -162,6 +162,11 @@ class ImplementsDatabase(ABC):
         """Returns the number of rows the statement changed."""
 
     @abstractmethod
+    async def execute_if_free(self, sql: str, params: Params = ()) -> int:
+        """Like `execute`, but 0 when a row has the unique value already, also one that
+        another transaction is writing. A block it is part of goes on."""
+
+    @abstractmethod
     async def execute_many(self, sql: str, rows: Iterable[Params]) -> None: ...
 
     @abstractmethod
@@ -210,6 +215,9 @@ class ImplementsDatabase(ABC):
         """Applies every `*.sql` file not yet recorded, in name order, each in its own
         transaction unless its first line says otherwise; returns the names applied.
         Safe to run from several processes."""
+
+
+_TAKEN = (sqlite3.SQLITE_CONSTRAINT_UNIQUE, sqlite3.SQLITE_CONSTRAINT_PRIMARYKEY)
 
 
 class SqliteDatabase(ImplementsDatabase):
@@ -271,6 +279,16 @@ class SqliteDatabase(ImplementsDatabase):
             cursor = await connection.execute(sql, tuple(params))
 
         return cursor.rowcount
+
+    @override
+    async def execute_if_free(self, sql: str, params: Params = ()) -> int:
+        try:
+            return await self.execute(sql, params)
+        except sqlite3.IntegrityError as error:
+            if error.sqlite_errorcode not in _TAKEN:
+                raise
+
+            return 0
 
     @override
     async def execute_many(self, sql: str, rows: Iterable[Params]) -> None:

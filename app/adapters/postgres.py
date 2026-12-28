@@ -215,6 +215,18 @@ class PostgresDatabase(ImplementsDatabase):
         return _changed_rows(status)
 
     @override
+    async def execute_if_free(self, sql: str, params: Params = ()) -> int:
+        async def attempt(connection: _Connection) -> str:
+            # In a block this is a savepoint; the error would end the whole block.
+            async with _unit(connection):
+                return str(await connection.execute(translate(sql), *_bindable(params)))
+
+        try:
+            return _changed_rows(await self._run(attempt, again_after=_ABORTED))
+        except asyncpg.UniqueViolationError:
+            return 0
+
+    @override
     async def execute_many(self, sql: str, rows: Iterable[Params]) -> None:
         bindable = [_bindable(row) for row in rows]
 

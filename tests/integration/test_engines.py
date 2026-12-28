@@ -47,6 +47,37 @@ class TestStatements:
         assert await store.execute("DELETE FROM threads WHERE id = 'z'") == 0
         assert await store.execute(f"{_INSERT} ('d', 'D', '{_AT}', '{_AT}')") == 1
 
+    async def test_a_unique_value_that_is_taken_changes_nothing_and_ends_no_block(
+        self, store: ImplementsDatabase
+    ) -> None:
+        key = "INSERT INTO identities (issuer, subject, user_id, created_at) VALUES "
+
+        user = (
+            "INSERT INTO users (id, email, status, timezone, delivery_hour, "
+            "digest_style, jitter_slot, created_at, updated_at) "
+            "VALUES (?, ?, 'pending', 'UTC', 8, 'balanced', 0, ?, ?)"
+        )
+
+        for name in ("u1", "u2"):
+            await store.execute(user, (name, name, _AT, _AT))
+
+        async with store.atomic():
+            taken = await store.execute_if_free(
+                "UPDATE users SET email = 'u1' WHERE id = 'u2'"
+            )
+
+            free = await store.execute_if_free(
+                "UPDATE users SET email = 'u3' WHERE id = 'u2'"
+            )
+
+        assert (taken, free) == (0, 1)
+        row = await store.fetch_one("SELECT email FROM users WHERE id = 'u2'")
+        assert row == {"email": "u3"}
+
+        # Another constraint is a defect and stays an error.
+        with pytest.raises(_REFUSED):
+            await store.execute_if_free(f"{key} ('i', 's', 'nobody', '{_AT}')")
+
     async def test_execute_returning_gives_the_rows_and_keeps_the_write(
         self, store: ImplementsDatabase
     ) -> None:

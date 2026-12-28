@@ -165,3 +165,19 @@ async def test_a_deletion_at_the_same_moment_leaves_nothing_half_done(
         for table in ("sessions", "identities", "login_tokens"):
             left = f"SELECT count(*) FROM {table} WHERE user_id = ?"
             assert await sites[0].value(left, user_id) == 0
+
+
+async def test_two_people_who_get_one_address_at_once_do_not_both_have_it(
+    sites: list[Site],
+) -> None:
+    subjects = [f"person-{index}" for index in range(len(sites))]
+
+    for site, subject in zip(sites, subjects, strict=True):
+        await _enter([site], [subject], f"{subject}@example.org")
+
+    entered = await _enter(sites, subjects, "shared@example.org")
+
+    assert not any(is_error(one) for one in entered)
+    having = "SELECT count(*) FROM users WHERE email = ?"
+    assert await sites[0].value(having, "shared@example.org") == 1
+    assert await sites[0].value("SELECT count(*) FROM users") == len(sites)

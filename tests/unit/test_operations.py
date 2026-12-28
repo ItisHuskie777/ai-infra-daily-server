@@ -219,6 +219,24 @@ class TestManifests:
         assert _at(job, "jobTemplate", "spec", "backoffLimit") == 0
         assert _at(job, "concurrencyPolicy") == "Forbid"
 
+    def test_the_way_to_the_identity_provider_is_that_of_the_workers_but_for_the_api(
+        self,
+    ) -> None:
+        policy = _object(
+            "components/single-sign-on/networkpolicy.yaml", "NetworkPolicy"
+        )
+
+        workers = next(
+            document
+            for document in _documents(_KUBERNETES / "base" / "networkpolicies.yaml")
+            if _at(document, "metadata", "name") == "allow-public-https"
+        )
+
+        assert _at(policy, "spec", "egress") == _at(workers, "spec", "egress")
+        chosen = _at(policy, "spec", "podSelector", "matchLabels")
+        api = _at(_base("api.yaml", "Deployment"), "spec", "template", "metadata")
+        assert chosen.items() <= _at(api, "labels").items()
+
     def test_the_paths_that_take_tokens_have_no_access_log(self) -> None:
         ingress = _base("ingress.yaml", "Ingress")
         paths = _at(ingress, "spec", "rules", 0, "http", "paths")

@@ -193,10 +193,10 @@ class UserRepository:
     async def change_email(self, user_id: str, email: str) -> bool:
         """False when somebody has the address."""
 
-        changed = await self._db.execute(
+        changed = await self._db.execute_if_free(
             "UPDATE users SET email = ?, soft_bounces = 0, updated_at = app_now() "
-            "WHERE id = ? AND NOT EXISTS (SELECT 1 FROM users WHERE email = ?)",
-            (email, user_id, email),
+            "WHERE id = ?",
+            (email, user_id),
         )
 
         return changed == 1

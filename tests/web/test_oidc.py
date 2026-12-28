@@ -853,6 +853,13 @@ class TestWithoutMail:
             assert (await site.browser().get(path)).status_code == 404
 
 
+@pytest.mark.parametrize("language", list(ReaderLanguage))
+def test_every_refusal_has_a_text(language: ReaderLanguage) -> None:
+    assert set(texts.texts_in(language).pages.refusals) == {
+        error.value for error in OidcError
+    }
+
+
 def test_the_challenge_is_that_of_the_standard() -> None:
     """The example of RFC 7636, appendix B."""
 
