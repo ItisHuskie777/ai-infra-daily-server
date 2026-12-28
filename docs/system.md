@@ -101,7 +101,9 @@ A delivery can also end as `skipped` (nothing new), `expired` (past its cutoff),
 `queued` when it has to wait: for a newer edition, for the provider, or for tomorrow's share
 of `DELIVERY_DAILY_CAP`.
 
-Delivery pauses itself when bounces or complaints among the last 1,000 digests pass a limit.
+The workers pause the digests, or sign-up, when too many of the digests or of the account mails
+of the last 20 hours bounced or drew a complaint (`app/delivery/watch.py`). A mail counts by the
+time it was sent, however late the provider reports on it.
 
 ## Accounts and links
 

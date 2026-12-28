@@ -249,6 +249,9 @@ _PAGES = PageTexts(
     unsubscribe_ask="每封邮件里都有退订链接，不用登录就能退订。如果手边没有邮件，请填写邮箱，"
     "我们把退订链接发给你。",
     unsubscribe_sent="如果这个邮箱正在接收每日邮件，退订链接已经在路上了。",
+    older_link_title="这个链接属于以前的订阅",
+    older_link="那份订阅已经删除，所以没有什么可以退订的。如果你还在收到每日邮件，"
+    "请填写邮箱，我们给你发一个新的退订链接。",
     unsubscribed_title="已退订",
     unsubscribed=(
         "每日邮件已关闭。已经发出的邮件可能还会送达。",
@@ -258,6 +261,8 @@ _PAGES = PageTexts(
     cross_site_title="请求被拒绝",
     cross_site="这个请求不是从本站页面发出的，或者页面打开太久了。没有做任何改动，请重新打开"
     "页面再试一次。",
+    try_later_title="暂时发不了邮件",
+    try_later="现在申请邮件的人太多，这一小时内发不出更多了。请一小时后再试。",
     too_many_title="请求太多",
     too_many="你所在的网络这一小时内请求太多，请稍后再试。",
     failed_title="出了点问题",

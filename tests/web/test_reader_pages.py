@@ -6,10 +6,12 @@ import re
 import httpx
 import pytest
 
+from app import settings
 from app import texts
 from app.models import FeedbackSignal
 from app.models import QuizQuestion
 from app.models import ReaderLanguage
+from app.web import access
 from tests.instrumentation import accessibility
 from tests.web.site import ANN
 from tests.web.site import ORIGIN
@@ -263,6 +265,80 @@ class TestPagesOfLinks:
         page = await site.browser().get("/")
 
         assert "Example with invented stories" in page.text
+
+
+class TestNoMailNow:
+    @pytest.mark.parametrize("language", ReaderLanguage)
+    @pytest.mark.parametrize("path", ["/signup", "/login", "/unsubscribe"])
+    async def test_a_spent_budget_has_a_page_of_its_own(
+        self,
+        site: Site,
+        monkeypatch: pytest.MonkeyPatch,
+        path: str,
+        language: ReaderLanguage,
+    ) -> None:
+        said = texts.texts_in(language).pages
+        await site.member()
+        monkeypatch.setattr(settings, "SIGNUP_MAILS_PER_HOUR", 0)
+        pages: set[str] = set()
+
+        for email in (ANN, "unknown@example.org"):
+            browser = site.browser()
+            browser.headers["accept-language"] = language
+            answer = await site.ask(browser, path, email)
+            pages.add(answer.text)
+
+            assert answer.status_code == 429
+            assert answer.headers["retry-after"] == "3600"
+            assert access.LOGIN_COOKIE not in browser.cookies
+
+        (page,) = pages
+        assert said.try_later in page
+        assert said.too_many not in page
+        assert accessibility.problems(page) == []
+
+
+class TestOlderSubscription:
+    @pytest.mark.parametrize("language", ReaderLanguage)
+    async def test_its_link_says_that_it_stops_nothing_and_offers_a_new_one(
+        self, site: Site, language: ReaderLanguage
+    ) -> None:
+        said = texts.texts_in(language).pages
+        token = site.unsubscribe_token("0199a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b")
+        await site.member()
+        browser = site.browser()
+
+        answer = await browser.post(
+            "/unsubscribe",
+            data={"token": token},
+            headers={**ORIGIN, "accept-language": language},
+        )
+
+        assert said.older_link_title in answer.text
+        assert said.unsubscribed_title not in _headings(answer)
+        assert 'name="email"' in answer.text
+        assert accessibility.problems(answer.text) == []
+        assert await site.value("SELECT status FROM users") == "active"
+
+        await site.ask(browser, "/unsubscribe", ANN)
+        assert "/unsubscribe?token=" in await site.mail(ANN)
+
+    async def test_a_mail_program_that_posts_by_itself_gets_a_success(
+        self, site: Site
+    ) -> None:
+        token = site.unsubscribe_token("0199a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b")
+
+        answer = await site.browser().post(
+            "/unsubscribe",
+            params={"token": token},
+            data={"List-Unsubscribe": "One-Click"},
+        )
+
+        assert answer.status_code == 200
+
+
+def _headings(answer: httpx.Response) -> list[str]:
+    return re.findall(r"<h1>([^<]*)</h1>", answer.text)
 
 
 async def test_the_chinese_pages_pass_the_checks(site: Site) -> None:

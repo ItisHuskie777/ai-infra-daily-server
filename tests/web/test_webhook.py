@@ -8,7 +8,10 @@ from datetime import datetime
 import httpx
 import pytest
 
+from app import keys
 from app import settings
+from app.repositories.recipients import RecipientRepository
+from app.repositories.suppressions import SuppressionReason
 from app.web import webhook
 from tests.instrumentation import logs
 from tests.web.site import ANN
@@ -34,7 +37,13 @@ def _event(type_: str = "email.bounced", **data: object) -> bytes:
         {
             "type": type_,
             "created_at": "2026-12-25T08:00:00.000Z",
-            "data": {"email_id": "message-1", "to": [ANN], **data},
+            "data": {
+                "email_id": "message-1",
+                "created_at": "2026-12-25T07:59:00.000Z",
+                "from": "AI Infra Daily <digest@News.example.org>",
+                "to": [ANN],
+                **data,
+            },
         }
     ).encode()
 
@@ -199,7 +208,7 @@ class TestEffect:
         # The one of the sign-up.
         assert await site.value("SELECT count(*) FROM outbox") == 1
 
-    async def test_soft_bounces_count_in_a_row_and_end_mail_at_the_limit(
+    async def test_soft_bounces_in_a_row_hold_the_digests_for_some_days(
         self, site: Site
     ) -> None:
         await _reader(site)
@@ -215,6 +224,141 @@ class TestEffect:
         assert settings.SOFT_BOUNCE_LIMIT == 3
         assert below == 0
         assert await site.value("SELECT reason FROM suppressions") == "soft_bounce"
+        assert await site.value("SELECT status FROM users") == "active"
+
+        assert await site.value(
+            "SELECT count(*) FROM suppressions WHERE expires_at > app_now_plus(?) "
+            "AND expires_at < app_now_plus(?)",
+            (settings.SOFT_BOUNCE_HOLD_DAYS - 0.1) * 86_400,
+            (settings.SOFT_BOUNCE_HOLD_DAYS + 0.1) * 86_400,
+        ) == (1)
+
+    async def test_a_held_reader_gets_no_digest_and_still_the_login_mail_they_ask_for(
+        self, site: Site
+    ) -> None:
+        await _reader(site)
+        macs = keys.macs(site.ctx.keys.email, ANN)
+        recipients = RecipientRepository(site.store)
+
+        for number in range(3):
+            await _send(site, _event(**_SOFT), event_id=f"msg_{number}")
+
+        held = await recipients.suppressed(macs)
+        await site.ask(site.browser(), "/login", ANN)
+        mails = await site.value("SELECT count(*) FROM outbox WHERE kind = 'login'")
+        await site.store.execute("UPDATE suppressions SET expires_at = app_now()")
+
+        assert (held, mails) == ({macs[0]}, 1)
+        assert await recipients.suppressed(macs) == set()
+
+    async def test_a_mail_that_arrives_ends_the_hold(self, site: Site) -> None:
+        await _reader(site)
+
+        for number in range(3):
+            await _send(site, _event(**_SOFT), event_id=f"msg_{number}")
+
+        await _send(site, _event("email.delivered"), event_id="msg_last")
+
+        assert await site.value("SELECT count(*) FROM suppressions") == 0
+
+    @pytest.mark.parametrize(
+        "subtype", ["ContentRejected", "MessageTooLarge", "AttachmentRejected"]
+    )
+    @pytest.mark.parametrize("type_", ["Transient", "Permanent"])
+    async def test_a_refused_text_is_no_fault_of_the_address(
+        self, site: Site, type_: str, subtype: str
+    ) -> None:
+        await _reader(site)
+        body = _event(bounce={"type": type_, "subType": subtype})
+
+        for number in range(settings.SOFT_BOUNCE_LIMIT + 1):
+            await _send(site, body, event_id=f"msg_{number}")
+
+        assert await site.value("SELECT count(*) FROM suppressions") == 0
+        assert await site.value("SELECT status FROM users") == "active"
+        assert await site.value("SELECT soft_bounces FROM users") == 0
+
+        # The automatic pause counts them.
+        assert await site.value(
+            "SELECT count(*) FROM email_events WHERE type = 'soft_bounce'"
+        ) == (settings.SOFT_BOUNCE_LIMIT + 1)
+
+    async def test_a_reason_for_good_replaces_a_hold_and_no_hold_replaces_it(
+        self, site: Site
+    ) -> None:
+        mac = keys.mac(site.ctx.keys.email[0], ANN)
+        await site.ctx.suppressions.hold(mac, days=3)
+        await site.ctx.suppressions.add(mac, SuppressionReason.HARD_BOUNCE)
+        await site.ctx.suppressions.hold(mac, days=3)
+
+        assert await site.store.fetch_all(
+            "SELECT reason, expires_at FROM suppressions"
+        ) == [{"reason": "hard_bounce", "expires_at": None}]
+
+    @pytest.mark.parametrize(
+        ("first", "then", "stays"),
+        [
+            ("complaint", "hard_bounce", "complaint"),
+            ("complaint", "manual", "complaint"),
+            ("complaint", "hold", "complaint"),
+            ("hard_bounce", "hold", "hard_bounce"),
+            ("hard_bounce", "manual", "hard_bounce"),
+            ("hard_bounce", "complaint", "complaint"),
+        ],
+    )
+    async def test_nothing_weakens_a_suppression(
+        self, site: Site, first: str, then: str, stays: str
+    ) -> None:
+        suppressions = site.ctx.suppressions
+        mac = keys.mac(site.ctx.keys.email[0], ANN)
+        await suppressions.add(mac, SuppressionReason(first))
+
+        if then == "hold":
+            await suppressions.hold(mac, days=3)
+        else:
+            await suppressions.add(mac, SuppressionReason(then))
+
+        await suppressions.end_hold([mac])
+
+        assert await site.store.fetch_all(
+            "SELECT reason, expires_at FROM suppressions"
+        ) == [{"reason": stays, "expires_at": None}]
+
+    async def test_a_new_hold_removes_those_that_are_over(self, site: Site) -> None:
+        await site.ctx.suppressions.hold("old", days=3)
+        await site.store.execute("UPDATE suppressions SET expires_at = app_now()")
+        await site.ctx.suppressions.hold("new", days=3)
+
+        assert await site.value("SELECT email_hmac FROM suppressions") == "new"
+        assert await site.value("SELECT count(*) FROM suppressions") == 1
+
+    @pytest.mark.parametrize(
+        ("created_at", "stored"),
+        [
+            ("2026-12-25 07:59:00.5+00", "2026-12-25T07:59:00.500000Z"),
+            ("2026-12-25T07:59:00", "2026-12-25T07:59:00.000000Z"),
+        ],
+    )
+    async def test_an_event_is_kept_with_the_time_and_the_sender_of_its_mail(
+        self, site: Site, created_at: str, stored: str
+    ) -> None:
+        await _send(site, _event(**_HARD, created_at=created_at))
+
+        row = await site.store.fetch_one("SELECT * FROM email_events")
+        assert row is not None
+        assert row["mail_sent_at"] == stored
+        assert row["sender_domain"] == "news.example.org"
+
+    @pytest.mark.parametrize("created_at", ["", "yesterday", "2999-01-01T00:00:00Z"])
+    async def test_a_mail_without_a_usable_time_counts_as_sent_now(
+        self, site: Site, created_at: str
+    ) -> None:
+        await _send(site, _event(**_HARD, created_at=created_at))
+
+        assert await site.value(
+            "SELECT count(*) FROM email_events WHERE mail_sent_at > app_now_plus(-60) "
+            "AND mail_sent_at < app_now_plus(60)"
+        ) == (1)
 
     async def test_a_delay_is_no_bounce(self, site: Site) -> None:
         await _reader(site)

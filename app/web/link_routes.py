@@ -189,14 +189,19 @@ async def apply_quiz(
     return await _apply(request, ctx, token, QuizClaims)
 
 
-def _ask_for_address(frame: Frame, *, error: str = "", email: str = "") -> HTMLResponse:
+def _ask_for_address(
+    frame: Frame, *, error: str = "", email: str = "", is_gone: bool = False
+) -> HTMLResponse:
+    """`is_gone` is for the link of an account that is no more. Nothing was refused
+    then, and a mail program that posts by itself needs a success."""
+
     said = pages.said_in(frame)
 
     return pages.render(
         frame,
         "address",
-        title=said.unsubscribe_title,
-        paragraphs=(said.unsubscribe_ask,),
+        title=said.older_link_title if is_gone else said.unsubscribe_title,
+        paragraphs=(said.older_link if is_gone else said.unsubscribe_ask,),
         action="/unsubscribe",
         email_label=said.email,
         label=said.send_link,
@@ -257,7 +262,7 @@ async def _mail_the_link(
     )
 
     if is_error(asked):
-        return pages.too_many_requests(frame)
+        return pages.not_asked(frame, asked)
 
     return pages.message(frame, said.sent_title, said.unsubscribe_sent)
 
@@ -286,7 +291,9 @@ async def unsubscribe(
 
     frame = await _frame(request, ctx, user_id)
     said = pages.said_in(frame)
-    await account.unsubscribe(ctx, user_id)
+
+    if not await account.unsubscribe(ctx, user_id):
+        return _ask_for_address(frame, is_gone=True)
 
     return pages.message(
         frame,

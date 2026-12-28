@@ -11,8 +11,10 @@ from app import settings
 from app import texts
 from app.models import ReaderLanguage
 from app.pipeline import render as mail
+from app.result import ServiceError
 from app.texts import PageTexts
 from app.web import access
+from app.web.account_mail import AccountMailError
 from app.web.reader_language import Frame
 
 _ENVIRONMENT = Environment(
@@ -122,6 +124,26 @@ def too_many_requests(frame: Frame) -> HTMLResponse:
     page.headers["retry-after"] = "3600"
 
     return page
+
+
+def try_later(frame: Frame) -> HTMLResponse:
+    """Everybody together asked for too many mails. Not a 5xx: a flood of requests
+    would otherwise set off the alert for errors of the service."""
+
+    said = said_in(frame)
+    page = message(frame, said.try_later_title, said.try_later, status=429)
+    page.headers["retry-after"] = "3600"
+
+    return page
+
+
+def not_asked(frame: Frame, error: ServiceError) -> HTMLResponse:
+    """Why no mail was asked for, which is the same for every address."""
+
+    if error is AccountMailError.TRY_LATER:
+        return try_later(frame)
+
+    return too_many_requests(frame)
 
 
 def not_found(frame: Frame, *, status: int) -> HTMLResponse:

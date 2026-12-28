@@ -207,8 +207,12 @@ class UserRepository:
 
         return int(str(rows[0]["soft_bounces"])) if rows else 0
 
-    async def clear_soft_bounces(self, user_id: str) -> None:
-        await self._db.execute(
+    async def clear_soft_bounces(self, user_id: str) -> bool:
+        """False when there were none."""
+
+        changed = await self._db.execute(
             "UPDATE users SET soft_bounces = 0 WHERE id = ? AND soft_bounces > 0",
             (user_id,),
         )
+
+        return changed == 1

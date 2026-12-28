@@ -208,6 +208,6 @@ async def delete(request: Request, ctx: Ctx) -> Response:
 
     await account.delete(ctx, allowed.session.user.id)
     response = JSONResponse({"deleted": True})
-    access.clear_session(response)
+    access.forget_browser(response)
 
     return response

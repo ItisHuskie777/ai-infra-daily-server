@@ -14,11 +14,12 @@ notice for readers. Every decision marked **open** belongs to the company and ha
 | Muted sources and weights | `user_sources` | To choose the stories | With the account |
 | Which stories were sent, when, with what result | `deliveries` | To send nothing twice | 30 days; the list of stories 14 days |
 | Answers to feedback and quiz links | `reactions` | To choose the stories | With the account |
-| Bounces, complaints and delivery reports | `email_events` | To stop mail that is not wanted | 90 days, or with the account |
+| Bounces, complaints and delivery reports, with the time and the sending domain of the mail | `email_events` | To stop mail that is not wanted | 90 days, or with the account |
 | Sessions, login tokens (only as hashes) | `sessions`, `login_tokens` | To sign in | Until they expire: 30 days and 15 minutes at most |
 | A random number for the browser, the user id, and a keyed hash of both with the address, as proof that this browser was logged in to the account | Cookie `__Host-known`, in the browser only | So that strangers cannot use up the login mails of a reader | One year, also after logout, or until the account is deleted there. Without the account it proves nothing |
 | Address and purpose of a login mail | `outbox` | To send it | Deleted when sent, after one hour at the latest |
-| Keyed hash of an address, reason | `suppressions` | To never write again to somebody who complained | Not limited; survives the account |
+| Keyed hash of an address, reason | `suppressions` | To never write again to somebody who complained, or to an address that does not exist | Not limited; survives the account |
+| The same after several temporary bounces | `suppressions`, with `expires_at` | To give a full mailbox some days of rest | `SOFT_BOUNCE_HOLD_DAYS`; the row goes when a later hold is stored |
 | Keyed hash of an address or client, count | `rate_limits` | Against abuse | 1 day |
 | Messages of a batch whose outcome is open | `send_batches.payload` | To repeat it with the same bytes | Until the outcome is known |
 | Actions of operators, with user ids and no addresses | `audit_log` | To see who did what | 400 days |
@@ -62,12 +63,12 @@ The service does not use it, and nothing in this repository can switch it off or
 
 | Right | How |
 | --- | --- |
-| To know and to take along | "Export" in the account, or `aid admin user export <email> --actor <name>` |
+| To know and to take along | "Export" in the account, with every table above that names the reader, the block on their address and what operators did to the account included, or `aid admin user export <email> --actor <name>` |
 | To correct | The settings page. A changed address needs a new account |
 | To erase | "Delete" in the account, or `aid admin user delete <email> --actor <name>` |
 | To object | The unsubscribe link in every digest, the button of the mail client, or the form |
 
-A reader whose address bounced, or who reported a digest as spam, gets no mail at all, the login
+A reader whose address bounced for good, or who reported a digest as spam, gets no mail at all, the login
 link included, and so cannot reach the account unless still logged in. The page after a login
 request says so to everybody and names the support address. An operator then exports or deletes
 the account with the commands above.
@@ -94,7 +95,7 @@ access rules, append only, for as long as the oldest backup lives:
 
 ```sql
 SELECT id, status, updated_at FROM users WHERE status IN ('deleted', 'unsubscribed', 'suspended');
-SELECT email_hmac, reason, created_at FROM suppressions;
+SELECT email_hmac, reason, created_at FROM suppressions WHERE expires_at IS NULL;
 ```
 
 What happened between the last export and the failure is lost. The gap is the interval of the
@@ -118,7 +119,8 @@ export, and whether a day is acceptable is **open**.
    DELETE FROM users u USING departures d WHERE u.id = d.id AND d.status = 'deleted';
    UPDATE users u SET status = d.status, updated_at = app_now()
      FROM departures d WHERE u.id = d.id AND d.status <> 'deleted';
-   INSERT INTO suppressions SELECT * FROM suppressed ON CONFLICT DO NOTHING;
+   INSERT INTO suppressions (email_hmac, reason, created_at)
+     SELECT email_hmac, reason, created_at FROM suppressed ON CONFLICT DO NOTHING;
    UPDATE deliveries SET state = 'cancelled', finished_at = app_now()
      WHERE state IN ('queued', 'claimed', 'built', 'sending');
    UPDATE send_batches SET state = 'dissolved', finished_at = app_now()

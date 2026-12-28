@@ -259,6 +259,9 @@ _PAGES = PageTexts(
     "have no email at hand, enter your address and we send you such a link.",
     unsubscribe_sent="If this address gets the daily email, a mail with a link to stop "
     "it is on its way.",
+    older_link_title="This link belongs to an older subscription",
+    older_link="That subscription was deleted, so there was nothing to stop. If the daily "
+    "email still comes, enter your address and we send you a new link.",
     unsubscribed_title="Unsubscribed",
     unsubscribed=(
         "The daily email is off. One that is already on its way may still arrive.",
@@ -270,6 +273,9 @@ _PAGES = PageTexts(
     cross_site="This request did not come from a page of this site, or the page was "
     "open for too long. Nothing was changed. Open the page again and repeat what you "
     "did.",
+    try_later_title="No mail can be sent now",
+    try_later="So many people are asking for a mail that we can send no more this "
+    "hour. Please try again in an hour.",
     too_many_title="Too many requests",
     too_many="Your network has sent too many requests this hour. Please try again "
     "later.",

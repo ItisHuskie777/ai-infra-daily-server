@@ -191,12 +191,16 @@ class PageTexts:
     unsubscribe_button: str
     unsubscribe_ask: str
     unsubscribe_sent: str
+    older_link_title: str
+    older_link: str
     unsubscribed_title: str
     unsubscribed: tuple[str, ...]
     sign_up_again: str
     # Failures.
     cross_site_title: str
     cross_site: str
+    try_later_title: str
+    try_later: str
     too_many_title: str
     too_many: str
     failed_title: str

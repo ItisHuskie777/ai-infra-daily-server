@@ -252,7 +252,7 @@ async def _send_link(
     )
 
     if is_error(asked):
-        return pages.too_many_requests(frame)
+        return pages.not_asked(frame, asked)
 
     response = _redirect("/signup/sent")
     access.set_login_nonce(response, nonce)

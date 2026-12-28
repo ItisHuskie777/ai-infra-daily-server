@@ -103,6 +103,9 @@ BATCH_OUTCOMES = (
 EMAIL_EVENT_TYPES = ("delivered", "bounced_hard", "bounced_soft", "complained")
 FLAGS = ("delivery_paused", "publish_paused", "signup_paused")
 LEASES = ("content",)
+MAIL_STREAMS = ("digest", "account")
+UNWELCOME_EVENTS = ("bounce", "complaint")
+MAIL_BUDGETS = ("sign_up", "login", "known_browser", "unsubscribe")
 
 _HTTP_BUCKETS = (0.005, 0.01, 0.025, 0.05, 0.1, 0.2, 0.5, 1, 2.5, 5, 10)
 _STAGE_BUCKETS = (1, 5, 15, 30, 60, 120, 300, 600, 900, 1_800, 2_700)
@@ -323,6 +326,17 @@ EMAIL_CONFLICTS = Counter(
 )
 EMAIL_EVENTS = Counter(
     "aid_email_events_total", "Events the provider reported.", type=EMAIL_EVENT_TYPES
+)
+UNWELCOME_LEVEL = Gauge(
+    "aid_mail_unwelcome_level",
+    "How near bounces or complaints are to the automatic pause, which comes at 1.",
+    mail=MAIL_STREAMS,
+    event=UNWELCOME_EVENTS,
+)
+ACCOUNT_MAIL_LIMITED = Counter(
+    "aid_account_mail_limited_total",
+    "Requests for account mail that found an hourly budget spent.",
+    budget=MAIL_BUDGETS,
 )
 BREAKER_OPEN = Gauge("aid_breaker_open", "1 while this worker has stopped claiming.")
 OUTBOX_DEPTH = Gauge("aid_outbox_depth", "Transactional messages waiting.")
