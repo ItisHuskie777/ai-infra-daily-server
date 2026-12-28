@@ -101,6 +101,19 @@ def _ids(
 
 
 class TestScore:
+    def test_one_click_on_less_does_not_count_twice(self) -> None:
+        """It lowers the source and the topic. The lower weight decides, and both
+        together turn away no more than it."""
+
+        entry = _PLAIN._replace(topics=(Topic.AGENTS,), relevance=0.4)
+        sources = {source_id: 0.8 for source_id, _ in _PLAIN.sources}
+
+        both = _taste(source_weights=sources, topic_weights={Topic.AGENTS: 0.8})
+        too_low = _taste(source_weights=dict.fromkeys(sources, 0.7))
+
+        assert score(entry, both) > 0
+        assert score(entry, too_low) == 0
+
     @pytest.mark.parametrize(
         ("taste", "expected"),
         [
@@ -420,6 +433,38 @@ class TestChoose:
 
         by_rank = [p.entry.relevance for p in sorted(brief, key=lambda p: p.rank)]
         assert by_rank == sorted(by_rank, reverse=True)
+
+    def test_voices_of_a_full_section_take_the_places_of_that_section(self) -> None:
+        others = (DigestSection.MODELS, DigestSection.AGENTS, DigestSection.RESEARCH)
+
+        entries = [
+            entry._replace(section=DigestSection.POLICY, has_voice=index >= 60)
+            if index < 15 or index >= 60
+            else entry._replace(section=others[index % 3])
+            for index, entry in enumerate(_day())
+        ]
+
+        top, brief = _placed(entries)
+
+        chosen = [p.entry for p in (*top, *brief)]
+        of_policy = [e for e in chosen if e.section is DigestSection.POLICY]
+        assert len(of_policy) == 9
+        assert any(entry.has_voice for entry in of_policy)
+
+    def test_voices_of_one_source_take_no_more_than_its_share(self) -> None:
+        entries = [
+            entry._replace(lead_source_id="lab", has_voice=index >= 60)
+            if index < 10 or index >= 60
+            else entry
+            for index, entry in enumerate(_day())
+        ]
+
+        top, brief = _placed(entries)
+
+        chosen = [p.entry for p in (*top, *brief)]
+        of_lab = [e for e in chosen if e.lead_source_id == "lab"]
+        assert len(of_lab) == 4
+        assert any(entry.has_voice for entry in of_lab)
 
 
 class TestTaste:

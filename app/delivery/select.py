@@ -166,11 +166,12 @@ class _Reader:
 
         relevance = min(1.0, relevance)
         affinity = self._affinity(entry.topics)
-        # NOTE: A weight can turn a story away and cannot bring in one that is no news;
-        # a weight above the neutral one moves the order and the share of a section.
-        mattering = relevance * min(affinity, _NEUTRAL_WEIGHT)
 
-        if mattering < floor:
+        # NOTE: A weight can turn a story away and cannot bring in one that is no news;
+        # a weight above the neutral one moves the order and the share of a section. Of
+        # the weights of the topics and the source the lower one decides: one click on
+        # "less" moves both, and must not count twice.
+        if relevance * min(affinity, _NEUTRAL_WEIGHT) < floor:
             return None
 
         weights = self._source_weights(entry)
@@ -181,7 +182,7 @@ class _Reader:
         best, own = weights
 
         if own < _NEUTRAL_WEIGHT and (
-            mattering * max(own, settings.TOPIC_WEIGHT_MIN) < floor
+            relevance * max(own, settings.TOPIC_WEIGHT_MIN) < floor
         ):
             return None
 
