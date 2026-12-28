@@ -1,8 +1,8 @@
 from collections.abc import Sequence
 
 from app.content.context import ContentContext
-from app.content.link_policy import only_items_of_entry
 from app.models import DigestEventPlacement
+from app.pipeline.link_policy import only_items_of_entry
 from app.repositories.event_summaries import StoredSummary
 
 

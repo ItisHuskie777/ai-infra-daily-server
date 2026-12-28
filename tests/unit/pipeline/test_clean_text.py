@@ -4,8 +4,8 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from app.content.clean_text import clean_text
 from app.pipeline import render
+from app.pipeline.clean_text import clean_text
 
 _LINKABLE = re.compile(
     r"[a-z]://|www\.|[^\s.]\.(?:com|net|io)(?![a-z0-9])", re.IGNORECASE

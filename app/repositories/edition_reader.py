@@ -138,9 +138,11 @@ class EditionReader:
         """MUST be called in an `atomic` block. Until its end nobody can hold, revoke
         or change the edition. False when the edition is not published."""
 
-        # An update that changes no value takes the row lock on both engines.
+        # An update that changes no value takes the row lock on both engines. The role
+        # of the workers needs the right to change the column for it, so it is one that
+        # nothing reads: with a right on `state`, a worker could end a hold.
         matched = await self._db.execute(
-            "UPDATE editions SET state = state WHERE id = ? AND state = 'published'",
+            "UPDATE editions SET run_id = run_id WHERE id = ? AND state = 'published'",
             (edition_id,),
         )
 

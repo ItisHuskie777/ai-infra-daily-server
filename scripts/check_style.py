@@ -55,8 +55,6 @@ _RAISES_ALLOWED = {
 }
 _COMMAND_LINE = ("app.cli", "app.commands")
 _PROGRAMS = ("app.web", "app.delivery", "app.content", "app.maintenance")
-# Rules for texts and links that know nothing of a run: the delivery applies them again.
-_SHARED = frozenset({"app.content.clean_text", "app.content.link_policy"})
 _FORBIDDEN_IMPORTS = {
     **{
         program.removeprefix("app."): (
@@ -143,12 +141,10 @@ def _imports(tree: ast.Module, name: str) -> list[str]:
 
     for node in ast.walk(tree):
         if isinstance(node, ast.ImportFrom) and node.module is not None:
-            named = [f"{node.module}.{alias.name}" for alias in node.names]
-
-            if node.module in _SHARED or _SHARED.issuperset(named):
-                continue
-
-            modules = [node.module, *named]
+            modules = [
+                node.module,
+                *(f"{node.module}.{alias.name}" for alias in node.names),
+            ]
         elif isinstance(node, ast.Import):
             modules = [alias.name for alias in node.names]
         else:

@@ -6,7 +6,6 @@ from datetime import timedelta
 
 from app import logging
 from app import settings
-from app.content import link_policy
 from app.context import StageContext
 from app.models import EventWithItems
 from app.models import Interests
@@ -17,6 +16,7 @@ from app.models import SourceCategory
 from app.models import Topic
 from app.pipeline import _untrusted
 from app.pipeline import addresses
+from app.pipeline import link_policy
 from app.pipeline import rank
 from app.pipeline import recommend
 from app.pipeline.rank import Rubric

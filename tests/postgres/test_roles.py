@@ -452,6 +452,7 @@ class TestWorkerRole:
             "DELETE FROM suppressions",
             "SELECT token_hash FROM sessions",
             "SELECT token_hash FROM login_tokens",
+            "UPDATE editions SET state = 'published'",
             "UPDATE editions SET released_at = app_now()",
             "UPDATE edition_entries SET unpublished = 0",
             "UPDATE sources SET enabled = 1",
