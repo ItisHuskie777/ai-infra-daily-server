@@ -24,9 +24,9 @@ notice for readers. Every decision marked **open** belongs to the company and ha
 | That the login was asked for on the account page: the word `account` | Cookie `__Host-return`, in the browser only | To lead back there after the login | 15 minutes, or until the login |
 | Address and purpose of a login mail | `outbox` | To send it | Deleted when sent, after one hour at the latest |
 | Keyed hash of an address, reason | `suppressions` | To never write again to somebody who complained, or to an address that does not exist | Not limited; survives the account |
-| The same after several temporary bounces | `suppressions`, with `expires_at` | To give a full mailbox some days of rest | `SOFT_BOUNCE_HOLD_DAYS`; the row goes when a later hold is stored |
+| The same after several temporary bounces | `suppressions`, with `expires_at` | To give a full mailbox some days of rest | `SOFT_BOUNCE_HOLD_DAYS`; the row goes with the next `aid maintain` |
 | Keyed hash of an address or client, count | `rate_limits` | Against abuse | 1 day |
-| Messages of a batch whose outcome is open | `send_batches.payload` | To repeat it with the same bytes | Until the outcome is known |
+| Messages of a batch whose outcome is open, with the addresses in them | `send_batches.payload` | To repeat it with the same bytes | Until the outcome is known. The workers remove them within a minute when a reader in the batch deletes the account. When no worker runs, `aid maintain` does it, and removes all that are older than a day |
 | Actions of operators, with user ids and no addresses | `audit_log` | To see who did what | 400 days |
 | How a subscription ended: by its reader, or by a dead address | `audit_log` | To bring back only the second kind after a fault | 400 days |
 
@@ -75,10 +75,13 @@ The service does not use it, and nothing in this repository can switch it off or
 | To erase | "Delete" in the account, or `aid admin user delete <email> --actor <name>` |
 | To object | The unsubscribe link in every digest, the button of the mail client, or the form |
 
-A reader whose address bounced for good, or who reported a digest as spam, gets no mail at all, the login
-link included, and so cannot reach the account unless still logged in. The page after a login
+A reader whose address bounced for good, or who reported a mail as spam, gets no mail at all, the
+login link included, and so cannot reach the account unless still logged in. The page after a login
 request says so to everybody and names the support address. An operator then exports or deletes
 the account with the commands above.
+
+When the company has changed the address since the mail was sent, a report as spam also stops the
+mail to the new address, since it is about the mail. A bounce is about the old address only.
 
 What stays after deletion is the keyed hash of the address if it had bounced or complained, and
 the entry in the audit log, which has the id only. Copies in backups stay until the backup is
@@ -97,8 +100,19 @@ who have left.
 
 This needs a list of departures kept **outside** the database and its backups. `aid admin users
 deleted --since YYYY-MM-DD --actor NAME` prints the ids of deleted accounts, and no command
-writes the rest. Export these rows at least daily to a place with its own
-access rules, append only, for as long as the oldest backup lives:
+writes the rest. `aid_readonly` may not see the keyed hashes, and every other role of the service
+can do more than read, so make one for this job, as the role that owns the tables. Set its password
+with `\password aid_departures`:
+
+```sql
+CREATE ROLE aid_departures LOGIN;
+GRANT USAGE ON SCHEMA public TO aid_departures;
+GRANT SELECT (id, status, updated_at) ON users TO aid_departures;
+GRANT SELECT (email_hmac, reason, created_at, expires_at) ON suppressions TO aid_departures;
+```
+
+Export these rows with it, at least daily, to a place with its own access rules, append only, for as
+long as the oldest backup lives:
 
 ```sql
 SELECT id, status, updated_at FROM users WHERE status IN ('deleted', 'unsubscribed', 'suspended');
@@ -127,7 +141,10 @@ export, and whether a day is acceptable is **open**.
    UPDATE users u SET status = d.status, updated_at = app_now()
      FROM departures d WHERE u.id = d.id AND d.status <> 'deleted';
    INSERT INTO suppressions (email_hmac, reason, created_at)
-     SELECT email_hmac, reason, created_at FROM suppressed ON CONFLICT DO NOTHING;
+     SELECT DISTINCT ON (email_hmac) email_hmac, reason, created_at FROM suppressed
+     ORDER BY email_hmac, created_at DESC
+     ON CONFLICT (email_hmac) DO UPDATE SET reason = excluded.reason,
+       created_at = excluded.created_at, expires_at = NULL;
    UPDATE deliveries SET state = 'cancelled', finished_at = app_now()
      WHERE state IN ('queued', 'claimed', 'built', 'sending');
    UPDATE send_batches SET state = 'dissolved', finished_at = app_now()
@@ -143,7 +160,7 @@ export, and whether a day is acceptable is **open**.
    today may have been sent already; the restored database would send them again.
 7. Resume delivery, and write down what was lost.
 
-This procedure has not been tried.
+A test runs the SQL above on small tables. The procedure as a whole has not been tried.
 
 ## Decisions the company has to take
 

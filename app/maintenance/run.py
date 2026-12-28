@@ -36,6 +36,7 @@ STEPS: Mapping[str, Work] = {
     "deliveries": retention.deliveries,
     "placements": retention.placements,
     "send_batches": retention.send_batches,
+    "holds": retention.holds,
     "email_events": retention.email_events,
     "editions": retention.editions,
     "event_summaries": retention.event_summaries,

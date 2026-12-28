@@ -53,3 +53,24 @@ class EmailEventRepository:
         )
 
         return added == 1
+
+    async def find_reader(self, message_id: str) -> str | None:
+        """Whom an earlier event about the same mail was for. An account mail leaves no
+        other trace once it is sent."""
+
+        row = await self._db.fetch_one(
+            "SELECT user_id FROM email_events "
+            "WHERE provider_message_id = ? AND user_id IS NOT NULL LIMIT 1",
+            (message_id,),
+        )
+
+        return None if row is None else str(row["user_id"])
+
+    async def has_arrived(self, message_id: str) -> bool:
+        row = await self._db.fetch_one(
+            "SELECT 1 AS found FROM email_events "
+            "WHERE provider_message_id = ? AND type = 'delivered' LIMIT 1",
+            (message_id,),
+        )
+
+        return row is not None

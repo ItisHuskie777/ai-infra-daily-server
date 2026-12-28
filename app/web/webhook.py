@@ -236,29 +236,65 @@ async def _hold(ctx: WebContext, email: str) -> None:
     )
 
 
+async def _count_soft_bounce(ctx: WebContext, event: _Event, owner: User) -> None:
+    # An automatic reply comes back like a bounce, and says that the mail arrived.
+    if _is_refused_content(event) or await ctx.email_events.has_arrived(
+        event.data.email_id
+    ):
+        return
+
+    count = await ctx.users.count_soft_bounce(owner.id)
+
+    if count >= settings.SOFT_BOUNCE_LIMIT and owner.email is not None:
+        await _hold(ctx, owner.email)
+
+
 async def _act(
     ctx: WebContext,
     email: str,
-    user: User | None,
     type_: EmailEventType,
     *,
-    is_refused_content: bool,
+    event: _Event,
+    users: Sequence[User],
 ) -> None:
+    """`users` are those with the address and the reader of the mail, who can have
+    another address by now. A bounce is about the address alone, and so ends no
+    subscription that goes elsewhere. A complaint is about the mail, so its reader gets
+    no more of it at any address."""
+
+    owner = next((user for user in users if user.email == email), None)
+
     match type_:
         case EmailEventType.HARD_BOUNCE:
-            await _suppress(ctx, email, user, SuppressionReason.HARD_BOUNCE)
+            await _suppress(ctx, email, owner, SuppressionReason.HARD_BOUNCE)
         case EmailEventType.COMPLAINT:
-            await _suppress(ctx, email, user, SuppressionReason.COMPLAINT)
-        case EmailEventType.SOFT_BOUNCE if user is not None and not is_refused_content:
-            count = await ctx.users.count_soft_bounce(user.id)
+            await _suppress(ctx, email, owner, SuppressionReason.COMPLAINT)
 
-            if count >= settings.SOFT_BOUNCE_LIMIT:
-                await _hold(ctx, email)
-        case EmailEventType.DELIVERED if user is not None:
-            if await ctx.users.clear_soft_bounces(user.id):
+            for user in users:
+                if user is not owner and user.email is not None:
+                    await _suppress(ctx, user.email, user, SuppressionReason.COMPLAINT)
+        case EmailEventType.SOFT_BOUNCE if owner is not None:
+            await _count_soft_bounce(ctx, event, owner)
+        case EmailEventType.DELIVERED if owner is not None:
+            if await ctx.users.clear_soft_bounces(owner.id):
                 await ctx.suppressions.end_hold(keys.macs(ctx.keys.email, email))
         case _:
             pass
+
+
+async def _lock_users(ctx: WebContext, *user_ids: str | None) -> list[User]:
+    """Two events about one reader take their turns, and deletion waits. In the order of
+    the ids, so that two events about the same two readers do not wait for each
+    other."""
+
+    known = sorted({user_id for user_id in user_ids if user_id is not None})
+    locked = [await ctx.users.lock(user_id) for user_id in known]
+
+    return [
+        user
+        for user in locked
+        if user is not None and user.status is not UserStatus.DELETED
+    ]
 
 
 async def _record(
@@ -269,36 +305,40 @@ async def _record(
     email: str,
     type_: EmailEventType,
 ) -> bool:
-    async with ctx.database.atomic():
-        user = await ctx.users.find_by_email(email)
+    mail = event.data.email_id
 
-        if user is not None:
-            # Two events about one reader take their turns, and deletion waits.
-            user = await ctx.users.lock(user.id)
+    async with ctx.database.atomic():
+        found = await ctx.users.find_by_email(email)
+        delivery = await ctx.delivery_history.find_by_message(mail)
+
+        reader_id = (
+            await ctx.email_events.find_reader(mail)
+            if delivery is None
+            else delivery.user_id
+        )
+
+        owner_id = None if found is None else found.id
+        users = await _lock_users(ctx, owner_id, reader_id)
+        known = {user.id for user in users}
+        is_readers = reader_id in known
 
         is_new = await ctx.email_events.add(
             ctx.ids.new(),
             provider_event_id=message_id,
-            user_id=None if user is None else user.id,
-            delivery_id=None
-            if user is None
-            else await ctx.delivery_history.find_by_message(
-                event.data.email_id, user_id=user.id
-            ),
-            message_id=event.data.email_id or None,
+            user_id=reader_id
+            if is_readers
+            else owner_id
+            if owner_id in known
+            else None,
+            delivery_id=delivery.id if delivery is not None and is_readers else None,
+            message_id=mail or None,
             type_=type_,
             mail_sent_at=_sent_at(event, now=ctx.clock.now()),
             sender_domain=settings.domain_of(event.data.sender),
         )
 
         if is_new:
-            await _act(
-                ctx,
-                email,
-                user,
-                type_,
-                is_refused_content=_is_refused_content(event),
-            )
+            await _act(ctx, email, type_, event=event, users=users)
 
     return is_new
 

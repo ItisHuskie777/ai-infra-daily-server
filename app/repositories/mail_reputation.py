@@ -19,8 +19,12 @@ _REPORTED = (
     "THEN COALESCE(provider_message_id, id) END) AS bounces, "
     "COUNT(DISTINCT CASE WHEN type = 'complaint' "
     "THEN COALESCE(provider_message_id, id) END) AS complaints "
-    "FROM email_events WHERE type IN ('hard_bounce', 'soft_bounce', 'complaint') "
-    "AND mail_sent_at > ? AND COALESCE(sender_domain, '') {comparison} ?"
+    "FROM email_events e WHERE type IN ('hard_bounce', 'soft_bounce', 'complaint') "
+    "AND mail_sent_at > ? AND COALESCE(sender_domain, '') {comparison} ? "
+    # The automatic reply of somebody on holiday comes back as a soft bounce of a mail
+    # that arrived.
+    "AND NOT (type = 'soft_bounce' AND EXISTS (SELECT 1 FROM email_events d "
+    "WHERE d.provider_message_id = e.provider_message_id AND d.type = 'delivered'))"
 )
 
 

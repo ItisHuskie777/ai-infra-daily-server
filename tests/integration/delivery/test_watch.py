@@ -173,6 +173,23 @@ class TestAutoPause:
 
         assert not await watch.pause_if_unwelcome(world.context())
 
+    @pytest.mark.parametrize("is_reply_first", [False, True])
+    async def test_automatic_replies_to_mails_that_arrived_pause_nothing(
+        self, world: DeliveryWorld, *, is_reply_first: bool
+    ) -> None:
+        await _send(world, 100)
+        order = (EmailEventType.SOFT_BOUNCE, EmailEventType.DELIVERED)
+
+        for type_ in order if is_reply_first else order[::-1]:
+            await _report(world, type_, 40)
+
+        replies = await watch.pause_if_unwelcome(world.context())
+        await _report(world, EmailEventType.HARD_BOUNCE, 5)
+
+        assert not replies
+        # A server can take a mail and find out later that nobody is there.
+        assert await watch.pause_if_unwelcome(world.context())
+
     async def test_late_events_of_an_old_mailing_do_not_count_against_nothing(
         self, world: DeliveryWorld
     ) -> None:

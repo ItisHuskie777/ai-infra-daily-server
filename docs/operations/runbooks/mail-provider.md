@@ -29,7 +29,8 @@ the provider's log only:
 - Bounces: does one domain stand out in the provider's log? A company domain that refuses
   everything is a blocklist or a filter there; talk to its administrators.
 - Bounces that are temporary: automatic replies can be reported as such, for example in a holiday
-  week. `ContentRejected` or `MessageTooLarge` is about the digest itself: look at what it held.
+  week. They do not count when the provider also reported the mail as delivered, so see on its page
+  of the webhook that `email.delivered` is sent. `ContentRejected` or `MessageTooLarge` is about the digest itself: look at what it held.
 - Bounces of many unknown addresses: people who left are still subscribed. Put their addresses
   into a file, one in each line, copy it into a pod, since the command reads it there, and
   remove them:
