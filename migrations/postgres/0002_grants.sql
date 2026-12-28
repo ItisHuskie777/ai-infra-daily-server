@@ -40,7 +40,7 @@ GRANT SELECT, DELETE, UPDATE (state, finished_at) ON deliveries TO aid_api;
 GRANT SELECT (id, kind, user_id, email, state, created_at, expires_at), INSERT, DELETE
   ON outbox TO aid_api;
 -- The address of a feed can contain a key.
-GRANT SELECT (id, name, category, language, enabled, weight) ON sources TO aid_api;
+GRANT SELECT (id, name, category, language, enabled) ON sources TO aid_api;
 GRANT SELECT ON event_summaries TO aid_api;
 GRANT INSERT ON audit_log TO aid_api;
 

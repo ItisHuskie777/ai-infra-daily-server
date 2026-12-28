@@ -30,12 +30,15 @@ from typing import NamedTuple
 _ROOT = Path(__file__).resolve().parent.parent
 _COPIED = ("app", "migrations", "templates", "tests", "scripts", "deploy", "docs")
 _COPIED_FILES = ("pyproject.toml", "uv.lock", "README.md", ".env.example")
-_TESTS = (
-    "tests/unit/delivery",
-    "tests/integration/delivery",
-    "tests/integration",
-    "tests/web",
-)
+# The tests that are likely to notice a fault come first.
+_TESTS = {
+    "app/delivery": ("tests/unit/delivery", "tests/integration/delivery"),
+    "app/repositories": (
+        "tests/unit/repositories",
+        "tests/integration",
+        "tests/web",
+    ),
+}
 _TEST_MINUTES = 15
 _WORDS = {
     "<": "<=",
@@ -139,7 +142,7 @@ def _copy(target: Path) -> None:
         shutil.copy(_ROOT / file, target)
 
 
-def _is_noticed(copy: Path) -> bool:
+def _is_noticed(copy: Path, tests: Sequence[str]) -> bool:
     """Tests that never end have noticed it too."""
 
     try:
@@ -147,7 +150,7 @@ def _is_noticed(copy: Path) -> bool:
             [
                 *(sys.executable, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider"),
                 *("-m", "not slow and not postgres"),
-                *_TESTS,
+                *tests,
             ],
             cwd=copy,
             # The installed package is the one of the repository.
@@ -169,7 +172,9 @@ def _try(copy: Path, fault: Fault) -> bool:
     path.write_text(fault.plant(text), encoding="utf-8")
 
     try:
-        return _is_noticed(copy)
+        folder = next(folder for folder in _TESTS if fault.path.startswith(folder))
+
+        return _is_noticed(copy, _TESTS[folder])
     finally:
         path.write_text(text, encoding="utf-8")
 
@@ -196,7 +201,7 @@ def report(survived: Sequence[Fault], *, tried: int, of: int, seed: int) -> str:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Plant faults and run the tests.")
-    parser.add_argument("folders", nargs="+")
+    parser.add_argument("folders", nargs="+", choices=_TESTS)
     parser.add_argument("--minutes", type=float, required=True)
     parser.add_argument("--seed", type=int, required=True)
     parser.add_argument("--report", type=Path, required=True)
@@ -206,11 +211,11 @@ def main() -> int:
     survived: list[Fault] = []
     tried = 0
 
-    with tempfile.TemporaryDirectory(prefix="aid-mutants-") as folder:
-        copy = Path(folder)
+    with tempfile.TemporaryDirectory(prefix="aid-mutants-") as created:
+        copy = Path(created)
         _copy(copy)
 
-        if _is_noticed(copy):
+        if any(_is_noticed(copy, _TESTS[folder]) for folder in args.folders):
             sys.stderr.write("the tests fail without any fault\n")
 
             return 1
