@@ -69,4 +69,4 @@ def test_an_edition_passes_the_gate_and_fills_every_section() -> None:
 
     assert len(rows) >= 20
     assert len({row[4] for row in rows}) == 7
-    assert all('href="https://example.org/stories/' in str(row[10]) for row in rows)
+    assert all('"url":"https://example.org/stories/' in str(row[10]) for row in rows)

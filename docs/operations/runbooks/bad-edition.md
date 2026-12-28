@@ -25,7 +25,7 @@ aid admin pause delivery_paused --actor <name>
 SELECT id, state, published_at, released_at, entry_count FROM editions
 ORDER BY created_at DESC LIMIT 5;
 
-SELECT edition_id, event_id, section, rank, left(text_fragment, 80) FROM edition_entries
+SELECT edition_id, event_id, section, rank, view_json::json->>'title' AS title FROM edition_entries
 WHERE edition_id = '<edition>' ORDER BY rank;
 ```
 

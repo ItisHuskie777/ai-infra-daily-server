@@ -51,9 +51,9 @@ async def _entry(
     return None if row is None else dict(row)
 
 
-async def _fragments(content: ContentWorld, edition_id: str | None) -> str:
+async def _views(content: ContentWorld, edition_id: str | None) -> str:
     rows = await content.database.fetch_all(
-        "SELECT html_fragment, text_fragment FROM edition_entries WHERE edition_id = ?",
+        "SELECT view_json FROM edition_entries WHERE edition_id = ?",
         (edition_id,),
     )
 
@@ -117,7 +117,7 @@ class TestWithdrawnEvents:
         second = await content.run()
 
         assert await _event_of(content, later) == event_id
-        fragments = await _fragments(content, second.edition_id)
+        fragments = await _views(content, second.edition_id)
         assert first.url not in fragments
         assert later.url not in fragments
 
@@ -190,9 +190,9 @@ class TestDisabledSources:
 
         second = await content.run()
 
-        assert item.url in await _fragments(content, first.edition_id)
+        assert item.url in await _views(content, first.edition_id)
         assert second.figures.entries == FULL_EDITION
-        assert item.url not in await _fragments(content, second.edition_id)
+        assert item.url not in await _views(content, second.edition_id)
 
     async def test_an_event_with_other_sources_is_written_again_without_it(
         self, content: ContentWorld
@@ -210,7 +210,7 @@ class TestDisabledSources:
         first = await content.run()
         event_id = await _event_of(content, other)
         assert await _event_of(content, false) == event_id
-        assert false.url in await _fragments(content, first.edition_id)
+        assert false.url in await _views(content, first.edition_id)
         await _switch_off(content, "beta")
         asked = len(content.llm.calls)
 
@@ -218,7 +218,7 @@ class TestDisabledSources:
 
         entry = await _entry(content, second.edition_id, event_id)
         assert entry is not None
-        assert other.url in str(entry["html_fragment"])
+        assert other.url in str(entry["view_json"])
         later = content.llm.calls[asked:]
         assert [call.schema_name for call in later].count(SUMMARY) == 1
         assert false.url not in json.dumps(entry, default=str)

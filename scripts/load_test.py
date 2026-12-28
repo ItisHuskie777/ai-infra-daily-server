@@ -165,8 +165,8 @@ async def _seeded(stage: Stage) -> dict[str, object]:
         "(SELECT count(*) FROM email_events) AS email_events, "
         "pg_total_relation_size('deliveries') AS deliveries_bytes, "
         "pg_database_size(current_database()) AS database_bytes, "
-        "(SELECT avg(length(html_fragment)) FROM edition_entries) AS fragment, "
-        "(SELECT max(length(html_fragment)) FROM edition_entries) AS largest"
+        "(SELECT avg(length(view_json)) FROM edition_entries) AS view, "
+        "(SELECT max(length(view_json)) FROM edition_entries) AS largest"
     )
 
     zones = await connection.fetchval(
@@ -193,8 +193,8 @@ async def _seeded(stage: Stage) -> dict[str, object]:
             table["relname"]: round(table["bytes"] / 1e6) for table in tables
         },
         "entries_of_an_edition": load_seed.ENTRIES,
-        "html_fragment_characters_mean": round(row["fragment"]),
-        "html_fragment_characters_max": row["largest"],
+        "view_characters_mean": round(row["view"]),
+        "view_characters_max": row["largest"],
         "share_in_one_zone": round(float(zones), 3),
         "jitter_minutes": stage.plan.jitter_minutes,
     }

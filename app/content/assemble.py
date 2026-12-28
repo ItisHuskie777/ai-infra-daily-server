@@ -11,26 +11,23 @@ from app.content import pool
 from app.content import summaries
 from app.edition_signals import EntrySignals
 from app.models import DigestEventPlacement
-from app.models import FeedbackSignal
+from app.models import EntryView
 from app.models import ItemKind
 from app.models import Source
 from app.models import StoredItem
+from app.models import TakeView
 from app.models import Thread
 from app.pipeline import recommend
 from app.pipeline import render
-from app.pipeline.render import EntryContent
-from app.pipeline.render import EntryTake
+from app.pipeline.render import WebLink
 from app.repositories.editions import EditionEntry
 from app.repositories.event_summaries import StoredSummary
 from app.vectors import Vector
 
-# Muting a source and the rest are on the preferences page; every link in the email is
-# some 250 characters, and mail clients cut a long message off.
-_FEEDBACK = (FeedbackSignal.MORE_LIKE_THIS, FeedbackSignal.LESS_LIKE_THIS)
 _NEUTRAL_WEIGHT = 1.0
 
 
-def _link_of(placement: DigestEventPlacement, summary: StoredSummary) -> str | None:
+def _link_of(placement: DigestEventPlacement, summary: StoredSummary) -> WebLink | None:
     """Where the headline points: to the page the text was written from. An item of a
     community has the address of its thread there."""
 
@@ -38,10 +35,10 @@ def _link_of(placement: DigestEventPlacement, summary: StoredSummary) -> str | N
 
     return next(
         (
-            url
+            link
             for url in urls
             if url is not None
-            and render.web_link(url) is not None
+            and (link := render.web_link(url)) is not None
             and not link_policy.is_blocked(url)
         ),
         None,
@@ -54,17 +51,20 @@ def _ordered_items(placement: DigestEventPlacement) -> list[StoredItem]:
     return [by_id[item_id] for item_id in placement.item_ids]
 
 
-def _content(
+def _view(
     placement: DigestEventPlacement, summary: StoredSummary, thread: Thread | None
-) -> EntryContent:
-    return EntryContent(
-        headline=summary.headline,
+) -> EntryView:
+    link = _link_of(placement, summary)
+
+    return EntryView(
+        title=summary.headline,
         summary=summary.summary,
         language=summary.language,
-        url=_link_of(placement, summary),
-        day_count=1 if thread is None else max(1, thread.day_count),
+        url=None if link is None else link.url,
+        domain=None if link is None else link.domain,
+        day_number=1 if thread is None else max(1, thread.day_count),
         takes=tuple(
-            EntryTake(
+            TakeView(
                 quote=take.quote,
                 language=take.language,
                 author=take.author,
@@ -74,7 +74,6 @@ def _content(
             for take in summary.payload.takes
             if settings.TAKES_ENABLED and not link_policy.is_blocked(take.url)
         ),
-        feedback=_FEEDBACK,
     )
 
 
@@ -127,10 +126,6 @@ def create_entries(
         if summary is None:
             continue
 
-        fragment = render.render_entry_fragment(
-            _content(placement, summary, threads.get(event.thread_id or ""))
-        )
-
         entries.append(
             EditionEntry(
                 event_id=event.id,
@@ -153,8 +148,7 @@ def create_entries(
                     relevance=relevance[event.id],
                     sources=sources,
                 ),
-                html_fragment=fragment.html,
-                text_fragment=fragment.text,
+                view=_view(placement, summary, threads.get(event.thread_id or "")),
                 title_key=summary.title_key,
             )
         )

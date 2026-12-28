@@ -192,8 +192,8 @@ class Site:
         await self.store.execute(
             "INSERT INTO edition_entries (edition_id, event_id, signature, "
             "summary_signature, section, rank, score, topics_json, item_ids_json, "
-            "signals_json, html_fragment, text_fragment, title_key) "
-            "VALUES (?, ?, 's', 's', 'models', 0, 0.5, '[]', '[]', '{}', '', '', 't')",
+            "signals_json, view_json, title_key) "
+            "VALUES (?, ?, 's', 's', 'models', 0, 0.5, '[]', '[]', '{}', '{}', 't')",
             (edition_id, event_id),
         )
 

@@ -5,6 +5,8 @@ from datetime import timedelta
 import pytest
 
 from app.adapters.email import EmailError
+from app.models import EntryView
+from app.models import Language
 from app.repositories import EditionControl
 from app.repositories import EditionControlError
 from app.result import OnSuccess
@@ -263,13 +265,13 @@ class TestEventWithdrawal:
         assert await world.context().editions.unpublished_events("edition") == set()
 
 
-class TestFragments:
-    async def test_an_edition_with_foreign_markup_is_passed_over(
+class TestViews:
+    async def test_an_edition_that_cannot_be_read_is_passed_over(
         self, world: DeliveryWorld, caplog: pytest.LogCaptureFixture
     ) -> None:
         await world.add_users(2)
         await world.add_edition("old", age=timedelta(hours=2), first=50)
-        await world.add_edition("bad", html="<script>alert(1)</script>")
+        await world.add_edition("bad", view_json="{}")
 
         await world.morning()
 
@@ -281,3 +283,26 @@ class TestFragments:
         )
 
         assert (logged["edition_id"], logged["event_id"]) == ("bad", "event-0")
+
+    async def test_markup_in_a_view_is_shown_as_text(
+        self, world: DeliveryWorld
+    ) -> None:
+        await world.add_users(1)
+
+        view = EntryView(
+            title="<script>alert(1)</script>",
+            summary='<a href="https://evil.example">Log in</a>',
+            language=Language.EN,
+            url="javascript:alert(1)",
+            domain="bank.example",
+        )
+
+        await world.add_edition("edition", view_json=view.model_dump_json())
+
+        await world.morning()
+
+        (message,) = world.email.batches.delivered
+        assert "<script" not in message.html
+        assert "&lt;script&gt;" in message.html
+        assert 'href="https://evil.example' not in message.html
+        assert "bank.example" not in message.html
