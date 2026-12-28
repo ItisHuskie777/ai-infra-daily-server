@@ -2,15 +2,27 @@
 the conditions of `scripts/load_verdict.py` that all of them have."""
 
 import asyncio
+import json
+import math
 import os
 import time
 from collections.abc import Awaitable
 from collections.abc import Callable
 from collections.abc import Mapping
+from collections.abc import Sequence
+from datetime import UTC
+from datetime import datetime
 from datetime import timedelta
+from pathlib import Path
 
+from app import keys
+from app import links
 from app import settings
 from app.adapters.postgres import PostgresDatabase
+from app.keys import KeyPurpose
+from app.links import FeedbackClaims
+from app.models import FeedbackSignal
+from app.models import ReaderLanguage
 from app.repositories.editions import EditionRepository
 from app.timestamps import to_iso
 from scripts import load_checks
@@ -28,6 +40,7 @@ from scripts.load_morning import until_canaries_are_done
 from scripts.load_morning import until_done
 from scripts.load_morning import until_share
 from scripts.load_morning import wait_for
+from scripts.load_traffic import P95_SECONDS
 from scripts.load_traffic import SESSIONS
 from scripts.load_traffic import Traffic
 from scripts.load_traffic import write_sessions
@@ -70,6 +83,14 @@ _FAULTS = (
 
 
 _REFUSED = "Email provider refused a batch."
+
+
+# A gateway opens each of the 24 links of a digest, and 45 digests go out in a second.
+_LINKS_OF_A_DIGEST = 24
+_SCANS_PER_SECOND = 1_100
+_SCANNED_APIS = 3
+_SCANNED_PATHS = 24_000
+_SIGNALS = tuple(FeedbackSignal)
 
 
 type Scenario = Callable[[Morning], Awaitable[None]]
@@ -407,6 +428,99 @@ def _judge_account_mail(morning: Morning, traffic: Traffic) -> None:
     }
 
 
+def _write_scanned_paths(morning: Morning, events: Sequence[str], path: Path) -> None:
+    """Of feedback, and one in as many as a digest has to unsubscribe."""
+
+    key = keys.derive(
+        morning.stage.environments["serve"]["SECRET_KEYS"], KeyPurpose.LINK
+    )
+
+    readers = [one.reader.id for one in morning.due.values()]
+    expires_at = datetime.now(UTC) + timedelta(days=7)
+    paths: list[str] = []
+
+    for number in range(_SCANNED_PATHS):
+        user_id = readers[number % len(readers)]
+        signal = _SIGNALS[number % len(_SIGNALS)]
+        is_unsubscribe = number % _LINKS_OF_A_DIGEST == 0
+
+        token = (
+            links.sign_unsubscribe(key, user_id)
+            if is_unsubscribe
+            else links.sign_action(
+                key,
+                FeedbackClaims(
+                    user_id=user_id,
+                    local_date=morning.top.date(),
+                    expires_at=expires_at,
+                    signal=signal,
+                    event_id=events[number % len(events)],
+                ),
+            )
+        )
+
+        page = "unsubscribe" if is_unsubscribe else "feedback"
+        signed = links.with_language(token, ReaderLanguage.EN)
+        paths.append(f"/{page}?token={signed}")
+
+    path.write_text("\n".join(paths), "utf-8")
+
+
+async def _gateway(morning: Morning) -> None:
+    """Passes when every link opens and the 95th percentile is within 200 ms."""
+
+    stage = morning.stage
+
+    events = await morning.connection.fetch(
+        "SELECT event_id FROM edition_entries WHERE edition_id = $1", morning.edition.id
+    )
+
+    paths = stage.plan.folder / morning.name / "paths.txt"
+    _write_scanned_paths(morning, [row["event_id"] for row in events], paths)
+    ports: list[int] = []
+
+    for number in range(1, _SCANNED_APIS + 1):
+        ports.append(load_processes.free_port())
+        await morning.processes.start(f"serve-{number}", port=ports[-1])
+
+        if not await load_processes.until_ready(f"http://127.0.0.1:{ports[-1]}"):
+            morning.failures.append(f"API {number} is not ready")
+
+    await start_workers(morning, *_PROVIDER, workers=stage.plan.workers)
+    await until_canaries_are_done(morning)
+    await skip_to(morning, morning.top - timedelta(seconds=2))
+
+    results = [
+        await morning.processes.start_scanner(
+            number,
+            "--paths",
+            str(paths),
+            "--per-second",
+            str(round(_SCANS_PER_SECOND / _SCANNED_APIS, 1)),
+            str(port),
+        )
+        for number, port in enumerate(ports, start=1)
+    ]
+
+    await until_done(morning)
+
+    if any(code != 0 for code in await morning.processes.stop_scanners()):
+        morning.failures.append("a scanner failed, so the links were not opened")
+
+        return
+
+    await judge(morning)
+    figures = [json.loads(result.read_text("utf-8")) for result in results]
+    morning.figures["scanners"] = figures
+
+    for number, seen in enumerate(figures, start=1):
+        if seen["answers"].keys() != {"200"}:
+            morning.failures.append(f"scanner {number} got {seen['answers']}")
+
+        if seen["seconds"].get("p95", math.inf) > P95_SECONDS:
+            morning.failures.append(f"scanner {number}: p95 above {P95_SECONDS} s")
+
+
 async def _play(
     stage: Stage,
     name: str,
@@ -449,31 +563,38 @@ async def _play(
     }
 
 
+_ONCE: dict[str, Scenario] = {
+    "clean": _clean,
+    "faults": _faults,
+    "late": _late,
+    "hold": _hold,
+    "web": _web,
+    "gateway": _gateway,
+}
+
+
 async def run_scenario(stage: Stage, name: str) -> list[dict[str, object]]:
-    workers = stage.plan.workers
+    if name == "capacity":
+        return [
+            await _play(
+                stage,
+                f"capacity-{count}",
+                _capacity(count),
+                workers=count,
+                is_limited=False,
+            )
+            for count in stage.plan.capacity_workers
+        ]
 
-    match name:
-        case "capacity":
-            return [
-                await _play(
-                    stage,
-                    f"capacity-{count}",
-                    _capacity(count),
-                    workers=count,
-                    is_limited=False,
-                )
-                for count in stage.plan.capacity_workers
-            ]
-        case "faults":
-            return [await _play(stage, name, _faults, workers=workers)]
-        case "late":
-            return [await _play(stage, name, _late, workers=workers, has_edition=False)]
-        case "hold":
-            return [await _play(stage, name, _hold, workers=workers)]
-        case "web":
-            return [await _play(stage, name, _web, workers=workers)]
-        case _:
-            return [await _play(stage, name, _clean, workers=workers)]
+    return [
+        await _play(
+            stage,
+            name,
+            _ONCE[name],
+            workers=stage.plan.workers,
+            has_edition=name != "late",
+        )
+    ]
 
 
-SCENARIOS = ("clean", "capacity", "faults", "late", "hold", "web")
+SCENARIOS = ("clean", "capacity", "faults", "late", "hold", "web", "gateway")

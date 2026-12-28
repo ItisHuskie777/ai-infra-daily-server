@@ -20,6 +20,8 @@ runs each scenario as the next morning of the same service: `aid deliver` as oft
 - `hold`: an operator holds the edition during the peak and releases it again.
 - `web`: `aid serve` answers sign-ups, preference changes, unsubscribes and scanners of
   links while the digests go out.
+- `gateway`: a mail gateway opens every link of every digest as it arrives, at three
+  `aid serve` (`scripts/link_scanner.py`).
 
 Every scenario passes only if the provider's record shows exactly one digest for each
 reader who was due and none for anybody else, 99 % of them came within 45 minutes of the
