@@ -39,6 +39,7 @@ ADMIN_COMMANDS = [
     "source add s1 --name S --category media --language en --config {}",
     "source enable s1",
     "source disable s1",
+    "source retry s1",
 ]
 
 
