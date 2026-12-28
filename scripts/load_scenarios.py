@@ -52,6 +52,12 @@ _HOLD_AT = 0.3
 _LATE = timedelta(minutes=10)
 
 
+# The one before it is stale, so everybody gets the late edition this long after the
+# canary readers and not after `CANARY_HOLD_MINUTES`.
+_LATE_HOLD = timedelta(minutes=10)
+_RELEASE_MARGIN = timedelta(minutes=1)
+
+
 _LEFT_EARLY_SHARE = 0.01
 
 
@@ -172,10 +178,9 @@ async def _faults(morning: Morning) -> None:
 
 async def _late(morning: Morning) -> None:
     """Passes when the objective is met all the same, everybody gets the late edition,
-    and nobody anything before it was released."""
+    nobody anything before its short hold ended, and the first ones right after it."""
 
     stage = morning.stage
-    hold = timedelta(minutes=settings.CANARY_HOLD_MINUTES)
     await start_workers(morning, *_PROVIDER, workers=stage.plan.workers)
     await skip_to(morning, morning.top - timedelta(seconds=2))
 
@@ -191,11 +196,11 @@ async def _late(morning: Morning) -> None:
     database = PostgresDatabase(stage.server.url_of("content"))
 
     was_published = await EditionRepository(database).publish(
-        morning.edition.id, hold=hold
+        morning.edition.id, hold=timedelta(minutes=settings.CANARY_HOLD_MINUTES)
     )
 
     await database.close()
-    released_at = stage.clock.now() + hold
+    released_at = stage.clock.now() + _LATE_HOLD
     say(f"{morning.name}: the edition is published")
 
     if not was_published:
@@ -209,17 +214,19 @@ async def _late(morning: Morning) -> None:
     await until_done(morning)
     await judge(morning)
 
-    before = {
-        line.to
+    regular = [
+        stage.clock.at(line.at)
         for line in morning.record.digests()
-        if stage.clock.at(line.at) < released_at - timedelta(seconds=1)
-        and not morning.due[line.to].is_canary
-    }
+        if not morning.due[line.to].is_canary
+    ]
+
+    before = sum(at < released_at - timedelta(seconds=1) for at in regular)
 
     if before:
-        morning.failures.append(
-            f"{len(before)} readers got the edition before its release"
-        )
+        morning.failures.append(f"{before} readers got the edition before its release")
+
+    if not regular or min(regular) > released_at + _RELEASE_MARGIN:
+        morning.failures.append("the late edition was held for longer than it should")
 
     others = await morning.connection.fetchval(
         "SELECT count(*) FROM deliveries WHERE created_at >= $1 AND edition_id <> $2",
