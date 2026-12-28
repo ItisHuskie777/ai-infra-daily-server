@@ -33,6 +33,11 @@ class SourceRun(Model):
 
 class ImplementsSourceRepository(ABC):
     @abstractmethod
+    async def list_ids(self) -> list[str]:
+        """Without the rest of a source: its address can contain a key, and the role of
+        the API may not read that."""
+
+    @abstractmethod
     async def list_all(self) -> list[Source]: ...
 
     @abstractmethod
@@ -76,6 +81,12 @@ class SourceRepository(ImplementsSourceRepository):
 
     def __init__(self, db: ImplementsDatabase) -> None:
         self._db = db
+
+    @override
+    async def list_ids(self) -> list[str]:
+        rows = await self._db.fetch_all("SELECT id FROM sources ORDER BY id")
+
+        return [str(row["id"]) for row in rows]
 
     @override
     async def list_all(self) -> list[Source]:
