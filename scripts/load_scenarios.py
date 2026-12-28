@@ -140,25 +140,25 @@ async def _break_things(morning: Morning) -> int:
 async def _faults(morning: Morning) -> None:
     """Passes when the objective is met all the same, and every fault did happen."""
 
-    # A small run has few requests, so more of them have to fail. With this seed every
-    # kind of fault is among the first 40.
-    rates = (
-        ("0.1", "0.05", "0.03")
+    # A small run has some ten requests. With its seed every kind of fault is among the
+    # first six, and there are few after them.
+    errors, throttles, stalls, seed = (
+        ("0.1", "0.05", "0.03", "10155")
         if morning.stage.plan.is_small
-        else ("0.05", "0.02", "0.01")
+        else ("0.05", "0.02", "0.01", "3")
     )
 
     await start_workers(
         morning,
         *_PROVIDER,
         "--error-rate",
-        rates[0],
+        errors,
         "--throttle-rate",
-        rates[1],
+        throttles,
         "--stall-rate",
-        rates[2],
+        stalls,
         "--seed",
-        "3",
+        seed,
         workers=morning.stage.plan.workers,
     )
 
