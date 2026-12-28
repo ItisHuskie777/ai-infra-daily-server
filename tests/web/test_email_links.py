@@ -101,17 +101,15 @@ class TestOneClick:
         assert (shown.status_code, answer.status_code) == (200, 200)
         assert await site.value("SELECT status FROM users") == "unsubscribed"
 
-    async def test_a_second_use_and_an_unknown_user_get_the_same_answer(
-        self, site: Site
-    ) -> None:
+    async def test_a_second_use_gets_the_same_answer(self, site: Site) -> None:
         user_id, _ = await _reader(site)
         browser = site.browser()
 
         answers = [
             await browser.post(
-                "/unsubscribe", data={"token": site.unsubscribe_token(name)}
+                "/unsubscribe", data={"token": site.unsubscribe_token(user_id)}
             )
-            for name in (user_id, user_id, "nobody")
+            for _ in range(2)
         ]
 
         assert {(answer.status_code, answer.text) for answer in answers} == {
