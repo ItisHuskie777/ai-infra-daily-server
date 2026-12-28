@@ -196,8 +196,8 @@ class TestQuarantine:
             for name in names:
                 world.adapter.clear(name)
 
-                if name in broken:
-                    world.adapter.fail(name, FetchError.CRASHED)
+            for name in broken:
+                world.adapter.fail(name, FetchError.CRASHED)
 
             world.clock.advance(timedelta(hours=1))
 
