@@ -40,8 +40,8 @@ For each run:
    text from `[data-testid="tweetText"]`, the timestamp from `<time datetime>`, and the
    `aria-label`s of the reply, repost and like buttons plus the engagement group.
 3. Each tweet becomes a `SourceItem` of kind `commentary`. The canonical URL is
-   `https://x.com/{handle}/status/{id}` and the item id is its sha-256. Engagement maps likes to
-   `likes`, replies to `comments` and reposts to `shares`. The title is the first line of the
+   `https://x.com/{handle}/status/{id}` and the item id is a hash of the
+   source and this address. Engagement maps likes to `likes`, replies to `comments` and reposts to `shares`. The title is the first line of the
    text (80 characters); language is detected from the text with `en` as the hint when detection
    is inconclusive.
 4. Duplicate cards from scrolling are dropped and at most `MAX_ITEMS_PER_SOURCE` items are kept.

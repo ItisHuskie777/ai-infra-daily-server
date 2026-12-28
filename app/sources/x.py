@@ -10,8 +10,8 @@ import pydantic
 from app import logging
 from app import settings
 from app.adapters.browser import ImplementsBrowser
-from app.context import ImplementsSourceAdapter
-from app.context import StageContext
+from app.context import FetchContext
+from app.context import ImplementsSourceReader
 from app.models import Engagement
 from app.models import ItemKind
 from app.models import Language
@@ -23,6 +23,7 @@ from app.models import XConfig
 from app.result import OnSuccess
 from app.result import is_error
 from app.sources import _social
+from app.sources import identity
 from app.sources import normalise
 from app.sources._common import FetchError
 
@@ -150,6 +151,7 @@ def _build_item(
 
     return normalise.build_item(
         source_id=source.id,
+        origin=identity.origin_of(source),
         kind=ItemKind.COMMENTARY,
         url=canonical_url,
         title=title,
@@ -205,7 +207,7 @@ def _select_cards(timeline: list[_TweetCard]) -> list[_TweetCard]:
     return cards[: settings.MAX_ITEMS_PER_SOURCE]
 
 
-class XAdapter(ImplementsSourceAdapter):
+class XAdapter(ImplementsSourceReader):
     __slots__ = ("_cookie",)
 
     def __init__(self, *, cookie: str) -> None:
@@ -218,7 +220,7 @@ class XAdapter(ImplementsSourceAdapter):
 
     @override
     async def fetch(
-        self, ctx: StageContext, source: Source
+        self, ctx: FetchContext, source: Source
     ) -> OnSuccess[list[SourceItem]]:
         config = source.config
 

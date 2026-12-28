@@ -115,8 +115,12 @@ async def test_every_unhealthy_source_gets_one_record_with_its_error_and_detail(
         {"source": "gamma", "error": "rate_limited", "detail": None},
     ]
 
-    assert [fields["source"] for fields in failed] == [
-        health.source_id for health in outcome.health if not health.ok
+    # The records come as the sources end, the outcome in the order of the sources.
+    assert [health.source_id for health in outcome.health if not health.ok] == [
+        "alpha",
+        "beta",
+        "delta",
+        "gamma",
     ]
 
     assert [health.source_id for health in outcome.health if health.ok] == ["epsilon"]

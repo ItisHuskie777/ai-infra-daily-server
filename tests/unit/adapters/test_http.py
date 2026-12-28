@@ -7,8 +7,12 @@ and no DNS query leaves the machine. Redirects are driven through
 """
 
 import asyncio
+import gzip
 import ipaddress
 import socket
+import tracemalloc
+import zlib
+from collections.abc import AsyncGenerator
 
 import httpx
 import pytest
@@ -20,6 +24,7 @@ from app.adapters.http import HttpError
 from app.adapters.http import HttpResponse
 from app.adapters.http import HttpxClient
 from app.result import is_error
+from tests.instrumentation import logs
 from tests.unit.adapters.http_doubles import PUBLIC
 from tests.unit.adapters.http_doubles import client_over
 from tests.unit.adapters.http_doubles import resolve_to
@@ -582,6 +587,113 @@ class TestGetFailures:
         assert response is HttpError.TOO_LARGE
 
 
+def _coded(coding: str, body: bytes) -> HttpxClient:
+    async def stream() -> AsyncGenerator[bytes]:
+        yield body
+
+    # As a stream, since the client library unpacks a body it is given whole.
+    return client_over(
+        lambda _: httpx.Response(
+            200, headers={"content-encoding": coding}, content=stream()
+        )
+    )
+
+
+class TestCompressedBodies:
+    async def test_gzip_is_asked_for_and_unpacked(self) -> None:
+        seen: list[str] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            seen.append(request.headers["accept-encoding"])
+
+            return httpx.Response(200)
+
+        await client_over(handler).get(f"http://{PUBLIC}/")
+        response = await _coded("gzip", gzip.compress(b"news")).get(f"http://{PUBLIC}/")
+
+        assert seen == ["gzip"]
+        assert isinstance(response, HttpResponse)
+        assert response.body == b"news"
+
+    @pytest.mark.parametrize(("size", "is_read"), [(100_000, True), (100_001, False)])
+    async def test_the_limit_counts_what_comes_out(
+        self, monkeypatch: pytest.MonkeyPatch, size: int, is_read: bool
+    ) -> None:
+        monkeypatch.setattr(settings, "MAX_RESPONSE_BYTES", 100_000)
+        client = _coded("gzip", gzip.compress(bytes(size)))
+
+        response = await client.get(f"http://{PUBLIC}/")
+
+        assert (response is HttpError.TOO_LARGE) is not is_read
+
+    async def test_a_small_body_that_unpacks_to_gigabytes_takes_no_memory(self) -> None:
+        packer = zlib.compressobj(9, zlib.DEFLATED, 31)
+        megabyte = bytes(1_000_000)
+        packed = b"".join(packer.compress(megabyte) for _ in range(300))
+        client = _coded("gzip", packed + packer.flush())
+        tracemalloc.start()
+
+        try:
+            response = await client.get(f"http://{PUBLIC}/")
+            _, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+
+        assert response is HttpError.TOO_LARGE
+        assert peak < 4 * settings.MAX_RESPONSE_BYTES
+
+    @pytest.mark.parametrize("coding", ["gzip, gzip", "br", "deflate", "gzip,identity"])
+    async def test_any_other_coding_is_refused_unread(self, coding: str) -> None:
+        body = gzip.compress(gzip.compress(b"news"))
+
+        response = await _coded(coding, body).get(f"http://{PUBLIC}/")
+
+        assert response is HttpError.UNREADABLE
+
+    async def test_a_body_that_is_not_what_it_says_is_refused(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        response = await _coded("gzip", b"plain").get(f"http://{PUBLIC}/")
+
+        assert response is HttpError.UNREADABLE
+
+        assert logs.interface_record(
+            caplog, "HTTP response in an unreadable coding."
+        ) == {"url": f"http://{PUBLIC}/"}
+
+
+class TestAddresses:
+    @pytest.mark.parametrize(
+        "address",
+        [
+            "::127.0.0.1",
+            "::ffff:127.0.0.1",
+            "::ffff:0:127.0.0.1",
+            "64:ff9b::a00:1",
+            "64:ff9b:1::a00:1",
+            "2002:7f00:1::",
+            "2002:808:808::",
+            "fec0::1",
+            "fe80::1",
+            "5f00::1",
+            "192.88.99.1",
+            "168.63.129.16",
+            "::ffff:168.63.129.16",
+            "100.100.100.200",
+            "224.0.0.1",
+            "ff0e::1",
+        ],
+    )
+    def test_what_is_no_host_of_the_internet_is_refused(self, address: str) -> None:
+        assert not http._is_public(address)
+
+    @pytest.mark.parametrize(
+        "address", ["8.8.8.8", "::ffff:8.8.8.8", "2606:4700::1111", "64:ff9b::808:808"]
+    )
+    def test_a_host_of_the_internet_is_accepted(self, address: str) -> None:
+        assert http._is_public(address)
+
+
 class TestPostJson:
     async def test_the_payload_and_headers_are_sent_and_the_reply_returned(
         self,
@@ -632,8 +744,9 @@ class TestPostJson:
         ("raised", "expected"),
         [
             (httpx.ReadTimeout("slow"), HttpError.TIMEOUT),
-            (httpx.ConnectTimeout("slow"), HttpError.TIMEOUT),
-            (httpx.ConnectError("refused"), HttpError.NETWORK),
+            # These two say that nothing was sent.
+            (httpx.ConnectTimeout("slow"), HttpError.UNREACHABLE),
+            (httpx.ConnectError("refused"), HttpError.UNREACHABLE),
             (httpx.ReadError("reset"), HttpError.NETWORK),
         ],
     )
@@ -646,6 +759,33 @@ class TestPostJson:
         response = await client_over(handler).post_json("https://api.example/", {})
 
         assert response is expected
+
+    async def test_an_answer_that_never_ends_is_cut_off(self) -> None:
+        """Each byte resets the timeout of a read, so that alone never trips."""
+
+        async def drip() -> AsyncGenerator[bytes]:
+            while True:
+                yield b"."
+                await asyncio.sleep(0.005)  # smell: a server that drips
+
+        client = client_over(lambda _: httpx.Response(200, content=drip()))
+
+        async with asyncio.timeout(5):
+            response = await client.post_json(
+                "https://api.example/", {}, timeout_seconds=0.02
+            )
+
+        assert response is HttpError.TIMEOUT
+
+    async def test_an_answer_over_the_limit_is_refused(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(settings, "MAX_RESPONSE_BYTES", 100)
+        client = client_over(lambda _: httpx.Response(200, content=b"x" * 101))
+
+        response = await client.post_json("https://api.example/", {})
+
+        assert response is HttpError.TOO_LARGE
 
 
 class TestHttpResponse:

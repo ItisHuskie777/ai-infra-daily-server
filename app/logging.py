@@ -74,6 +74,12 @@ def get_logger(name: str) -> _LoggingLogger:
     return _get_stdlib_logger(name)
 
 
+def current_scope() -> dict[str, object]:
+    """The fields of the scopes this runs in, to be handed to another process."""
+
+    return dict(_context.get({}))
+
+
 @contextmanager
 def scoped(**fields: object) -> Iterator[None]:
     """Attaches fields (a run id, a source id) to every log line inside the block."""

@@ -36,6 +36,10 @@ Items, digests, feedback and secrets are not taken along.
   their contents.
 - Metrics, alerts, a dashboard, runbooks, Kubernetes manifests, a Compose file and two images.
 - Reddit through its API with credentials.
+- Each source is read in a process of its own, with limits of memory and time and without the
+  credentials of the service.
+- The text of new articles of vendors whose feed has headlines only, and a source kind for
+  publishers that have a sitemap and no feed.
 
 ### Changed
 

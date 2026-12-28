@@ -56,7 +56,7 @@ class TestCookies:
         assert settings.COOKIE_SOURCES_APPROVED != ""
         assert fetched is FetchError.NOT_ALLOWED
         assert inner.fetched == []
-        adapters = source_policy.create_adapters(TableHttp())
+        adapters = source_policy.create_adapters()
         assert isinstance(adapters[kind], CookieSourceAdapter)
 
     async def test_a_public_page_needs_an_approval(
@@ -83,10 +83,9 @@ class TestCookies:
         assert [s.enabled for s in sources if isinstance(s.config, RedditConfig)]
         assert not any(s.enabled for s in sources if isinstance(s.config, RedditConfig))
 
-        assert set(source_policy.create_adapters(TableHttp())) == {
-            *registry.ADAPTERS,
-            "reddit",
-        }
+        assert set(source_policy.create_adapters()) == set(
+            registry.create_adapters(TableHttp(), known=())
+        )
 
 
 class TestReddit:

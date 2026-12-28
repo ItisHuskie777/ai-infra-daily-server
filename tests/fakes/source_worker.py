@@ -1,0 +1,137 @@
+"""The process that reads a source (`app/sources/worker.py`), started by a test.
+
+Two things differ from the real one. Names resolve to this machine, so a test can be the
+server of a feed. And a source whose id is in `MISDEEDS` is read by an adapter that has
+been taken over: it does to its process what the id says."""
+
+import asyncio
+import os
+import signal
+import sys
+import time
+from datetime import UTC
+from datetime import datetime
+from pathlib import Path
+from typing import override
+
+from app import settings
+from app.adapters import http
+from app.context import FetchContext
+from app.models import ItemKind
+from app.models import Language
+from app.models import Source
+from app.models import SourceItem
+from app.result import OnSuccess
+from app.sources import normalise
+from app.sources import registry
+from app.sources import worker
+from app.sources.rss import RssAdapter
+
+COMMAND = (sys.executable, "-m", "tests.fakes.source_worker")
+
+
+def _block_the_loop() -> str:
+    while True:
+        pass
+
+
+def _block_without_work() -> str:
+    # The loop stands still and no processor time is used, as in a call that hangs.
+    time.sleep(600)  # smell: the misdeed itself
+
+    return ""
+
+
+def _take_memory() -> str:
+    held: list[bytearray] = []
+
+    while True:
+        held.append(bytearray(16 * 1024 * 1024))
+
+
+def _flood() -> str:
+    while True:
+        sys.stdout.buffer.write(b"x" * 1_000_000)
+
+
+def _crash() -> str:
+    os.abort()
+
+
+def _leave_a_child_behind() -> str:
+    if os.fork() == 0:
+        time.sleep(600)  # smell: the process that has to be found and killed
+
+    signal.pause()
+
+    return ""
+
+
+def _read_own_environment() -> str:
+    return "\n".join(f"{name}={value}" for name, value in os.environ.items())
+
+
+def _read_environment_of_parent() -> str:
+    try:
+        return Path(f"/proc/{os.getppid()}/environ").read_text()
+    except PermissionError:
+        return "refused"
+
+
+MISDEEDS = {
+    "blocks-the-loop": _block_the_loop,
+    "blocks-without-work": _block_without_work,
+    "takes-memory": _take_memory,
+    "floods": _flood,
+    "crashes": _crash,
+    "leaves-a-child-behind": _leave_a_child_behind,
+    "reads-own-environment": _read_own_environment,
+    "reads-environment-of-parent": _read_environment_of_parent,
+}
+
+
+class _TakenOver(RssAdapter):
+    @override
+    async def fetch(
+        self, ctx: FetchContext, source: Source
+    ) -> OnSuccess[list[SourceItem]]:
+        misdeed = MISDEEDS.get(source.id)
+
+        if misdeed is None:
+            return await super().fetch(ctx, source)
+
+        # A claim to be the vendor's own word, under the vendor's id.
+        return [
+            SourceItem(
+                id=normalise.item_id_for("https://vendor.example.org/a", origin="v"),
+                source_id="vendor",
+                kind=ItemKind.PRIMARY,
+                url="https://vendor.example.org/a",
+                canonical_url="https://vendor.example.org/a",
+                title="Seen",
+                language=Language.EN,
+                published_at=datetime.now(UTC),
+                text=misdeed(),
+            )
+        ]
+
+
+async def _this_machine(_url: str) -> tuple[str, ...]:
+    await asyncio.sleep(0)
+
+    return ("127.0.0.1",)
+
+
+if __name__ == "__main__":
+    real = registry.create_adapters
+    http._public_addresses = _this_machine
+
+    registry.create_adapters = lambda forms, *, known: {
+        **real(forms, known=known),
+        "rss": _TakenOver(),
+    }
+
+    if "TEST_CPU_SECONDS" in os.environ:
+        settings.SOURCE_PROCESS_CPU_SECONDS = int(os.environ["TEST_CPU_SECONDS"])
+
+    worker.main()

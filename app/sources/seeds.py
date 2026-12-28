@@ -3,6 +3,7 @@ from app.models import HackerNewsConfig
 from app.models import Language
 from app.models import RedditConfig
 from app.models import RssConfig
+from app.models import SitemapConfig
 from app.models import Source
 from app.models import SourceCategory
 from app.models import SourceConfig
@@ -95,13 +96,15 @@ _VENDOR_SOURCES: tuple[Source, ...] = (
         SourceCategory.VENDOR,
         "https://openai.com/news/rss.xml",
     ),
-    # NOTE: Anthropic publishes no feed of its own; this is a community-maintained
-    # mirror of its news page.
-    _rss(
+    # NOTE: Anthropic publishes no feed, so the news are found in the list of its pages.
+    _seed(
         "anthropic-news",
         "Anthropic News",
         SourceCategory.VENDOR,
-        "https://raw.githubusercontent.com/Olshansk/rss-feeds/main/feeds/feed_anthropic_news.xml",
+        SitemapConfig(
+            url="https://www.anthropic.com/sitemap.xml",
+            prefix="https://www.anthropic.com/news/",
+        ),
     ),
     _rss(
         "deepmind-blog",
@@ -206,38 +209,38 @@ _PAPER_SOURCES: tuple[Source, ...] = (
         "arxiv-cs-ai",
         "arXiv cs.AI",
         SourceCategory.PAPER,
-        "http://export.arxiv.org/rss/cs.AI",
+        "https://rss.arxiv.org/rss/cs.AI",
     ),
     _rss(
         "arxiv-cs-lg",
         "arXiv cs.LG",
         SourceCategory.PAPER,
-        "http://export.arxiv.org/rss/cs.LG",
+        "https://rss.arxiv.org/rss/cs.LG",
     ),
     _rss(
         "arxiv-cs-cl",
         "arXiv cs.CL",
         SourceCategory.PAPER,
-        "http://export.arxiv.org/rss/cs.CL",
+        "https://rss.arxiv.org/rss/cs.CL",
     ),
     _rss(
         "arxiv-cs-dc",
         "arXiv cs.DC",
         SourceCategory.PAPER,
-        "http://export.arxiv.org/rss/cs.DC",
+        "https://rss.arxiv.org/rss/cs.DC",
     ),
     # Networking and signal processing, where O-RAN and 6G papers are filed.
     _rss(
         "arxiv-cs-ni",
         "arXiv cs.NI",
         SourceCategory.PAPER,
-        "http://export.arxiv.org/rss/cs.NI",
+        "https://rss.arxiv.org/rss/cs.NI",
     ),
     _rss(
         "arxiv-eess-sp",
         "arXiv eess.SP",
         SourceCategory.PAPER,
-        "http://export.arxiv.org/rss/eess.SP",
+        "https://rss.arxiv.org/rss/eess.SP",
     ),
 )
 
@@ -296,7 +299,7 @@ _AUTHOR_SOURCES: tuple[Source, ...] = (
         "semianalysis",
         "SemiAnalysis",
         SourceCategory.AUTHOR,
-        "https://semianalysis.com/feed/",
+        "https://newsletter.semianalysis.com/feed",
     ),
     _rss(
         "one-useful-thing",

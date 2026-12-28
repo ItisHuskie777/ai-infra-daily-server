@@ -2,8 +2,8 @@ from typing import override
 from urllib.parse import quote
 
 from app import logging
-from app.context import ImplementsSourceAdapter
-from app.context import StageContext
+from app.context import FetchContext
+from app.context import ImplementsSourceReader
 from app.models import ItemKind
 from app.models import Source
 from app.models import SourceItem
@@ -11,6 +11,7 @@ from app.models import SourceKind
 from app.models import YoutubeConfig
 from app.result import OnSuccess
 from app.result import is_error
+from app.sources import identity
 from app.sources import normalise
 from app.sources import rss
 from app.sources._common import FetchError
@@ -24,7 +25,7 @@ def _video_url(video_id: str) -> str:
     return f"https://www.youtube.com/watch?v={video_id}"
 
 
-class YoutubeAdapter(ImplementsSourceAdapter):
+class YoutubeAdapter(ImplementsSourceReader):
     @property
     @override
     def kind(self) -> SourceKind:
@@ -32,7 +33,7 @@ class YoutubeAdapter(ImplementsSourceAdapter):
 
     @override
     async def fetch(
-        self, ctx: StageContext, source: Source
+        self, ctx: FetchContext, source: Source
     ) -> OnSuccess[list[SourceItem]]:
         if not isinstance(source.config, YoutubeConfig):
             return FetchError.UNSUPPORTED
@@ -61,6 +62,7 @@ class YoutubeAdapter(ImplementsSourceAdapter):
             # NOTE: feedparser folds `media:group/media:description` into the summary.
             item = normalise.build_item(
                 source_id=source.id,
+                origin=identity.origin_of(source),
                 kind=ItemKind.COMMENTARY,
                 url=url,
                 title=normalise.strip_html(entry.title),

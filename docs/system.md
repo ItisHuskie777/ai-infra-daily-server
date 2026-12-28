@@ -39,8 +39,8 @@ transaction.
 | Stage | What happens |
 | --- | --- |
 | seed | Adds missing default sources, and updates the feed addresses of the ones there |
-| fetch | Reads all sources that are switched on, 8 at a time. A source that fails is recorded and skipped |
-| ingest | Normalises addresses and stores items that are new |
+| fetch | Reads all sources that are switched on, 8 at a time, each in a process of its own with limits and without secrets, and stores the new items of each as it ends. A source that fails is recorded and skipped; see [sources.md](sources.md#how-a-source-is-read) |
+| ingest | Stores what the fetch left unstored, which is nothing as a rule |
 | embed | Makes a vector of each new item with a local model, on the CPU |
 | cluster | Joins items about one happening into an event |
 | threads | Links an event to an earlier one that it continues |
@@ -142,7 +142,8 @@ time it was sent, however late the provider reports on it.
 
 Every page the service fetches goes through `app/http_guard.py` and `app/adapters/http.py`.
 Only public addresses are reached, at the first request and at each redirect. Proxy variables of
-the environment are not used, which would go around that check. Bodies are cut at 10 MB.
+the environment are not used, which would go around that check. A body over 10 MB is refused, and
+the limit counts what a compressed one unpacks to.
 
 ## Packages
 

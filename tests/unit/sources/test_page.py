@@ -352,3 +352,16 @@ class TestSameSite:
     def test_site_of_drops_www_and_case(self) -> None:
         assert page.site_of("https://WWW.Example.org:8080/a") == "example.org"
         assert page.site_of("not a url") == ""
+
+
+def test_a_page_is_read_up_to_a_size_and_a_number_of_links() -> None:
+    link = '<p><a href="https://other.example.net/{}">a</a></p>'
+    markup = "".join(link.format(n) for n in range(100_000))
+
+    read = page.read_page(markup, base_url="https://vendor.example.org/a")
+
+    assert len(read.links) == 1_000
+
+    hidden = "<!-- -->" * 400_000 + "<p>After the limit</p>"
+
+    assert page.read_page(hidden, base_url="https://vendor.example.org/a").text == ""

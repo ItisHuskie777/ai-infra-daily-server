@@ -61,7 +61,10 @@ GROUP BY source_id ORDER BY failed DESC LIMIT 20;
 ```
 
 One failing source is normal. If all fail, the pod cannot reach the internet: compare the
-network policies with the last change. A source that breaks runs is switched off with
+network policies with the last change. `out_of_memory`, `out_of_processor_time`,
+`too_much_output` and `crashed` mean that what a source sent broke the limits of the process
+that reads it. It is then left alone for 6 hours, with the error `quarantined`. If it does so
+again, look at what it sends, and switch it off with
 `aid admin source disable <id> --actor <name>`.
 
 Do not lower the gate to get an edition out in the morning. A thin edition reaches everybody,

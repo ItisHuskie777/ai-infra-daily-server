@@ -309,6 +309,42 @@ SOURCE_FETCH_TIMEOUT_SECONDS = 15.0
 # Whole-source deadline: an adapter making several requests stops after this.
 SOURCE_DEADLINE_SECONDS = 120.0
 MAX_RESPONSE_BYTES = 10_000_000
+# Each source is read by a process of its own with these limits. Eight of them at their
+# limit fit into the 6 GB of the container beside the content run, which has not loaded
+# its model yet. A usual source takes 60 MB and about a second of processor time.
+SOURCE_PROCESS_MEMORY_BYTES = 512 * 1024 * 1024
+SOURCE_PROCESS_CPU_SECONDS = 40
+SOURCE_PROCESS_OUTPUT_BYTES = 16_000_000
+# Chromium is several processes, each with these limits, so few run at a time.
+BROWSER_PROCESS_MEMORY_BYTES = 2 * 1024 * 1024 * 1024
+BROWSER_PROCESS_CPU_SECONDS = 90
+BROWSER_CONCURRENCY = 2
+# How long a source is left alone that broke one of the limits.
+SOURCE_QUARANTINE_HOURS = 6
+# A source whose newest item is older is reported, though it answers as it should.
+SOURCE_STALE_DAYS = 60
+# Pages read for the articles of an official source that its feed only names.
+SOURCE_PAGES_PER_RUN = 10
+SOURCE_PAGES_SECONDS = 60.0
+SOURCE_PAGE_TIMEOUT_SECONDS = 5.0
+# The addresses a source is told it has had already.
+SOURCE_KNOWN_ADDRESSES = 1_000
+# All that the environment of such a process holds, but for the credentials of its own
+# site where that has any.
+SOURCE_PROCESS_ENVIRONMENT = {
+    name: os.environ[name]
+    for name in (
+        "PATH",
+        "HOME",
+        "TMPDIR",
+        "LANG",
+        "LC_ALL",
+        "TZ",
+        "LOG_LEVEL",
+        "PLAYWRIGHT_BROWSERS_PATH",
+    )
+    if name in os.environ
+}
 EVENT_WINDOW_HOURS = 72
 # An event takes new items for this long after it was created; later reports start a
 # new event that the thread stage links to the story, instead of one event growing for
