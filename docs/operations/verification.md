@@ -37,7 +37,7 @@ What has been checked, and where. A line moves only when the check has been run.
 | `roles.sh` works for an administrator without superuser rights, and twice | Locally, CI |
 | The SQL of the runbooks works for the role `aid_readonly` | Locally, CI |
 | Failover of the real database service, and its address; drained nodes | Unverified, needs staging |
-| The Job `aid-check`, the pod `aid-sql` and the mounted certificate | Unverified, needs staging |
+| The Job `aid-check`, the pods `aid-operator` and `aid-sql`, and the mounted certificate | Unverified, needs staging |
 | The release workflow: scan, signature, SBOM | Unverified, has not run |
 | The probe from outside the cluster | Unverified, needs staging |
 | The real mail provider: rate, idempotency, webhook signature, bounces | Unverified, needs staging |
