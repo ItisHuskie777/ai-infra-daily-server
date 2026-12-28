@@ -24,7 +24,6 @@ _DIGEST = DigestTexts(
     unattributed="unattributed",
     more="More like this",
     less="Less like this",
-    mute="Leave this source out",
     quiz="Shape tomorrow's email",
     quiz_hint="Tap an answer, then save it on the page that opens.",
     why="You signed up for {name}.",
@@ -47,18 +46,18 @@ _ACCOUNT_MAIL = AccountMailTexts(
     ),
     unsubscribe=WordedMail(
         subject="Unsubscribe from {name}",
-        request="Somebody asked to stop {name} to this address. If it was you, use "
+        request="Somebody asked to stop {name} for this address. If it was you, use "
         "this link:",
         action="Unsubscribe",
     ),
     code="Did you ask in another browser or on another device? Type this code into the "
     "page that is still open there:",
     code_warning="Type it nowhere else and tell it to nobody. We never ask for it.",
-    limits="The link works once, until {time} UTC, in the browser in which you asked "
-    "for it.",
-    code_limits="The link and the code work once, until {time} UTC. The link opens "
-    "only in the browser in which you asked for it.",
-    unsubscribe_limits="The link works until {time} UTC.",
+    limits="The link works once, until {time} on {date} UTC, in the browser in which "
+    "you asked for it.",
+    code_limits="The link and the code work once, until {time} on {date} UTC. The "
+    "link opens only in the browser in which you asked for it.",
+    unsubscribe_limits="The link works until {time} on {date} UTC.",
     not_you="If you did not ask for this, ignore this email. Nothing changes.",
 )
 

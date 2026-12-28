@@ -1,6 +1,7 @@
 {% extends "base.html.j2" %}
 {% block style %}
 .columns { display: grid; gap: 3rem 4rem; }
+.columns > * { min-width: 0; }
 .ask form { margin-top: 1.5rem; }
 .ask button { width: 100%; margin-top: 0.75rem; }
 .lead { font-size: 1.125rem; }
@@ -13,7 +14,7 @@
 .sample p { margin: 0.25rem 0 0; }
 .sample ul { margin: 0; padding: 0; list-style: none; }
 .sample li { margin: 0 0 1.25rem; }
-.sample .from { color: var(--soft); font-size: 0.875rem; }
+.sample .from { color: var(--soft); font-size: 0.875rem; overflow-wrap: anywhere; }
 @media (min-width: 56rem) { .columns { grid-template-columns: minmax(0, 24rem) minmax(0, 1fr); } }
 {% endblock %}
 {% block heading %}{% endblock %}
@@ -40,13 +41,13 @@
 <ul>
 <li><h3 lang="en">Halden Labs releases Fjord 3, a 70B open-weight model that matches its own 400B model on coding</h3>
 <p lang="en">It fits on two 80 GB cards at 4 bits, and the team publishes the vLLM configuration it used for the figures.</p>
-<p class="from">{{ wording.sections["models"] }} &middot; haldenlabs.example.com</p></li>
+<p class="from">{{ wording.sections["models"] }} &middot; <span lang="en">haldenlabs.example.com</span></p></li>
 <li><h3 lang="zh">把客服智能体的工具数量从 47 个减到 9 个之后，任务完成率反而从 71% 升到 86%</h3>
 <p lang="zh">作者把功能相近的接口合并成带参数的单一工具，并把说明缩短到两句话以内。错误调用减少了六成。</p>
-<p class="from">{{ wording.sections["agents"] }} &middot; blog.agent-notes.example.org</p></li>
+<p class="from">{{ wording.sections["agents"] }} &middot; <span lang="en">blog.agent-notes.example.org</span></p></li>
 <li><h3 lang="en">How one team moved 4,000 GPUs from Slurm to Kubernetes in nine weeks</h3>
 <p lang="en">The write-up lists the three outages it caused, and what they would do in another order.</p>
-<p class="from">{{ wording.sections["infrastructure"] }} &middot; engineering.brightwater.example.com</p></li>
+<p class="from">{{ wording.sections["infrastructure"] }} &middot; <span lang="en">engineering.brightwater.example.com</span></p></li>
 </ul>
 </section>
 </div>

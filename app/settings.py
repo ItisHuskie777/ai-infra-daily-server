@@ -400,6 +400,7 @@ OPTIONAL: dict[Command, tuple[str, ...]] = {
         "EDITION_MAX_AGE_HOURS",
         "EDITION_DEFER_MINUTES",
         "EDITION_FALLBACK_MAX_AGE_HOURS",
+        "LINK_DOMAIN_BLOCKLIST",
     ),
     "content": (
         "LOG_LEVEL",

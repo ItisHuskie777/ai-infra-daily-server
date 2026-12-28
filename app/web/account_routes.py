@@ -291,14 +291,12 @@ async def sign_up(
 ) -> Response:
     frame = reader_language.frame_of(request)
     said = pages.said_in(frame)
-
     refusal = _turned_away(request, limiter, frame)
 
     if refusal is not None:
         return refusal
 
     ip = access.address_of(request)
-
     address = keys.normalise_email(email)
 
     if is_error(address):
@@ -338,7 +336,6 @@ async def use_code(
     counts only together with the cookie of this browser."""
 
     frame = reader_language.frame_of(request)
-
     refusal = _turned_away(request, limiter, frame)
 
     if refusal is not None:
@@ -388,14 +385,12 @@ async def ask_for_login(
     request: Request, ctx: Ctx, limiter: Limiter, email: Annotated[str, Form()] = ""
 ) -> Response:
     frame = reader_language.frame_of(request)
-
     refusal = _turned_away(request, limiter, frame)
 
     if refusal is not None:
         return refusal
 
     ip = access.address_of(request)
-
     address = keys.normalise_email(email)
 
     if is_error(address):
@@ -640,9 +635,7 @@ async def change_account(
             return _redirect(_LOGIN_FOR_ACCOUNT)
         case "delete" if sure == "yes":
             await account.delete(ctx, user_id)
-
             response = pages.message(frame, said.deleted_title, said.deleted)
-
             access.forget_browser(response)
 
             return response

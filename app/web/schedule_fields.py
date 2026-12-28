@@ -1,5 +1,3 @@
-"""The hour and the timezone, on the page to subscribe and among the preferences."""
-
 import functools
 import zoneinfo
 from collections.abc import Mapping

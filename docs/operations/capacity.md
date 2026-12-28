@@ -180,8 +180,9 @@ is within the objective. This was not run.
    are repeated by themselves.
 5. **Long digests may be cut by mail programs.** The digests of the test have 140 to 290 KB of
    HTML. Gmail cuts a message at about 100 KB, and the link to unsubscribe was only at its end.
-   Since this test the links to unsubscribe and to the preferences are also at the top. The
-   stories after the cut are still a click away. How long real digests are has not been measured.
+   Since this test a digest is at most 95 kB of HTML, and most stories in it are one line: 28
+   made-up stories of usual length make 23 kB, and 70 make 41 kB. The numbers above were not
+   measured again with the shorter digests.
 
 Only the fifth point was changed after the test. The others are on the [roadmap](../roadmap.md).
 

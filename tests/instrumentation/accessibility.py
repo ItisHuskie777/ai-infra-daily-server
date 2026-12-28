@@ -47,6 +47,8 @@ _UNSEEN = frozenset({"head", "title", "style", "script"})
 _HEADINGS = ("h1", "h2", "h3", "h4", "h5", "h6")
 _VAGUE = frozenset({"click here", "here", "link", "this link", "read more", "more"})
 _URL = re.compile(r"^(https?://|www\.)\S+$", re.IGNORECASE)
+_MAIL_ADDRESS = re.compile(r"\S+@\S+")
+_HAN = re.compile(r"[\u4e00-\u9fff]")
 # Fewer letters than this say too little about the language of a text.
 _LETTERS_NEEDED = 4
 # An address in the text part ends at white space.
@@ -440,7 +442,10 @@ def language_problems(page: Page) -> list[str]:
 
             continue
 
-        if len(_LETTER.findall(text)) < _LETTERS_NEEDED:
+        # An address is in no language, and Chinese writes foreign names as they are.
+        if len(_LETTER.findall(_MAIL_ADDRESS.sub("", text))) < _LETTERS_NEEDED or (
+            declared == Language.ZH and _HAN.search(text) is not None
+        ):
             continue
 
         written = normalise.detect_language(text)

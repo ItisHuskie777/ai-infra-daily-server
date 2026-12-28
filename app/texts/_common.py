@@ -29,7 +29,6 @@ class DigestTexts:
     unattributed: str
     more: str
     less: str
-    mute: str
     quiz: str
     quiz_hint: str
     why: str

@@ -50,7 +50,8 @@ def message_for(mail: OutboxMail) -> EmailMessage:
     if payload.code != "":
         limits = said.code_limits
 
-    limits = limits.format(time=f"{payload.expires_at.astimezone(UTC):%H:%M %Y-%m-%d}")
+    until = payload.expires_at.astimezone(UTC)
+    limits = limits.format(time=f"{until:%H:%M}", date=f"{until:%Y-%m-%d}")
     address = render.clean_line(settings.COMPANY_ADDRESS)
     code = [f"{said.code}\n{payload.code}\n{said.code_warning}"] if payload.code else []
 

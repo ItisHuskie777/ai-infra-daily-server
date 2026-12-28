@@ -233,6 +233,7 @@ def _day_badge(view: EntryView, wording: Texts) -> str:
 
 def _part_text(view: EntryView, place: _Place, wording: Texts) -> str:
     said = wording.digest
+
     details = ", ".join(
         detail for detail in (view.domain, _day_badge(view, wording)) if detail
     )
@@ -293,33 +294,30 @@ def _place(index: int, tier: StoryTier) -> _Place:
     return _Place.LEAD if index == 0 else _Place.TOP
 
 
-def fitting_count(
+def html_bytes(
     entries: Sequence[tuple[EmailEntry, StoryTier]],
     *,
     language: ReaderLanguage,
     public_base_url: str,
     company_address: str,
 ) -> int:
-    """How many of the entries, from the first, an email can hold in
-    `MAX_HTML_BYTES`. It always holds the first."""
+    """The most the HTML of an email with these entries can take. It is added up from
+    the parts, so that the length is known before anything is signed."""
 
     link_bytes = len(public_base_url.encode()) + links.MAX_FEEDBACK_LINK_LENGTH
 
+    parts = [
+        entry.part(_place(index, tier), language)
+        for index, (entry, tier) in enumerate(entries)
+    ]
+
     # NOTE: An escaped character takes up to five, and an address is shown as text.
-    size = (
+    return (
         _ENVELOPE_BYTES
         + _LINKS_IN_ENVELOPE * link_bytes
         + 5 * len(company_address.encode())
+        + sum(part.html_bytes + (len(part.html) - 1) * link_bytes + 1 for part in parts)
     )
-
-    for index, (entry, tier) in enumerate(entries):
-        part = entry.part(_place(index, tier), language)
-        size += part.html_bytes + (len(part.html) - 1) * link_bytes + 1
-
-        if size > MAX_HTML_BYTES and index > 0:
-            return index
-
-    return len(entries)
 
 
 class _Links:
@@ -478,7 +476,8 @@ def render_email(
         len(top_html), len(content.entries) - len(top_html), reading_ms, wording
     )
 
-    sections = [section for section in DigestSection if section in brief_html]
+    # The brief stories come section by section.
+    sections = list(brief_html)
     quizzes = [_quiz_view(quiz, signer, wording) for quiz in content.quizzes]
     why = said.why.format(name=DIGEST_NAME)
 

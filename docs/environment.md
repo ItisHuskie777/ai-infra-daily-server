@@ -104,7 +104,7 @@ takes a shorter list, in [operations/compose.md](operations/compose.md).
 | `EDITORIAL_BRIEF` | What each event is scored against. It describes the publication and never a reader | in `app/settings.py` | content |
 | `RESEARCH_FIELD` | Field a paper must belong to, for example `software testing`. Empty takes any paper | | content |
 | `TAKES_ENABLED` | `true` quotes readers' and authors' comments word for word | `false` | content |
-| `LINK_DOMAIN_BLOCKLIST` | Domains that no link in an edition may point to. List | | content |
+| `LINK_DOMAIN_BLOCKLIST` | Domains that no link in an edition or an email may point to. List | | content, deliver |
 | `COOKIE_SOURCES_APPROVED` | Reference of the approval to read X and Xiaohongshu with a person's cookie. Required when a cookie is set | | content |
 | `XIAOHONGSHU_COOKIE` | Cookie header of a logged-in account; see [xiaohongshu.md](xiaohongshu.md) | | content |
 | `X_COOKIE` | Cookie header of a logged-in account; see [x.md](x.md) | | content |

@@ -100,9 +100,7 @@ async def redeem_code(
 
     async with ctx.database.atomic():
         attempts = await ctx.rate_limits.add(bucket, window=hour, amount=1)
-
         attempts += await ctx.rate_limits.find(bucket, window=hour - timedelta(hours=1))
-
         accepted = login_code.macs(ctx.keys, code, nonce)
         waiting = await ctx.login_tokens.waiting(nonce_hash)
         found = next((mail for mail in waiting if mail.code_mac in accepted), None)

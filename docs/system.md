@@ -76,7 +76,10 @@ request to the provider:
    and local day. A unique key makes that safe with many workers.
 2. **Claim and build.** A worker claims deliveries, takes the newest edition that is
    released, and leaves out what the reader has received before. It chooses
-   by the reader's topics, keywords and sources, and stores what it chose.
+   by the reader's topics, keywords and sources, and stores what it chose. The first stories come
+   with a summary and the others as a line. Of what would make the HTML longer than
+   95 kB, the stories with the lowest score are left out and not stored, so it can come the next day. The text of each story is cleaned
+   again here, and rendered once for all readers of the edition.
 3. **Send.** Up to 100 messages go to the provider under one idempotency key. The bytes are
    stored first, so a batch whose answer was lost is repeated as it was and the provider
    sends it once.
@@ -97,16 +100,24 @@ Delivery pauses itself when bounces or complaints among the last 1,000 digests p
 
 - Signing up and signing in work by a link in an email, which lives for 15 minutes and works
   once. There are no passwords. A page answers the same for a known and an unknown address.
+- The link opens only in the browser that asked, by a random value in its cookie. For a mail read
+  elsewhere there is a code of eight letters. Its keyed hash covers that value too, so it counts
+  only in the browser that waits, and after five attempts in one or two hours it is refused.
+- The page behind the link of a sign-up asks for the consent, the hour and the timezone.
 - A session is a cookie, or the same token as `Authorization: Bearer` for `/api/me`.
-- Links in a digest are signed and carry the reader, the delivery and the purpose. Opening one
+- Links in a digest are signed and carry the reader, the date and the purpose in a few bytes, about
+  90 characters in all. `app/links.py` describes the layout. Opening one
   shows a page; only the button on it changes something, because mail scanners open links.
+- Every text is in `app/texts`, once in English and once in Chinese. A page is in the language
+  chosen in this browser, else that of the account, else that of the browser. The digest is in
+  that of the account. The text of the consent has a version for each language.
 - Addresses that bounced or complained are kept as a keyed hash and get no more mail, also
   after the account is deleted. `aid admin user unsuppress` lifts that.
 - The webhook of the provider reports bounces, complaints and deliveries.
 
 | Path | For |
 | --- | --- |
-| `/`, `/login`, `/confirm`, `/preferences`, `/account` | The reader's pages |
+| `/`, `/login`, `/code`, `/confirm`, `/preferences`, `/account` | The reader's pages |
 | `/feedback`, `/quiz`, `/unsubscribe` | Links in a digest |
 | `/api/me`, `/api/me/sources`, `/api/me/deliveries`, `/api/me/export` | The same as JSON |
 | `/webhooks/resend` | The mail provider |

@@ -24,7 +24,6 @@ _DIGEST = DigestTexts(
     unattributed="未署名",
     more="多看这类",
     less="少看这类",
-    mute="不看这个来源",
     quiz="明天想看什么",
     quiz_hint="点一个答案，在打开的页面上保存。",
     why="你订阅了 {name}，所以收到这封邮件。",
@@ -51,10 +50,11 @@ _ACCOUNT_MAIL = AccountMailTexts(
     ),
     code="当时用的是另一个浏览器或另一台设备？回到那边还开着的页面，输入这个验证码：",
     code_warning="不要在别处输入，也不要告诉任何人。我们不会向你索要验证码。",
-    limits="链接只能用一次，{time}（UTC）前有效，并且要在当时申请的浏览器里打开。",
-    code_limits="链接和验证码只能用一次，{time}（UTC）前有效。链接要在当时申请的"
+    limits="链接只能用一次，{date} {time}（UTC）前有效，"
+    "并且要在当时申请的浏览器里打开。",
+    code_limits="链接和验证码只能用一次，{date} {time}（UTC）前有效。链接要在当时申请的"
     "浏览器里打开。",
-    unsubscribe_limits="链接在 {time}（UTC）前有效。",
+    unsubscribe_limits="链接在 {date} {time}（UTC）前有效。",
     not_you="如果不是你本人操作，不用理会这封邮件，什么都不会改变。",
 )
 

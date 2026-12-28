@@ -34,7 +34,7 @@ class TestMorning:
         assert sent["state"] == "sent"
         assert sent["edition_id"] == "edition"
         assert str(sent["provider_message_id"]).startswith("msg-")
-        assert sent["subject"] == "AI Infra Daily, 7 December 2026: Story 0"
+        assert sent["subject"] == "Story 0"
         assert [batch["state"] for batch in await world.batches()] == ["sent"]
 
     async def test_the_placements_name_event_summary_section_and_position(
@@ -50,7 +50,7 @@ class TestMorning:
         assert stored[:3] == [
             ["event-0", "item-0", "models", 0, "top"],
             ["event-7", "item-7", "models", 1, "top"],
-            ["event-1", "item-1", "research", 0, "top"],
+            ["event-1", "item-1", "research", 2, "top"],
         ]
 
     async def test_no_batch_is_above_the_limits_of_the_provider(

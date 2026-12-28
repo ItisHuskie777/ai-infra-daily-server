@@ -166,9 +166,9 @@ class TestStories:
         email = rendered(
             entry(changed(title="Lead")),
             brief=(
-                entry(changed(title="Last"), section=DigestSection.OTHER),
                 entry(changed(title="One"), section=DigestSection.MODELS),
                 entry(changed(title="Two"), section=DigestSection.MODELS),
+                entry(changed(title="Last"), section=DigestSection.OTHER),
             ),
         )
 
@@ -318,6 +318,7 @@ class TestEmail:
 
     def test_the_reading_time_counts_what_is_shown_in_its_language(self) -> None:
         english = changed(title="w", summary="word " * 719, takes=())
+
         chinese = changed(
             title="\u6a21", summary="\u578b" * 799, language=Language.ZH, takes=()
         )
@@ -360,7 +361,7 @@ class TestLength:
     @pytest.mark.parametrize("language", ReaderLanguage)
     @pytest.mark.parametrize("make", [_long, _usual])
     @pytest.mark.parametrize("top", [1, 12, 70])
-    def test_the_html_stays_under_the_limit_and_the_lead_is_always_in_it(
+    def test_the_length_known_before_is_never_less_than_the_real_one(
         self, language: ReaderLanguage, make: object, top: int
     ) -> None:
         assert callable(make)
@@ -370,16 +371,9 @@ class TestLength:
             for index in range(70)
         ]
 
-        count = render.fitting_count(
-            entries, language=language, public_base_url=BASE, company_address=COMPANY
-        )
-
-        assert count >= 1
-        kept = entries[:count]
-
         email = rendered(
-            *(one for one, tier in kept if tier is StoryTier.TOP),
-            brief=tuple(one for one, tier in kept if tier is StoryTier.BRIEF),
+            *(one for one, tier in entries if tier is StoryTier.TOP),
+            brief=tuple(one for one, tier in entries if tier is StoryTier.BRIEF),
             quizzes=(
                 Quiz(question=QuizQuestion.TOPICS, answers=_FOUR),
                 Quiz(question=QuizQuestion.FEWER_TOPICS, answers=_FOUR),
@@ -387,23 +381,28 @@ class TestLength:
             language=language,
         )
 
-        assert len(email.html.encode()) <= render.MAX_HTML_BYTES
-
-    def test_the_longest_edition_of_usual_stories_fits_whole(self) -> None:
-        entries = [
-            (_usual(index), StoryTier.TOP if index < 12 else StoryTier.BRIEF)
-            for index in range(70)
-        ]
-
-        assert (
-            render.fitting_count(
-                entries,
-                language=ReaderLanguage.EN,
-                public_base_url=BASE,
-                company_address=COMPANY,
-            )
-            == 70
+        assert len(email.html.encode()) <= render.html_bytes(
+            entries, language=language, public_base_url=BASE, company_address=COMPANY
         )
+
+    @pytest.mark.parametrize("language", ReaderLanguage)
+    @pytest.mark.parametrize(("make", "count"), [(_long, 1), (_usual, 70)])
+    def test_the_longest_story_and_70_usual_ones_fit(
+        self, language: ReaderLanguage, make: object, count: int
+    ) -> None:
+        assert callable(make)
+
+        size = render.html_bytes(
+            [
+                (make(index), StoryTier.TOP if index < 12 else StoryTier.BRIEF)
+                for index in range(count)
+            ],
+            language=language,
+            public_base_url=BASE,
+            company_address=COMPANY,
+        )
+
+        assert size <= render.MAX_HTML_BYTES
 
 
 _FOUR = ("inference", "hardware", "training", "products")
@@ -427,7 +426,7 @@ class TestDeterminism:
         ]
 
         assert render.RENDER_VERSION == 3
-        assert digests == ["RECORD_EN", "RECORD_ZH"]
+        assert digests == ["5c0b69219752f413", "bab80385dbbfee6a"]
 
 
 class TestSubject:

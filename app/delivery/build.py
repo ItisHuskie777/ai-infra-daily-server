@@ -14,8 +14,10 @@ from app.adapters.email import EmailMessage
 from app.delivery.editions import PreparedEdition
 from app.delivery.select import Choice
 from app.delivery.select import History
+from app.delivery.select import Placement
 from app.delivery.select import Taste
 from app.delivery.select import choose
+from app.delivery.select import score
 from app.keys import DerivedKey
 from app.models import DigestSection
 from app.models import DigestStyle
@@ -165,26 +167,44 @@ def pins_for(
     )
 
 
-def _in_one_email(
-    choice: Choice, edition: PreparedEdition, language: ReaderLanguage
-) -> Choice:
-    """In the order of the email, the lead first, without the last ones that would make
-    it too long. What is left out here is not stored as received, so it can come
-    tomorrow."""
-
-    placements = sorted(
-        choice.placements,
-        key=lambda one: (one.tier is StoryTier.BRIEF, one.entry is not choice.lead),
-    )
-
-    count = render.fitting_count(
+def _html_bytes(
+    placements: Sequence[Placement], edition: PreparedEdition, language: ReaderLanguage
+) -> int:
+    return render.html_bytes(
         [(edition.emails[one.entry.event_id], one.tier) for one in placements],
         language=language,
         public_base_url=settings.PUBLIC_BASE_URL,
         company_address=settings.COMPANY_ADDRESS,
     )
 
-    return dataclasses.replace(choice, placements=tuple(placements[:count]))
+
+def _in_one_email(
+    choice: Choice, edition: PreparedEdition, *, taste: Taste, language: ReaderLanguage
+) -> Choice:
+    """Without the stories that would make the email too long: the brief ones with the
+    lowest score first, whatever their section, then the last of the top ones. What is
+    left out here is not stored as received, so it can come tomorrow."""
+
+    kept = list(choice.placements)
+
+    dropped = sorted(
+        kept[1:],
+        key=lambda one: (one.tier is StoryTier.TOP, score(one.entry, taste)),
+        reverse=True,
+    )
+
+    while len(dropped) > 0 and (
+        _html_bytes(kept, edition, language) > render.MAX_HTML_BYTES
+    ):
+        kept.remove(dropped.pop())
+
+    return dataclasses.replace(
+        choice,
+        placements=tuple(
+            placement._replace(position=position)
+            for position, placement in enumerate(kept)
+        ),
+    )
 
 
 def build(
@@ -199,18 +219,20 @@ def build(
 ) -> tuple[DeliveryPins, Choice] | None:
     """None when the edition has nothing new for the reader. It uses no clock."""
 
+    taste = taste_of(recipient)
+
     choice = choose(
         edition.entries,
         similar=edition.similar,
         unpublished=unpublished,
-        taste=taste_of(recipient),
+        taste=taste,
         history=history,
     )
 
     if len(choice.placements) == 0:
         return None
 
-    choice = _in_one_email(choice, edition, recipient.language)
+    choice = _in_one_email(choice, edition, taste=taste, language=recipient.language)
 
     pins = pins_for(
         choice,

@@ -266,7 +266,7 @@ class TestEqualAnswers:
         page = await browser.get("/signup/sent")
 
         assert await site.value("SELECT count(*) FROM outbox") == 0
-        assert "reported it as spam, gets none" in page.text
+        assert "reported it as spam" in page.text
         assert f"mailto:{settings.SUPPORT_EMAIL}" in page.text
 
     @pytest.mark.parametrize(
