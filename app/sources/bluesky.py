@@ -4,8 +4,8 @@ from urllib.parse import quote
 import pydantic
 
 from app import logging
-from app.context import ImplementsSourceAdapter
-from app.context import StageContext
+from app.context import FetchContext
+from app.context import ImplementsSourceReader
 from app.models import BlueskyConfig
 from app.models import Engagement
 from app.models import ItemKind
@@ -14,6 +14,7 @@ from app.models import SourceItem
 from app.models import SourceKind
 from app.result import OnSuccess
 from app.result import is_error
+from app.sources import identity
 from app.sources import normalise
 from app.sources._common import FetchError
 from app.sources._common import answered
@@ -97,7 +98,7 @@ def _post_text(post: _Post) -> str:
     return "\n".join(part for part in parts if part != "")
 
 
-class BlueskyAdapter(ImplementsSourceAdapter):
+class BlueskyAdapter(ImplementsSourceReader):
     @property
     @override
     def kind(self) -> SourceKind:
@@ -105,7 +106,7 @@ class BlueskyAdapter(ImplementsSourceAdapter):
 
     @override
     async def fetch(
-        self, ctx: StageContext, source: Source
+        self, ctx: FetchContext, source: Source
     ) -> OnSuccess[list[SourceItem]]:
         if not isinstance(source.config, BlueskyConfig):
             return FetchError.UNSUPPORTED
@@ -144,6 +145,7 @@ class BlueskyAdapter(ImplementsSourceAdapter):
 
             item = normalise.build_item(
                 source_id=source.id,
+                origin=identity.origin_of(source),
                 kind=ItemKind.COMMENTARY,
                 url=post_url(post.author.handle, post.uri),
                 title=normalise.make_title(text),

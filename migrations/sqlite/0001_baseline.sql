@@ -7,7 +7,8 @@ CREATE TABLE sources (
   id TEXT NOT NULL PRIMARY KEY,
   name TEXT NOT NULL,
   kind TEXT NOT NULL
-    CHECK (kind IN ('rss', 'hn', 'reddit', 'bluesky', 'youtube', 'xiaohongshu', 'x')),
+    CHECK (kind IN ('rss', 'hn', 'reddit', 'bluesky', 'youtube', 'xiaohongshu', 'x',
+      'sitemap')),
   category TEXT NOT NULL
     CHECK (category IN ('media', 'vendor', 'author', 'community', 'paper')),
   language TEXT NOT NULL CHECK (language IN ('en', 'zh', 'other')),
@@ -72,6 +73,7 @@ CREATE TABLE items (
   event_id TEXT REFERENCES events (id)
 );
 CREATE INDEX items_published ON items (published_at);
+CREATE INDEX items_address ON items (canonical_url);
 CREATE INDEX items_event ON items (event_id);
 CREATE INDEX items_source ON items (source_id, published_at);
 

@@ -134,6 +134,15 @@ class XConfig(Model):
     handle: str | None = None
 
 
+class SitemapConfig(Model):
+    """The list of its pages that a site keeps for search engines, for a publisher that
+    has no feed. Only pages whose address starts with `prefix` are read."""
+
+    kind: Literal["sitemap"] = "sitemap"
+    url: str
+    prefix: str = Field(min_length=1)
+
+
 type SourceConfig = Annotated[
     RssConfig
     | HackerNewsConfig
@@ -141,12 +150,13 @@ type SourceConfig = Annotated[
     | BlueskyConfig
     | YoutubeConfig
     | XiaohongshuConfig
-    | XConfig,
+    | XConfig
+    | SitemapConfig,
     Field(discriminator="kind"),
 ]
 
 type SourceKind = Literal[
-    "rss", "hn", "reddit", "bluesky", "youtube", "xiaohongshu", "x"
+    "rss", "hn", "reddit", "bluesky", "youtube", "xiaohongshu", "x", "sitemap"
 ]
 
 
@@ -182,7 +192,10 @@ class Comment(Model):
 
 
 class SourceItem(Model):
-    """A normalised piece of content; `id` is the sha-256 hex of `canonical_url`."""
+    """A normalised piece of content. `canonical_url` is the address of what it is
+    about and `url` where a reader is sent; they differ for a discussion. `id` stands
+    for the two of who said it and `canonical_url`, so several items can share one
+    address (`app/sources/normalise.py`)."""
 
     id: str = Field(min_length=64, max_length=64)
     source_id: str = Field(min_length=1)

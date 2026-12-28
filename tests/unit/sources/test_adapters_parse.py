@@ -143,7 +143,11 @@ class TestHackerNews:
         assert item.kind is ItemKind.DISCUSSION
         assert item.url == "https://news.ycombinator.com/item?id=101"
         assert item.canonical_url == "https://lab.example.com/model"
-        assert item.id == normalise.item_id_for("https://lab.example.com/model")
+
+        assert item.id == normalise.item_id_for(
+            "https://lab.example.com/model", origin="hn"
+        )
+
         assert item.title == "A new model"
         assert item.author == "ada"
         assert item.text == "Details"

@@ -10,8 +10,8 @@ import pydantic
 
 from app import logging
 from app.adapters.browser import ImplementsBrowser
-from app.context import ImplementsSourceAdapter
-from app.context import StageContext
+from app.context import FetchContext
+from app.context import ImplementsSourceReader
 from app.models import Comment
 from app.models import Engagement
 from app.models import ItemKind
@@ -24,6 +24,7 @@ from app.models import XiaohongshuConfig
 from app.result import OnSuccess
 from app.result import is_error
 from app.sources import _social
+from app.sources import identity
 from app.sources import normalise
 from app.sources._common import FetchError
 from app.sources._social import Count
@@ -300,6 +301,7 @@ def _build_item(
 
     return normalise.build_item(
         source_id=source.id,
+        origin=identity.origin_of(source),
         kind=ItemKind.COMMENTARY,
         url=feed_note.url,
         canonical_source=_canonical_note_url(feed_note.note_id),
@@ -405,7 +407,7 @@ def _select_notes(feed: list[_FeedNote]) -> list[_FeedNote]:
     return notes[:_NOTE_LIMIT]
 
 
-class XiaohongshuAdapter(ImplementsSourceAdapter):
+class XiaohongshuAdapter(ImplementsSourceReader):
     __slots__ = ("_cookie",)
 
     def __init__(self, *, cookie: str) -> None:
@@ -418,7 +420,7 @@ class XiaohongshuAdapter(ImplementsSourceAdapter):
 
     @override
     async def fetch(
-        self, ctx: StageContext, source: Source
+        self, ctx: FetchContext, source: Source
     ) -> OnSuccess[list[SourceItem]]:
         config = source.config
 

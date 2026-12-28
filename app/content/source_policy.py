@@ -1,8 +1,8 @@
 from collections.abc import Mapping
+from typing import get_args
 from typing import override
 
 from app import settings
-from app.adapters.http import ImplementsFormPost
 from app.context import ImplementsSourceAdapter
 from app.context import StageContext
 from app.models import RedditConfig
@@ -12,10 +12,10 @@ from app.models import SourceKind
 from app.models import XConfig
 from app.models import XiaohongshuConfig
 from app.result import OnSuccess
-from app.sources import registry
 from app.sources import seeds
 from app.sources._common import FetchError
-from app.sources.reddit_api import RedditApiAdapter
+from app.sources.isolated import IsolatedAdapter
+from app.sources.worker import BROWSER_KINDS
 
 
 def _reads_a_private_timeline(source: Source) -> bool:
@@ -61,19 +61,31 @@ def cookies_in_use() -> bool:
     return has_cookie and settings.COOKIE_SOURCES_APPROVED != ""
 
 
-def create_adapters(
-    forms: ImplementsFormPost,
-) -> Mapping[str, ImplementsSourceAdapter]:
-    return {
-        **registry.ADAPTERS,
-        "reddit": RedditApiAdapter(
-            forms,
-            client_id=settings.REDDIT_CLIENT_ID,
-            client_secret=settings.REDDIT_CLIENT_SECRET,
-        ),
-        "x": CookieSourceAdapter(registry.ADAPTERS["x"]),
-        "xiaohongshu": CookieSourceAdapter(registry.ADAPTERS["xiaohongshu"]),
-    }
+def _credentials_for(kind: SourceKind) -> dict[str, str]:
+    """The settings with which the process of a source signs in at that source."""
+
+    match kind:
+        case "reddit":
+            return {
+                "REDDIT_CLIENT_ID": settings.REDDIT_CLIENT_ID,
+                "REDDIT_CLIENT_SECRET": settings.REDDIT_CLIENT_SECRET,
+            }
+        case "x":
+            return {"X_COOKIE": settings.X_COOKIE}
+        case "xiaohongshu":
+            return {"XIAOHONGSHU_COOKIE": settings.XIAOHONGSHU_COOKIE}
+        case _:
+            return {}
+
+
+def _create_adapter(kind: SourceKind) -> ImplementsSourceAdapter:
+    isolated = IsolatedAdapter(kind, credentials=_credentials_for(kind))
+
+    return CookieSourceAdapter(isolated) if kind in BROWSER_KINDS else isolated
+
+
+def create_adapters() -> Mapping[str, ImplementsSourceAdapter]:
+    return {kind: _create_adapter(kind) for kind in get_args(SourceKind.__value__)}
 
 
 def default_sources() -> list[Source]:

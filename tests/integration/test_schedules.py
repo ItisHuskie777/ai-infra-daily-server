@@ -157,7 +157,22 @@ def _fetching(fault: Callable[[World], None] | None = None) -> Scenario[Observat
                 world.ctx, enabled, adapters={world.adapter.kind: world.adapter}
             )
 
-        return await _observed(world, outcome.model_dump(mode="json"))
+        observation = await _observed(world, outcome.model_dump(mode="json"))
+
+        # Each source is stored as it ends. The number of a run and which copy of the
+        # shared story came first are therefore the order itself, not a result of it.
+        for run in observation["source_runs"]:
+            del run["id"]
+
+        for item in observation["items"]:
+            if item["canonical_url"] == _WIRE_STORY:
+                for told_by_the_source in ("source_id", "title", "published_at"):
+                    del item[told_by_the_source]
+
+        observation["source_runs"].sort(key=lambda run: str(run["source_id"]))
+        observation["items"].sort(key=lambda item: str(item["id"]))
+
+        return observation
 
     return scenario
 

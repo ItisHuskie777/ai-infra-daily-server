@@ -1,5 +1,6 @@
 from abc import ABC
 from abc import abstractmethod
+from collections.abc import Collection
 from collections.abc import Sequence
 from datetime import datetime
 from typing import override
@@ -12,6 +13,8 @@ from app.models import Model
 from app.models import Source
 from app.models import SourceConfig
 from app.repositories._common import StoreError
+from app.repositories._common import from_iso
+from app.repositories._common import placeholders
 from app.repositories._common import to_iso
 from app.result import OnSuccess
 
@@ -60,6 +63,12 @@ class ImplementsSourceRepository(ABC):
 
     @abstractmethod
     async def record_run(self, run: SourceRun) -> None: ...
+
+    @abstractmethod
+    async def last_failures(
+        self, errors: Collection[str], *, since: datetime
+    ) -> dict[str, datetime]:
+        """When each source last ended a run with one of the errors."""
 
 
 class SourceRepository(ImplementsSourceRepository):
@@ -188,6 +197,21 @@ class SourceRepository(ImplementsSourceRepository):
                 run.item_count,
             ),
         )
+
+    @override
+    async def last_failures(
+        self, errors: Collection[str], *, since: datetime
+    ) -> dict[str, datetime]:
+        named = sorted(errors)
+
+        rows = await self._db.fetch_all(
+            "SELECT source_id, max(started_at) AS failed_at FROM source_runs "  # nosec B608
+            f"WHERE started_at >= ? AND error IN ({placeholders(len(named))}) "
+            "GROUP BY source_id",
+            (to_iso(since), *named),
+        )
+
+        return {str(row["source_id"]): from_iso(row["failed_at"]) for row in rows}
 
 
 def _to_source(row: Row) -> Source:

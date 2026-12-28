@@ -4,30 +4,21 @@ from typing import override
 import feedparser
 
 from app import logging
-from app.context import ImplementsSourceAdapter
-from app.context import StageContext
-from app.models import ItemKind
+from app.context import FetchContext
+from app.context import ImplementsSourceReader
 from app.models import Model
 from app.models import RssConfig
 from app.models import Source
-from app.models import SourceCategory
 from app.models import SourceItem
 from app.models import SourceKind
 from app.result import OnSuccess
 from app.result import is_error
+from app.sources import identity
 from app.sources import normalise
 from app.sources._common import FetchError
 from app.sources._common import answered
 
 logger = logging.get_logger(__name__)
-
-_ITEM_KINDS: dict[SourceCategory, ItemKind] = {
-    SourceCategory.VENDOR: ItemKind.PRIMARY,
-    SourceCategory.PAPER: ItemKind.PRIMARY,
-    SourceCategory.MEDIA: ItemKind.MEDIA,
-    SourceCategory.AUTHOR: ItemKind.COMMENTARY,
-    SourceCategory.COMMUNITY: ItemKind.DISCUSSION,
-}
 
 
 class FeedEntry(Model):
@@ -101,7 +92,9 @@ def parse_feed(body: bytes) -> OnSuccess[list[FeedEntry]]:
     """Empty feeds parse to an empty list; a document that is not a feed at all is a
     parse failure."""
 
-    parsed = feedparser.parse(body)
+    # NOTE: The markup of an entry becomes plain text here. Cleaning it for a browser
+    # first would change nothing, and takes minutes for markup that is made to.
+    parsed = feedparser.parse(body, sanitize_html=False, resolve_relative_uris=False)
     entries = [_to_entry(entry) for entry in parsed.entries]
 
     # NOTE: For an empty body feedparser returns a result with no `version` at all.
@@ -111,11 +104,7 @@ def parse_feed(body: bytes) -> OnSuccess[list[FeedEntry]]:
     return entries
 
 
-def item_kind_for(category: SourceCategory) -> ItemKind:
-    return _ITEM_KINDS[category]
-
-
-async def fetch_feed(ctx: StageContext, url: str) -> OnSuccess[list[FeedEntry]]:
+async def fetch_feed(ctx: FetchContext, url: str) -> OnSuccess[list[FeedEntry]]:
     response = await ctx.http.get(url)
 
     if not answered(response):
@@ -124,7 +113,7 @@ async def fetch_feed(ctx: StageContext, url: str) -> OnSuccess[list[FeedEntry]]:
     return parse_feed(response.body)
 
 
-class RssAdapter(ImplementsSourceAdapter):
+class RssAdapter(ImplementsSourceReader):
     @property
     @override
     def kind(self) -> SourceKind:
@@ -132,7 +121,7 @@ class RssAdapter(ImplementsSourceAdapter):
 
     @override
     async def fetch(
-        self, ctx: StageContext, source: Source
+        self, ctx: FetchContext, source: Source
     ) -> OnSuccess[list[SourceItem]]:
         if not isinstance(source.config, RssConfig):
             return FetchError.UNSUPPORTED
@@ -142,7 +131,7 @@ class RssAdapter(ImplementsSourceAdapter):
         if is_error(entries):
             return entries
 
-        kind = item_kind_for(source.category)
+        kind = identity.kind_of(source)
         now = ctx.clock.now()
         items: list[SourceItem] = []
 
@@ -157,6 +146,7 @@ class RssAdapter(ImplementsSourceAdapter):
 
             item = normalise.build_item(
                 source_id=source.id,
+                origin=identity.origin_of(source),
                 kind=kind,
                 url=entry.link,
                 title=normalise.strip_html(entry.title),

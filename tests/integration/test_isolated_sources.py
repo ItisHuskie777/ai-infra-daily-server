@@ -1,0 +1,407 @@
+"""A source is read by a process of its own. These tests start real processes: the
+worker of the service, with an adapter in it that a hostile feed has taken over
+(`tests/fakes/source_worker.py`), or a server on this machine that sends what the
+probes of a review sent."""
+
+import asyncio
+import gzip
+import os
+import time
+from collections.abc import AsyncGenerator
+from collections.abc import Callable
+from contextlib import asynccontextmanager
+from datetime import timedelta
+from pathlib import Path
+from xml.sax.saxutils import escape
+
+import pytest
+
+from app import settings
+from app.content import source_policy
+from app.models import ItemKind
+from app.models import RssConfig
+from app.models import Source
+from app.models import SourceCategory
+from app.sources import fetch_all
+from app.sources import normalise
+from app.sources.isolated import IsolatedAdapter
+from tests.fakes import source_worker
+from tests.fakes.adapters import make_item
+from tests.fakes.world import World
+from tests.instrumentation import logs
+
+pytestmark = [pytest.mark.requirement("FR1.5"), pytest.mark.requirement("QA2")]
+
+# The worker of the tests is found through the working directory.
+_ENVIRONMENT = {**settings.SOURCE_PROCESS_ENVIRONMENT, "PYTHONPATH": str(Path.cwd())}
+
+
+def _isolated() -> IsolatedAdapter:
+    return IsolatedAdapter("rss", credentials={}, command=source_worker.COMMAND)
+
+
+@pytest.fixture(autouse=True)
+def _limits(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(settings, "SOURCE_PROCESS_ENVIRONMENT", _ENVIRONMENT)
+
+
+async def _fetch(world: World, *source_ids: str) -> fetch_all.FetchOutcome:
+    sources = [await world.add_source(source_id) for source_id in source_ids]
+
+    return await fetch_all.fetch_all(world.ctx, sources, adapters={"rss": _isolated()})
+
+
+async def _runs(world: World) -> dict[str, tuple[object, object]]:
+    rows = await world.database.fetch_all(
+        "SELECT source_id, ok, error FROM source_runs"
+    )
+
+    return {str(row["source_id"]): (row["ok"], row["error"]) for row in rows}
+
+
+def _descendants_of(root: int) -> set[int]:
+    parents: dict[int, int] = {}
+
+    for stat in Path("/proc").glob("[0-9]*/stat"):
+        try:
+            fields = stat.read_text().rpartition(")")[2].split()
+        except OSError:
+            continue
+
+        if fields[0] != "Z":
+            parents[int(stat.parent.name)] = int(fields[1])
+
+    found = {root}
+
+    while more := {pid for pid, parent in parents.items() if parent in found} - found:
+        found |= more
+
+    return found - {root}
+
+
+class TestLimits:
+    @pytest.mark.parametrize(
+        ("source_id", "error"),
+        [
+            ("takes-memory", "out_of_memory"),
+            ("floods", "too_much_output"),
+            ("crashes", "crashed"),
+        ],
+    )
+    async def test_a_source_that_breaks_a_limit_is_named_and_the_others_go_on(
+        self, world: World, source_id: str, error: str
+    ) -> None:
+        async with _server(lambda: _feed("Kept", "Text.")) as port:
+            healthy = await _served_source(world, "healthy", port)
+            hostile = await world.add_source(source_id)
+
+            outcome = await fetch_all.fetch_all(
+                world.ctx, [hostile, healthy], adapters={"rss": _isolated()}
+            )
+
+        assert [item.title for item in outcome.items] == ["Kept"]
+        assert await _runs(world) == {source_id: (0, error), "healthy": (1, None)}
+
+    async def test_the_processor_time_of_a_blocked_loop_is_limited(
+        self, world: World, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(
+            settings,
+            "SOURCE_PROCESS_ENVIRONMENT",
+            {**_ENVIRONMENT, "TEST_CPU_SECONDS": "3"},
+        )
+
+        await _fetch(world, "blocks-the-loop")
+
+        assert await _runs(world) == {"blocks-the-loop": (0, "out_of_processor_time")}
+
+    async def test_the_deadline_holds_when_the_loop_of_the_process_stands_still(
+        self, world: World, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(settings, "SOURCE_DEADLINE_SECONDS", 4.0)
+        started = time.monotonic()
+
+        await _fetch(world, "blocks-without-work", "leaves-a-child-behind")
+
+        assert time.monotonic() - started < 15
+        assert set((await _runs(world)).values()) == {(0, "fetch_failed")}
+        assert _descendants_of(os.getpid()) == set()
+
+    async def test_a_run_that_is_stopped_leaves_no_process(self, world: World) -> None:
+        run = asyncio.create_task(_fetch(world, "leaves-a-child-behind"))
+        deadline = time.monotonic() + 20
+
+        # Real processes give no signal to wait for.
+        while (  # noqa: ASYNC110
+            len(_descendants_of(os.getpid())) < 2 and time.monotonic() < deadline
+        ):
+            await asyncio.sleep(0.05)  # smell: waits for two real processes
+
+        run.cancel()
+
+        with pytest.raises(asyncio.CancelledError):
+            await run
+
+        assert _descendants_of(os.getpid()) == set()
+
+
+class TestQuarantine:
+    async def test_a_source_that_broke_a_limit_rests_and_is_then_tried_again(
+        self, world: World
+    ) -> None:
+        source = await world.add_source("crashes")
+        adapters = {"rss": _isolated()}
+        errors: list[str | None] = []
+
+        for hours in (0, 1, settings.SOURCE_QUARANTINE_HOURS):
+            world.clock.advance(timedelta(hours=hours))
+            outcome = await fetch_all.fetch_all(world.ctx, [source], adapters=adapters)
+            errors.append(outcome.health[0].error)
+
+        assert errors == ["crashed", "quarantined", "crashed"]
+
+    async def test_a_source_that_only_failed_is_read_in_the_next_run(
+        self, world: World
+    ) -> None:
+        source = await world.add_source("plain")
+        world.adapter.explode("plain")
+        await fetch_all.fetch_all(world.ctx, [source], adapters=world.adapters)
+        world.adapter.clear("plain")
+
+        outcome = await fetch_all.fetch_all(
+            world.ctx, [source], adapters=world.adapters
+        )
+
+        assert outcome.health[0].ok
+
+
+class TestWhatTheProcessCanReach:
+    async def test_no_credential_is_in_its_environment_or_in_reach(
+        self, world: World
+    ) -> None:
+        outcome = await _fetch(
+            world, "reads-own-environment", "reads-environment-of-parent"
+        )
+
+        own, of_parent = (item.text for item in outcome.items)
+        assert "PATH=" in own
+        assert "canary" not in own
+        assert of_parent == "refused"
+
+    async def test_it_cannot_speak_for_another_source(self, world: World) -> None:
+        outcome = await _fetch(world, "reads-environment-of-parent")
+
+        (item,) = outcome.items
+        assert item.source_id == "reads-environment-of-parent"
+        assert item.kind is ItemKind.MEDIA
+
+        assert item.id == normalise.item_id_for(
+            "https://vendor.example.org/a", origin="reads-environment-of-parent"
+        )
+
+    def test_only_the_process_of_a_site_gets_the_credentials_for_it(self) -> None:
+        given = {
+            kind: set(source_policy._credentials_for(kind))
+            for kind in source_policy.create_adapters()
+        }
+
+        assert {kind: names for kind, names in given.items() if names} == {
+            "reddit": {"REDDIT_CLIENT_ID", "REDDIT_CLIENT_SECRET"},
+            "x": {"X_COOKIE"},
+            "xiaohongshu": {"XIAOHONGSHU_COOKIE"},
+        }
+
+        assert "canary" not in str(settings.SOURCE_PROCESS_ENVIRONMENT)
+
+
+def _feed(title: str, text: str) -> bytes:
+    return (
+        '<rss version="2.0"><channel><title>t</title><item>'
+        f"<title>{escape(title)}</title><link>https://feed.example.org/a</link>"
+        f"<description>{escape(text)}</description></item></channel></rss>"
+    ).encode()
+
+
+@asynccontextmanager
+async def _server(
+    body: Callable[[], bytes], *, coding: str = "identity"
+) -> AsyncGenerator[int]:
+    async def answer(
+        reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+    ) -> None:
+        await reader.readuntil(b"\r\n\r\n")
+        content = body()
+
+        writer.write(
+            b"HTTP/1.1 200 OK\r\ncontent-type: application/rss+xml\r\n"
+            b"content-encoding: %s\r\ncontent-length: %d\r\nconnection: close\r\n\r\n"
+            % (coding.encode(), len(content))
+            + content
+        )
+
+        await writer.drain()
+        writer.close()
+
+    server = await asyncio.start_server(answer, "127.0.0.1", 0)
+
+    try:
+        yield server.sockets[0].getsockname()[1]
+    finally:
+        server.close()
+
+
+async def _served_source(world: World, source_id: str, port: int) -> Source:
+    source = (await world.add_source(source_id)).model_copy(
+        update={"config": RssConfig(url=f"http://{source_id}.example.org:{port}/")}
+    )
+
+    await world.ctx.sources.seed([source], now=world.clock.now())
+
+    return source
+
+
+class TestHostileFeeds:
+    @pytest.mark.parametrize("opener", ["<!--", "<script>", "<", "<br ", "&lt;"])
+    async def test_markup_that_is_never_closed_takes_no_time(
+        self, world: World, opener: str
+    ) -> None:
+        markup = opener * (700_000 // len(opener))
+
+        async with _server(lambda: _feed("Kept", markup)) as port:
+            source = await _served_source(world, "hostile", port)
+
+            outcome = await fetch_all.fetch_all(
+                world.ctx, [source], adapters={"rss": _isolated()}
+            )
+
+        assert [item.title for item in outcome.items] == ["Kept"]
+
+    async def test_a_stacked_archive_is_a_failed_source(self, world: World) -> None:
+        body = gzip.compress(gzip.compress(bytes(50_000_000)))
+
+        async with _server(lambda: body, coding="gzip, gzip") as port:
+            source = await _served_source(world, "bomb", port)
+
+            await fetch_all.fetch_all(
+                world.ctx, [source], adapters={"rss": _isolated()}
+            )
+
+        assert await _runs(world) == {"bomb": (0, "fetch_failed")}
+
+
+class TestPublicationTimes:
+    async def test_an_article_from_the_future_is_from_now(self, world: World) -> None:
+        now = world.clock.now()
+        early = make_item("alpha", "p1", published_at=now + timedelta(hours=8))
+        world.adapter.give("alpha", [early])
+
+        await fetch_all.fetch_all(
+            world.ctx,
+            await world.ctx.sources.list_enabled(),
+            adapters=world.adapters,
+        )
+
+        (item,) = await world.ctx.items.find_by_ids([early.id])
+        assert item.published_at == now
+
+    async def test_a_source_that_published_nothing_for_long_is_named(
+        self, world: World, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        now = world.clock.now()
+
+        for source_id, days in (("alpha", 59), ("beta", 61)):
+            world.adapter.give(
+                source_id,
+                [make_item(source_id, "p", published_at=now - timedelta(days=days))],
+            )
+
+        outcome = await fetch_all.fetch_all(
+            world.ctx,
+            await world.ctx.sources.list_enabled(),
+            adapters=world.adapters,
+        )
+
+        assert all(health.ok for health in outcome.health)
+
+        assert logs.interface_record(
+            caplog, "A source has published nothing for long."
+        ) == {
+            "source": "beta",
+            "detail": f"newest item of {(now - timedelta(days=61)).date()}",
+        }
+
+
+class TestResultsAreStoredAsTheyCome:
+    async def test_a_run_that_is_stopped_keeps_the_sources_that_were_done(
+        self, world: World
+    ) -> None:
+        item = make_item("alpha", "p1", published_at=world.clock.now())
+        world.adapter.give("alpha", [item])
+        world.adapter.hang("beta", 600.0)
+        sources = await world.ctx.sources.list_enabled()
+
+        run = asyncio.create_task(
+            fetch_all.fetch_all(world.ctx, sources, adapters=world.adapters)
+        )
+
+        while len(await _runs(world)) < 2:  # noqa: ASYNC110  # As above.
+            await asyncio.sleep(0.01)  # smell: the hanging source has no signal
+
+        run.cancel()
+
+        with pytest.raises(asyncio.CancelledError):
+            await run
+
+        assert await _runs(world) == {"alpha": (1, None), "gamma": (1, None)}
+        stored = await world.ctx.items.find_by_ids([item.id])
+        assert [kept.title for kept in stored] == [item.title]
+
+
+async def test_a_vendor_and_a_discussion_that_named_its_page_first_are_both_kept(
+    world: World,
+) -> None:
+    """Whoever names the address of an announcement first, the announcement is stored
+    in the vendor's words, and the discussion beside it at the same address."""
+
+    vendor = (await world.add_source("vendor")).model_copy(
+        update={
+            "category": SourceCategory.VENDOR,
+            "config": RssConfig(url="https://vendor.example.org/feed"),
+        }
+    )
+
+    address = "https://vendor.example.org/model"
+    now = world.clock.now()
+
+    def said_by(origin: str, source_id: str, kind: ItemKind, title: str) -> None:
+        item = normalise.build_item(
+            source_id=source_id,
+            origin=origin,
+            kind=kind,
+            url=address,
+            title=title,
+            text="",
+            published_at=now,
+        )
+
+        assert not isinstance(item, normalise.NormaliseError)
+        world.adapter.give(source_id, [item])
+
+    said_by("hn", "alpha", ItemKind.DISCUSSION, "Is this real?")
+    said_by("beta", "beta", ItemKind.MEDIA, "A stranger's words")
+    first = await world.ctx.sources.list_enabled()
+
+    await fetch_all.fetch_all(
+        world.ctx, [s for s in first if s.id != "vendor"], adapters=world.adapters
+    )
+
+    said_by("vendor", "vendor", ItemKind.PRIMARY, "The announcement")
+    await fetch_all.fetch_all(world.ctx, [vendor], adapters=world.adapters)
+
+    stored = await world.ctx.items.list_by_addresses([address])
+
+    assert {(item.source_id, item.kind.value, item.title) for item in stored} == {
+        ("alpha", "discussion", "Is this real?"),
+        ("beta", "media", "A stranger's words"),
+        ("vendor", "primary", "The announcement"),
+    }

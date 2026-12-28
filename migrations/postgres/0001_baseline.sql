@@ -23,7 +23,8 @@ CREATE TABLE sources (
   id TEXT COLLATE "C" NOT NULL PRIMARY KEY,
   name TEXT COLLATE "C" NOT NULL,
   kind TEXT COLLATE "C" NOT NULL
-    CHECK (kind IN ('rss', 'hn', 'reddit', 'bluesky', 'youtube', 'xiaohongshu', 'x')),
+    CHECK (kind IN ('rss', 'hn', 'reddit', 'bluesky', 'youtube', 'xiaohongshu', 'x',
+      'sitemap')),
   category TEXT COLLATE "C" NOT NULL
     CHECK (category IN ('media', 'vendor', 'author', 'community', 'paper')),
   language TEXT COLLATE "C" NOT NULL CHECK (language IN ('en', 'zh', 'other')),
@@ -90,6 +91,7 @@ CREATE TABLE items (
   event_id TEXT COLLATE "C" REFERENCES events (id)
 );
 CREATE INDEX items_published ON items (published_at);
+CREATE INDEX items_address ON items (canonical_url);
 CREATE INDEX items_event ON items (event_id);
 CREATE INDEX items_source ON items (source_id, published_at);
 

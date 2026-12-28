@@ -129,7 +129,8 @@ async def _scenario(modes: tuple[str, ...], deadline: float) -> None:
     )
 
     rows = await world.database.fetch_all(
-        "SELECT source_id, ok, error, detail, item_count FROM source_runs ORDER BY id"
+        "SELECT source_id, ok, error, detail, item_count FROM source_runs "
+        "ORDER BY source_id"
     )
 
     assert rows == [

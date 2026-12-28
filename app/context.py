@@ -1,20 +1,41 @@
 from abc import ABC
 from abc import abstractmethod
+from typing import TYPE_CHECKING
 from typing import Protocol
+from typing import override
 
 from app.adapters.browser import ImplementsBrowser
 from app.adapters.clock import ImplementsClock
-from app.adapters.embeddings import ImplementsEmbeddings
 from app.adapters.http import ImplementsHttp
-from app.adapters.llm import ImplementsLlm
 from app.models import Source
 from app.models import SourceItem
 from app.models import SourceKind
-from app.repositories import ImplementsEventRepository
-from app.repositories import ImplementsItemRepository
-from app.repositories import ImplementsSourceRepository
-from app.repositories import ImplementsThreadRepository
 from app.result import OnSuccess
+
+# NOTE: The process that reads one source starts with this module, some fifty times a
+# run. It needs neither the model nor the database, whose packages take most of the time
+# to load, and what is not there cannot be turned against the service.
+if TYPE_CHECKING:
+    from app.adapters.embeddings import ImplementsEmbeddings
+    from app.adapters.llm import ImplementsLlm
+    from app.repositories import ImplementsEventRepository
+    from app.repositories import ImplementsItemRepository
+    from app.repositories import ImplementsSourceRepository
+    from app.repositories import ImplementsThreadRepository
+
+
+class FetchContext(Protocol):
+    """What reading a source takes. It holds for a process that is given nothing else,
+    and a `StageContext` is one too."""
+
+    @property
+    def http(self) -> ImplementsHttp: ...
+
+    @property
+    def browser(self) -> ImplementsBrowser | None: ...
+
+    @property
+    def clock(self) -> ImplementsClock: ...
 
 
 class StageContext(Protocol):
@@ -62,4 +83,15 @@ class ImplementsSourceAdapter(ABC):
     @abstractmethod
     async def fetch(
         self, ctx: StageContext, source: Source
+    ) -> OnSuccess[list[SourceItem]]: ...
+
+
+class ImplementsSourceReader(ImplementsSourceAdapter, ABC):
+    """An adapter that does the reading itself, so it can work in a process of its
+    own (`app/sources/worker.py`)."""
+
+    @override
+    @abstractmethod
+    async def fetch(
+        self, ctx: FetchContext, source: Source
     ) -> OnSuccess[list[SourceItem]]: ...
