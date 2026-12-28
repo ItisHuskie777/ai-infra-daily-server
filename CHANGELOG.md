@@ -50,6 +50,10 @@ Items, digests, feedback and secrets are not taken along.
   stories first, the rest in brief.
 - "More of this" and "less of this" move the weights of the source and the topics. They add no
   words of the headline to the keywords.
+- Items with one address are one event, and the publisher of the address gives its title and text,
+  also when others named it first. One address counts once in the coverage of a story.
+- The pages that an article links to are read in a process without credentials. The content run
+  itself has no client for the web.
 - A keyword is found at the beginning of a word: `rag` no longer finds `storage`.
 
 ### Removed

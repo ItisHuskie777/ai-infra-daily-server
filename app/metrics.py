@@ -39,7 +39,6 @@ STATUSES = tuple(str(status) for status in range(100, 600))
 CONTENT_STAGES = (
     "seed",
     "fetch",
-    "ingest",
     "embed",
     "cluster",
     "threads",

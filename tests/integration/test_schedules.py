@@ -58,6 +58,7 @@ from tests.fakes.llm import SUMMARY
 from tests.fakes.llm import VERDICT
 from tests.fakes.llm import Reply
 from tests.fakes.llm import always
+from tests.fakes.pages import DirectPageReader
 from tests.fakes.world import START
 from tests.fakes.world import World
 from tests.instrumentation import schedules
@@ -449,11 +450,10 @@ def _summarising(failing: str | None = None) -> Scenario[Observation]:
         world.llm.on(SUMMARY, _summary_for(failing))
 
         ctx = ContentContext.create(
-            http=world.http,
+            pages=DirectPageReader(world.http),
             llm=world.llm,
             tokens=TokenCounter(),
             embeddings=world.embeddings,
-            browser=None,
             clock=world.clock,
             ids=world.ids,
             adapters=world.adapters,

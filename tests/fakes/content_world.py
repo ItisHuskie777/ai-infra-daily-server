@@ -33,6 +33,7 @@ from tests.fakes.llm import SCORE_SHEET
 from tests.fakes.llm import SUMMARY
 from tests.fakes.llm import Reply
 from tests.fakes.llm import ScriptedLlm
+from tests.fakes.pages import DirectPageReader
 from tests.fakes.stores import OpenDatabase
 
 # One of every four sections, so an edition of a few events passes the gate.
@@ -113,11 +114,10 @@ class ContentWorld:
         self._item_count = 0
 
         self.ctx = ContentContext.create(
-            http=self.http,
+            pages=DirectPageReader(self.http),
             llm=self.llm,
             tokens=self.tokens,
             embeddings=self.embeddings,
-            browser=None,
             clock=self.clock,
             ids=SequentialIds(name),
             adapters={self.adapter.kind: self.adapter},

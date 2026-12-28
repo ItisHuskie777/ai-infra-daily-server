@@ -29,7 +29,6 @@ from app.models import Source
 from app.models import SourceCategory
 from app.pipeline import cluster
 from app.pipeline import embed
-from app.pipeline import ingest
 from app.pipeline import originals
 from app.pipeline import rank
 from app.pipeline import select
@@ -187,8 +186,6 @@ async def _collect(ctx: ContentContext, run: _Run) -> None:
 
     run.sources_read = len(fetched.health)
     run.sources_failed = sum(not source.ok for source in fetched.health)
-    await run.enter(ContentStage.INGEST)
-    await ingest.store_new_items(ctx, fetched.items)
     await run.enter(ContentStage.EMBED)
     await embed.embed_pending_items(ctx)
     await run.enter(ContentStage.CLUSTER)

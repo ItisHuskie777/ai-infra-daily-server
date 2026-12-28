@@ -1,8 +1,8 @@
 from abc import ABC
 from abc import abstractmethod
+from collections.abc import Sequence
 from typing import TYPE_CHECKING
 from typing import Protocol
-from typing import override
 
 from app.adapters.browser import ImplementsBrowser
 from app.adapters.clock import ImplementsClock
@@ -22,11 +22,11 @@ if TYPE_CHECKING:
     from app.repositories import ImplementsItemRepository
     from app.repositories import ImplementsSourceRepository
     from app.repositories import ImplementsThreadRepository
+    from app.sources.page import Page
 
 
 class FetchContext(Protocol):
-    """What reading a source takes. It holds for a process that is given nothing else,
-    and a `StageContext` is one too."""
+    """What reading a source takes, in a process that is given nothing else."""
 
     @property
     def http(self) -> ImplementsHttp: ...
@@ -38,21 +38,25 @@ class FetchContext(Protocol):
     def clock(self) -> ImplementsClock: ...
 
 
+class ImplementsPageReader(ABC):
+    @abstractmethod
+    async def read(self, urls: Sequence[str]) -> dict[str, Page]:
+        """By address, without the pages that could not be read."""
+
+
 class StageContext(Protocol):
     """What a stage of the content run may depend on. It has no reader, key, email or
-    digest in it, so a stage written against it cannot reach one."""
+    digest in it, so a stage written against it cannot reach one. Nor has it a client
+    for the web: what strangers wrote is read in other processes."""
 
     @property
-    def http(self) -> ImplementsHttp: ...
+    def pages(self) -> ImplementsPageReader: ...
 
     @property
     def llm(self) -> ImplementsLlm: ...
 
     @property
     def embeddings(self) -> ImplementsEmbeddings: ...
-
-    @property
-    def browser(self) -> ImplementsBrowser | None: ...
 
     @property
     def clock(self) -> ImplementsClock: ...
@@ -86,11 +90,13 @@ class ImplementsSourceAdapter(ABC):
     ) -> OnSuccess[list[SourceItem]]: ...
 
 
-class ImplementsSourceReader(ImplementsSourceAdapter, ABC):
-    """An adapter that does the reading itself, so it can work in a process of its
-    own (`app/sources/worker.py`)."""
+class ImplementsSourceReader(ABC):
+    """Does the reading itself, in a process of its own (`app/sources/worker.py`)."""
 
-    @override
+    @property
+    @abstractmethod
+    def kind(self) -> SourceKind: ...
+
     @abstractmethod
     async def fetch(
         self, ctx: FetchContext, source: Source

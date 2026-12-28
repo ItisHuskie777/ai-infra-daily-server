@@ -114,7 +114,20 @@ async def test_what_was_told_has_its_sources_and_the_time_of_its_reports(
                 kind=kind,
                 published_at=at,
                 embedding=_vector(0.5),
+                canonical_url=f"https://{source}.example.org/{item}",
             )
+
+        # Names the address of a report, so it is no other source of the story.
+        await rows.add(
+            store,
+            "items",
+            id=f"{name}-d",
+            event_id=name,
+            source_id="gamma",
+            kind="discussion",
+            published_at=talked,
+            canonical_url="https://alpha.example.org/b",
+        )
 
     (told_event,) = await EventRepository(store, ItemRepository(store)).told_since(
         from_iso(ago(days=7))

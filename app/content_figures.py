@@ -8,7 +8,6 @@ from app.models import Model
 class ContentStage(StrEnum):
     SEED = "seed"
     FETCH = "fetch"
-    INGEST = "ingest"
     EMBED = "embed"
     CLUSTER = "cluster"
     THREADS = "threads"
