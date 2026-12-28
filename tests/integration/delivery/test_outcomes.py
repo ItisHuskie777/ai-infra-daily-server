@@ -1,6 +1,8 @@
 """What becomes of a batch for every answer the provider can give."""
 
 import asyncio
+from collections.abc import Awaitable
+from collections.abc import Callable
 from collections.abc import Sequence
 from datetime import timedelta
 
@@ -16,6 +18,9 @@ from app.delivery import batches
 from app.delivery.digests import DigestLoop
 from app.delivery.sending import Sender
 from app.repositories import EditionControl
+from app.repositories.deliveries import ClaimedDelivery
+from app.repositories.deliveries import DeliveryPins
+from app.repositories.deliveries import DeliveryRepository
 from tests.fakes import delivery
 from tests.fakes.delivery import DeliveryWorld
 from tests.fakes.delivery import PickyEmail
@@ -624,6 +629,67 @@ class TestUnclear:
         assert world.recipients == ["ann"]
 
 
+class TestChangedWhileBuilt:
+    """Between the choice of the stories and the batch, no lock holds the reader or the
+    edition."""
+
+    @staticmethod
+    def _before_storing(
+        monkeypatch: pytest.MonkeyPatch, change: Callable[[], Awaitable[object]]
+    ) -> None:
+        store = DeliveryRepository.store_builds
+        is_changed = False
+
+        async def changing(
+            self: DeliveryRepository,
+            builds: Sequence[tuple[ClaimedDelivery, DeliveryPins]],
+            *,
+            seconds: float,
+        ) -> list[str]:
+            nonlocal is_changed
+
+            if not is_changed:
+                is_changed = True
+                await change()
+
+            return await store(self, builds, seconds=seconds)
+
+        monkeypatch.setattr(DeliveryRepository, "store_builds", changing)
+
+    async def test_a_story_that_is_withdrawn_is_in_no_digest(
+        self, world: DeliveryWorld, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        async def withdraw() -> None:
+            async with world.database.atomic():
+                await EditionControl(world.database).unpublish_event("event-3")
+
+        self._before_storing(monkeypatch, withdraw)
+        await _ready(world, "ann")
+
+        await world.deliver()
+
+        (message,) = world.email.batches.delivered
+        assert ">Story 3<" not in message.html
+        assert ">Story 4<" in message.html
+
+    async def test_an_address_that_was_given_up_gets_no_digest(
+        self, world: DeliveryWorld, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        async def move() -> None:
+            await world.database.execute(
+                "UPDATE users SET email = 'new@example.org' WHERE id = 'ann'"
+            )
+
+        self._before_storing(monkeypatch, move)
+        await _ready(world, "ann")
+        await world.deliver()
+        await world.advance(minutes=10)
+
+        await world.deliver()
+
+        assert world.recipients == ["new"]
+
+
 class TestRefused:
     async def test_halves_find_the_message_at_fault_and_the_others_arrive(
         self, world: DeliveryWorld
@@ -684,6 +750,24 @@ class TestRefused:
 
         assert set(waiting.values()) == {"sending"}
         assert world.recipients == ["ann", "ben"]
+
+    async def test_mail_accepted_long_before_does_not_blame_a_message_that_is_alone(
+        self, world: DeliveryWorld
+    ) -> None:
+        """The key or the domain may have failed since."""
+
+        world.email = PickyEmail("ben")
+        await _ready(world, "ann")
+        loop = DigestLoop(world.context(), asyncio.Event())
+        await delivery.drain(loop)
+        await world.advance(minutes=10)
+        await world.add_user("ben")
+        await world.enqueue()
+
+        await delivery.drain(loop)
+
+        assert world.recipients == ["ann"]
+        assert (await world.delivery("ben"))["state"] == "sending"
 
     async def test_a_repeat_that_is_refused_is_never_divided(
         self, world: DeliveryWorld
