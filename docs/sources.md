@@ -49,6 +49,10 @@ a source gave is stored as soon as it ends.
 | `out_of_memory`, `out_of_processor_time`, `too_much_output`, `crashed` | The process broke a limit or died |
 | `quarantined` | One of the four above happened in the last 6 hours, so the source was not asked |
 
+A source that rests counts as failed for `EDITION_MAX_SOURCE_FAILURE_RATIO`: its news is missing
+from the edition like that of any source that failed. If a fault of the service itself made many
+sources rest, they are read again 6 hours after the last failure.
+
 A source that answers and whose newest item is more than 60 days old stays healthy. Its
 `detail` names the day of that item, and the log has a warning, since a feed that moved often
 goes on answering.

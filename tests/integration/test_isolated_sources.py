@@ -175,6 +175,8 @@ class TestQuarantine:
             world.clock.advance(timedelta(hours=hours))
             outcome = await fetch_all.fetch_all(world.ctx, [source], adapters=adapters)
             errors.append(outcome.health[0].error)
+            # The gate of an edition counts the sources that are not well.
+            assert not outcome.health[0].ok
 
         assert errors == ["crashed", "quarantined", "crashed"]
 
