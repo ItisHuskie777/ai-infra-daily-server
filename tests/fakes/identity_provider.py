@@ -264,8 +264,8 @@ class FakeIdentityProvider:
         self.issued.append(token)
 
         return 200, {
-            "access_token": "access-token-that-is-never-read",
-            "refresh_token": "refresh-token-that-is-never-read",
+            "access_token": "never-read-1",
+            "refresh_token": "never-read-2",
             "token_type": "Bearer",
             "id_token": token,
         }
