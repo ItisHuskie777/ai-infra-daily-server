@@ -379,6 +379,44 @@ async def test_repeats_and_an_operator_and_leaving_readers_double_nothing(
     assert set((await world.states()).values()) <= {"sent", "unknown", "cancelled"}
 
 
+@pytest.mark.parametrize("is_repeat", [False, True], ids=["half", "repeat"])
+async def test_a_batch_waits_for_a_reader_who_is_being_changed(
+    world: DeliveryWorld, *, is_repeat: bool
+) -> None:
+    """Nobody can say yet whether they stay, so the digest is neither sent nor ended."""
+
+    world.email = delivery.PickyEmail(*([] if is_repeat else ["ben"]))
+    await world.add_user("ann")
+    await world.add_user("ben")
+    await world.add_edition()
+    await world.enqueue()
+
+    if is_repeat:
+        world.email.batches.script(EmailError.TRANSIENT)
+
+    loop = DigestLoop(world.context(), asyncio.Event())
+    await loop.step()
+    await loop.finish()
+    await world.advance(minutes=1)
+    asked = len(world.email.batches.attempts)
+    other = world.rival("web")
+
+    async with other.database.atomic():
+        await other.database.execute(
+            "UPDATE users SET canary = canary WHERE id = 'ann'"
+        )
+        await delivery.drain(loop)
+        during = await world.delivery("ann")
+
+    assert during["state"] == "sending"
+    assert len(world.email.batches.attempts) == asked
+
+    await world.advance(minutes=2)
+    await delivery.drain(loop)
+
+    assert "ann" in world.recipients
+
+
 async def test_a_hold_and_a_batch_never_pass_each_other(world: DeliveryWorld) -> None:
     await world.add_users(60)
     await world.add_edition("old", age=timedelta(hours=2), first=50)
