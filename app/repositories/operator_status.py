@@ -4,6 +4,7 @@ from app.adapters.database import ImplementsDatabase
 from app.adapters.database import Row
 from app.models import Model
 from app.repositories._common import from_iso
+from app.timestamps import readable
 
 _NEWEST_EDITIONS = 5
 _NEWEST_RUNS = 5
@@ -16,7 +17,8 @@ class EditionLine(Model):
     id: str
     state: str
     created_at: datetime
-    released_at: datetime | None
+    # As it is stored, when it is no time that can be read.
+    released_at: datetime | str | None
     entry_count: int
 
 
@@ -104,7 +106,9 @@ class OperatorStatusRepository:
                 id=str(row["id"]),
                 state=str(row["state"]),
                 created_at=from_iso(row["created_at"]),
-                released_at=_time(row["released_at"]),
+                released_at=None
+                if row["released_at"] is None
+                else readable(row["released_at"]) or str(row["released_at"]),
                 entry_count=int(str(row["entry_count"])),
             )
             for row in rows
