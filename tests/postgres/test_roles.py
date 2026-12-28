@@ -276,7 +276,7 @@ class TestPublishing:
         return content
 
     @pytest.mark.parametrize(
-        ("asked", "held"), [(0, 1800), (-9e9, 1800), (1800, 1800), (7200, 7200)]
+        ("asked", "held"), [(0, 600), (-9e9, 600), (1800, 1800), (7200, 7200)]
     )
     async def test_the_hold_is_never_shorter_than_the_rule(
         self, asked: float, held: int, content: PostgresDatabase

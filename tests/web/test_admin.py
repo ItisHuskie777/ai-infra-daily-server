@@ -539,7 +539,7 @@ class TestRules:
             {
                 "actor": "ops",
                 "action": "editions.min-hold",
-                "detail_json": '{"minutes":60,"before":30}',
+                "detail_json": '{"minutes":60,"before":10}',
             }
         ]
 
@@ -548,7 +548,7 @@ class TestRules:
         self, site: Site, minutes: int
     ) -> None:
         assert await _run(site, f"editions min-hold --minutes={minutes}") == 1
-        assert await site.value("SELECT min_hold_seconds FROM edition_rules") == 1800
+        assert await site.value("SELECT min_hold_seconds FROM edition_rules") == 600
         assert await _audit(site) == []
 
 

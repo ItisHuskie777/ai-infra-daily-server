@@ -176,12 +176,13 @@ CREATE TABLE edition_pairs (
 );
 
 -- One row: what the content run cannot change about its own editions. Readers other than
--- the canaries wait at least this long for one, however the run is configured.
+-- the canaries wait at least this long for one, however the run is configured. The run
+-- asks for longer (`CANARY_HOLD_MINUTES`); this is the wait for an edition that is late.
 CREATE TABLE edition_rules (
   id TEXT COLLATE "C" NOT NULL PRIMARY KEY CHECK (id = 'current'),
   min_hold_seconds INTEGER NOT NULL CHECK (min_hold_seconds >= 0)
 );
-INSERT INTO edition_rules (id, min_hold_seconds) VALUES ('current', 1800);
+INSERT INTO edition_rules (id, min_hold_seconds) VALUES ('current', 600);
 
 CREATE TABLE runs (
   id TEXT COLLATE "C" NOT NULL PRIMARY KEY,

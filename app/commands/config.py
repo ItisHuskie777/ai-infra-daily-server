@@ -64,7 +64,7 @@ async def _look_at(database: ImplementsDatabase, checked: list[Command]) -> list
     if "content" in checked:
         least = await EditionRulesRepository(database).min_hold()
 
-        if least != timedelta(minutes=settings.CANARY_HOLD_MINUTES):
+        if least > timedelta(minutes=settings.CANARY_HOLD_MINUTES):
             problems.append(
                 f"the database holds an edition for {least / _MINUTE:g} minutes at "
                 f"least, and CANARY_HOLD_MINUTES is {settings.CANARY_HOLD_MINUTES}; "

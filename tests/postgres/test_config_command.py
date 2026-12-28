@@ -60,7 +60,7 @@ async def test_a_schema_of_another_release_is_reported(
     assert "the schema has version 100" in capsys.readouterr().out
 
 
-async def test_a_hold_that_is_not_the_rule_of_the_database_is_reported(
+async def test_a_hold_below_the_least_of_the_database_is_reported(
     url: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     await stores.migrate(PostgresDatabase(url))
@@ -71,11 +71,12 @@ async def test_a_hold_that_is_not_the_rule_of_the_database_is_reported(
 
         return "database: ok" in capsys.readouterr().out
 
+    # The least is 600 seconds at first, and the setting 30 minutes.
     assert await database_is_ready()
 
-    for minutes in (0, 60):
+    for minutes, is_ready in ((9, False), (10, True), (60, True)):
         monkeypatch.setattr(settings, "CANARY_HOLD_MINUTES", minutes)
-        assert not await database_is_ready()
+        assert await database_is_ready() == is_ready
 
-    await stores.run(url, "UPDATE edition_rules SET min_hold_seconds = 3600")
-    assert await database_is_ready()
+    await stores.run(url, "UPDATE edition_rules SET min_hold_seconds = 3601")
+    assert not await database_is_ready()

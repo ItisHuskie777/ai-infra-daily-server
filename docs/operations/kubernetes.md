@@ -126,7 +126,7 @@ the service goes on meanwhile. If it gives up, find the long transaction and app
 The check runs `aid config check --database` for each command with the image, the settings, the
 secrets and the database role that the rollout is going to use. It reports what is missing, names that
 are nearly a setting, values from the examples of this repository, a schema that does not fit, a
-missing synchronous standby, and a `CANARY_HOLD_MINUTES` that is not the hold of the database. Do
+missing synchronous standby, and a `CANARY_HOLD_MINUTES` below the least hold of the database. Do
 not go on while a line says `not ready`.
 
 The delivery workers are stopped before the new ones start (`Recreate`), because both
@@ -176,9 +176,10 @@ can still be set by `POST /internal/flags` on the internal port of the API, with
 `OPERATOR_TOKENS`.
 
 How long an edition is held for the readers who are no canaries is a rule in the database as well, so
-that a content run that somebody else controls cannot shorten it. It is 30 minutes after the first
-migration, like the default of `CANARY_HOLD_MINUTES`; the longer of the two counts. Leave the setting
-alone for the first installation. To change both later, begin with the rule:
+that a content run that somebody else controls cannot go below it. The rule is 10 minutes after the
+first migration and `CANARY_HOLD_MINUTES` is 30; the longer of the two counts. Only when the edition
+before is stale do all readers get a new one as soon as the rule allows. A longer rule gives the
+canary readers more time to report a fault and makes the digests of such a morning later. To change it:
 
 ```bash
 kubectl -n ai-infra-daily exec deploy/aid-operator -- \

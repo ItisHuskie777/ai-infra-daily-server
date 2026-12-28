@@ -88,9 +88,8 @@ request to the provider:
    95 kB, the stories that matter least to the reader are left out and not stored, so they can
    come the next day. The text of each story is cleaned again here, and rendered once for all
    readers. When the newest released edition is stale, one that is still held for the canary
-   readers is used from ten minutes after its publication on, but not before the least hold in
-   `edition_rules`. That is 30 minutes at first, so an operator has to lower it before a late
-   edition comes sooner.
+   readers is used after the least hold in `edition_rules`, which is ten minutes unless an
+   operator makes it longer.
 3. **Send.** Up to 100 messages go to the provider under one idempotency key. The bytes are
    stored first, so a batch whose answer was lost is repeated as it was and the provider
    sends it once. A reader who has left since is taken out of the repeat, and a batch with a
