@@ -368,6 +368,7 @@ CREATE TABLE outbox (
   state TEXT NOT NULL
     CHECK (state IN ('queued', 'sending', 'sent', 'failed')),
   attempts INTEGER NOT NULL DEFAULT 0,
+  refusals INTEGER NOT NULL DEFAULT 0,
   claim_epoch INTEGER NOT NULL DEFAULT 0,
   claimed_by TEXT,
   available_at TEXT NOT NULL,
@@ -376,7 +377,7 @@ CREATE TABLE outbox (
   created_at TEXT NOT NULL,
   sent_at TEXT
 );
-CREATE INDEX outbox_open ON outbox (available_at)
+CREATE INDEX outbox_open ON outbox (refusals, available_at)
   WHERE state IN ('queued', 'sending');
 CREATE INDEX outbox_user ON outbox (user_id);
 

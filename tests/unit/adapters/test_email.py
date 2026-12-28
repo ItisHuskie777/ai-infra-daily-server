@@ -135,6 +135,19 @@ class TestResendBatch:
             for index in range(2)
         ]
 
+    async def test_the_address_for_answers_is_the_field_the_provider_documents(
+        self,
+    ) -> None:
+        http = TableHttp()
+        http.serve(BATCH_ENDPOINT, '{"data": [{"id": "m-0"}]}')
+        message = MESSAGES[0].model_copy(update={"reply_to": "help@example.org"})
+
+        await adapter(http).send_batch([message], idempotency_key="b1")
+
+        ((_, payload, _),) = http.posts
+        assert isinstance(payload, list)
+        assert payload[0]["reply_to"] == "help@example.org"
+
     @pytest.mark.parametrize(
         "body", ["", "<html>", "{}", '{"data": []}', '{"data": [{"id": "m-0"}]}']
     )

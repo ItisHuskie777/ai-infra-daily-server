@@ -21,6 +21,8 @@ by the mail provider for each domain.
       `dkim=pass` and `dmarc=pass` in `Authentication-Results`.
 - [ ] The headers of that digest have `List-Unsubscribe` and `List-Unsubscribe-Post`, and
       the button of the mail client unsubscribes.
+- [ ] An answer to that digest and one to a login mail arrive at `SUPPORT_EMAIL`, the address in
+      `Reply-To`, and somebody reads them. Nothing has to arrive at the two senders.
 - [ ] Both sending domains are verified in
       [Google Postmaster Tools](https://postmaster.google.com), and somebody looks at the spam rate
       there. Gmail sends no complaint to the provider, so neither the webhook nor the automatic
@@ -58,18 +60,26 @@ to [increase slowly](https://support.google.com/a/answer/81126).
 
 | Day | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Cap | 150 | 250 | 400 | 700 | 1,000 | 1,500 | 2,000 | 2,800 | 4,000 |
+| `DELIVERY_DAILY_CAP` | 150 | 250 | 400 | 700 | 1,000 | 1,500 | 2,000 | 2,800 | 4,000 |
+| `DIGEST_SENDS_PER_SECOND` | 0.09 | 0.14 | 0.23 | 0.39 | 0.56 | 0.84 | 1.2 | 1.6 | 2.3 |
 
 | Day | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Cap | 5,000 | 7,500 | 11,000 | 16,000 | 23,000 | 32,000 | 42,000 | 50,000 |
+| `DELIVERY_DAILY_CAP` | 5,000 | 7,500 | 11,000 | 16,000 | 23,000 | 32,000 | 42,000 | 50,000 |
+| `DIGEST_SENDS_PER_SECOND` | 2.8 | 4.2 | 6.2 | 8.9 | 13 | 18 | 24 | 28 |
 
 - A day counts only if digests went out on it. After a day with too many bounces or complaints, stay
   at the last good cap for some days.
-- The provider also spreads the mails of a day over its hours, 50 in an hour on day 4. This service
-  sends all of them at the delivery hour. Lower `EMAIL_SENDS_PER_SECOND` to spread them within
-  `DELIVERY_CUTOFF_HOURS`: 0.1 is 360 in an hour. Account mail shares that rate, so login mail
-  waits longer too.
+- Set both values each day. The second row is the cap divided by 1,800 and rounded up, so the digests
+  of the day take half an hour even if all are due in the same hour. That keeps the 45 minutes and
+  stays below the 20 minutes of `AidDigestsWaiting`, which a much lower value would not. After day 17
+  set it to 0.
+- `EMAIL_SENDS_PER_SECOND` stays what the provider agreed to. It is the limit of the login mails
+  too, and their links work for 15 minutes. From day 17 on it has to be at least 32, because the
+  digests get nine tenths of it.
+- The provider spreads the mails of a day over its hours, 50 in an hour on day 4. This service sends
+  them within the half hour, because a digest has 45 minutes. If the provider insists, invite readers
+  with different delivery hours, or take more days.
 - A domain that has sent mail like this for months can start higher; the same page has the numbers.
 - Invite no more people than the cap of the day. Above 5,000 mails a day, Gmail, Yahoo and
   Outlook.com ask for SPF, DKIM, DMARC and the unsubscribe button, which the gate above covers.

@@ -20,6 +20,21 @@ def test_the_workers_and_the_two_kinds_of_mail_divide_the_rate(
     assert outbox.mails_per_second() == pytest.approx(1)
 
 
+@pytest.mark.parametrize(
+    ("own", "expected"), [(0.0, 9), (2.0, 0.5), (36.0, 9), (500.0, 9)]
+)
+def test_the_warm_up_slows_the_digests_and_no_account_mail(
+    monkeypatch: pytest.MonkeyPatch, own: float, expected: float
+) -> None:
+    monkeypatch.setattr(settings, "EMAIL_SENDS_PER_SECOND", 40.0)
+    monkeypatch.setattr(settings, "DIGEST_SENDS_PER_SECOND", own)
+    monkeypatch.setattr(settings, "TRANSACTIONAL_SHARE", 0.1)
+    monkeypatch.setattr(settings, "DELIVERY_WORKERS", 4)
+
+    assert digests.digests_per_second() == pytest.approx(expected)
+    assert outbox.mails_per_second() == pytest.approx(1)
+
+
 def test_the_workers_divide_the_requests_and_save_none_up() -> None:
     budget = pace.request_budget(per_second=10, workers=4, now=0)
 

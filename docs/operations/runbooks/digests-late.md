@@ -43,9 +43,9 @@ last ten minutes the queue will not be empty in time. A queue that is only slow 
 [warm-up](../rollout.md#stages), raises nothing while it is fast enough.
 
 - Compare what is sent per second with the rate: `EMAIL_SENDS_PER_SECOND` less
-  `TRANSACTIONAL_SHARE`, or a lower limit for digests if one is set. If they are equal, the queue is only long. It will be empty after
-  open deliveries divided by that rate; if that is too late, the provider has to agree to a
-  higher rate before the setting is raised.
+  `TRANSACTIONAL_SHARE`, or `DIGEST_SENDS_PER_SECOND` if that is set and lower. If they are equal,
+  the queue is only long. It will be empty after open deliveries divided by that rate; if
+  that is too late, the provider has to agree to a higher rate before the setting is raised.
 - If less is sent, look at whether both workers run and tick
   ([below](#a-worker-is-stalled-or-gone)), whether `replicas` equals `DELIVERY_WORKERS`, and
   how long a batch takes at the provider.

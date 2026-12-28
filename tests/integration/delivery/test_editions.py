@@ -360,12 +360,22 @@ class TestEventWithdrawal:
 
 
 class TestViews:
+    @pytest.mark.parametrize(
+        "view_json",
+        [
+            "{}",
+            # Half a character, which no mail could carry.
+            '{"title": "\\ud800", "summary": "s", "language": "en", '
+            '"url": "https://example.org/1", "domain": "example.org"}',
+        ],
+        ids=["empty", "surrogate"],
+    )
     async def test_an_edition_that_cannot_be_read_is_passed_over(
-        self, world: DeliveryWorld, caplog: pytest.LogCaptureFixture
+        self, world: DeliveryWorld, caplog: pytest.LogCaptureFixture, view_json: str
     ) -> None:
         await world.add_users(2)
         await world.add_edition("old", age=timedelta(hours=2), first=50)
-        await world.add_edition("bad", view_json="{}")
+        await world.add_edition("bad", view_json=view_json)
 
         await world.morning()
 

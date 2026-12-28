@@ -162,8 +162,11 @@ def _is_domain(domain: str) -> bool:
 
 
 def _is_local_part(local: str) -> bool:
+    # NOTE: A domain has an ASCII form and this has none. Few providers take another
+    # one, and a stranger could have them refuse mail after mail of ours.
     return (
-        0 < len(local.encode()) <= _MAX_LOCAL_LENGTH
+        local.isascii()
+        and 0 < len(local) <= _MAX_LOCAL_LENGTH
         and _SPECIALS.isdisjoint(local)
         and "" not in local.split(".")
     )

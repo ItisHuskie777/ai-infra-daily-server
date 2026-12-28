@@ -78,6 +78,29 @@ class TestBreaker:
         assert breaker.is_open(now=141)
         assert not breaker.is_open(now=142)
 
+    @pytest.mark.parametrize("kind", ["failed", "throttled", "stopped"])
+    def test_no_answer_of_the_provider_closes_it_for_hours(self, kind: str) -> None:
+        breaker = Breaker()
+
+        waits = {
+            "failed": lambda: breaker.failed(now=0, asked_at=0, wait=36_000),
+            "throttled": lambda: breaker.throttled(now=0, asked_at=0, wait=36_000),
+            "stopped": lambda: breaker.stopped(now=0, wait=36_000),
+        }
+
+        assert waits[kind]() == 300
+        assert not breaker.is_open(now=300)
+
+    def test_a_short_wait_does_not_end_a_longer_one(self) -> None:
+        """Requests that were under way when it stopped are answered after it."""
+
+        breaker = Breaker()
+        breaker.stopped(now=0)
+
+        breaker.throttled(now=1, asked_at=0, wait=1)
+
+        assert breaker.seconds_open(now=10) == 290
+
     def test_too_many_requests_pause_all_of_them_and_nothing_is_probed(self) -> None:
         breaker = Breaker()
 

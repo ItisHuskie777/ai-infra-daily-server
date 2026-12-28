@@ -94,6 +94,11 @@ _UNDOCUMENTED_ERRORS: Mapping[int, EmailError] = {
 _FAULTY_REQUEST = frozenset({400, 422})
 
 
+# Asks Exchange not to answer for somebody who is away
+# (https://learn.microsoft.com/openspecs/exchange_server_protocols/ms-oxcmail).
+NO_AUTOMATIC_ANSWER = ("X-Auto-Response-Suppress", "OOF, AutoReply")
+
+
 class EmailMessage(Model):
     """One message with everything the provider needs, the sender included, since the
     digest and the login mail have different ones. Equal messages give equal bytes on
@@ -104,6 +109,7 @@ class EmailMessage(Model):
     subject: str
     html: str
     text: str
+    reply_to: str = ""
     headers: tuple[tuple[str, str], ...] = ()
 
 
@@ -167,6 +173,9 @@ def _payload(message: EmailMessage) -> dict[str, object]:
         "html": message.html,
         "text": message.text,
     }
+
+    if message.reply_to:
+        payload["reply_to"] = message.reply_to
 
     if message.headers:
         payload["headers"] = dict(message.headers)

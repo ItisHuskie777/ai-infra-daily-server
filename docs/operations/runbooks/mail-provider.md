@@ -110,6 +110,9 @@ Alert `AidProviderRefusesAccess`. Waiting does not mend this.
   them, or the key is malformed. The log line `The provider refuses every batch; sending stops
   for a while.` has its `code`. Nobody is suppressed, and the digests wait until their cutoff.
   If the key and the domain are right, look for a fault in what a release sends.
+  With the log line `The provider refuses every account mail; they wait.` it was 20 login mails, and
+  sending goes on. If other login mails arrive, somebody asks for mail to addresses that the provider
+  does not take.
 - `quota`: the plan's volume is used up. Somebody with access to billing has to raise it.
   Login mail counts too, so nobody can sign in until then.
 

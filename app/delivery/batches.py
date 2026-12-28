@@ -294,6 +294,47 @@ def _addressed(
     )
 
 
+@dataclass(frozen=True, slots=True)
+class _Standing:
+    """What is true of a stored batch while its rows are locked."""
+
+    is_published: bool
+    # The edition or a story in the batch was taken back.
+    is_withdrawn: bool
+    verdict: _Verdict
+
+
+async def _lock_and_judge(
+    ctx: DeliveryContext,
+    batch: SendBatch,
+    members: Sequence[BatchMember],
+    *,
+    now: datetime,
+) -> _Standing | None:
+    """Within the transaction of the caller. The order of the locks is that of every
+    other step: edition, readers, batch. None when the batch is no longer held."""
+
+    edition_id = members[0].pins.edition_id
+    is_published = await ctx.editions.lock_published(edition_id)
+    unpublished = await ctx.editions.unpublished_events(edition_id)
+
+    verdict = await _judge(
+        ctx,
+        {member.user_id: member.email for member in members if member.email},
+        now=now,
+        batch_id=batch.id,
+    )
+
+    if not await ctx.batches.lock(batch):
+        return None
+
+    return _Standing(
+        is_published=is_published,
+        is_withdrawn=not is_published or _holds_any(members, unpublished),
+        verdict=verdict,
+    )
+
+
 async def _still_wanted(
     ctx: DeliveryContext,
     batch: SendBatch,
@@ -310,27 +351,20 @@ async def _still_wanted(
         return []
 
     async with ctx.database.atomic():
-        edition_id = members[0].pins.edition_id
-        is_published = await ctx.editions.lock_published(edition_id)
-        unpublished = await ctx.editions.unpublished_events(edition_id)
+        standing = await _lock_and_judge(ctx, batch, members, now=now)
 
-        verdict = await _judge(
-            ctx,
-            {member.user_id: member.email for member in members if member.email},
-            now=now,
-            batch_id=batch.id,
-        )
-
-        if not await ctx.batches.lock(batch):
+        if standing is None:
             return None
 
-        if not is_published and await ctx.batches.waits_for_a_hold(batch):
+        if not standing.is_published and await ctx.batches.waits_for_a_hold(batch):
             await ctx.batches.release(batch, delay_seconds=_HOLD_SECONDS)
 
             return None
 
-        if not is_published or _holds_any(members, unpublished):
+        if standing.is_withdrawn:
             return []
+
+        verdict = standing.verdict
 
         if _is_any_busy(members, verdict):
             await ctx.batches.release(batch, delay_seconds=_BUSY_SECONDS)
@@ -372,29 +406,18 @@ async def _start_pending(
     and edition are looked at again as for a new batch."""
 
     async with ctx.database.atomic():
-        edition_id = members[0].pins.edition_id
-        is_published = await ctx.editions.lock_published(edition_id)
-        unpublished = await ctx.editions.unpublished_events(edition_id)
+        standing = await _lock_and_judge(ctx, batch, members, now=now)
 
-        verdict = await _judge(
-            ctx,
-            {
-                member.user_id: member.email
-                for member in members
-                if member.email is not None
-            },
-            now=now,
-            batch_id=batch.id,
-        )
-
-        if not await ctx.batches.lock(batch):
+        if standing is None:
             return None
 
-        if not is_published or _holds_any(members, unpublished):
+        if standing.is_withdrawn:
             await ctx.deliveries.leave_batch(batch.id, delay_seconds=0, keep_pins=False)
             await ctx.batches.finish(batch, state="dissolved", error="edition")
 
             return None
+
+        verdict = standing.verdict
 
         if _is_any_busy(members, verdict):
             await ctx.batches.release(batch, delay_seconds=_BUSY_SECONDS)
