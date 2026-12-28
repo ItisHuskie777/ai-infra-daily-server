@@ -770,9 +770,10 @@ class TestPostJson:
 
         client = client_over(lambda _: httpx.Response(200, content=drip()))
 
-        response = await client.post_json(
-            "https://api.example/", {}, timeout_seconds=0.02
-        )
+        async with asyncio.timeout(5):
+            response = await client.post_json(
+                "https://api.example/", {}, timeout_seconds=0.02
+            )
 
         assert response is HttpError.TIMEOUT
 

@@ -60,18 +60,29 @@ async def _runs(world: World) -> dict[str, tuple[object, object]]:
     return {str(row["source_id"]): (row["ok"], row["error"]) for row in rows}
 
 
-def _descendants_of(root: int) -> set[int]:
-    parents: dict[int, int] = {}
+def _processes() -> list[tuple[int, int, int]]:
+    """The id, the parent and the group of each process that has not ended."""
+
+    found: list[tuple[int, int, int]] = []
 
     for stat in Path("/proc").glob("[0-9]*/stat"):
         try:
-            fields = stat.read_text().rpartition(")")[2].split()
+            state, parent, group = stat.read_text().rpartition(")")[2].split()[:3]
         except OSError:
             continue
 
-        if fields[0] != "Z":
-            parents[int(stat.parent.name)] = int(fields[1])
+        if state != "Z":
+            found.append((int(stat.parent.name), int(parent), int(group)))
 
+    return found
+
+
+def _is_alive(group: int) -> bool:
+    return any(of == group for _, _, of in _processes())
+
+
+def _descendants_of(root: int) -> set[int]:
+    parents = {pid: parent for pid, parent, _ in _processes()}
     found = {root}
 
     while more := {pid for pid, parent in parents.items() if parent in found} - found:
@@ -112,6 +123,8 @@ class TestLimits:
             {**_ENVIRONMENT, "TEST_CPU_SECONDS": "3"},
         )
 
+        monkeypatch.setattr(settings, "SOURCE_DEADLINE_SECONDS", 30.0)
+
         await _fetch(world, "blocks-the-loop")
 
         assert await _runs(world) == {"blocks-the-loop": (0, "out_of_processor_time")}
@@ -138,12 +151,16 @@ class TestLimits:
         ):
             await asyncio.sleep(0.05)  # smell: waits for two real processes
 
+        # An orphan gets another parent and stays in its group.
+        (group,) = {os.getpgid(pid) for pid in _descendants_of(os.getpid())}
         run.cancel()
 
         with pytest.raises(asyncio.CancelledError):
             await run
 
-        assert _descendants_of(os.getpid()) == set()
+        async with asyncio.timeout(10):
+            while _is_alive(group):  # noqa: ASYNC110  # As above.
+                await asyncio.sleep(0.01)  # smell: the system ends a killed process
 
 
 class TestQuarantine:
@@ -358,8 +375,9 @@ class TestResultsAreStoredAsTheyCome:
             fetch_all.fetch_all(world.ctx, sources, adapters=world.adapters)
         )
 
-        while len(await _runs(world)) < 2:  # noqa: ASYNC110  # As above.
-            await asyncio.sleep(0.01)  # smell: the hanging source has no signal
+        async with asyncio.timeout(20):
+            while len(await _runs(world)) < 2:  # noqa: ASYNC110  # As above.
+                await asyncio.sleep(0.01)  # smell: the hanging source has no signal
 
         run.cancel()
 
