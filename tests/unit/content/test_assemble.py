@@ -7,15 +7,26 @@ import pytest
 from app import settings
 from app.content import assemble
 from app.content import editorial
+from app.content.turns import NOTHING_JUDGED
+from app.content.turns import Turns
+from app.models import Language
+from app.models import PairRelation
+from app.models import RssConfig
+from app.models import Source
+from app.models import SourceCategory
 from app.models import Topic
 from app.pipeline import link_policy
 from app.pipeline import recommend
 from app.repositories.editions import EditionPair
+from app.repositories.event_summaries import StoredSummary
+from app.repositories.event_summaries import SummaryPayload
 from app.repositories.events import ToldEvent
 from app.vectors import Vector
 from tests.fakes.embeddings import planted
 from tests.fakes.embeddings import unit
 from tests.unit.pipeline.builders import event_with_items
+from tests.unit.pipeline.builders import placement
+from tests.unit.pipeline.builders import ranked_event
 from tests.unit.pipeline.builders import stored_item
 
 _NEAR = settings.REDUNDANCY_SIMILARITY_THRESHOLD + 0.01
@@ -54,11 +65,16 @@ class TestPairs:
                 _told("b", planted(_FAR, other=2)),
             ],
             [],
+            turns=NOTHING_JUDGED,
             paper_sources=_NO_PAPERS,
         )
 
-        assert pairs == [("a", "c", True)]
-        assert assemble.pairs_of([], [], paper_sources=_NO_PAPERS) == []
+        assert pairs == [("a", "c", PairRelation.REPEAT)]
+
+        assert (
+            assemble.pairs_of([], [], turns=NOTHING_JUDGED, paper_sources=_NO_PAPERS)
+            == []
+        )
 
     def test_an_event_of_an_earlier_edition_is_paired_with_its_twin(self) -> None:
         """Of two earlier events that are alike nothing is said."""
@@ -71,10 +87,14 @@ class TestPairs:
                 _told("other", planted(_FAR)),
                 _told("new", unit(0)),
             ],
+            turns=NOTHING_JUDGED,
             paper_sources=_NO_PAPERS,
         )
 
-        assert pairs == [("new", "old", True), ("new", "older", True)]
+        assert pairs == [
+            ("new", "old", PairRelation.REPEAT),
+            ("new", "older", PairRelation.REPEAT),
+        ]
 
     @pytest.mark.parametrize(
         ("first", "second"),
@@ -90,32 +110,31 @@ class TestPairs:
             return assemble.pairs_of(
                 current if is_earlier else [*current, other],
                 [other] if is_earlier else [],
+                turns=NOTHING_JUDGED,
                 paper_sources={"arxiv-ai", "arxiv-ml"},
             )
 
         # One mail still shows one of them.
-        assert pairs(_NEAR, is_earlier=False) == [("a", "b", False)]
+        assert pairs(_NEAR, is_earlier=False) == [("a", "b", PairRelation.SIMILAR)]
         assert pairs(_NEAR, is_earlier=True) == []
-        assert pairs(_SAME_ORIGIN + 0.01, is_earlier=True) == [("a", "b", True)]
 
-    @pytest.mark.parametrize(
-        ("sources", "hours", "is_news"),
-        [
-            (("a", "b", "c"), settings.FOLLOW_UP_AFTER_HOURS, True),
-            (("a", "b", "c"), settings.FOLLOW_UP_AFTER_HOURS - 1, False),
-            (("a", "b"), settings.FOLLOW_UP_AFTER_HOURS, False),
-        ],
-    )
-    def test_a_new_turn_that_many_report_a_day_later_is_no_repeat(
-        self, sources: tuple[str, ...], hours: int, *, is_news: bool
-    ) -> None:
-        pairs = assemble.pairs_of(
-            [_told("new", unit(0), sources=sources, hours=hours)],
-            [_told("old", planted(_NEAR), sources=("x", "y"))],
-            paper_sources=_NO_PAPERS,
-        )
+        assert pairs(_SAME_ORIGIN + 0.01, is_earlier=True) == [
+            ("a", "b", PairRelation.REPEAT)
+        ]
 
-        assert (pairs == []) is is_news
+    def test_a_new_turn_is_paired_in_the_order_of_the_story(self) -> None:
+        """Also when the times say otherwise, since a merged entry has older reports."""
+
+        old = _told("old", unit(0), hours=1)
+        new = _told("new", planted(_NEAR))
+
+        for current, earlier in (([new, old], []), ([new], [old]), ([old], [new])):
+            assert assemble.pairs_of(
+                current,
+                earlier,
+                turns=Turns(frozenset({("old", "new")})),
+                paper_sources=_NO_PAPERS,
+            ) == [("old", "new", PairRelation.CONTINUED)]
 
 
 def test_the_rubric_is_the_brief_and_no_reader() -> None:
@@ -170,3 +189,56 @@ def test_an_event_keeps_its_items_from_elsewhere(
     assert kept is not None
     assert kept.items == (good,)
     assert link_policy.allowed_items(event_with_items("b", [bad])) is None
+
+
+def _source(source_id: str, *, enabled: bool = True) -> Source:
+    return Source(
+        id=source_id,
+        name=source_id,
+        category=SourceCategory.MEDIA,
+        language=Language.EN,
+        enabled=enabled,
+        weight=1.0,
+        config=RssConfig(url=f"https://{source_id}.example.org/feed?key=secret"),
+    )
+
+
+@pytest.mark.parametrize(
+    ("url", "is_enabled", "shown"),
+    [
+        ("https://vendor.example.org/a", True, "https://feed.example.org/"),
+        ("https://vendor.example.org/a", False, "https://vendor.example.org/a"),
+        ("https://elsewhere.example.net/a", True, "https://elsewhere.example.net/a"),
+        ("https://feed.example.org/a", True, "https://feed.example.org/a"),
+    ],
+)
+def test_a_feed_does_not_speak_under_the_domain_of_another_source(
+    url: str, shown: str, *, is_enabled: bool
+) -> None:
+    item = stored_item("one", source_id="feed").model_copy(
+        update={"url": url, "canonical_url": url}
+    )
+
+    sources = {
+        "feed": _source("feed"),
+        "vendor": _source("vendor", enabled=is_enabled),
+    }
+
+    text = StoredSummary(
+        event_id="evt",
+        signature="s",
+        headline="H",
+        summary="S",
+        language=Language.EN,
+        payload=SummaryPayload(url=url),
+        item_ids=(item.id,),
+        item_kinds={item.id: item.kind},
+        topics=(),
+        title_key="h",
+        created_at=_MONDAY,
+    )
+
+    link = assemble._link_of(placement(ranked_event("evt", [item])), text, sources)
+
+    assert link is not None
+    assert link.url == shown

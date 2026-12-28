@@ -46,6 +46,17 @@ def speaker_of(
     return min(ranked, key=lambda entry: entry[0])[1] if len(ranked) > 0 else None
 
 
+def is_borrowed(item: StoredItem, sources: Mapping[str, Source]) -> bool:
+    """Whether the item leads to the site of another source, which has not said itself
+    what is there."""
+
+    return _authority(item, sources) is None and any(
+        source.enabled and identity.is_at_own_site(source, item.url)
+        for source in sources.values()
+        if source.id != item.source_id
+    )
+
+
 def by_address(items: Sequence[StoredItem]) -> dict[str, list[StoredItem]]:
     found: dict[str, list[StoredItem]] = {}
 

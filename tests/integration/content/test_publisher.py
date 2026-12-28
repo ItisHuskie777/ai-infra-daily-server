@@ -34,15 +34,14 @@ def _publish(content: ContentWorld, source: str, kind: ItemKind, *, url: str) ->
 
 
 async def _entry(content: ContentWorld, edition_id: str | None) -> dict[str, object]:
-    rows = await content.rows(
-        "SELECT edition_id, event_id, view_json FROM edition_entries"
+    rows = await content.database.fetch_all(
+        "SELECT DISTINCT e.event_id, e.view_json FROM edition_entries e "
+        "JOIN items i ON i.event_id = e.event_id "
+        "WHERE e.edition_id = ? AND i.canonical_url = ?",
+        (edition_id, _ADDRESS),
     )
 
-    (found,) = [
-        row
-        for row in rows
-        if row["edition_id"] == edition_id and "vendor.example.org" in str(row)
-    ]
+    (found,) = [dict(row) for row in rows]
 
     return found
 
@@ -64,6 +63,8 @@ async def test_the_text_is_written_again_from_the_article_of_the_publisher(
     _publish(content, other, kind, url=_ADDRESS)
     before = await _entry(content, (await content.run()).edition_id)
     assert "Written from others" in str(before["view_json"])
+    # The publisher has not said it yet.
+    assert "vendor.example.org" not in str(before["view_json"])
 
     content.clock.advance(timedelta(hours=1))
     content.publish_items(FULL_EDITION)

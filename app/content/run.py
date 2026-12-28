@@ -2,22 +2,27 @@ import asyncio
 import time
 from collections.abc import Awaitable
 from collections.abc import Callable
+from collections.abc import Sequence
 from datetime import UTC
 from datetime import timedelta
+from typing import NamedTuple
 
 from app import logging
 from app import redaction
 from app import settings
 from app.content import assemble
+from app.content import close_pairs
 from app.content import editorial
 from app.content import gate
 from app.content import pool
 from app.content import review
 from app.content import source_policy
 from app.content import summaries
+from app.content import turns
 from app.content import withheld
 from app.content.context import ContentContext
 from app.content.gate import EditionQuality
+from app.content.turns import Turns
 from app.content_figures import ContentFigures
 from app.content_figures import ContentOutcome
 from app.content_figures import ContentStage
@@ -36,6 +41,7 @@ from app.pipeline import threads
 from app.repositories import FencedLease
 from app.repositories import leases
 from app.repositories.editions import EditionDraft
+from app.repositories.events import ToldEvent
 from app.result import OnSuccess
 from app.result import is_error
 from app.sources import fetch_all
@@ -56,6 +62,13 @@ class ContentRunResult(Model):
 class _Assembled(Model):
     draft: EditionDraft
     quality: EditionQuality
+
+
+class _Stories(NamedTuple):
+    """What earlier editions told, and what continues it."""
+
+    earlier: Sequence[ToldEvent]
+    turns: Turns
 
 
 class _Run:
@@ -189,7 +202,13 @@ async def _collect(ctx: ContentContext, run: _Run) -> None:
     await run.enter(ContentStage.EMBED)
     await embed.embed_pending_items(ctx)
     await run.enter(ContentStage.CLUSTER)
-    clustered = await cluster.cluster_recent_items(ctx)
+
+    clustered = await turns.split_off(
+        ctx,
+        await cluster.cluster_recent_items(ctx),
+        withdrawn=await ctx.withdrawals.event_ids(),
+    )
+
     await run.enter(ContentStage.THREADS)
     # NOTE: An edition has readers in every timezone, so its days are those of UTC.
     await threads.link_events(ctx, [*clustered.created, *clustered.updated], zone=UTC)
@@ -230,6 +249,31 @@ async def _texts(
     return {**reused, **written}
 
 
+async def _stories(
+    ctx: ContentContext,
+    placements: Sequence[DigestEventPlacement],
+    sources: dict[str, Source],
+) -> _Stories:
+    earlier = await ctx.events.told_since(
+        ctx.clock.now() - timedelta(days=settings.REPEAT_LOOKBACK_DAYS)
+    )
+
+    return _Stories(
+        earlier,
+        await turns.judge(
+            ctx, placements, earlier, paper_sources=_paper_sources(sources)
+        ),
+    )
+
+
+def _paper_sources(sources: dict[str, Source]) -> set[str]:
+    return {
+        source.id
+        for source in sources.values()
+        if source.category is SourceCategory.PAPER
+    }
+
+
 async def _assembled(
     ctx: ContentContext,
     run: _Run,
@@ -238,6 +282,7 @@ async def _assembled(
     *,
     scored: dict[str, editorial.ScoredEvent],
     sources: dict[str, Source],
+    stories: _Stories,
 ) -> _Assembled:
     entries = assemble.create_entries(
         placements,
@@ -267,21 +312,14 @@ async def _assembled(
         sources_failed=run.sources_failed,
     )
 
-    earlier = await ctx.events.told_since(
-        ctx.clock.now() - timedelta(days=settings.REPEAT_LOOKBACK_DAYS)
-    )
-
     pairs = await asyncio.to_thread(
         assemble.pairs_of,
-        assemble.told_by(
+        close_pairs.told_by(
             [entry for entry in placements if entry.event.id in texts], vectors
         ),
-        earlier,
-        paper_sources={
-            source.id
-            for source in sources.values()
-            if source.category is SourceCategory.PAPER
-        },
+        stories.earlier,
+        turns=stories.turns,
+        paper_sources=_paper_sources(sources),
     )
 
     return _Assembled(
@@ -318,7 +356,8 @@ async def _make_edition(ctx: ContentContext, run: _Run) -> _Assembled | ContentO
 
     run.keywords_not_admitted = chosen.keywords_not_admitted
     await run.enter(ContentStage.REVIEW)
-    merged = await review.merge_same_story(ctx, chosen.entries)
+    stories = await _stories(ctx, chosen.entries, sources)
+    merged = await review.merge_same_story(ctx, chosen.entries, stories.turns)
     await run.enter(ContentStage.ORIGINALS)
     placements = await _traced(ctx, [select.reordered(entry) for entry in merged])
 
@@ -336,6 +375,7 @@ async def _make_edition(ctx: ContentContext, run: _Run) -> _Assembled | ContentO
         texts,
         scored={entry.event.id: entry for entry in window},
         sources=sources,
+        stories=stories,
     )
 
 

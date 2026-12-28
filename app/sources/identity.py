@@ -53,3 +53,14 @@ def is_at_own_site(source: Source, url: str) -> bool:
             return page.same_site(url, own)
         case _:
             return False
+
+
+def home_of(source: Source) -> str | None:
+    """The front page of the site that publishes the source. The address of a feed is
+    not for readers: it can contain a key."""
+
+    match source.config:
+        case RssConfig(url=own) | SitemapConfig(url=own):
+            return f"https://{urlsplit(own).hostname}/"
+        case _:
+            return None

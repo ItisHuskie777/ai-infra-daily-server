@@ -2,23 +2,22 @@ from collections.abc import Mapping
 from collections.abc import Sequence
 from collections.abc import Set
 from datetime import datetime
-from datetime import timedelta
-
-import numpy
 
 from app import settings
+from app.content import close_pairs
 from app.content import editorial
 from app.content import pool
 from app.content import summaries
+from app.content.turns import Turns
 from app.edition_signals import EntrySignals
 from app.models import DigestEventPlacement
 from app.models import EntryView
 from app.models import ItemKind
+from app.models import PairRelation
 from app.models import Source
 from app.models import StoredItem
 from app.models import TakeView
 from app.models import Thread
-from app.pipeline import _items
 from app.pipeline import addresses
 from app.pipeline import link_policy
 from app.pipeline import recommend
@@ -28,17 +27,37 @@ from app.repositories.editions import EditionEntry
 from app.repositories.editions import EditionPair
 from app.repositories.event_summaries import StoredSummary
 from app.repositories.events import ToldEvent
-from app.vectors import Vector
+from app.sources import identity
 
 _NEUTRAL_WEIGHT = 1.0
-_PAPERS = "\x00papers"
 
 
-def _link_of(placement: DigestEventPlacement, summary: StoredSummary) -> WebLink | None:
+def _link_of(
+    placement: DigestEventPlacement,
+    summary: StoredSummary,
+    sources: Mapping[str, Source],
+) -> WebLink | None:
     """Where the headline points: to the page the text was written from. An item of a
-    community has the address of its thread there."""
+    community has the address of its thread there. Who only names an address of another
+    source does not speak for it, so the reader is led to the one who says it."""
 
-    urls = [summary.payload.url, *(i.url for i in _ordered_items(placement))]
+    items = _ordered_items(placement)
+    borrowed = [item for item in items if addresses.is_borrowed(item, sources)]
+    spoken_for = {item.url for item in items if item not in borrowed}
+    not_theirs = {item.url for item in borrowed} - spoken_for
+
+    urls = [
+        *(
+            url
+            for url in (summary.payload.url, *(item.url for item in items))
+            if url not in not_theirs
+        ),
+        *(
+            identity.home_of(sources[item.source_id])
+            for item in borrowed
+            if item.source_id in sources
+        ),
+    ]
 
     return next(
         (
@@ -59,9 +78,12 @@ def _ordered_items(placement: DigestEventPlacement) -> list[StoredItem]:
 
 
 def _view(
-    placement: DigestEventPlacement, summary: StoredSummary, thread: Thread | None
+    placement: DigestEventPlacement,
+    summary: StoredSummary,
+    thread: Thread | None,
+    sources: Mapping[str, Source],
 ) -> EntryView:
-    link = _link_of(placement, summary)
+    link = _link_of(placement, summary, sources)
 
     return EntryView(
         title=summary.headline,
@@ -158,7 +180,9 @@ def create_entries(
                     relevance=relevance[event.id],
                     sources=sources,
                 ),
-                view=_view(placement, summary, threads.get(event.thread_id or "")),
+                view=_view(
+                    placement, summary, threads.get(event.thread_id or ""), sources
+                ),
                 title_key=summary.title_key,
             )
         )
@@ -171,103 +195,27 @@ def create_entries(
     ]
 
 
-def told_by(
-    placements: Sequence[DigestEventPlacement], vectors: Mapping[str, Vector]
-) -> list[ToldEvent]:
-    """The entries of this edition as those of earlier ones are read from the store."""
-
-    told: list[ToldEvent] = []
-
-    for placement in placements:
-        vector = vectors.get(placement.event.id)
-
-        if vector is None:
-            continue
-
-        items = _ordered_items(placement)
-        reports = [i for i in items if i.kind in _items.REPORT_KINDS] or items
-        times = [item.published_at for item in reports]
-
-        told.append(
-            ToldEvent(
-                event_id=placement.event.id,
-                vector=vector,
-                source_ids=addresses.coverage(items),
-                first_report_at=min(times),
-                last_report_at=max(times),
-            )
-        )
-
-    return told
-
-
-def _is_follow_up(first: ToldEvent, second: ToldEvent) -> bool:
-    """Whether the later of the two is news to those who had the earlier one. Vectors
-    cannot tell a late report from a new turn of the story, but a new turn is reported
-    by many at once and after the reports of the first have ended."""
-
-    earlier, later = sorted((first, second), key=lambda event: event.first_report_at)
-    quiet = timedelta(hours=settings.FOLLOW_UP_AFTER_HOURS)
-
-    return (
-        len(later.source_ids) >= settings.FOLLOW_UP_MIN_SOURCES
-        and later.first_report_at >= earlier.last_report_at + quiet
-    )
-
-
-def _origin(event: ToldEvent, paper_sources: Set[str]) -> str | None:
-    """The one source of the event, all paper feeds being one, or None."""
-
-    origins = {
-        _PAPERS if source_id in paper_sources else source_id
-        for source_id in event.source_ids
-    }
-
-    return origins.pop() if len(origins) == 1 else None
-
-
 def pairs_of(
     current: Sequence[ToldEvent],
     earlier: Sequence[ToldEvent],
     *,
+    turns: Turns,
     paper_sources: Set[str],
 ) -> list[EditionPair]:
-    """The entries close enough to stand for each other, each pair once in id order,
-    and with them the events of earlier editions whose story an entry repeats. Two
-    papers, or two posts of one source, are alike in their manner; they have to be
-    closer than that to be one story."""
+    """What the choice for a reader has to know of the entries that are alike, and with
+    them of the events of earlier editions."""
 
-    if len(current) == 0:
-        return []
-
-    own = {event.event_id for event in current}
-    others = [*current, *(event for event in earlier if event.event_id not in own)]
-
-    close = (
-        numpy.stack([event.vector for event in current])
-        @ numpy.stack([event.vector for event in others]).T
-    )
-
-    origins = [_origin(event, paper_sources) for event in others]
     pairs: list[EditionPair] = []
 
-    for row, column in numpy.argwhere(
-        close >= settings.REDUNDANCY_SIMILARITY_THRESHOLD
-    ):
-        # An entry meets each other entry twice, and itself once.
-        if column <= row:
-            continue
+    for pair in close_pairs.find(current, earlier, paper_sources=paper_sources):
+        first, second = sorted((pair.earlier.event_id, pair.later.event_id))
+        order = turns.order_of(first, second)
 
-        first, second = current[row], others[column]
-        has_one_origin = origins[row] is not None and origins[row] == origins[column]
-
-        is_repeat = (
-            not has_one_origin
-            or close[row, column] >= settings.SAME_ORIGIN_SIMILARITY_THRESHOLD
-        ) and not _is_follow_up(first, second)
-
-        if is_repeat or column < len(current):
-            event_a, event_b = sorted((first.event_id, second.event_id))
-            pairs.append(EditionPair(event_a, event_b, is_repeat))
+        if order is not None:
+            pairs.append(EditionPair(*order, PairRelation.CONTINUED))
+        elif pair.is_alike:
+            pairs.append(EditionPair(first, second, PairRelation.REPEAT))
+        elif pair.earlier_is_current and pair.later_is_current:
+            pairs.append(EditionPair(first, second, PairRelation.SIMILAR))
 
     return sorted(pairs)

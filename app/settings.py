@@ -424,10 +424,12 @@ DIGEST_LONG_PER_SECTION = 10
 # What a section should at least hold in a digest of this length; the count of thin
 # sections compares with it.
 DIGEST_PER_SECTION = {"brief": 1, "balanced": 1, "deep": DIGEST_LONG_PER_SECTION}
-# A follow-up of a story counts as news to those who had the story when this many
-# sources carry it, all of them this long after the last report of the earlier one.
+# The model is asked whether a later event continues a story when this many sources
+# carry it. Without its answer, one that began this long after the earlier one does.
 FOLLOW_UP_MIN_SOURCES = 3
-FOLLOW_UP_AFTER_HOURS = 24
+FOLLOW_UP_AFTER_HOURS = 12
+# Each question has some 400 tokens, and is asked once.
+TURN_QUESTIONS_PER_STAGE = 40
 SUMMARY_CONCURRENCY = 5
 RANK_CONCURRENCY = 4
 # A story already sent comes back only with this many new items, or a new report from a

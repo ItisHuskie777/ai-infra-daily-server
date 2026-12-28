@@ -13,7 +13,10 @@ from app.web import readiness
 from app.web.context import WebContext
 
 
-def _at(moment: datetime | None) -> str:
+def _at(moment: datetime | str | None) -> str:
+    if isinstance(moment, str):
+        return f"{moment} (cannot be read)"
+
     return "-" if moment is None else f"{moment:%Y-%m-%d %H:%M:%S}Z"
 
 

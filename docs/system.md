@@ -41,14 +41,14 @@ transaction.
 | seed | Adds missing default sources, and updates the feed addresses of the ones there |
 | fetch | Reads all sources that are switched on, 8 at a time, each in a process of its own with limits and without secrets, and stores the new items of each as it ends. A source that fails is recorded and skipped; see [sources.md](sources.md#how-a-source-is-read) |
 | embed | Makes a vector of each new item with a local model, on the CPU |
-| cluster | Joins items about one happening into an event: first those with one address, whatever they say, then those whose vectors are near. The item from the site at that address gives the title, the link and the text. Discussions add their score and comments, and what anybody else says of the address is not used |
+| cluster | Joins items about one happening into an event: first those with one address, whatever they say, then those whose vectors are near. The item from the site at that address gives the title, the link and the text. Discussions add their score and comments, and what anybody else says of the address is not used. When several sources have joined an event since readers were told of it, the model says whether they report a new turn, which then becomes an event of its own in the same thread |
 | threads | Links an event to an earlier one that it continues |
 | score | The model rates new events against `EDITORIAL_BRIEF` and names their topics. Without an answer, simple rules do |
 | pool | Takes the best of each section and topic, and events that match keywords of readers. What one source alone reports has at most 60 places |
-| review | The model names entries that tell the same story, and they are merged |
+| review | The model names entries that tell the same story, and they are merged. Of two events that are alike it says once whether the later one, when several sources report it, is a new turn or the same news; `story_verdicts` keeps the answer |
 | originals | Traces Chinese articles to what they were translated from. The linked pages are read in a process of its own, as a source is |
 | summarise | The model writes a headline and a summary per entry |
-| assemble | Stores the title, summary and link of each entry, and the pairs that are alike, also with stories of earlier editions |
+| assemble | Stores the title, summary and link of each entry, and the pairs that are alike, also with stories of earlier editions. Who only names an address of another source is linked at its own site, until that source reports it |
 | gate | Refuses an edition that is too thin, or that was made without the model for too large a part. One that is small for these days passes when the news is few, and not when the run is at fault |
 | publish | Makes it the current edition; most readers get it `CANARY_HOLD_MINUTES` later |
 

@@ -22,6 +22,7 @@ from app.result import is_error
 from app.sources import identity
 from app.sources import normalise
 from tests.fakes.adapters import make_item
+from tests.fakes.http import response
 from tests.fakes.llm import VERDICT
 from tests.fakes.llm import always
 from tests.fakes.world import World
@@ -184,6 +185,26 @@ class TestOriginalFound:
         assert traced[0].item_ids[0] == normalise.item_id_for(report_url)
         # The report links nothing, so no second question is asked.
         assert len(world.llm.calls_for(VERDICT)) == 1
+
+
+class TestRedirect:
+    async def test_the_original_has_the_address_it_was_read_at(
+        self, world: World
+    ) -> None:
+        """A link at the site of a vendor can lead to the words of anybody."""
+
+        link = "https://vendor.example.org/redirect?to=elsewhere"
+        placement = await _zh_placement(world, 1)
+        world.http.serve(_article_url(placement), _zh_page(link))
+        world.http.serve(link, response(_ORIGINAL_URL, _ORIGINAL_PAGE))
+        world.llm.on(VERDICT, always({"original": 0}))
+
+        traced = await _attach(world, [placement])
+
+        lead = traced[0].event.items[0]
+        assert (lead.url, lead.canonical_url) == (_ORIGINAL_URL, _ORIGINAL_URL)
+        (call,) = world.llm.calls_for(VERDICT)
+        assert "vendor.example.org" not in call.user
 
 
 class TestOriginalKnownBefore:

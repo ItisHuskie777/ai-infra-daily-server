@@ -61,6 +61,23 @@ class TestFlags:
         ]
 
 
+async def test_the_status_shows_a_time_that_cannot_be_read(
+    site: Site, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """PostgreSQL knows years that Python does not, and the operator needs the command
+    most when something is wrong."""
+
+    await site.store.execute(
+        "INSERT INTO editions (id, run_id, state, created_at, published_at, "
+        "released_at, entry_count) VALUES "
+        "('far', 'run', 'published', app_now(), app_now(), "
+        "'10266-01-01T00:00:00.000000Z', 1)"
+    )
+
+    assert await _run(site, "status") == 0
+    assert "10266-01-01T00:00:00.000000Z (cannot be read)" in capsys.readouterr().out
+
+
 class TestUsers:
     async def test_a_suspension_ends_sessions_mail_and_login(self, site: Site) -> None:
         browser = await site.member()

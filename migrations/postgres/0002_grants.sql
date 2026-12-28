@@ -81,11 +81,11 @@ GRANT SELECT, INSERT ON audit_log TO aid_operator;
 GRANT SELECT ON
   sources, source_runs, items, events, threads, event_summaries, editions,
   edition_entries, edition_pairs, edition_rules, pool_reviews, runs, leases, llm_usage,
-  system_flags, pool_keywords, withdrawn_events
+  system_flags, pool_keywords, withdrawn_events, story_verdicts
 TO aid_content;
 GRANT INSERT ON
-  sources, source_runs, items, events, threads, event_summaries, pool_reviews, runs,
-  leases, llm_usage
+  sources, source_runs, items, events, threads, event_summaries, pool_reviews,
+  story_verdicts, runs, leases, llm_usage
 TO aid_content;
 -- Whether a source is on, and what it weighs, is for an operator to say. A text that was
 -- written stays as it is, since editions were made with it.
@@ -99,6 +99,7 @@ GRANT UPDATE (thread_id, title, updated_at, centroid_item_id, score_json)
   ON events TO aid_content;
 GRANT UPDATE (title, last_seen_at, day_count) ON threads TO aid_content;
 GRANT UPDATE (fingerprint, same_story_json, reviewed_at) ON pool_reviews TO aid_content;
+GRANT UPDATE (is_new, judged_at) ON story_verdicts TO aid_content;
 GRANT UPDATE (stage, finished_at, outcome, detail, edition_id) ON runs TO aid_content;
 GRANT UPDATE (holder, epoch, expires_at) ON leases TO aid_content;
 GRANT UPDATE (tokens) ON llm_usage TO aid_content;
@@ -126,10 +127,10 @@ BEGIN ATOMIC
     score DOUBLE PRECISION, topics_json TEXT, item_ids_json TEXT, signals_json TEXT,
     view_json TEXT, title_key TEXT
   );
-  INSERT INTO public.edition_pairs (edition_id, event_a, event_b, is_repeat)
-  SELECT draft::json ->> 'id', p.event_a, p.event_b, p.is_repeat
+  INSERT INTO public.edition_pairs (edition_id, event_a, event_b, relation)
+  SELECT draft::json ->> 'id', p.event_a, p.event_b, p.relation
   FROM json_to_recordset(draft::json -> 'pairs') AS p (
-    event_a TEXT, event_b TEXT, is_repeat INTEGER
+    event_a TEXT, event_b TEXT, relation TEXT
   );
 END;
 
@@ -147,13 +148,14 @@ BEGIN ATOMIC
 END;
 
 -- False, and no change, for anything but a draft and while publishing is paused. The
--- hold is the one asked for or that of `edition_rules`, whichever is longer.
+-- hold is the one asked for or that of `edition_rules`, whichever is longer, and a day at
+-- most: a run must not be able to keep an edition from everybody either.
 CREATE FUNCTION publish_edition(wanted TEXT, hold_seconds DOUBLE PRECISION)
 RETURNS BOOLEAN
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp
 AS $$
 DECLARE
-  least DOUBLE PRECISION;
+  minimum DOUBLE PRECISION;
 BEGIN
   -- An operator who withdraws an event takes this lock first too, so a withdrawal comes
   -- before the publication and is seen below, or after it and finds the entries.
@@ -185,10 +187,10 @@ BEGIN
   UPDATE public.edition_entries e SET unpublished = 1 FROM withdrawn
   WHERE e.edition_id = wanted AND e.event_id = withdrawn.event_id;
 
-  SELECT min_hold_seconds INTO STRICT least FROM public.edition_rules;
+  SELECT min_hold_seconds INTO STRICT minimum FROM public.edition_rules;
 
   UPDATE public.editions SET state = 'published', published_at = public.app_now(),
-    released_at = public.app_now_plus(greatest(hold_seconds, least))
+    released_at = public.app_now_plus(least(greatest(hold_seconds, minimum), 86400))
   WHERE id = wanted;
 
   RETURN TRUE;
@@ -231,7 +233,7 @@ GRANT INSERT ON audit_log TO aid_maintain;
 -- text of a mail and nothing a reader chose.
 GRANT SELECT ON
   source_runs, items, events, threads, event_summaries, withdrawn_events, pool_reviews,
-  editions, edition_entries, edition_pairs, edition_rules, runs, llm_usage, leases,
+  story_verdicts, editions, edition_entries, edition_pairs, edition_rules, runs, llm_usage, leases,
   system_flags, email_events
 TO aid_readonly;
 GRANT SELECT (id, name, kind, category, language, enabled, weight, updated_at)

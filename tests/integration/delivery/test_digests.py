@@ -141,6 +141,42 @@ class TestWhatWasReceived:
         sent = await _placed(world, "ann", "2026-12-08")
         assert sent == {"event-10", "event-12"}
 
+    @pytest.mark.parametrize(
+        ("pair", "is_sent"),
+        [(("event-1", "event-11"), True), (("event-11", "event-1"), False)],
+        ids=["the-new-turn", "what-came-before-it"],
+    )
+    async def test_a_story_that_has_continued_goes_on_and_not_back(
+        self, world: DeliveryWorld, pair: tuple[str, str], *, is_sent: bool
+    ) -> None:
+        await world.add_user("ann")
+        await world.add_edition(entries=3)
+        await world.morning()
+        await world.advance(days=1)
+        await world.add_edition("next", first=10, entries=3, pairs=[pair])
+        await world.database.execute("UPDATE edition_pairs SET relation = 'continued'")
+
+        await world.morning()
+
+        sent = await _placed(world, "ann", "2026-12-08")
+        assert ("event-11" in sent) is is_sent
+
+    async def test_an_edition_whose_time_cannot_be_read_stops_nobody(
+        self, world: DeliveryWorld
+    ) -> None:
+        await world.add_user("ann")
+        await world.add_edition(entries=3)
+        await world.add_edition("far", first=10, entries=3)
+
+        await world.database.execute(
+            "UPDATE editions SET released_at = '10266-01-01T00:00:00.000000Z' "
+            "WHERE id = 'far'"
+        )
+
+        await world.morning()
+
+        assert world.recipients == ["ann"]
+
     async def test_a_story_comes_back_only_with_enough_that_is_new(
         self, world: DeliveryWorld
     ) -> None:

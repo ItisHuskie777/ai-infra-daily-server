@@ -5,6 +5,7 @@ import re
 
 import pytest
 
+from app import settings
 from app.adapters.llm import LlmError
 from app.content_figures import ContentOutcome
 from tests.fakes.content_world import FULL_EDITION
@@ -120,6 +121,54 @@ class TestScores:
         assert result.figures.entries == FULL_EDITION + 1
         assert result.figures.outcome is ContentOutcome.PUBLISHED
         assert result.figures.fallback_ratio == 0
+
+    async def test_a_title_that_scores_the_others_just_too_low_is_undone_too(
+        self, content: ContentWorld
+    ) -> None:
+        """No zero is to be seen, and still no reader would get any of them."""
+
+        content.publish_items(title=_HOSTILE)
+
+        def lowering(user: str) -> Reply:
+            if _HOSTILE not in user:
+                return score_in_four_sections(user)
+
+            return _scores_for(user, others=0.25)
+
+        content.llm.on(SCORE_SHEET, lowering)
+
+        await content.run()
+
+        rows = await content.rows("SELECT score_json FROM events")
+        scores = [json.loads(str(row["score_json"]))["relevance"] for row in rows]
+        # Those that shared the small batch with it, or its first batch alone.
+        assert sum(score < settings.MIN_READER_RELEVANCE for score in scores) <= 2
+
+    async def test_a_batch_of_which_the_smaller_part_is_low_is_believed(
+        self, content: ContentWorld
+    ) -> None:
+        """As papers are on any day: to doubt them would double the calls."""
+
+        def some_low(user: str) -> Reply:
+            events = re.findall(r"(?m)^Event (evt-\S+):", user)
+
+            return {
+                "scores": [
+                    {
+                        "event_id": event_id,
+                        "relevance": 0.25 if index * 2 < len(events) - 1 else 0.7,
+                        "rationale": "",
+                        "topics": ["models"],
+                    }
+                    for index, event_id in enumerate(events)
+                ]
+            }
+
+        content.llm.on(SCORE_SHEET, some_low)
+
+        await content.run()
+
+        assert len(content.llm.calls_for(SCORE_SHEET)) == 2
 
     @pytest.mark.parametrize("share", [0.2, 0.5, 0.79])
     async def test_a_title_that_zeroes_a_part_of_its_batch_is_undone_too(

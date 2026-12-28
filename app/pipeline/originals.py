@@ -50,7 +50,6 @@ class _Article(Model):
 
 
 class _Candidate(Model):
-    url: str
     linked_as: str
     page: Page
 
@@ -97,7 +96,7 @@ def _describe(index: int, candidate: _Candidate) -> str:
 
     return "\n".join(
         [
-            f"[{index}] {_untrusted.fence(candidate.url)}",
+            f"[{index}] {_untrusted.fence(candidate.page.url)}",
             f"  linked as: {_untrusted.fence(candidate.linked_as or '(bare address)')}",
             f"  title: {_untrusted.fence(candidate.page.title)}",
             f"  text: {_fenced_excerpt(body, _CANDIDATE_EXCERPT)}",
@@ -159,7 +158,7 @@ async def _candidates(ctx: StageContext, links: Sequence[PageLink]) -> list[_Can
         if normalise.detect_language(f"{read.title}\n{read.text}") is Language.ZH:
             continue
 
-        candidates.append(_Candidate(url=link.url, linked_as=link.text, page=read))
+        candidates.append(_Candidate(linked_as=link.text, page=read))
 
     return candidates
 
@@ -230,7 +229,9 @@ async def _find_original(ctx: StageContext, item: StoredItem) -> SourceItem | No
         # a "mute source" still apply.
         source_id=item.source_id,
         kind=ItemKind.PRIMARY,
-        url=found.url,
+        # NOTE: Where the page was in the end. A link at one site can lead to the words
+        # of another.
+        url=found.page.url,
         title=found.page.title,
         text=(found.page.text or found.page.description)[:_ORIGINAL_TEXT_LIMIT],
         published_at=min(published, item.published_at),

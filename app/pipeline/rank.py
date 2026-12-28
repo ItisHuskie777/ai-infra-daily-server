@@ -26,10 +26,11 @@ logger = logging.get_logger(__name__)
 
 _RANK_BATCH_SIZE = 15
 _ITEMS_PER_EVENT_IN_PROMPT = 5
-# When a batch has this many events that are as good as thrown away, they alone are
-# asked about again, in parts of this size, and those answers are believed. A title that
-# has the others thrown away and scores itself high is then not among them. One that
-# scores itself low too reaches two others, which it could do without being noticed.
+# When a batch has this many events that are as good as thrown away, or most of it is
+# below what any reader gets, they alone are asked about again, in parts of this size,
+# and those answers are believed. A title that has the others thrown away and scores
+# itself high is then not among them. One that scores itself low too reaches two others,
+# which it could do without being noticed.
 _SMALL_BATCH_SIZE = 3
 # The parts of the instructions that do not depend on whom the events are ranked for.
 SCALE_RULE = (
@@ -184,8 +185,17 @@ def _heuristic_topics(text: str) -> tuple[Topic, ...]:
 def _doubtful(
     events: Sequence[EventWithItems], scores: Mapping[str, Judgement]
 ) -> list[EventWithItems]:
-    """One title in a batch can tell the model to score others zero. They can also be
+    """One title in a batch can tell the model to score the others low. They can also be
     papers that deserve no better, so these events are only asked about again."""
+
+    unwanted = [
+        event
+        for event in events
+        if scores[event.id].relevance < settings.MIN_READER_RELEVANCE
+    ]
+
+    if len(unwanted) >= _SMALL_BATCH_SIZE and len(unwanted) * 2 > len(events):
+        return unwanted
 
     worthless = [
         event

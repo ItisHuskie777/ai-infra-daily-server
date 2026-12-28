@@ -1,6 +1,9 @@
 """What an operator took back does not return with the next edition."""
 
 import json
+from datetime import timedelta
+
+import pytest
 
 from app.content import withheld
 from app.content_figures import ContentOutcome
@@ -11,6 +14,7 @@ from app.models import RankedEvent
 from app.models import SourceItem
 from app.pipeline.embed import build_embedding_text
 from app.repositories import EditionControl
+from app.repositories.editions import EditionRepository
 from app.result import is_error
 from tests.fakes.content_world import FULL_EDITION
 from tests.fakes.content_world import GROUPS
@@ -90,6 +94,24 @@ async def _switch_off(content: ContentWorld, source_id: str) -> None:
     )
 
 
+async def _merged(content: ContentWorld) -> dict[str, object]:
+    """Publishes an edition with one entry for two events, and returns the entry."""
+
+    # Too far apart for the clustering, and near enough for one story.
+    for title, vector in (("Tale one", unit(0)), ("Tale two", planted(0.69))):
+        for item in content.publish_items(title=title):
+            content.embeddings.plant(build_embedding_text(item), vector)
+
+    content.llm.on(GROUPS, lambda user: {"same_story": [numbers_of(user, "Tale")]})
+    await content.run()
+    content.llm.on(GROUPS, lambda _: {"same_story": []})
+
+    rows = await content.rows("SELECT * FROM edition_entries ORDER BY rank")
+    (merged,) = [row for row in rows if len(json.loads(str(row["item_ids_json"]))) == 2]
+
+    return dict(merged)
+
+
 class TestWithdrawnEvents:
     async def test_the_next_edition_has_no_entry_for_the_event(
         self, content: ContentWorld
@@ -124,32 +146,57 @@ class TestWithdrawnEvents:
     async def test_the_events_merged_into_its_entry_are_withdrawn_too(
         self, content: ContentWorld
     ) -> None:
-        # Too far apart for the clustering, and near enough for one story.
-        for title, vector in (("Tale one", unit(0)), ("Tale two", planted(0.69))):
-            for item in content.publish_items(title=title):
-                content.embeddings.plant(build_embedding_text(item), vector)
-
-        content.llm.on(GROUPS, lambda user: {"same_story": [numbers_of(user, "Tale")]})
-        first = await content.run()
-
-        rows = await content.rows(
-            "SELECT event_id, item_ids_json FROM edition_entries ORDER BY rank"
-        )
-
-        (merged,) = [
-            row for row in rows if len(json.loads(str(row["item_ids_json"]))) == 2
-        ]
-
-        content.llm.on(GROUPS, lambda _: {"same_story": []})
+        merged = await _merged(content)
 
         withdrawn = await _withdraw(content, str(merged["event_id"]))
         second = await content.run()
 
-        assert first.figures.outcome is second.figures.outcome
+        assert second.figures.outcome is ContentOutcome.PUBLISHED
         assert len(withdrawn) == 2
 
         for event_id in withdrawn:
             assert await _entry(content, second.edition_id, event_id) is None
+
+    @pytest.mark.parametrize("is_shown", [True, False])
+    async def test_publishing_takes_out_an_entry_with_an_item_of_a_withdrawn_event(
+        self, content: ContentWorld, *, is_shown: bool
+    ) -> None:
+        """The withdrawal comes while the edition is made, after the run has looked. It
+        names an event without an entry, of which the entry shows an item, or of which
+        only its text was written."""
+
+        merged = await _merged(content)
+        ids = json.loads(str(merged["item_ids_json"]))
+        edition_id, event_id = str(merged["edition_id"]), str(merged["event_id"])
+
+        (other,) = await content.database.fetch_all(
+            "SELECT id, event_id FROM items WHERE id IN (?, ?) AND event_id <> ?",
+            (*ids, event_id),
+        )
+
+        await content.database.execute("UPDATE editions SET state = 'draft'")
+
+        if not is_shown:
+            await content.database.execute(
+                "UPDATE edition_entries SET item_ids_json = ? WHERE event_id = ?",
+                (json.dumps([id_ for id_ in ids if id_ != other["id"]]), event_id),
+            )
+
+        await content.database.execute(
+            "INSERT INTO withdrawn_events (event_id, withdrawn_with, withdrawn_at) "
+            "VALUES (?, ?, app_now())",
+            (other["event_id"], other["event_id"]),
+        )
+
+        assert await EditionRepository(content.database).publish(
+            edition_id, hold=timedelta()
+        )
+
+        taken_out = await content.rows(
+            "SELECT event_id FROM edition_entries WHERE unpublished = 1"
+        )
+
+        assert taken_out == [{"event_id": event_id}]
 
 
 class TestOriginals:
