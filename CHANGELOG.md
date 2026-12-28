@@ -36,6 +36,7 @@ Items, digests, feedback and secrets are not taken along.
   bounces and complaints.
 - PostgreSQL with a role per command, `aid migrate`, `aid maintain`, `aid admin` with an audit
   log, `aid config check`.
+- An autoscaler for the API, sized for mail gateways that open every link.
 - A release workflow that a person or a version tag starts: scanned and signed images with a list of
   their contents.
 - Metrics, alerts, a dashboard, runbooks, Kubernetes manifests, a Compose file and two images.

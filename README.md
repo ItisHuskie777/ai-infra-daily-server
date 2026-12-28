@@ -103,13 +103,18 @@ uv run aid config check --command serve
 | `aid import-legacy FILE --email ADDRESS` | Adds a user with the preferences of a version 3 database and mails them a link to confirm. Needs one content run first |
 | `aid admin ...` | Operator commands, each written to an audit log |
 
-The operator commands take `--actor NAME`:
+All of them but `status` take `--actor NAME`:
 
 | `aid admin` | What it does |
 | --- | --- |
+| `status` | Prints the flags, the newest editions and runs, digests by state, and failing sources |
 | `pause FLAG`, `resume FLAG` | Stops or starts `delivery_paused`, `publish_paused` or `signup_paused` |
 | `edition hold`, `release`, `revoke` | Stops using an edition for a while, uses it again, or stops for good |
+| `editions min-hold` | Sets how long readers wait for a new edition at the least |
 | `event unpublish`, `republish` | Takes one event out of every edition, or puts it back |
+| `digests requeue` | Sends the failed digests of a day again, if they are still in time |
+| `suppressions lift` | Undoes the suppressions that a fault made in a period |
+| `user status` | Prints the last digests of a reader and what the provider reported |
 | `user suspend`, `unsuspend` | Stops all digests to a reader, or lets them sign in again |
 | `user unsuppress` | Lets an address that bounced or complained get mail again |
 | `user unlink` | Lets a person with a new account at the identity provider have their account here |
@@ -157,10 +162,10 @@ Without `-m "not slow"` the long tests run too. `HYPOTHESIS_PROFILE=nightly` and
 
 The smoke test runs the real commands against PostgreSQL and a fake mail provider, and checks
 that one digest is sent exactly once. It needs an empty database `aid` with the roles that
-`deploy/postgres/roles.sh` makes:
+`deploy/postgres/roles.sh` makes. The addresses are those of `aid_migrator`, `aid_api` and `aid_app`:
 
 ```bash
-uv run python -m scripts.smoke_test --migrator-url URL --app-url URL
+uv run python -m scripts.smoke_test --migrator-url URL --api-url URL --app-url URL
 ```
 
 ## Project layout

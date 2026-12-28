@@ -137,6 +137,7 @@ so the default rate needs about one request in two seconds.
 | Their processor | 500m requested, no limit | 0.1 of a core at the default rate, 0.9 at full speed |
 | Their memory | 512Mi requested, limit 1Gi | 195 MB in a clean morning, 240 MB with the faults |
 | `EMAIL_SENDS_PER_SECOND` | 50 | With less than about 16 the objective is missed for 50,000 readers |
+| The API | 3 to 6 pods, a core requested for each | The links that a [mail gateway](#when-a-mail-gateway-opens-every-link) opens. Readers alone need a tenth of a core |
 | Connections | see [kubernetes.md](kubernetes.md#scaling) | Not measured this time; a worker used 3 to 5 of its 10 on 2026-12-25 |
 
 The database had 7.5 GB, of which 6.8 GB were the 1.5 million deliveries: 4.5 KB each, most of it
@@ -152,6 +153,23 @@ maintenance, which were not measured. Its `shared_buffers` were 1 GB here and ar
 If one of the two workers is away for the whole morning, the other keeps to its share of 22.5 per
 second. By calculation, 50,000 digests then take 37 minutes and the last is 22 minutes late, which
 is within the objective. This was not run.
+
+## When a mail gateway opens every link
+
+Many companies have a gateway that opens the links of a mail before it is delivered. If it opens all
+of them, the API and not the workers has the most to do. This is calculated from measured parts; the
+whole was not run:
+
+- A digest has about 25 links to this service, and 45 digests leave in a second: **about 1,100
+  requests per second**, for the 18 minutes that 50,000 digests take.
+- One `aid serve` answered 664 pages behind such links per second on the machine above, with one core
+  in full use: 1.5 ms each.
+- The three pods of `deploy/k8s` can answer about 2,000 on cores like these, and 1,300 when one is
+  away. At six pods it is about 4,000. Cores of a cloud are often slower: measure one pod there and
+  divide.
+
+Ask the mail team of the company whether their gateway does this ([go-live.md](go-live.md#mail)). If
+it opens links more slowly than the mail comes in, the same requests are spread over a longer time.
 
 ## What changed since the test before
 

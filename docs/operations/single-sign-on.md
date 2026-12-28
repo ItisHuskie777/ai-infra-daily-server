@@ -129,9 +129,9 @@ staff office. One address, or id of a user, per line:
 aid admin users deprovision --file left.txt --actor <name>
 ```
 
-It deletes the accounts. `aid admin user suspend <address>` stops the digest of one person and ends the
-sessions, and keeps the account closed also to a login that still works. SCIM, by which a provider
-would report this itself, is not built.
+It deletes the accounts. `aid admin user suspend <address> --actor <name>` stops the digest of one
+person and ends the sessions, and keeps the account closed also to a login that still works. SCIM, by
+which a provider would report this itself, is not built.
 
 ## When login does not work
 

@@ -115,8 +115,9 @@ Alert `AidProviderRefusesAccess`. Waiting does not mend this.
 ## A batch ended in a conflict
 
 Alert `AidEmailConflict`. A batch was repeated under its key with other bytes. The provider
-refused it, so nothing was sent twice, and its digests are counted as sent. The first request
-may or may not have been accepted; the provider's log shows it under the key.
+refused it, so nothing was sent twice. Its digests end as `unknown`: they are not sent again, and they
+count against [the objective](../slo.md#digests-on-time). The first request may or may not have been
+accepted; the provider's log shows it under the key.
 
 A batch from which a reader was taken out, because they left before the repeat, ends in the same
 way on purpose: its error is `reader_left`, and it raises no alert.

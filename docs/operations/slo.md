@@ -35,7 +35,8 @@ the load test of 2026-12-29. From about 15 minutes after the hour the canary rea
 objective, which is the whole 1 % it allows; see [capacity.md](capacity.md#what-changed-since-the-test-before).
 
 A digest that has not ended yet is in neither figure. `AidDigestsWaiting` watches those: it
-is raised when one has waited 20 minutes, which leaves time to act.
+is raised when one has waited 20 minutes and the queue moves too slowly to be empty in time, which
+leaves time to act.
 
 Digests that `DELIVERY_DAILY_CAP` holds back until they expire miss the objective and are in
 the figure above. They page nobody: `AidDailyCapReached` opens a ticket, and the two alerts on
