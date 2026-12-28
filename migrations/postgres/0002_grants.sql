@@ -48,8 +48,9 @@ GRANT INSERT ON audit_log TO aid_api;
 -- link that lets somebody sign in, but for the mails they send.
 GRANT SELECT ON
   users, user_sources, suppressions, event_summaries, editions, edition_entries,
-  edition_pairs, runs, email_events, rate_limits
+  edition_pairs, runs, source_runs, email_events, rate_limits
 TO aid_app;
+GRANT SELECT (id, enabled) ON sources TO aid_app;
 GRANT SELECT, INSERT, UPDATE ON deliveries, send_batches, system_flags TO aid_app;
 GRANT SELECT, UPDATE, DELETE ON outbox TO aid_app;
 -- PostgreSQL asks for these two rights to lock a row.

@@ -129,6 +129,9 @@ class FiguresLoop:
         if self._seen_until is None:
             self._seen_until = now
 
+        for state, count in (await figures.odd_sources()).items():
+            metrics.ODD_SOURCES.set(count, state=state)
+
         for run in await figures.content_runs_after(self._seen_until):
             _export_run(run)
             self._seen_until = run.finished_at

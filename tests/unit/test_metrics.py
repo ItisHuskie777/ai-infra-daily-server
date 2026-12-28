@@ -14,6 +14,7 @@ from app.metrics import Histogram
 
 FROZEN = {
     "aid_ready": set(),
+    "aid_odd_sources": {"state"},
     "aid_last_enqueue_timestamp_seconds": set(),
     "aid_database_failover_unsafe": set(),
     "aid_http_requests_total": {"route", "method", "status"},

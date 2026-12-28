@@ -424,6 +424,7 @@ _WORKER_RIGHTS = {
         "runs",
         "schema_migrations",
         "send_batches",
+        "source_runs",
         "suppressions",
         "system_flags",
         "user_sources",
@@ -453,6 +454,7 @@ class TestWorkerRole:
             "UPDATE editions SET released_at = app_now()",
             "UPDATE edition_entries SET unpublished = 0",
             "UPDATE sources SET enabled = 1",
+            "SELECT config_json FROM sources",
             "INSERT INTO audit_log (id, actor, action, created_at) "
             "VALUES ('1', 'ann', 'pause', app_now())",
             "CREATE TABLE mine (v TEXT)",

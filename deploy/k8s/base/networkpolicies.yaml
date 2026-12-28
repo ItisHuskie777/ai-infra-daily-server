@@ -53,7 +53,8 @@ spec:
 # The provider and the model are reached at public addresses only. The content run also
 # opens pages that strangers chose, so the ranges of the cluster and of the company are
 # closed to it here as well as in its own code. Ranges that are public by number but
-# internal in your network belong in `except` too.
+# internal in your network belong in `except` too; 168.63.129.16 is a service of Azure for
+# its own machines.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -74,6 +75,7 @@ spec:
               - 10.0.0.0/8
               - 100.64.0.0/10
               - 127.0.0.0/8
+              - 168.63.129.16/32
               - 169.254.0.0/16
               - 172.16.0.0/12
               - 192.168.0.0/16
@@ -87,12 +89,14 @@ spec:
               - 64:ff9b::/96
               - fc00::/7
               - fe80::/10
+              - fec0::/10
               - ff00::/8
       ports:
         - port: 443
           protocol: TCP
 ---
-# Some feeds have no HTTPS address.
+# No default source needs it. Articles that a feed names, and redirects on the way to them,
+# can still be plain HTTP.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -111,6 +115,7 @@ spec:
               - 10.0.0.0/8
               - 100.64.0.0/10
               - 127.0.0.0/8
+              - 168.63.129.16/32
               - 169.254.0.0/16
               - 172.16.0.0/12
               - 192.168.0.0/16

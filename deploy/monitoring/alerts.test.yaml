@@ -134,6 +134,10 @@ tests:
         values: "0+60x600"
       - series: aid_last_enqueue_timestamp_seconds{job="aid-api",instance="b"}
         values: "0x600"
+      - series: aid_odd_sources{job="aid-deliver",instance="a",state="quarantined"}
+        values: "_ 0x99 1x359 0x140"
+      - series: aid_odd_sources{job="aid-deliver",instance="a",state="silent"}
+        values: "_ 0x599"
       - series: aid_ready{job="aid-api",instance="b"}
         values: "0 1x599"
       - series: aid_ready{job="aid-deliver",instance="a"}
@@ -149,6 +153,13 @@ tests:
       - series: probe_ssl_earliest_cert_expiry{job="aid-outside",instance="site"}
         values: "5184000x600"
     alert_rule_test:
+      # One source broke a limit once and rested for 6 hours.
+      - eval_time: 570m
+        alertname: AidSourceQuarantined
+        exp_alerts: []
+      - eval_time: 600m
+        alertname: AidSourceSilent
+        exp_alerts: []
       - eval_time: 600m
         alertname: AidDigestsNotQueued
         exp_alerts: []
@@ -455,6 +466,12 @@ tests:
       - series: aid_delivery_lateness_seconds_bucket{job="aid-deliver",instance="a",le="2700.0"}
         values: "0x9 0+9x4 36x200 36+9.5x4 74x60"
       - series: aid_delivery_held_by_cap{job="aid-deliver",instance="a"}
+        values: "0x280"
+      - series: aid_deliveries_total{job="aid-api",instance="b",state="sent"}
+        values: "0x280"
+      - series: aid_delivery_lateness_seconds_bucket{job="aid-api",instance="b",le="2700.0"}
+        values: "0x280"
+      - series: aid_delivery_held_by_cap{job="aid-api",instance="b"}
         values: "0x280"
     alert_rule_test:
       - eval_time: 70m
@@ -1275,3 +1292,28 @@ tests:
             exp_annotations:
               summary: No worker has been able to look for due digests for ten minutes.
               runbook: docs/operations/runbooks/digests-late.md#digests-are-not-queued
+
+  - name: a source breaks the limits again after its rest, and another one is silent
+    interval: 1m
+    input_series:
+      - series: aid_odd_sources{job="aid-deliver",instance="a",state="quarantined"}
+        values: "_ 0x59 1x360 0x60 1x360"
+      - series: aid_odd_sources{job="aid-deliver",instance="a",state="silent"}
+        values: "_ 0x59 1x780"
+    alert_rule_test:
+      - eval_time: 660m
+        alertname: AidSourceQuarantined
+        exp_alerts:
+          - exp_labels:
+              severity: ticket
+            exp_annotations:
+              summary: A source breaks the limits of the process that reads it each time.
+              runbook: docs/operations/runbooks/edition-stale.md#a-source-rests-or-is-silent
+      - eval_time: 200m
+        alertname: AidSourceSilent
+        exp_alerts:
+          - exp_labels:
+              severity: ticket
+            exp_annotations:
+              summary: A source answers and has published nothing for 60 days; it may have moved.
+              runbook: docs/operations/runbooks/edition-stale.md#a-source-rests-or-is-silent

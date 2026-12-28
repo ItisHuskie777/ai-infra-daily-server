@@ -104,6 +104,7 @@ BATCH_OUTCOMES = (
 EMAIL_EVENT_TYPES = ("delivered", "bounced_hard", "bounced_soft", "complained")
 FLAGS = ("delivery_paused", "publish_paused", "signup_paused")
 LEASES = ("content",)
+ODD_SOURCE_STATES = ("quarantined", "silent")
 MAIL_STREAMS = ("digest", "account")
 UNWELCOME_EVENTS = ("bounce", "complaint")
 MAIL_BUDGETS = ("sign_up", "login", "known_browser", "unsubscribe")
@@ -348,6 +349,11 @@ ACCOUNT_MAIL_LIMITED = Counter(
     "aid_account_mail_limited_total",
     "Requests for account mail that found an hourly budget spent.",
     budget=MAIL_BUDGETS,
+)
+ODD_SOURCES = Gauge(
+    "aid_odd_sources",
+    "Sources that rest after they broke a limit, or have had nothing new for long.",
+    state=ODD_SOURCE_STATES,
 )
 BREAKER_OPEN = Gauge("aid_breaker_open", "1 while this worker has stopped claiming.")
 OUTBOX_DEPTH = Gauge("aid_outbox_depth", "Transactional messages waiting.")
