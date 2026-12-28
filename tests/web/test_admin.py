@@ -340,6 +340,57 @@ class TestStatus:
         assert await site.dump() == before
 
 
+class TestRepairs:
+    async def test_the_failed_digests_of_a_day_are_queued_again(
+        self, site: Site, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        await site.member()
+        user_id = await site.user_id()
+        await site.add_delivery(user_id, date="2026-12-24", state="failed")
+        await site.add_delivery(user_id, date="2026-12-25", state="failed")
+
+        assert await _run(site, "digests requeue --date 2026-12-24") == 0
+
+        assert "1 failed digest(s)" in capsys.readouterr().out
+
+        assert await site.store.fetch_all(
+            "SELECT local_date, state FROM deliveries ORDER BY local_date"
+        ) == [
+            {"local_date": "2026-12-24", "state": "queued"},
+            {"local_date": "2026-12-25", "state": "failed"},
+        ]
+
+        assert await _audit(site) == [("ops", "digests.requeue", "2026-12-24")]
+
+    async def test_the_suppressions_of_a_period_and_reason_are_lifted(
+        self, site: Site, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        for mac, reason, at in (
+            ("in", "hard_bounce", "2026-12-24T08:30:00.000000Z"),
+            ("later", "hard_bounce", "2026-12-24T09:00:00.000000Z"),
+            ("other", "complaint", "2026-12-24T08:30:00.000000Z"),
+        ):
+            await site.store.execute(
+                "INSERT INTO suppressions (email_hmac, reason, created_at) "
+                "VALUES (?, ?, ?)",
+                (mac, reason, at),
+            )
+
+        period = "--since 2026-12-24T08:00 --until 2026-12-24T10:00+01:00"
+
+        assert await _run(site, f"suppressions lift --reason hard_bounce {period}") == 0
+
+        said = capsys.readouterr().out
+        assert "1 address(es) may get mail again" in said
+        assert "sign up again" in said
+
+        assert await site.store.fetch_all(
+            "SELECT email_hmac FROM suppressions ORDER BY email_hmac"
+        ) == [{"email_hmac": "later"}, {"email_hmac": "other"}]
+
+        assert await _audit(site) == [("ops", "suppressions.lift", "hard_bounce")]
+
+
 class TestLeavers:
     async def test_a_list_of_addresses_and_ids_is_deleted(
         self, site: Site, tmp_path: Path, capsys: pytest.CaptureFixture[str]

@@ -41,6 +41,14 @@ count again. When the cause is dealt with:
 aid admin resume delivery_paused --actor <name>
 ```
 
+If a fault, here or at the provider, reported many addresses as bounced, lift those of its time
+together (UTC). Complaints are left out:
+
+```bash
+aid admin suppressions lift --reason hard_bounce \
+  --since 2026-12-24T08:00 --until 2026-12-24T09:30 --actor "$(whoami)"
+```
+
 An address suppressed by mistake, or one that works again, gets mail after
 `aid admin user unsuppress <email> --actor <name>`. A reader who was suspended can sign in
 after `aid admin user unsuspend <email> --actor <name>`. The digests start only when they sign up

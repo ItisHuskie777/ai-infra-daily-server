@@ -52,6 +52,14 @@ Alert `AidDigestsWaiting`. Something that may be sent has waited for 20 minutes.
 - What `DELIVERY_DAILY_CAP` holds back does not raise this alert; see
   [below](#the-daily-cap-is-reached).
 
+## Digests are not queued
+
+Alert `AidDigestsNotQueued`. The workers run, and the step that finds the readers whose hour has come
+fails each time. Nothing is late by the other figures, because nothing exists yet. The line
+`Queueing the digests failed; trying again.` has the reason: the database, or a fault of a release,
+which is then [rolled back](../kubernetes.md#rolling-back). Readers whose hour passed meanwhile get
+their digest when it works again, up to `DELIVERY_CUTOFF_HOURS` after it.
+
 ## The daily cap is reached
 
 Alert `AidDailyCapReached`. As many digests as `DELIVERY_DAILY_CAP` allows went out since 00:00
@@ -112,8 +120,15 @@ GROUP BY state, error ORDER BY count(*) DESC;
   digests are worse than none. Look the batch up at the provider by its idempotency key,
   which is the `batch_id`.
 
-A digest that ended is not sent again. There is no command for it: tomorrow's digest has the
-stories the reader missed, as long as they are still in the edition.
+Digests that ended `failed` can be sent again while they are in time, once the cause is mended. None
+of them reached the provider, so nobody gets two:
+
+```bash
+aid admin digests requeue --date YYYY-MM-DD --actor "$(whoami)"
+```
+
+`expired` and `unknown` are not sent again. Tomorrow's digest has the stories the reader missed, as
+long as they are still in the edition.
 
 ## One reader got nothing
 

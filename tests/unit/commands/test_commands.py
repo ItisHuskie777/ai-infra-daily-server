@@ -32,6 +32,8 @@ ADMIN_COMMANDS = [
     "user export a@example.org",
     "users deprovision --file leavers.txt",
     "users deleted --since 2026-12-01",
+    "digests requeue --date 2026-12-24",
+    "suppressions lift --reason hard_bounce --since 2026-12-24 --until 2026-12-25",
     "source add s1 --name S --category media --language en --config {}",
     "source enable s1",
     "source disable s1",
@@ -248,7 +250,7 @@ class TestAdmin:
             for path in found
         )
 
-        assert len(found) == 19
+        assert len(found) == 21
         assert all("--actor" in leaf.format_usage() for leaf in found.values())
 
     @pytest.mark.parametrize("actor", ["", "  ", "ops\nforged line"])
@@ -269,6 +271,8 @@ class TestAdmin:
             "admin pause everything --actor ops",
             "admin user --actor ops",
             "admin users deleted --since yesterday --actor ops",
+            "admin suppressions lift --reason complaint --since 2026-12-24 "
+            "--until 2026-12-25 --actor ops",
             "config",
             "config check --command run",
             "import-legacy old.sqlite3",

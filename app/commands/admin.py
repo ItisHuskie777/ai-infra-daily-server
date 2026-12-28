@@ -1,6 +1,9 @@
 import argparse
 import asyncio
 import json
+from collections.abc import Awaitable
+from collections.abc import Callable
+from collections.abc import Mapping
 from datetime import UTC
 from datetime import date
 from datetime import datetime
@@ -20,6 +23,7 @@ from app.models import Source
 from app.models import SourceCategory
 from app.models import XConfig
 from app.models import XiaohongshuConfig
+from app.repositories.suppressions import SuppressionReason
 from app.repositories.system_flags import SystemFlag
 from app.repositories.users import User
 from app.repositories.users import UserStatus
@@ -30,6 +34,7 @@ from app.web import context
 from app.web.context import WebContext
 
 type _Actions = argparse._SubParsersAction[argparse.ArgumentParser]
+type _Handler = Callable[[WebContext, argparse.Namespace], Awaitable[int]]
 
 logger = logging.get_logger(__name__)
 
@@ -109,6 +114,50 @@ def _configure_users(areas: _Actions) -> None:
     )
 
 
+def _instant(text: str) -> datetime:
+    """A time without a zone is UTC, as in the logs."""
+
+    moment = datetime.fromisoformat(text)
+
+    return moment if moment.tzinfo else moment.replace(tzinfo=UTC)
+
+
+def _configure_repairs(areas: _Actions) -> None:
+    digests = _group(areas, "digests", "act on the digests of a day")
+
+    requeue = _add(
+        digests,
+        "requeue",
+        "send the failed digests of a day again, if in time",
+    )
+
+    requeue.add_argument(
+        "--date", required=True, type=date.fromisoformat, metavar="YYYY-MM-DD"
+    )
+
+    suppressions = _group(areas, "suppressions", "act on many suppressed addresses")
+
+    lift = _add(
+        suppressions,
+        "lift",
+        "undo the suppressions that a fault made in a period",
+    )
+
+    # Not a complaint: that is the word of a reader, and `user unsuppress` undoes one.
+    lift.add_argument(
+        "--reason",
+        required=True,
+        choices=[
+            reason.value
+            for reason in SuppressionReason
+            if reason is not SuppressionReason.COMPLAINT
+        ],
+    )
+
+    for name in ("--since", "--until"):
+        lift.add_argument(name, required=True, type=_instant, metavar="TIME")
+
+
 def _configure_sources(areas: _Actions) -> None:
     sources = _group(areas, "source", "add or switch a source")
     add = _add(sources, "add", "add a source, switched off")
@@ -146,6 +195,7 @@ def configure(parser: argparse.ArgumentParser) -> None:
 
     _configure_editions(areas)
     _configure_users(areas)
+    _configure_repairs(areas)
     _configure_sources(areas)
 
 
@@ -157,6 +207,12 @@ def _failed(text: str) -> int:
 
 def _done(text: str) -> int:
     print(text)
+
+    return _common.OK
+
+
+async def _show_status(ctx: WebContext, _: argparse.Namespace) -> int:
+    await _status.show(ctx)
 
     return _common.OK
 
@@ -493,6 +549,47 @@ async def _change_users(ctx: WebContext, args: argparse.Namespace) -> int:
             assert_never(args.action)
 
 
+async def _requeue(ctx: WebContext, args: argparse.Namespace) -> int:
+    day = args.date.isoformat()
+
+    async with ctx.database.atomic():
+        count = await ctx.deliveries.requeue_failed(day)
+
+        await ctx.audit_log.add(
+            ctx.ids.new(),
+            actor=args.actor,
+            action="digests.requeue",
+            target=day,
+            detail={"count": count},
+        )
+
+    return _done(f"{count} failed digest(s) of {day} wait to be sent again")
+
+
+async def _lift(ctx: WebContext, args: argparse.Namespace) -> int:
+    reason = SuppressionReason(args.reason)
+
+    async with ctx.database.atomic():
+        count = await ctx.suppressions.lift(reason, since=args.since, until=args.until)
+
+        await ctx.audit_log.add(
+            ctx.ids.new(),
+            actor=args.actor,
+            action="suppressions.lift",
+            target=reason,
+            detail={
+                "count": count,
+                "since": args.since.isoformat(),
+                "until": args.until.isoformat(),
+            },
+        )
+
+    return _done(
+        f"{count} address(es) may get mail again; a reader whom the bounce "
+        "unsubscribed gets digests only after they sign up again and confirm"
+    )
+
+
 def _source(args: argparse.Namespace) -> Source | None:
     try:
         return Source.model_validate(
@@ -569,28 +666,32 @@ async def _switch_source(ctx: WebContext, args: argparse.Namespace) -> int:
     return _done(f"source {args.id}: {args.action} done")
 
 
-async def execute(ctx: WebContext, args: argparse.Namespace) -> int:
-    match args.area:
-        case "pause" | "resume":
-            return await _change_flag(ctx, args)
-        case "status":
-            await _status.show(ctx)
-
-            return _common.OK
-        case "edition" | "event":
-            change = _change_edition if args.area == "edition" else _change_event
-
-            return await change(ctx, args)
-        case "user":
-            return await _change_user(ctx, args)
-        case "users":
-            return await _change_users(ctx, args)
-        case "source":
-            change = _add_source if args.action == "add" else _switch_source
-
-            return await change(ctx, args)
+async def _change_source(ctx: WebContext, args: argparse.Namespace) -> int:
+    match args.action:
+        case "add":
+            return await _add_source(ctx, args)
+        case "enable" | "disable":
+            return await _switch_source(ctx, args)
         case _:
-            assert_never(args.area)
+            assert_never(args.action)
+
+
+_AREAS: Mapping[str, _Handler] = {
+    "status": _show_status,
+    "pause": _change_flag,
+    "resume": _change_flag,
+    "edition": _change_edition,
+    "event": _change_event,
+    "user": _change_user,
+    "users": _change_users,
+    "digests": _requeue,
+    "suppressions": _lift,
+    "source": _change_source,
+}
+
+
+async def execute(ctx: WebContext, args: argparse.Namespace) -> int:
+    return await _AREAS[args.area](ctx, args)
 
 
 async def run(args: argparse.Namespace) -> int:

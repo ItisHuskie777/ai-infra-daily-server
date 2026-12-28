@@ -30,6 +30,8 @@ configMapGenerator:
       - EMAIL_FROM_TRANSACTIONAL=AI Infra Daily <account@mail.example.org>
       - COMPANY_ADDRESS=Example Company, 1 Example Street, Example Town
       - EMAIL_SENDS_PER_SECOND=50
+      # Requests per second that the provider takes from the whole account.
+      - EMAIL_REQUESTS_PER_SECOND=10
       # A standby has every commit before it is confirmed. `storage` for a managed service
       # whose volume does that. See docs/operations/kubernetes.md.
       - DATABASE_REPLICATION=synchronous

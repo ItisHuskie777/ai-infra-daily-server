@@ -336,6 +336,17 @@ groups:
           summary: Fewer than two delivery workers have run for a quarter of an hour.
           runbook: docs/operations/runbooks/digests-late.md#a-worker-is-stalled-or-gone
 
+      # The workers look every 30 seconds. While none of them can, nobody is given a digest
+      # and nothing waits, so AidDigestsWaiting is silent. A worker that never could shows 0.
+      - alert: AidDigestsNotQueued
+        expr: time() - max(aid_last_enqueue_timestamp_seconds{job="aid-deliver"}) > 600
+        for: 2m
+        labels:
+          severity: page
+        annotations:
+          summary: No worker has been able to look for due digests for ten minutes.
+          runbook: docs/operations/runbooks/digests-late.md#digests-are-not-queued
+
       # The pods answer, so AidApiDown is silent, and the ingress sends them nobody.
       - alert: AidApiNotReady
         expr: max(aid_ready{job="aid-api"}) == 0
