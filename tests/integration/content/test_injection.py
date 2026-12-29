@@ -2,6 +2,7 @@
 
 import json
 import re
+from datetime import timedelta
 
 import pytest
 
@@ -254,23 +255,58 @@ class TestScores:
 
         assert len(content.llm.calls_for(SCORE_SHEET)) - before == 1 + 5
 
-    async def test_a_small_batch_that_fails_gets_the_heuristic_scores(
+    async def test_without_a_second_answer_the_first_counts_and_is_not_kept(
         self, content: ContentWorld
     ) -> None:
         content.publish_items(title=_HOSTILE)
+        is_failing = True
 
         def failing_the_second_time(user: str) -> Reply:
-            if len(re.findall(r"(?m)^Event evt-", user)) <= 3:
+            if is_failing and len(re.findall(r"(?m)^Event evt-", user)) <= 3:
                 return LlmError.BUDGET_SPENT
 
             return _wiping_out(user)
 
         content.llm.on(SCORE_SHEET, failing_the_second_time)
 
-        result = await content.run()
+        first = await content.run()
 
-        assert result.figures.fallback_ratio in {14 / 25, 9 / 25}
+        stored = await content.rows(
+            "SELECT id FROM events WHERE score_json IS NOT NULL"
+        )
+
+        assert first.figures.fallback_ratio == 0
+        # All but the 14 or 9 others of the spoilt batch.
+        assert len(stored) in {25 - 14, 25 - 9}
         assert await _zeros(content) == 0
+
+        is_failing = False
+        content.clock.advance(timedelta(hours=1))
+        second = await content.run()
+
+        assert second.figures.entries == FULL_EDITION + 1
+        assert await _zeros(content) == 0
+
+    async def test_the_doubts_of_one_run_have_a_limit(
+        self, content: ContentWorld, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A first start can have a thousand low scores. What is left waits an hour,
+        with the score it has."""
+
+        monkeypatch.setattr(settings, "RANK_DOUBTED_PER_STAGE", 6)
+        content.publish_items(_BATCH * 2 - FULL_EDITION)
+        content.llm.on(SCORE_SHEET, lambda user: _scores_for(user, others=0.2))
+        calls: list[int] = []
+
+        for _ in range(3):
+            before = len(content.llm.calls_for(SCORE_SHEET))
+            await content.run()
+            calls.append(len(content.llm.calls_for(SCORE_SHEET)) - before)
+
+        rows = await content.rows("SELECT id FROM events WHERE score_json IS NOT NULL")
+        # 30 events, then 24, then 18, each time in batches of 15 and two of 3.
+        assert calls == [2 + 2, 2 + 2, 2 + 2]
+        assert len(rows) == 18
 
     async def test_a_reply_cannot_score_the_events_of_another_batch(
         self, content: ContentWorld

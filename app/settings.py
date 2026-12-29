@@ -424,14 +424,19 @@ DIGEST_LONG_PER_SECTION = 10
 # What a section should at least hold in a digest of this length; the count of thin
 # sections compares with it.
 DIGEST_PER_SECTION = {"brief": 1, "balanced": 1, "deep": DIGEST_LONG_PER_SECTION}
-# The model is asked whether a later event continues a story when this many sources
-# carry it. Without its answer, one that began this long after the earlier one does.
+# The model is asked whether later reports continue a story when this many sources have
+# them. Without its answer they do when more have them, so many hours later.
+TURN_MIN_SOURCES = 2
 FOLLOW_UP_MIN_SOURCES = 3
 FOLLOW_UP_AFTER_HOURS = 12
-# Each question has some 400 tokens, and is asked once.
+# Each question is a call of some 500 tokens, and is asked once.
 TURN_QUESTIONS_PER_STAGE = 40
+TURN_CONCURRENCY = 5
 SUMMARY_CONCURRENCY = 5
 RANK_CONCURRENCY = 4
+# Events whose low scores are doubted in one run. At a first start two thirds of some
+# 2,400 can be; the rest are asked about again in the runs after it.
+RANK_DOUBTED_PER_STAGE = 300
 # A story already sent comes back only with this many new items, or a new report from a
 # primary source or the media.
 FOLLOW_UP_MIN_NEW_ITEMS = 2

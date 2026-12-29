@@ -302,8 +302,17 @@ async def judge(
 
     batches = await score_all(pending, size=_RANK_BATCH_SIZE)
     doubtful = [event for batch in batches for event in _doubtful(batch, scores)]
+    first = {event.id: scores[event.id] for event in doubtful}
     # NOTE: These answers replace the first and are not doubted, so this ends here.
-    await score_all(doubtful, size=_SMALL_BATCH_SIZE)
+    await score_all(doubtful[: settings.RANK_DOUBTED_PER_STAGE], size=_SMALL_BATCH_SIZE)
+
+    # Without a second answer the first one counts. It is not kept, because a title that
+    # gives orders to the model would have it kept for good.
+    unsettled = {event.id for event in doubtful[settings.RANK_DOUBTED_PER_STAGE :]} | {
+        id_ for id_ in first if not scores[id_].from_model
+    }
+
+    scores.update({id_: first[id_] for id_ in unsettled})
 
     await ctx.events.save_scores(
         {
@@ -314,7 +323,7 @@ async def judge(
                 signature=signatures[event.id],
             )
             for event in pending
-            if scores[event.id].from_model
+            if scores[event.id].from_model and event.id not in unsettled
         }
     )
 
@@ -323,7 +332,8 @@ async def judge(
         extra={
             "events": len(events),
             "reused": len(events) - len(pending),
-            "asked_again": len(doubtful),
+            "doubted": len(doubtful),
+            "unsettled": len(unsettled),
         },
     )
 
