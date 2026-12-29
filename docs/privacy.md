@@ -28,6 +28,7 @@ notice for readers. Every decision marked **open** belongs to the company and ha
 | Keyed hash of an address or client, count | `rate_limits` | Against abuse | 1 day |
 | Messages of a batch whose outcome is open, with the addresses in them | `send_batches.payload` | To repeat it with the same bytes | Until the outcome is known. The workers remove them within a minute when a reader in the batch deletes the account. When no worker runs, `aid maintain` does it, and removes all that are older than a day |
 | Actions of operators, with user ids and no addresses | `audit_log` | To see who did what | 400 days |
+| Outside the database, in the exports of [Restoring a backup](#restoring-a-backup): the random id and status of every account, and the keyed hash of each address suppressed for good | Files of the company | To write to nobody who left, after a restore | As long as the oldest backup |
 | How a subscription ended: by its reader, or by a dead address | `audit_log` | To bring back only the second kind after a fault | 400 days |
 
 The periods are those of the design, carried out by the daily job `aid maintain`. Topics and
@@ -93,8 +94,8 @@ When the company has changed the address since the mail was sent, a report as sp
 mail to the new address, since it is about the mail. A bounce is about the old address only.
 
 What stays after deletion is the keyed hash of the address if it had bounced or complained, and
-the entry in the audit log, which has the id only. Copies in backups stay until the backup is
-deleted.
+the entry in the audit log, which has the id only. Copies in backups, and the id in the exports
+that go with them, stay until the backup is deleted.
 
 ## Log retention
 
@@ -128,12 +129,15 @@ Run it at least once a day, each time into a new file, in a place with its own a
 files are added and never changed:
 
 ```bash
-psql "$DEPARTURES_URL" --no-psqlrc --quiet --csv --tuples-only --file export.sql \
-  > "departures-$(date -u +%Y%m%dT%H%M%SZ).csv"
+file="departures-$(date -u +%Y%m%dT%H%M%SZ).csv"
+psql "$DEPARTURES_URL" --no-psqlrc --quiet --csv --tuples-only --file export.sql > "$file.part" &&
+  tail -n 1 "$file.part" | grep -Eq ',end,,[0-9]+,$' && mv "$file.part" "$file"
 ```
 
-Every file is a full export, and its last row holds the number of the others, so a file that was cut
-off is noticed. Keep each file for as long as the oldest backup lives.
+Every file is a full export, and its last row holds the number of the others. A file gets its name
+only when that row is there; otherwise the command fails, and **somebody has to be told**, because
+nothing in this service notices that an export is missing. Keep each file for as long as the oldest
+backup lives.
 
 What happened between the last export and the failure is lost. The gap is the interval of the
 export, and whether a day is acceptable is **open**.
@@ -156,11 +160,20 @@ export, and whether a day is acceptable is **open**.
      (exported_at TEXT, kind TEXT, key TEXT, state TEXT, since TEXT);
    ```
 
-   Load **all** files, without choosing among them. Each row says from which export it is, and the
-   statements below take what they need:
+   In another shell, join **all** files, without choosing among them. Of a file that was cut off
+   later, the last line is left out, because half a line would spoil the file after it:
+
+   ```bash
+   for file in departures-*.csv; do
+     if tail -n 1 "$file" | grep -Eq ',end,,[0-9]+,$'; then awk 1 "$file"; else sed '$d' "$file"; fi
+   done > all-departures.csv
+   ```
+
+   Load the result. Each row says from which export it is, and the statements below take what they
+   need:
 
    ```text
-   \copy departures FROM PROGRAM 'cat departures-*.csv' WITH (FORMAT csv)
+   \copy departures FROM 'all-departures.csv' WITH (FORMAT csv)
    ```
 
    Find the newest export that is complete:
@@ -208,7 +221,8 @@ export, and whether a day is acceptable is **open**.
    other states can be undone, so only the newest export counts: who subscribed again later, or had a
    suppression lifted, is not stopped by an older file. What the backup itself holds stays: if a
    reader came back after the backup was made, they are still unsubscribed or suppressed, which is
-   the better mistake. They can sign up again, and `aid admin user unsuppress` lifts the other.
+   the better mistake. They can sign up again, and `aid admin user unsuppress` lifts the other. An
+   address that the company login changed since the backup is the old one until the next login.
 5. Rows of `users` that are due for removal are removed by the next `aid maintain`.
 6. Start the API. Leave delivery paused until the next day's first delivery hour if digests of
    today may have been sent already; the restored database would send them again.

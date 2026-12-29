@@ -70,6 +70,7 @@ def _replay(url: str, folder: Path) -> list[str]:
 
     _, pause, table, search, replay = _blocks("sql")
     (load,) = _blocks("text")
+    _run(["sh", "-c", _blocks("bash")[1]], folder)
     script = folder / "replay.sql"
     script.write_text("\n".join([pause, table, load, search, replay]))
 
@@ -177,6 +178,41 @@ async def test_an_export_that_was_cut_off_is_not_taken_for_the_newest(
 
     assert _replay(postgres_url, tmp_path) == [f"{_time_of(older)}|8"]
     assert (await _users(database))["stays"] == "active"
+
+
+@pytest.mark.parametrize(
+    "lost", [1, 2, 9, 40], ids=["line end", "end row", "half of it", "row before"]
+)
+async def test_an_export_that_ends_within_a_line_does_not_spoil_the_next(
+    postgres_url: str, database: PostgresDatabase, tmp_path: Path, lost: int
+) -> None:
+    older, newest = await _two_exports(postgres_url, database, tmp_path)
+    await _go_back(database)
+
+    # The files are read by name, and this one has to come first.
+    cut = older.rename(tmp_path / "departures-0.csv")
+    cut.write_text(cut.read_text()[:-lost])
+
+    assert _replay(postgres_url, tmp_path) == [f"{_time_of(newest)}|6"]
+    assert (await _users(database))["left"] == "unsubscribed"
+
+
+def test_an_export_that_fails_gets_no_name(postgres_url: str, tmp_path: Path) -> None:
+    (tmp_path / "export.sql").write_text("SELECT 'half', 'user', 'a', 'active', ''")
+
+    ended = subprocess.run(
+        ["sh", "-c", _blocks("bash")[0]],
+        cwd=tmp_path,
+        env={
+            "PATH": f"{local_postgres._programs()}:{os.environ['PATH']}",
+            "DEPARTURES_URL": postgres_url,
+        },
+        capture_output=True,
+        check=False,
+    )
+
+    assert ended.returncode != 0
+    assert list(tmp_path.glob("departures-*.csv")) == []
 
 
 async def test_without_a_complete_export_no_account_is_removed_for_its_absence(

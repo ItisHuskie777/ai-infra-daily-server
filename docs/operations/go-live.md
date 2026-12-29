@@ -30,6 +30,9 @@ Write the date and a name beside it, in a copy.
 - [ ] The role `aid_content` is refused by `SELECT 1 FROM users` and by `DELETE FROM editions`.
 - [ ] A backup was restored into another server by the procedure in `../privacy.md`, and it
       took an acceptable time.
+- [ ] The export of departures in `../privacy.md` runs at least once a day into a place outside the
+      database, and somebody was told when it was made to fail. Without it a restore writes to
+      everybody who left since the backup.
 - [ ] The connection checks the certificate of the server: with another file in the config map
       `aid-database-ca`, the Job `aid-check` fails.
 - [ ] `SELECT sync_state FROM pg_stat_replication`, asked by the administrator of the server, gives
