@@ -132,10 +132,11 @@ async def score_window(
 
     judged_by = rubric()
     scored: list[ScoredEvent] = []
+    budget = rank.DoubtBudget()
 
     for start in range(0, len(events), _EVENTS_PER_ROUND):
         chunk = events[start : start + _EVENTS_PER_ROUND]
-        judgements = await rank.judge(ctx, judged_by, chunk, sources)
+        judgements = await rank.judge(ctx, judged_by, chunk, sources, budget=budget)
 
         for event in chunk:
             judgement = judgements[event.id]

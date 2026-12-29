@@ -8,6 +8,7 @@ import pytest
 
 from app import settings
 from app.adapters.llm import LlmError
+from app.content import editorial
 from app.content_figures import ContentOutcome
 from tests.fakes.content_world import FULL_EDITION
 from tests.fakes.content_world import GROUPS
@@ -294,6 +295,8 @@ class TestScores:
         with the score it has."""
 
         monkeypatch.setattr(settings, "RANK_DOUBTED_PER_STAGE", 6)
+        # The events are scored in two parts, and the limit is for both.
+        monkeypatch.setattr(editorial, "_EVENTS_PER_ROUND", _BATCH)
         content.publish_items(_BATCH * 2 - FULL_EDITION)
         content.llm.on(SCORE_SHEET, lambda user: _scores_for(user, others=0.2))
         calls: list[int] = []

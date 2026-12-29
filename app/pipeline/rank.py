@@ -259,11 +259,29 @@ def _signature(event: EventWithItems, rubric: Rubric) -> str:
     return hashlib.sha256(material.encode()).hexdigest()[:_SIGNATURE_LENGTH]
 
 
+class DoubtBudget:
+    """How many low scores the stage may still ask about again. The events come here in
+    parts, and the limit is for all of them."""
+
+    __slots__ = ("_left",)
+
+    def __init__(self) -> None:
+        self._left = settings.RANK_DOUBTED_PER_STAGE
+
+    def take(self, events: Sequence[EventWithItems]) -> Sequence[EventWithItems]:
+        taken = events[: self._left]
+        self._left -= len(taken)
+
+        return taken
+
+
 async def judge(
     ctx: StageContext,
     rubric: Rubric,
     events: Sequence[EventWithItems],
     sources: Mapping[str, Source],
+    *,
+    budget: DoubtBudget,
 ) -> dict[str, Judgement]:
     """Reuses stored scores for unchanged events and scores the rest in concurrent
     batches; only scores that came from the model are stored."""
@@ -304,11 +322,12 @@ async def judge(
     doubtful = [event for batch in batches for event in _doubtful(batch, scores)]
     first = {event.id: scores[event.id] for event in doubtful}
     # NOTE: These answers replace the first and are not doubted, so this ends here.
-    await score_all(doubtful[: settings.RANK_DOUBTED_PER_STAGE], size=_SMALL_BATCH_SIZE)
+    asked_again = budget.take(doubtful)
+    await score_all(asked_again, size=_SMALL_BATCH_SIZE)
 
     # Without a second answer the first one counts. It is not kept, because a title that
     # gives orders to the model would have it kept for good.
-    unsettled = {event.id for event in doubtful[settings.RANK_DOUBTED_PER_STAGE :]} | {
+    unsettled = {event.id for event in doubtful[len(asked_again) :]} | {
         id_ for id_ in first if not scores[id_].from_model
     }
 
