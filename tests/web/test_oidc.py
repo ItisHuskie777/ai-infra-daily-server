@@ -610,6 +610,25 @@ class TestRecentProof:
         assert not await _may_export(ann)
         assert len(warnings) == (0 if is_time_told else 1)
 
+    async def test_after_a_refused_login_for_the_account_page_a_plain_one_succeeds(
+        self, company: Company
+    ) -> None:
+        """This provider promises the time of the login and then leaves it out."""
+
+        await company.join(ANNS)
+        company.provider.token_claims = {"auth_time": None}
+        browser = company.site.browser()
+        await browser.get("/login?to=account")
+
+        refused = await company.log_in(browser, ANNS, to="")
+        again = await company.press(browser, to="")
+        back = await company.come_back(browser, company.provider.log_in(again, ANNS))
+
+        assert _refused(refused, OidcError.MISCONFIGURED)
+        assert "max_age" not in again
+        assert back.headers["location"] == "/preferences"
+        assert (await browser.get("/preferences")).status_code == 200
+
     async def test_where_the_provider_cannot_tell_readers_can_still_delete(
         self, company: Company
     ) -> None:

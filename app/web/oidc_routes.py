@@ -33,6 +33,9 @@ def _refused(error: OidcError) -> Response:
     metrics.OIDC_LOGINS.increment(outcome=error.value)
     response = _redirect(f"/login?{urlencode({'refused': error.value})}")
     access.clear_flow(response)
+    # A login for the account page asks the provider for more than a plain one. If that
+    # is what failed, the next login must not ask for it again.
+    access.clear_return(response)
 
     return response
 

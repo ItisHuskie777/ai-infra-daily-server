@@ -21,7 +21,7 @@ notice for readers. Every decision marked **open** belongs to the company and ha
 | A random number for the browser, the user id, and a keyed hash of both with the address, as proof that this browser was logged in to the account | Cookie `__Host-known`, in the browser only | So that strangers cannot use up the login mails of a reader | One year, also after logout, or until the account is deleted there. Without the account it proves nothing |
 | Keyed hash of the code in a login mail, which covers the random number of the browser that waits | `login_tokens.code_mac` | To sign in with a mail that is read on another device | Until it is used; the row as above |
 | The language of the pages: `en` or `zh` | Cookie `__Host-language`, in the browser only | To show the pages in it, also without a login | One year |
-| That the login was asked for on the account page: the word `account` | Cookie `__Host-return`, in the browser only | To lead back there after the login | 15 minutes, or until the login |
+| That the login was asked for on the account page: the word `account` | Cookie `__Host-return`, in the browser only | To lead back there after the login | 15 minutes, or until the login ends |
 | Address and purpose of a login mail | `outbox` | To send it | Deleted when sent, after one hour at the latest |
 | Keyed hash of an address, reason | `suppressions` | To never write again to somebody who complained, or to an address that does not exist | Not limited; survives the account |
 | The same after several temporary bounces | `suppressions`, with `expires_at` | To give a full mailbox some days of rest | `SOFT_BOUNCE_HOLD_DAYS`; the row goes with the next `aid maintain` |
