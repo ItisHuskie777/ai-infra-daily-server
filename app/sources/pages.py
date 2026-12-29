@@ -11,6 +11,7 @@ from app.models import SourceCategory
 from app.models import SourceItem
 from app.result import is_error
 from app.sources import identity
+from app.sources import normalise
 from app.sources import page
 from app.sources.page import Page
 
@@ -112,6 +113,6 @@ async def with_page_text(
         item
         if (article := articles.get(item.url)) is None
         or len(article.text) <= len(item.text)
-        else item.model_copy(update={"text": article.text})
+        else item.model_copy(update={"text": article.text[: normalise.MAX_TEXT]})
         for item in items
     ]
