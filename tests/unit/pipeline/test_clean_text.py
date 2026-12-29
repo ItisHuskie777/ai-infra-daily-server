@@ -7,8 +7,12 @@ from hypothesis import strategies as st
 from app.pipeline import render
 from app.pipeline.clean_text import clean_text
 
+# A name has to be on both sides of the dot: `www.` alone or `/.com` is a link nowhere,
+# and neither is `evilwww.a1`.
 _LINKABLE = re.compile(
-    r"[a-z]://|www\.|[^\s.]\.(?:com|net|io)(?![a-z0-9])", re.IGNORECASE
+    r"[a-z]://|(?<![a-z0-9])www\.\w"
+    r"|[^\s!-/:-@\[-`{-~]\.(?:com|net|io)(?![a-z0-9])",
+    re.IGNORECASE,
 )
 _PIECES = [
     "evil",
