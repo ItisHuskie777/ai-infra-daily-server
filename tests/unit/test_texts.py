@@ -81,6 +81,7 @@ def test_chinese_is_chinese_and_addresses_everybody_alike() -> None:
     assert unlike == {
         ".language",
         ".digest.count_joiner",
+        ".pages.name_joiner",
         ".pages.consent_version",
         ".pages.states.sent",
     }

@@ -209,7 +209,8 @@ _PAGES = PageTexts(
     words_hint="每行一个词或短语，最多 {count} 行，中英文都可以。",
     words_more="多看",
     words_less="少看",
-    words_stored="现在保存的是：{words}",
+    words_stored="当前已保存：",
+    words_none="当前没有保存关键词",
     sources="信息源",
     sources_hint="取消勾选，就不再看到这个来源。",
     source_groups={
@@ -231,6 +232,7 @@ _PAGES = PageTexts(
     "下面是现在的设置，关键词仍是你刚才填写的。请核对后再保存。",
     error_other="没有保存。有一项不在可选范围内。",
     error_where="请检查：",
+    name_joiner="、",
     logged_in_as="当前登录：",
     daily_email="每日邮件",
     is_on="已开启，每天 {hour} 发送（{zone}）。",

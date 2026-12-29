@@ -141,7 +141,9 @@ class PageTexts:
     words_hint: str
     words_more: str
     words_less: str
+    # Before the stored words, and in their place when there are none.
     words_stored: str
+    words_none: str
     sources: str
     sources_hint: str
     source_groups: Mapping[str, str]
@@ -154,7 +156,9 @@ class PageTexts:
     error_too_long: str
     error_conflict: str
     error_other: str
+    # Before the names of the fields at fault, and between them.
     error_where: str
+    name_joiner: str
     # Account.
     logged_in_as: str
     daily_email: str

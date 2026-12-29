@@ -201,7 +201,8 @@ _PAGES = PageTexts(
     words_hint="One word or phrase on each line, at most {count}. English or Chinese.",
     words_more="Show more about",
     words_less="Show less about",
-    words_stored="Stored now: {words}",
+    words_stored="Stored now:",
+    words_none="Stored now: nothing",
     sources="Sources",
     sources_hint="Untick a source to leave it out.",
     source_groups={
@@ -223,6 +224,7 @@ _PAGES = PageTexts(
     "stored now, with the words that you typed. Check them and save again.",
     error_other="Nothing was saved. One of the values is not in its list.",
     error_where="See:",
+    name_joiner=", ",
     logged_in_as="Logged in as",
     daily_email="Daily email",
     is_on="On, every day at {hour} ({zone}).",

@@ -14,6 +14,7 @@ legend { padding: 0; }
 .scale label { display: grid; justify-items: center; align-content: start; gap: 0.15rem; padding: 0.25rem 0; font-size: 0.8125rem; font-weight: 400; line-height: 1.3; text-align: center; color: var(--soft); cursor: pointer; }
 .scale label:has(:checked) { color: var(--ink); font-weight: 600; }
 .words { margin-bottom: 1rem; }
+.hint ul { margin: 0; padding-left: 1.25rem; }
 details { border-top: 1px solid var(--rule); }
 details:last-of-type { border-bottom: 1px solid var(--rule); }
 summary { padding: 0.6rem 0; cursor: pointer; font-weight: 600; }
@@ -28,8 +29,22 @@ summary span { color: var(--soft); font-weight: 400; }
 @media (max-height: 30rem) { .save { position: static; } }
 {% endblock %}
 {% block content %}
+{# After a conflict: one entry on each line, since an entry can hold a comma. #}
+{% macro stored_words(id, words) %}
+{% if words is not none %}
+<div class="hint" id="{{ id }}">{{ said.words_stored if words else said.words_none }}
+{% if words %}
+<ul>
+{% for word in words %}
+<li{% if language != "en" and word.isascii() %} lang="en"{% endif %}>{{ word }}</li>
+{% endfor %}
+</ul>
+{% endif %}
+</div>
+{% endif %}
+{% endmacro %}
 {% if error %}
-<p class="error" id="problem" role="alert">{{ error }}{% if faults %} {{ said.error_where }}{% for id, label in faults %} <a href="#{{ id }}">{{ label }}</a>{% if not loop.last %},{% endif %}{% endfor %}{% endif %}</p>
+<p class="error" id="problem" role="alert">{{ error }}{% if faults %} {{ said.error_where }} {% for id, label in faults %}<a href="#{{ id }}">{{ label }}</a>{% if not loop.last %}{{ said.name_joiner }}{% endif %}{% endfor %}{% endif %}</p>
 {% endif %}
 {% if is_saved %}
 <p class="done" role="status">{{ said.saved }}</p>
@@ -82,18 +97,14 @@ summary span { color: var(--soft); font-weight: 400; }
 <div>
 {# The line break after the tag belongs to HTML, which drops the first one. #}
 <div class="words"><label for="keywords_include">{{ said.words_more }}</label>
-<textarea id="keywords_include" name="keywords_include" rows="3" aria-describedby="words-hint{% if "keywords_include" in wrong %} problem{% endif %}{% if stored.keywords_include %} stored-include{% endif %}"{% if "keywords_include" in wrong %} aria-invalid="true"{% endif %}>
+<textarea id="keywords_include" name="keywords_include" rows="3" aria-describedby="words-hint{% if "keywords_include" in wrong %} problem{% endif %}{% if stored.keywords_include is not none %} stored-include{% endif %}"{% if "keywords_include" in wrong %} aria-invalid="true"{% endif %}>
 {{ shown.include }}</textarea>
-{% if stored.keywords_include %}
-<p class="hint" id="stored-include">{{ said.words_stored.format(words=stored.keywords_include) }}</p>
-{% endif %}
+{{ stored_words("stored-include", stored.keywords_include) }}
 </div>
 <label for="keywords_exclude">{{ said.words_less }}</label>
-<textarea id="keywords_exclude" name="keywords_exclude" rows="3" aria-describedby="words-hint{% if "keywords_exclude" in wrong %} problem{% endif %}{% if stored.keywords_exclude %} stored-exclude{% endif %}"{% if "keywords_exclude" in wrong %} aria-invalid="true"{% endif %}>
+<textarea id="keywords_exclude" name="keywords_exclude" rows="3" aria-describedby="words-hint{% if "keywords_exclude" in wrong %} problem{% endif %}{% if stored.keywords_exclude is not none %} stored-exclude{% endif %}"{% if "keywords_exclude" in wrong %} aria-invalid="true"{% endif %}>
 {{ shown.exclude }}</textarea>
-{% if stored.keywords_exclude %}
-<p class="hint" id="stored-exclude">{{ said.words_stored.format(words=stored.keywords_exclude) }}</p>
-{% endif %}
+{{ stored_words("stored-exclude", stored.keywords_exclude) }}
 </div>
 </section>
 {% if source_groups %}
