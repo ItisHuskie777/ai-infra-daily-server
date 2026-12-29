@@ -222,7 +222,10 @@ def is_new(entry: Entry, history: History) -> bool:
         (entry.event_id, entry.summary_signature) in history.summaries
         or entry.event_id in history.event_ids
         # A late report with the old headline can lend it to the next turn.
-        or not history.title_keys.get(entry.title_key, _NO_EVENTS) <= entry.continues
+        or (
+            entry.title_key in history.title_keys
+            and not history.title_keys[entry.title_key] <= entry.continues
+        )
         or not entry.repeats.isdisjoint(history.received)
     ):
         return False
@@ -241,7 +244,7 @@ def _turns_from(
     first: _Ranked,
     similar: Mapping[str, frozenset[str]],
     *,
-    by_id: Mapping[str, _Ranked],
+    next_turns: Mapping[str, _Ranked],
     held_back: Container[str],
 ) -> list[_Ranked]:
     """The entry and the turns of its story that came after it, of those that the reader
@@ -254,12 +257,12 @@ def _turns_from(
         event_id = turns[-1].entry.event_id
 
         following = [
-            by_id[other]
+            next_turns[other]
             for other in similar.get(event_id, ())
-            if other in by_id
+            if other in next_turns
             and other not in held_back
             and other not in passed
-            and event_id in by_id[other].entry.continues
+            and event_id in next_turns[other].entry.continues
         ]
 
         if len(following) == 0:
@@ -276,7 +279,8 @@ def _without_repeats(
     dropped. The latest turn of a story takes the place that an earlier one has
     earned."""
 
-    by_id = {c.entry.event_id: c for c in ranked if c.entry.event_id in similar}
+    next_turns = {c.entry.event_id: c for c in ranked if c.entry.continues}
+    continued = _NO_EVENTS.union(*(c.entry.continues for c in next_turns.values()))
     kept: list[_Ranked] = []
     held_back: set[str] = set()
 
@@ -286,16 +290,21 @@ def _without_repeats(
         if event_id in held_back:
             continue
 
-        if event_id not in by_id:
+        if event_id not in continued:
             kept.append(candidate)
+            held_back.update(similar.get(event_id, ()))
 
             continue
 
-        turns = _turns_from(candidate, similar, by_id=by_id, held_back=held_back)
+        turns = _turns_from(
+            candidate, similar, next_turns=next_turns, held_back=held_back
+        )
+
         kept.append(turns[-1]._replace(score=candidate.score))
 
         for turn in turns:
-            held_back.update((turn.entry.event_id, *similar[turn.entry.event_id]))
+            told = turn.entry.event_id
+            held_back.update((told, *similar.get(told, ())))
 
     return kept
 
