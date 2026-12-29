@@ -1069,7 +1069,7 @@ class TestWithoutMail:
 
         for page in (done, account):
             assert 'href="/oidc/start?to=digest"' in page.text
-            assert f">{said.sign_up_again}</a>" not in page.text
+            assert 'href="/">' + said.sign_up_again not in page.text
             assert accessibility.problems(page.text) == []
 
     async def test_without_a_provider_the_routes_are_not_there(
