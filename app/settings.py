@@ -402,6 +402,9 @@ ORIGINAL_LOOKUP_CONCURRENCY = 2
 ORIGINAL_FETCH_TIMEOUT_SECONDS = 10.0
 # For the process that reads the pages one article links to, its start included.
 ORIGINAL_PAGES_SECONDS = 45.0
+# What one linked page may take of the answer of its process, so that a page that is
+# built to be large costs the others nothing. The rest is for the addresses asked for.
+ORIGINAL_PAGE_BYTES = SOURCE_PROCESS_OUTPUT_BYTES // ORIGINAL_MAX_LINKS - 20_000
 # Recommendation score: relevance x source weight x the factors below.
 TOPIC_WEIGHT_STEP = 0.15
 SOURCE_WEIGHT_STEP_UP = 0.1

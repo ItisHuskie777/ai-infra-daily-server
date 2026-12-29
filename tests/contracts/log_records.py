@@ -687,6 +687,14 @@ RECORDS: tuple[Record, ...] = (
     ),
     Record(
         "app.sources.page_worker",
+        "warning",
+        "Left out a linked page that is too large.",
+        {"url": "the address asked for", "bytes": "size of what was read of it"},
+        "One page would take the room of the others in the answer of the process.",
+        "anomaly",
+    ),
+    Record(
+        "app.sources.page_worker",
         "error",
         "The process that reads pages raised.",
         {},

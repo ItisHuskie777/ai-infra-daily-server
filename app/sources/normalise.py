@@ -62,10 +62,10 @@ _NOT_TEXT = re.compile("[\\x00-\\x08\\x0e-\\x1b\\x7f\\ud800-\\udfff]")
 # The most that is kept of each field, and what is read of the markup of one. A field
 # above it is the work of an error or of somebody who wants the service to choke on it.
 _MAX_MARKUP = 500_000
-_MAX_URL = 2_000
+MAX_URL = 2_000
 _MAX_TITLE = 300
 _MAX_NAME = 200
-_MAX_TEXT = 10_000
+MAX_TEXT = 10_000
 _MAX_COMMENT = 2_000
 MAX_COMMENTS = 20
 MAX_TAGS = 20
@@ -177,7 +177,7 @@ def canonicalise_url(url: str) -> str:
 
 
 def _is_web_link(url: str) -> bool:
-    if len(url) > _MAX_URL or _NOT_TEXT.search(url) is not None:
+    if len(url) > MAX_URL or _NOT_TEXT.search(url) is not None:
         return False
 
     try:
@@ -454,7 +454,7 @@ def build_item(
         return NormaliseError.INVALID_ITEM
 
     kept_title = _capped(title, _MAX_TITLE)
-    kept_text = _capped(text, _MAX_TEXT)
+    kept_text = _capped(text, MAX_TEXT)
     language = detect_language(f"{kept_title}\n{kept_text}")
 
     if language == Language.OTHER and language_hint is not None:
