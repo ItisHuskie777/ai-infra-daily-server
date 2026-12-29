@@ -415,7 +415,15 @@ class TestPublishing:
         assert changers == [{"rolname": "aid_operator"}]
 
     @pytest.mark.parametrize(
-        "role", ["aid_api", "aid_app", "aid_operator", "aid_maintain", "aid_readonly"]
+        "role",
+        [
+            "aid_api",
+            "aid_app",
+            "aid_operator",
+            "aid_maintain",
+            "aid_readonly",
+            "aid_departures",
+        ],
     )
     async def test_no_other_role_calls_the_functions(
         self, role: str, as_role: As

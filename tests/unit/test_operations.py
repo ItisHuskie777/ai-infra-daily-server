@@ -195,7 +195,40 @@ class TestManifests:
     def test_the_connections_that_the_documents_add_up_are_those_of_the_manifests(
         self,
     ) -> None:
-        most = _at(_base("api.yaml", "HorizontalPodAutoscaler"), "spec", "maxReplicas")
+        """And the check of a release compares that sum with the server."""
+
+        kustomization = _documents(_KUBERNETES / "settings" / "kustomization.yaml")[0]
+
+        pools = {
+            _at(entry, "name"): int(
+                dict(literal.split("=", 1) for literal in _at(entry, "literals"))[
+                    "DATABASE_POOL_MAX"
+                ]
+            )
+            for entry in _at(kustomization, "configMapGenerator")
+        }
+
+        api = _at(_base("api.yaml", "HorizontalPodAutoscaler"), "spec", "maxReplicas")
+
+        surge = _at(
+            _base("api.yaml", "Deployment"),
+            *("spec", "strategy", "rollingUpdate", "maxSurge"),
+        )
+
+        workers = _at(_base("deliver.yaml", "Deployment"), "spec", "replicas")
+
+        job = _at(_object("check/job.yaml", "Job"), "spec", "template", "spec")
+        checks = _at(job, "containers")
+
+        # A run has one more for its lease, a check opens one, and so does `psql`.
+        needed = [
+            (api + surge) * pools["aid-serve"],
+            workers * pools["aid-deliver"],
+            pools["aid-content"] + 1,
+            pools["aid-maintain"] + 1,
+            len(checks),
+            pools["aid-operator"] + 1,
+        ]
 
         rows = re.findall(
             r"^\| (?P<name>[^|]+) \|[^\n]*\| (?P<sum>\d+) \|$",
@@ -204,24 +237,25 @@ class TestManifests:
         )
 
         *parts, total = [int(number) for _, number in rows]
-        pods = most + 1
 
-        assert f"| {pods} | 10 | {pods * 10} |" in _KUBERNETES_PAGE
-        assert sum(parts) == total
+        given = [
+            arguments[arguments.index("--connections") + 1]
+            for arguments in (_at(check, "args") for check in checks)
+            if "--connections" in arguments
+        ]
+
+        assert parts == needed
+        assert total == sum(needed)
+        assert given == [str(total)]
         # What the page tells to set, of which four fifths are for the service.
         assert total < 200 * 0.8
 
-    def test_nobody_stops_waiting_for_a_job_before_its_own_time_is_up(self) -> None:
-        for name, path in (
-            ("aid-check", "check/job.yaml"),
-            ("aid-migrate", "migrate/job.yaml"),
-        ):
-            deadline = _at(_object(path, "Job"), "spec", "activeDeadlineSeconds")
-            waits = re.findall(rf"--timeout=(\d+)m job/{name}", _KUBERNETES_PAGE)
-
-            assert [int(minutes) * 60 >= deadline for minutes in waits] == [True]
-            # The first pod on a node waits for an image of 2 GB.
-            assert deadline >= 900
+    @pytest.mark.parametrize("path", ["check/job.yaml", "migrate/job.yaml"])
+    def test_a_job_ends_itself_and_leaves_time_for_its_image(self, path: str) -> None:
+        # The first pod on a node waits for an image of 2 GB, and whoever releases
+        # waits for the Job.
+        assert _at(_object(path, "Job"), "spec", "activeDeadlineSeconds") >= 900
+        assert _at(_object(path, "Job"), "spec", "backoffLimit") == 0
 
     def test_a_missing_worker_is_noticed_from_the_number_that_should_run(self) -> None:
         replicas = _at(_base("deliver.yaml", "Deployment"), "spec", "replicas")
@@ -245,6 +279,10 @@ class TestManifests:
 
         for container in _at(job, "spec", "template", "spec", "containers"):
             *check, command = _at(container, "args")
+
+            if command == "serve":
+                del check[4:6]
+
             assert check == ["aid", "config", "check", "--database", "--command"]
             found[command] = (_at(container, "image"), _at(container, "envFrom"))
 
@@ -762,3 +800,72 @@ def test_the_reference_of_the_settings_is_complete() -> None:
     }
 
     assert described == read
+
+
+class TestWaitForJob:
+    """The script of a release, with a `kubectl` that answers from a list."""
+
+    def _run(
+        self, folder: Path, *answers: str, status: int = 0
+    ) -> subprocess.CompletedProcess[str]:
+        for number, answer in enumerate(answers):
+            (folder / f"{number}").write_text(answer)
+
+        fake = folder / "kubectl"
+
+        fake.write_text(
+            "#!/bin/sh\n"
+            f"cd {folder}\n"
+            'case "$*" in\n'
+            '  *" logs "*) echo "[pod/aid-check] database: not ready"; exit 0 ;;\n'
+            '  *message*) echo "Job has reached the limit"; exit 0 ;;\n'
+            "esac\n"
+            f"[ {status} -eq 0 ] || exit {status}\n"
+            "asked=$(cat asked 2>/dev/null || echo 0)\n"
+            "echo $((asked + 1)) > asked\n"
+            'cat "$asked"\n'
+        )
+
+        fake.chmod(0o755)
+
+        return subprocess.run(
+            [_KUBERNETES / "wait-for-job.sh", "aid-check"],
+            env={"PATH": f"{folder}:/usr/bin:/bin", "POLL_SECONDS": "0"},
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=30,
+        )
+
+    def test_it_waits_for_the_end_and_prints_the_logs(self, tmp_path: Path) -> None:
+        ended = self._run(
+            tmp_path, "", "SuccessCriteriaMet", "SuccessCriteriaMet Complete"
+        )
+
+        assert ended.returncode == 0
+        assert "[pod/aid-check]" in ended.stdout
+        assert ended.stdout.endswith("aid-check ended well\n")
+
+    def test_a_job_that_failed_ends_it_at_once(self, tmp_path: Path) -> None:
+        ended = self._run(tmp_path, "", "FailureTarget Failed")
+
+        assert ended.returncode == 1
+        assert "database: not ready" in ended.stdout
+        assert ended.stderr == "aid-check FAILED: Job has reached the limit\n"
+
+    def test_a_cluster_that_does_not_answer_ends_it(self, tmp_path: Path) -> None:
+        assert self._run(tmp_path, status=7).returncode == 7
+
+    def test_the_steps_of_a_release_stop_at_a_job_that_failed(self) -> None:
+        steps = _KUBERNETES_PAGE.partition("\n## Release\n")[2].partition("\n## ")[0]
+        jobs = steps.partition("```bash\n")[2].partition("```")[0]
+        chain = jobs.partition("\n")[2].replace("\n", " ").split(" && ")
+
+        assert [step.split()[-1].rpartition("/")[2] for step in chain] == [
+            "migrate",
+            "aid-migrate",
+            "check",
+            "aid-check",
+        ]
+
+        assert "kubectl -n ai-infra-daily wait" not in steps

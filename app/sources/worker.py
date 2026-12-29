@@ -1,5 +1,6 @@
 import asyncio
 import sys
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 from app import logging
@@ -12,6 +13,7 @@ from app.adapters.browser import ImplementsBrowser
 from app.adapters.child import Limits
 from app.adapters.clock import ImplementsClock
 from app.adapters.http import ImplementsHttp
+from app.models import Comment
 from app.models import Model
 from app.models import Source
 from app.models import SourceItem
@@ -20,6 +22,7 @@ from app.result import is_error
 from app.sources import pages
 from app.sources import registry
 from app.sources._common import FetchError
+from app.sources.page import json_size
 
 logger = logging.get_logger(__name__)
 
@@ -64,6 +67,46 @@ def newest(items: list[SourceItem]) -> list[SourceItem]:
     return ordered[: settings.MAX_ITEMS_PER_SOURCE]
 
 
+def _within_its_share(item: SourceItem) -> SourceItem | None:
+    """With as many of its comments, the best first, as there is room for."""
+
+    room = settings.SOURCE_ITEM_BYTES - json_size(
+        item.model_copy(update={"comments": ()})
+    )
+
+    if room < 0:
+        logger.warning(
+            "Left out an item that is too large.", extra={"source": item.source_id}
+        )
+
+        return None
+
+    kept: list[Comment] = []
+
+    for comment in item.comments:
+        # With the comma behind it.
+        room -= json_size(comment) + 1
+
+        if room < 0:
+            break
+
+        kept.append(comment)
+
+    return item.model_copy(update={"comments": tuple(kept)})
+
+
+def fitting(items: Sequence[SourceItem]) -> list[SourceItem]:
+    """All as they are when the answer can hold them, and else each cut to its share: a
+    few long discussions must not cost the source its news."""
+
+    frame = json_size(Answer()) + len(items)
+
+    if frame + sum(map(json_size, items)) <= settings.SOURCE_PROCESS_OUTPUT_BYTES:
+        return list(items)
+
+    return [kept for item in items if (kept := _within_its_share(item)) is not None]
+
+
 async def _answer(request: Request) -> Answer:
     source = request.source
     client = http.create(user_agent=settings.USER_AGENT, post_origins=())
@@ -94,7 +137,7 @@ async def _answer(request: Request) -> Answer:
 
         await client.close()
 
-    return Answer(items=tuple(items))
+    return Answer(items=tuple(fitting(items)))
 
 
 def _answer_or_reason(request: Request) -> Answer:

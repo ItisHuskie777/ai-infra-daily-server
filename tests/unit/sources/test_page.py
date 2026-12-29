@@ -377,3 +377,16 @@ def test_a_page_is_read_up_to_a_size_and_a_number_of_links() -> None:
     hidden = "<!-- -->" * 400_000 + "<p>After the limit</p>"
 
     assert page.read_page(hidden, base_url="https://vendor.example.org/a").text == ""
+
+
+@pytest.mark.requirement("QA2")
+def test_a_link_no_item_could_have_and_an_endless_date_are_not_kept() -> None:
+    read = page.read_page(
+        f"<meta property='article:published_time' content='{'9' * 5_000}'>"
+        f"<p><a href='https://a.example.com/{'x' * 3_000}'>Long</a>"
+        "<a href='https://b.example.com/report'>Short</a>",
+        base_url=BASE,
+    )
+
+    assert [link.url for link in read.links] == ["https://b.example.com/report"]
+    assert read.published == "9" * 500

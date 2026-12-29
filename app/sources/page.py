@@ -4,6 +4,7 @@ from typing import override
 from urllib.parse import urljoin
 from urllib.parse import urlsplit
 
+from app import settings
 from app.models import Model
 from app.sources import normalise
 
@@ -155,6 +156,12 @@ class _PageParser(HTMLParser):
             self._link_parts.append(data)
 
 
+def json_size(model: Model) -> int:
+    """In bytes, as it goes from the process that reads to the one that asked."""
+
+    return len(model.model_dump_json().encode())
+
+
 def _flat(text: str) -> str:
     return _SPACE.sub(" ", text).strip()
 
@@ -199,8 +206,10 @@ def _is_article_address(url: str) -> bool:
 
 
 def _outbound_links(
-    found: list[tuple[str, str]], text: str, *, base_url: str
+    found: list[tuple[str, str]], text: str, *, base_url: str, room: int
 ) -> tuple[PageLink, ...]:
+    """The first ones that go into so many bytes of JSON."""
+
     written_out = [(match.rstrip(".,;:"), "") for match in _PLAIN_URL.findall(text)]
     links: dict[str, PageLink] = {}
 
@@ -216,10 +225,22 @@ def _outbound_links(
 
         key = normalise.canonicalise_url(url)
 
-        if key not in links:
-            links[key] = PageLink(
-                url=normalise.tidy_url(url), text=_flat(label)[:_MAX_LINE]
-            )
+        if key in links:
+            continue
+
+        link = PageLink(url=normalise.tidy_url(url), text=_flat(label)[:_MAX_LINE])
+
+        # NOTE: No item can have such an address, so there is no use in following it.
+        if len(link.url) > normalise.MAX_URL:
+            continue
+
+        # With the comma behind it.
+        room -= json_size(link) + 1
+
+        if room < 0:
+            break
+
+        links[key] = link
 
     return tuple(links.values())
 
@@ -240,7 +261,7 @@ def read_page(markup: str, *, base_url: str) -> Page:
         text = _lines(parser.text_parts)
         links = parser.links
 
-    return Page(
+    without_links = Page(
         url=base_url,
         title=_flat(parser.meta.get("og:title") or "".join(parser.title_parts))[
             :_MAX_LINE
@@ -249,6 +270,12 @@ def read_page(markup: str, *, base_url: str) -> Page:
             parser.meta.get("og:description") or parser.meta.get("description") or ""
         )[:_MAX_TEXT],
         text=text[:_MAX_TEXT],
-        published=parser.meta.get("article:published_time"),
-        links=_outbound_links(links, text, base_url=base_url),
+        published=parser.meta.get("article:published_time", "")[:_MAX_LINE] or None,
+        links=(),
+    )
+
+    room = settings.ORIGINAL_PAGE_BYTES - json_size(without_links)
+
+    return without_links.model_copy(
+        update={"links": _outbound_links(links, text, base_url=base_url, room=room)}
     )

@@ -7,7 +7,7 @@ import pytest
 from app import settings
 from app.delivery import digests
 from app.delivery import outbox
-from app.delivery import pace
+from app.delivery._common import Timings
 from tests.fakes import warm_up
 from tests.fakes.warm_up import Day
 
@@ -17,15 +17,15 @@ _JITTER_SECONDS = 900
 
 
 def _latenesses(readers: int) -> list[float]:
-    """Of each digest, in the order of the due times. Two workers claim what is due,
-    wait for the rate and send it."""
+    """Of each digest, in the order of the due times. Two workers that had nothing to do
+    for an hour claim what is due, wait for the rate and send it."""
 
     due = [index * _JITTER_SECONDS / readers for index in range(readers)]
-    rate = digests.digests_per_second()
-    claim = pace.claim_size(per_second=rate, claim_seconds=180, largest=100)
+    claim_seconds = Timings().claim
+    claim = digests.claim_size(claim_seconds=claim_seconds)
 
     budgets = [
-        pace.SendBudget(per_second=rate, capacity=claim, now=0)
+        digests.create_budget(claim_seconds=claim_seconds, now=-3_600)
         for _ in range(settings.DELIVERY_WORKERS)
     ]
 

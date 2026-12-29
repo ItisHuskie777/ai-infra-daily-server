@@ -22,7 +22,9 @@ kubectl -n ai-infra-daily get events --sort-by=.lastTimestamp | tail -20
 
 ## No pod of the API is ready
 
-Alert `AidApiNotReady`. The pods run, and `/readyz` refuses. The log says which it is:
+Alert `AidApiNotReady`. The pods run, and `/readyz` refuses, all the time or again and again: in three
+of the last ten minutes no pod was ready. With `AidDatabaseCommitsHang` beside it, begin
+[there](#the-database-answers-and-confirms-no-write). The log says which it is:
 
 - `Not ready: the database cannot be read.` or `the database server is read-only`: see
   [the database](#the-database-is-slow-or-away) and [failover](#the-database-failed-over).
@@ -89,8 +91,10 @@ WHERE datname = 'aid' AND xact_start < now() - interval '1 minute' ORDER BY age 
 ## The database answers and confirms no write
 
 Alert `AidDatabaseCommitsHang`. The usual cause is that too few synchronous standbys are there: the
-primary then answers every read and confirms no commit. Pages open and `/readyz` says 200, so
-nothing else reports it soon. Whatever saves something waits and fails after 30 seconds: login,
+primary then answers every read and confirms no commit. While few people write, pages open and
+`/readyz` says 200. With more, the writes that wait hold the connections of the API: pods come and go,
+and `AidApiNotReady` is raised too. If `psql` does not get an answer either, the database is away:
+see [the section above](#the-database-is-slow-or-away). Whatever saves something waits and fails after 30 seconds: login,
 unsubscribing, sending. Digests that are due wait. `aid admin status` says
 `commits: NOT CONFIRMED`.
 

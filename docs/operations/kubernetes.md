@@ -84,7 +84,7 @@ supported. The service sets limits for a session, and `aid migrate` holds a lock
    export PGHOST=db.example.org PGUSER=admin PGPASSWORD=...
    export AID_MIGRATOR_PASSWORD=... AID_API_PASSWORD=... AID_APP_PASSWORD=...
    export AID_OPERATOR_PASSWORD=... AID_CONTENT_PASSWORD=... AID_MAINTAIN_PASSWORD=...
-   export AID_READONLY_PASSWORD=...
+   export AID_READONLY_PASSWORD=... AID_DEPARTURES_PASSWORD=...
    deploy/postgres/roles.sh
    ```
 
@@ -120,19 +120,27 @@ Releases stay out of the delivery window; see [rollout.md](rollout.md#the-delive
 
 ```bash
 kubectl -n ai-infra-daily delete job aid-migrate aid-check --ignore-not-found
-kubectl apply -k deploy/k8s/overlays/production/migrate
-kubectl -n ai-infra-daily wait --for=condition=complete --timeout=30m job/aid-migrate
-kubectl apply -k deploy/k8s/overlays/production/check
-kubectl -n ai-infra-daily wait --for=condition=complete --timeout=21m job/aid-check
-kubectl -n ai-infra-daily logs job/aid-check --all-containers --prefix
+kubectl apply -k deploy/k8s/overlays/production/migrate &&
+  deploy/k8s/wait-for-job.sh aid-migrate &&
+  kubectl apply -k deploy/k8s/overlays/production/check &&
+  deploy/k8s/wait-for-job.sh aid-check
+```
+
+The script waits for the end of a Job, prints its logs, and stops the chain as soon as the Job has
+failed: `aid-check FAILED`. Go on only after `aid-check ended well`:
+
+```bash
 kubectl diff -k deploy/k8s/overlays/production/app
 kubectl apply -k deploy/k8s/overlays/production/app
 kubectl -n ai-infra-daily rollout status deployment/aid-api
 kubectl -n ai-infra-daily rollout status deployment/aid-deliver
 ```
 
-`wait` also ends when the time is up, so read the logs of the job if it fails. Do not go on
-after a failed migration: the running version keeps working on the old schema. A migration waits at
+A Job whose image cannot be pulled fails when its own time is up, after 30 minutes for the migration
+and 20 for the check; `kubectl -n ai-infra-daily get pods` shows it earlier. Do not go on after a
+failed migration: the running version keeps working on the old schema. One that fails with
+`permission denied to create role` needs a role that is new: run `deploy/postgres/roles.sh` of the
+release first, as in the first installation. A migration waits at
 most three seconds at a time for a table that is in use, and tries again for about ten minutes, so
 the service goes on meanwhile. If it gives up, find the long transaction and apply it again.
 
@@ -142,6 +150,9 @@ are nearly a setting, values from the examples of this repository, an address wi
 command, a schema that does not fit, a missing synchronous standby, a database that confirms no
 commit, and a `CANARY_HOLD_MINUTES` below the least hold of the database. Do
 not go on while a line says `not ready`.
+
+A line with `warning` stops nothing. There is one, about [connections](#scaling): the server allows
+fewer than this deployment can open. A small installation may never need them.
 
 The delivery workers are stopped before the new ones start (`Recreate`), because both
 together would send above the agreed rate. Nothing is sent in between, and digests that
@@ -273,9 +284,14 @@ Database connections with the values in `base`:
 | Delivery workers | 2 | 10 | 20 |
 | Content run, with one for its lease | 1 | 5 | 6 |
 | Purge, with one for its lease | 1 | 2 | 3 |
-| Migration, or the check with one for each command | 1 | 5 | 5 |
-| One operator command and one `psql` | 2 | 10 and 1 | 11 |
-| Sum | | | 115 |
+| Migration, or the check with one for each of its containers | 1 | 6 | 6 |
+| One operator command and one `psql` | 2 | 2 and 1 | 3 |
+| Sum | | | 108 |
 
 PostgreSQL allows 100 connections unless `max_connections` is raised, so **set it to 200**, on the
 standbys first. A few belong to superusers, and backups, standbys and monitoring need some too.
+
+The Job `aid-check` compares this sum (`--connections` in `deploy/k8s/check/job.yaml`) with
+`max_connections` less what the server reserves, and warns when it is short. Change the number there
+with the pods or the pools. It does not fail: a server behind a pooler that keeps sessions apart gets
+fewer connections than the pods open.

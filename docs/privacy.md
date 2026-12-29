@@ -107,26 +107,33 @@ A backup holds readers who have since deleted their account or unsubscribed, and
 which digests were sent after it was made. Without the steps below, a restore writes to people
 who have left.
 
-This needs a list of departures kept **outside** the database and its backups. `aid admin users
-deleted --since YYYY-MM-DD --actor NAME` prints the ids of deleted accounts, and no command
-writes the rest. `aid_readonly` may not see the keyed hashes, and every other role of the service
-can do more than read, so make one for this job, as the role that owns the tables. Set its password
-with `\password aid_departures`:
+This needs exports kept **outside** the database and its backups. The role `aid_departures`, which
+`deploy/postgres/roles.sh` makes, can read what they hold and nothing else: every account as a
+random id with its status, and the keyed hash of every address that is suppressed for good. Save
+this statement as `export.sql`:
 
 ```sql
-CREATE ROLE aid_departures LOGIN;
-GRANT USAGE ON SCHEMA public TO aid_departures;
-GRANT SELECT (id, status, updated_at) ON users TO aid_departures;
-GRANT SELECT (email_hmac, reason, created_at, expires_at) ON suppressions TO aid_departures;
+WITH kept (kind, key, state, since) AS (
+  SELECT 'user', id, status, '' FROM users
+  UNION ALL
+  SELECT 'suppression', email_hmac, reason, created_at FROM suppressions
+  WHERE expires_at IS NULL
+)
+SELECT app_now() AS exported_at, kind, key, state, since FROM kept
+UNION ALL
+SELECT app_now(), 'end', '', count(*)::text, '' FROM kept;
 ```
 
-Export these rows with it, at least daily, to a place with its own access rules, append only, for as
-long as the oldest backup lives:
+Run it at least once a day, each time into a new file, in a place with its own access rules where
+files are added and never changed:
 
-```sql
-SELECT id, status, updated_at FROM users WHERE status IN ('deleted', 'unsubscribed', 'suspended');
-SELECT email_hmac, reason, created_at FROM suppressions WHERE expires_at IS NULL;
+```bash
+psql "$DEPARTURES_URL" --no-psqlrc --quiet --csv --tuples-only --file export.sql \
+  > "departures-$(date -u +%Y%m%dT%H%M%SZ).csv"
 ```
+
+Every file is a full export, and its last row holds the number of the others, so a file that was cut
+off is noticed. Keep each file for as long as the oldest backup lives.
 
 What happened between the last export and the failure is lost. The gap is the interval of the
 export, and whether a day is acceptable is **open**.
@@ -141,17 +148,51 @@ export, and whether a day is acceptable is **open**.
    ON CONFLICT (name) DO UPDATE SET value = 1, updated_at = app_now(), updated_by = 'restore';
    ```
 
-4. Replay the list, as the role that owns the tables. With the export loaded into the temporary
-   tables `departures (id, status)` and `suppressed (email_hmac, reason, created_at)`:
+4. Replay the exports, all of these steps in one session of `psql` as the role that owns the tables.
+   Make the table for them:
+
+   ```sql
+   CREATE TEMPORARY TABLE departures
+     (exported_at TEXT, kind TEXT, key TEXT, state TEXT, since TEXT);
+   ```
+
+   Load **all** files, without choosing among them. Each row says from which export it is, and the
+   statements below take what they need:
+
+   ```text
+   \copy departures FROM PROGRAM 'cat departures-*.csv' WITH (FORMAT csv)
+   ```
+
+   Find the newest export that is complete:
+
+   ```sql
+   CREATE TEMPORARY TABLE newest AS
+   SELECT DISTINCT kind, key, state, since, exported_at FROM departures
+   WHERE exported_at = (
+     SELECT max(exported_at) FROM (
+       SELECT exported_at FROM departures GROUP BY exported_at
+       HAVING max(state) FILTER (WHERE kind = 'end')
+         = (count(DISTINCT (kind, key)) FILTER (WHERE kind <> 'end'))::text
+     ) AS complete
+   );
+   SELECT exported_at, count(*) FROM newest GROUP BY exported_at;
+   ```
+
+   This MUST print one row, with the time of the last export before the failure. If it prints
+   none, or an older time, the last files are damaged or missing: find them before you go on.
 
    ```sql
    BEGIN;
-   DELETE FROM users u USING departures d WHERE u.id = d.id AND d.status = 'deleted';
-   UPDATE users u SET status = d.status, updated_at = app_now()
-     FROM departures d WHERE u.id = d.id AND d.status <> 'deleted';
+   DELETE FROM users WHERE id IN
+     (SELECT key FROM departures WHERE kind = 'user' AND state = 'deleted');
+   DELETE FROM users WHERE id IN (SELECT key FROM departures WHERE kind = 'user')
+     AND id NOT IN (SELECT key FROM newest WHERE kind = 'user')
+     AND EXISTS (SELECT 1 FROM newest);
+   UPDATE users u SET status = n.state, updated_at = app_now()
+     FROM newest n WHERE n.kind = 'user' AND u.id = n.key
+     AND n.state IN ('unsubscribed', 'suspended');
    INSERT INTO suppressions (email_hmac, reason, created_at)
-     SELECT DISTINCT ON (email_hmac) email_hmac, reason, created_at FROM suppressed
-     ORDER BY email_hmac, created_at DESC
+     SELECT key, state, since FROM newest WHERE kind = 'suppression'
      ON CONFLICT (email_hmac) DO UPDATE SET reason = excluded.reason,
        created_at = excluded.created_at, expires_at = NULL;
    UPDATE deliveries SET state = 'cancelled', finished_at = app_now()
@@ -162,14 +203,18 @@ export, and whether a day is acceptable is **open**.
    COMMIT;
    ```
 
-   Somebody who unsubscribed and then subscribed again is unsubscribed by this. They can sign up
-   again, which is the better mistake.
+   A deletion is final, so it is taken from every export. So is the removal of an account 30 days
+   after its reader unsubscribed: the account is in an older export and no longer in the newest. The
+   other states can be undone, so only the newest export counts: who subscribed again later, or had a
+   suppression lifted, is not stopped by an older file. What the backup itself holds stays: if a
+   reader came back after the backup was made, they are still unsubscribed or suppressed, which is
+   the better mistake. They can sign up again, and `aid admin user unsuppress` lifts the other.
 5. Rows of `users` that are due for removal are removed by the next `aid maintain`.
 6. Start the API. Leave delivery paused until the next day's first delivery hour if digests of
    today may have been sent already; the restored database would send them again.
 7. Resume delivery, and write down what was lost.
 
-A test runs the SQL above on small tables. The procedure as a whole has not been tried.
+A test runs the commands of the export and of step 4 on small tables. The procedure as a whole has not been tried.
 
 ## Decisions the company has to take
 

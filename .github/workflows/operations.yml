@@ -88,7 +88,7 @@ jobs:
       - name: Dockerfile and shell scripts
         run: |
           hadolint deploy/Dockerfile
-          shellcheck deploy/every.sh deploy/postgres/roles.sh
+          shellcheck deploy/every.sh deploy/k8s/wait-for-job.sh deploy/postgres/roles.sh
 
   runtime-image:
     name: runtime image
@@ -179,6 +179,7 @@ jobs:
       AID_CONTENT_PASSWORD: test-content
       AID_MAINTAIN_PASSWORD: test-maintain
       AID_READONLY_PASSWORD: test-readonly
+      AID_DEPARTURES_PASSWORD: test-departures
     services:
       postgres:
         image: postgres:16.16@sha256:8c56a5f8982cf54400049fdfa1887ac6c3894f9a3c2e1c96646a69a7b9751084

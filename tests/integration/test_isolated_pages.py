@@ -1,6 +1,9 @@
 """The pages an article links to are read by a process of its own. These tests start
 real ones (`tests/fakes/page_worker.py`)."""
 
+import asyncio
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 import pytest
@@ -75,3 +78,52 @@ async def test_a_process_that_hangs_is_given_up(
 
     assert read == {}
     assert logs.interface_record(caplog, _FAILED) == {"error": "deadline_exceeded"}
+
+
+def _page_of_long_links() -> bytes:
+    links = "".join(
+        f'<p><a href="https://e{number}.example/{"%E6" * 600}?{"é" * 800}">word</a></p>'
+        for number in range(900)
+    )
+
+    return f"<title>Large</title><article>{links}</article>".encode()
+
+
+@asynccontextmanager
+async def _site() -> AsyncGenerator[int]:
+    """A small page at every address, and a huge one at `/large`."""
+
+    large = _page_of_long_links()
+
+    async def answer(
+        reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+    ) -> None:
+        request = await reader.readuntil(b"\r\n\r\n")
+        content = large if b" /large " in request else b"<title>Small</title><p>Text."
+
+        writer.write(
+            b"HTTP/1.1 200 OK\r\ncontent-type: text/html; charset=utf-8\r\n"
+            b"content-length: %d\r\nconnection: close\r\n\r\n" % len(content) + content
+        )
+
+        await writer.drain()
+        writer.close()
+
+    server = await asyncio.start_server(answer, "127.0.0.1", 0)
+
+    try:
+        yield server.sockets[0].getsockname()[1]
+    finally:
+        server.close()
+
+
+async def test_a_huge_page_does_not_hide_the_others_of_its_batch() -> None:
+    async with _site() as port:
+        urls = [
+            f"http://{name}.example.org:{port}/{path}"
+            for name, path in (("a", "first"), ("b", "large"), ("c", "last"))
+        ]
+
+        read = await _reader().read(urls)
+
+    assert [read[url].title for url in urls] == ["Small", "Large", "Small"]

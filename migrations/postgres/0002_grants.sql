@@ -11,7 +11,8 @@ DECLARE
   wanted TEXT;
 BEGIN
   FOREACH wanted IN ARRAY ARRAY[
-    'aid_api', 'aid_app', 'aid_operator', 'aid_content', 'aid_maintain', 'aid_readonly'
+    'aid_api', 'aid_app', 'aid_operator', 'aid_content', 'aid_maintain', 'aid_readonly',
+    'aid_departures'
   ] LOOP
     IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = wanted) THEN
       BEGIN
@@ -25,8 +26,8 @@ BEGIN
 END
 $$;
 
-GRANT USAGE ON SCHEMA public
-  TO aid_api, aid_app, aid_operator, aid_content, aid_maintain, aid_readonly;
+GRANT USAGE ON SCHEMA public TO
+  aid_api, aid_app, aid_operator, aid_content, aid_maintain, aid_readonly, aid_departures;
 GRANT SELECT ON schema_migrations
   TO aid_api, aid_app, aid_operator, aid_content, aid_maintain, aid_readonly;
 
@@ -249,3 +250,9 @@ GRANT SELECT (id, kind, state, attempts, available_at, expires_at, created_at, s
   ON outbox TO aid_readonly;
 GRANT SELECT (reason, created_at, expires_at) ON suppressions TO aid_readonly;
 GRANT SELECT (actor, action, target, created_at) ON audit_log TO aid_readonly;
+
+-- For the daily export that a restored backup needs. A reader is a random number in it,
+-- and an address a keyed hash.
+GRANT SELECT (id, status) ON users TO aid_departures;
+GRANT SELECT (email_hmac, reason, created_at, expires_at) ON suppressions
+  TO aid_departures;

@@ -6,7 +6,8 @@
 # compares that with the output of a real process and fails when an alert has no case.
 rule_files:
   - alerts.yaml
-evaluation_interval: 1m
+# As in prometheus.yaml: a figure that comes and goes looks steady to a slower clock.
+evaluation_interval: 15s
 
 tests:
   - name: a day on which all is well raises nothing
@@ -171,7 +172,7 @@ tests:
       - eval_time: 600m
         alertname: AidEditionThin
         exp_alerts: []
-      # One source broke a limit once and rested for 6 hours.
+      # One source rested once, for 6 hours.
       - eval_time: 570m
         alertname: AidSourceQuarantined
         exp_alerts: []
@@ -951,8 +952,59 @@ tests:
           - exp_labels:
               severity: ticket
             exp_annotations:
-              summary: Digests were sent, and the provider's webhook reported nothing.
+              summary: Digests were sent, and the provider's webhook reported none as delivered.
               runbook: docs/operations/runbooks/mail-provider.md#the-webhook-is-silent
+
+  - name: the webhook reports bounces and no mail as delivered
+    interval: 1m
+    input_series:
+      - series: aid_deliveries_total{job="aid-deliver",instance="a",state="sent"}
+        values: "0x9 0+25x4 100x86"
+      - series: aid_email_events_total{job="aid-api",instance="b",type="delivered"}
+        values: "0x100"
+      - series: aid_email_events_total{job="aid-api",instance="b",type="bounced_soft"}
+        values: "0x9 0+1x90"
+      - series: aid_deliveries_total{job="aid-api",instance="b",state="sent"}
+        values: "0x100"
+      - series: aid_email_events_total{job="aid-deliver",instance="a",type="delivered"}
+        values: "0x100"
+      - series: aid_email_events_total{job="aid-deliver",instance="a",type="bounced_soft"}
+        values: "0x100"
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: AidProviderEventsMissing
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: AidProviderEventsMissing
+        exp_alerts: []
+      - eval_time: 60m
+        alertname: AidProviderEventsMissing
+        exp_alerts:
+          - exp_labels:
+              severity: ticket
+            exp_annotations:
+              summary: Digests were sent, and the provider's webhook reported none as delivered.
+              runbook: docs/operations/runbooks/mail-provider.md#the-webhook-is-silent
+
+  - name: a few digests without a report are no fault
+    interval: 1m
+    input_series:
+      - series: aid_deliveries_total{job="aid-deliver",instance="a",state="sent"}
+        values: "0x9 0+5x4 20x86"
+      - series: aid_email_events_total{job="aid-api",instance="b",type="delivered"}
+        values: "0x100"
+      - series: aid_email_events_total{job="aid-api",instance="b",type="bounced_soft"}
+        values: "0x9 0+1x90"
+      - series: aid_deliveries_total{job="aid-api",instance="b",state="sent"}
+        values: "0x100"
+      - series: aid_email_events_total{job="aid-deliver",instance="a",type="delivered"}
+        values: "0x100"
+      - series: aid_email_events_total{job="aid-deliver",instance="a",type="bounced_soft"}
+        values: "0x100"
+    alert_rule_test:
+      - eval_time: 60m
+        alertname: AidProviderEventsMissing
+        exp_alerts: []
 
   - name: a login mail waits
     interval: 1m
@@ -1289,7 +1341,7 @@ tests:
           - exp_labels:
               severity: page
             exp_annotations:
-              summary: No pod of the API is ready; nobody can sign in or unsubscribe.
+              summary: No pod of the API is ready, or none again and again; nobody can sign in then.
               runbook: docs/operations/runbooks/service-unavailable.md#no-pod-of-the-api-is-ready
       - eval_time: 40m
         alertname: AidApiDown
@@ -1340,6 +1392,100 @@ tests:
               runbook: docs/operations/runbooks/service-unavailable.md#the-database-answers-and-confirms-no-write
       - eval_time: 40m
         alertname: AidDatabaseCommitsHang
+        exp_alerts:
+          - exp_labels:
+              severity: page
+            exp_annotations:
+              summary: The database confirms no write; its synchronous standby may be away.
+              runbook: docs/operations/runbooks/service-unavailable.md#the-database-answers-and-confirms-no-write
+      - eval_time: 40m
+        alertname: AidApiNotReady
+        exp_alerts:
+          - exp_labels:
+              severity: page
+            exp_annotations:
+              summary: No pod of the API is ready, or none again and again; nobody can sign in then.
+              runbook: docs/operations/runbooks/service-unavailable.md#no-pod-of-the-api-is-ready
+
+  # As recorded, scrape by scrape, with ten sign-ups a second and three pods: the writes that
+  # wait hold every connection, and each pod is ready for a moment when some give up.
+  - name: no write is confirmed while people sign up, and the pods are ready now and then
+    interval: 15s
+    input_series:
+      - series: aid_ready{job="aid-api",instance="b"}
+        values: "0 0 0 1 0 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0"
+      - series: aid_ready{job="aid-api",instance="d"}
+        values: "0 0 1 0 1 0 0 0 0 0 1 0 0 0 0 0 1 0 0 0 0 0 1 0 0 0 0 0 1 0 0 0 0 0 0 0"
+      - series: aid_ready{job="aid-api",instance="e"}
+        values: "0 0 1 0 0 0 0 0 1 0 0 0 1 0 0 0 0 0 1 0 0 0 0 0 1 0 0 0 0 0 0 0 0 0 1 0"
+      - series: aid_ready{job="aid-deliver",instance="a"}
+        values: "0x35"
+      - series: aid_database_commits_hang{job="aid-deliver",instance="a"}
+        values: "0 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1"
+      - series: aid_database_commits_hang{job="aid-deliver",instance="c"}
+        values: "0 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1"
+      - series: aid_database_commits_hang{job="aid-api",instance="b"}
+        values: "0x35"
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: AidDatabaseCommitsHang
+        exp_alerts:
+          - exp_labels:
+              severity: page
+            exp_annotations:
+              summary: The database confirms no write; its synchronous standby may be away.
+              runbook: docs/operations/runbooks/service-unavailable.md#the-database-answers-and-confirms-no-write
+      - eval_time: 3m
+        alertname: AidApiNotReady
+        exp_alerts:
+          - exp_labels:
+              severity: page
+            exp_annotations:
+              summary: No pod of the API is ready, or none again and again; nobody can sign in then.
+              runbook: docs/operations/runbooks/service-unavailable.md#no-pod-of-the-api-is-ready
+      - eval_time: 5m
+        alertname: AidDatabaseCommitsHang
+        exp_alerts:
+          - exp_labels:
+              severity: page
+            exp_annotations:
+              summary: The database confirms no write; its synchronous standby may be away.
+              runbook: docs/operations/runbooks/service-unavailable.md#the-database-answers-and-confirms-no-write
+      - eval_time: 5m
+        alertname: AidApiNotReady
+        exp_alerts:
+          - exp_labels:
+              severity: page
+            exp_annotations:
+              summary: No pod of the API is ready, or none again and again; nobody can sign in then.
+              runbook: docs/operations/runbooks/service-unavailable.md#no-pod-of-the-api-is-ready
+      - eval_time: 8m30s
+        alertname: AidDatabaseCommitsHang
+        exp_alerts:
+          - exp_labels:
+              severity: page
+            exp_annotations:
+              summary: The database confirms no write; its synchronous standby may be away.
+              runbook: docs/operations/runbooks/service-unavailable.md#the-database-answers-and-confirms-no-write
+      - eval_time: 8m30s
+        alertname: AidApiNotReady
+        exp_alerts:
+          - exp_labels:
+              severity: page
+            exp_annotations:
+              summary: No pod of the API is ready, or none again and again; nobody can sign in then.
+              runbook: docs/operations/runbooks/service-unavailable.md#no-pod-of-the-api-is-ready
+
+  - name: the pods are not ready for a minute, and then all is well
+    interval: 15s
+    input_series:
+      - series: aid_ready{job="aid-api",instance="b"}
+        values: "0 1x40 0x4 1x60"
+      - series: aid_ready{job="aid-deliver",instance="a"}
+        values: "0x106"
+    alert_rule_test:
+      - eval_time: 13m
+        alertname: AidApiNotReady
         exp_alerts: []
 
   - name: one of two pages does not answer from outside, and the certificate is old

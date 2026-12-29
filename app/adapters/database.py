@@ -54,8 +54,19 @@ class ServerState(NamedTuple):
     is_writable: bool
     # Whether a commit waits until a standby has it too.
     replicates_synchronously: bool
-    # The database role of this connection; empty on SQLite, which has none.
+
+
+class Login(NamedTuple):
+    """Who a connection is, and how much room the server has for more of them."""
+
     role: str
+    is_superuser: bool
+    # The roles whose rights it has, its own among them.
+    has_rights_of: frozenset[str]
+    # The roles it belongs to in any way; it may be able to take their place.
+    belongs_to: frozenset[str]
+    # Without those that the server keeps for its administrators.
+    connections: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -213,6 +224,9 @@ class ImplementsDatabase(ABC):
         so that the next statement can reach the one that took its place."""
 
     @abstractmethod
+    async def login(self) -> Login: ...
+
+    @abstractmethod
     async def confirms_commits(self) -> bool:
         """Commits something that no table shows, and says whether the server confirmed
         it within seconds. With its synchronous standby away a server answers every
@@ -312,21 +326,17 @@ class SqliteDatabase(ImplementsDatabase):
 
     @override
     async def fetch_one(self, sql: str, params: Params = ()) -> Row | None:
-        async with (
-            self._locked() as connection,
-            connection.execute(sql, tuple(params)) as cursor,
-        ):
-            row = await cursor.fetchone()
+        rows = await self.fetch_all(sql, params)
 
-        return None if row is None else _to_mapping(row)
+        return rows[0] if rows else None
 
     @override
     async def fetch_all(self, sql: str, params: Params = ()) -> list[Row]:
-        async with (
-            self._locked() as connection,
-            connection.execute(sql, tuple(params)) as cursor,
-        ):
-            rows = await cursor.fetchall()
+        # NOTE: In one step on the thread of the connection. A task that is cancelled
+        # between two steps leaves a cursor open, and with it the state of the file that
+        # it reads, on which no later write is allowed.
+        async with self._locked() as connection:
+            rows = await connection.execute_fetchall(sql, tuple(params))
 
         return [_to_mapping(row) for row in rows]
 
@@ -368,7 +378,19 @@ class SqliteDatabase(ImplementsDatabase):
     async def server_state(self) -> ServerState:
         await self.fetch_one("SELECT 1")
 
-        return ServerState(is_writable=True, replicates_synchronously=False, role="")
+        return ServerState(is_writable=True, replicates_synchronously=False)
+
+    @override
+    async def login(self) -> Login:
+        """A file has no roles, and one connection."""
+
+        return Login(
+            role="",
+            is_superuser=False,
+            has_rights_of=frozenset(),
+            belongs_to=frozenset(),
+            connections=1,
+        )
 
     @override
     async def confirms_commits(self) -> bool:

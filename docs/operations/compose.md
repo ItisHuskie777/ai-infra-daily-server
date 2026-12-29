@@ -12,7 +12,7 @@ ignores it. Compose stops and names the variable when one of these is missing:
 | Variable | Value |
 | --- | --- |
 | `POSTGRES_PASSWORD` | Password of the superuser |
-| `AID_MIGRATOR_PASSWORD`, `AID_API_PASSWORD`, `AID_APP_PASSWORD`, `AID_OPERATOR_PASSWORD`, `AID_CONTENT_PASSWORD`, `AID_MAINTAIN_PASSWORD`, `AID_READONLY_PASSWORD` | Passwords of the seven roles. They become part of an address, so use letters and digits only |
+| `AID_MIGRATOR_PASSWORD`, `AID_API_PASSWORD`, `AID_APP_PASSWORD`, `AID_OPERATOR_PASSWORD`, `AID_CONTENT_PASSWORD`, `AID_MAINTAIN_PASSWORD`, `AID_READONLY_PASSWORD`, `AID_DEPARTURES_PASSWORD` | Passwords of the eight roles. They become part of an address, so use letters and digits only |
 | `SECRET_KEYS`, `EMAIL_HMAC_KEYS` | One `openssl rand -hex 32` each, not the same one |
 | `RESEND_API_KEY` | A key that may only send |
 | `RESEND_WEBHOOK_SECRETS` | From the page of the webhook at the provider |

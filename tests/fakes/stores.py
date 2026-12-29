@@ -57,6 +57,20 @@ async def run(server_url: str, statement: str) -> None:
         await connection.close()
 
 
+async def login_as(server_url: str, database: str, role: str) -> str:
+    """An address with a login of the role itself. With `address_of` the session is that
+    of a superuser who took the role on."""
+
+    await run(server_url, f"ALTER ROLE {role} LOGIN PASSWORD 'canary'")
+    parts = urlsplit(server_url)
+
+    return urlunsplit(
+        parts._replace(
+            netloc=f"{role}:canary@{parts.hostname}:{parts.port}", path=f"/{database}"
+        )
+    )
+
+
 async def create(server_url: str, name: str, *, options: str) -> None:
     await run(server_url, f"CREATE DATABASE {name} {options}")
 

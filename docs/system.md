@@ -26,6 +26,7 @@ sources -> aid content -> edition -> aid deliver -> mail provider -> reader
 | `aid maintain` | Once a day | `aid_maintain` |
 | `aid admin`, `aid import-legacy` | An operator's shell | `aid_operator`, the only one that changes sources, editions and the minimum hold |
 | `psql` | A person who looks for a fault | `aid_readonly`, which sees no address |
+| `psql` | The daily [export for a restore](privacy.md#restoring-a-backup) | `aid_departures`, which reads the status of each account and the suppressions, and no address |
 
 The commands share nothing but the database. PostgreSQL is the only engine of the service.
 SQLite implements the same interface for the tests.
@@ -120,6 +121,11 @@ then asks with one request at a time. After 20 refusals in a row it stops for fi
 The workers pause the digests, or sign-up, when too many of the digests or of the account mails
 of the last 20 hours bounced or drew a complaint (`app/delivery/watch.py`). A mail counts by the
 time it was sent, however late the provider reports on it.
+
+A pause of the digests, by the workers or by an operator, holds within about a second: a worker that
+waits for its rate gives its digests back, and asks for no batch again until the pause is over. What
+the provider has already been asked for is not called back. When the workers pause sign-up, they also
+drop the confirmations that were not sent yet.
 
 ## Accounts and links
 

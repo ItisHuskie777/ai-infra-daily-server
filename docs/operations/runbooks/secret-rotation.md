@@ -82,14 +82,33 @@ Each role has one password, so there is a short gap in which new connections fai
 go on.
 
 1. Set it with `\password aid_app` in `psql`, which sends no plain text to the server's log. Or run
-   `deploy/postgres/roles.sh` again, which sets all seven.
+   `deploy/postgres/roles.sh` again, which sets all eight.
 2. Put the new address into the secret that uses the role, and restart: `aid_api` is in
    `aid-serve`, `aid_app` in `aid-deliver`, `aid_operator` in `aid-operator`, `aid_content` in
    `aid-content`, `aid_maintain` in `aid-maintain`, `aid_migrator` in `aid-migrate` and
-   `aid_readonly` in `aid-readonly`.
+   `aid_readonly` in `aid-readonly`. `aid_departures` is used by the job of yours that makes the
+   [export for a restore](../../privacy.md#restoring-a-backup), outside this repository.
 
-If the gap cannot be accepted, make a second login role that is a member of the first, move the
-secrets to it, and remove the first login later.
+If the gap cannot be accepted, make a second login that is a member of the first role and of no other.
+As the administrator who made the roles, for `aid_api`:
+
+```sql
+CREATE ROLE aid_api_2 LOGIN IN ROLE aid_api;
+ALTER ROLE aid_api_2 SET role = 'aid_api';
+```
+
+Set its password with `\password aid_api_2`, put its address into the secret, restart, and see that
+`SELECT DISTINCT usename FROM pg_stat_activity` no longer has `aid_api`. Then close the first one with
+`ALTER ROLE aid_api NOLOGIN`. Do not drop it, since the rights and the tables belong to it.
+`deploy/postgres/roles.sh` opens it again when it is run.
+
+- The second line makes each session take the place of `aid_api`. For `aid_migrator` it is needed, or
+  the new tables would belong to the second login; `aid config check --database` refuses it then.
+- A member has the rights on tables, rows and columns, but not what was set for the role itself. For
+  `aid_readonly` and `aid_departures` add `ALTER ROLE ... SET default_transaction_read_only = on`,
+  and for `aid_readonly` also `ALTER ROLE ... SET statement_timeout = '30s'`.
+- The check accepts such a login. It refuses a superuser, and a login that is also a member of the role
+  of another program.
 
 ## LLM_API_KEY
 
