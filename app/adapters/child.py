@@ -29,6 +29,9 @@ _SWEEP_PAUSE_SECONDS = 0.01
 class _Running:
     """How many children this process has right now."""
 
+    # NOTE: State of the module on purpose. `_orphans` finds the children of the whole
+    # process, so with a count for each caller one would kill the children of another.
+
     count = 0
 
 

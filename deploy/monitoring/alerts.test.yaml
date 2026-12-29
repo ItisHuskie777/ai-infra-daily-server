@@ -171,7 +171,7 @@ tests:
       - eval_time: 600m
         alertname: AidEditionThin
         exp_alerts: []
-      # One source broke a limit once and rested for 6 hours.
+      # One source rested once, for 6 hours.
       - eval_time: 570m
         alertname: AidSourceQuarantined
         exp_alerts: []

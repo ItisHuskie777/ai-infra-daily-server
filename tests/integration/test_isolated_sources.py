@@ -4,13 +4,17 @@ worker of the service, with an adapter in it that a hostile feed has taken over
 probes of a review sent."""
 
 import asyncio
+import contextlib
 import gzip
 import os
+import re
+import signal
 import subprocess
 import sys
 import time
 import tracemalloc
 from collections.abc import AsyncGenerator
+from collections.abc import Awaitable
 from collections.abc import Callable
 from collections.abc import Sequence
 from contextlib import asynccontextmanager
@@ -230,6 +234,28 @@ class TestPlaces:
         )
 
 
+async def _hourly_runs(
+    world: World, names: Sequence[str]
+) -> Callable[[Sequence[str]], Awaitable[list[str | None]]]:
+    """Each call is the run of the next hour, in which those named break a limit."""
+
+    sources = [await world.add_source(name) for name in names]
+
+    async def run(broken: Sequence[str]) -> list[str | None]:
+        for name in names:
+            world.adapter.clear(name)
+
+        for name in broken:
+            world.adapter.fail(name, FetchError.CRASHED)
+
+        world.clock.advance(timedelta(hours=1))
+        outcome = await fetch_all.fetch_all(world.ctx, sources, adapters=world.adapters)
+
+        return [health.error for health in outcome.health]
+
+    return run
+
+
 class TestQuarantine:
     async def test_a_source_that_broke_a_limit_rests_and_is_then_tried_again(
         self, world: World
@@ -253,22 +279,7 @@ class TestQuarantine:
         """A minute without memory on the machine once cost seven hours of news."""
 
         names = [f"s{number}" for number in range(5)]
-        sources = [await world.add_source(name) for name in names]
-
-        async def run(broken: Sequence[str]) -> list[str | None]:
-            for name in names:
-                world.adapter.clear(name)
-
-            for name in broken:
-                world.adapter.fail(name, FetchError.CRASHED)
-
-            world.clock.advance(timedelta(hours=1))
-
-            outcome = await fetch_all.fetch_all(
-                world.ctx, sources, adapters=world.adapters
-            )
-
-            return [health.error for health in outcome.health]
+        run = await _hourly_runs(world, names)
 
         # One of them is broken by itself as well, before and after.
         await run(names[:1])
@@ -282,6 +293,25 @@ class TestQuarantine:
         assert await run(names[:1]) == ["crashed", None, None, None, None]
         assert await run(names[:1]) == ["crashed", None, None, None, None]
         assert await run(()) == ["quarantined", None, None, None, None]
+
+    async def test_sources_that_rest_do_not_count_as_read(
+        self, world: World, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        names = [f"s{number}" for number in range(6)]
+        run = await _hourly_runs(world, names)
+        await run(names[:3])
+        await run(names[:3])
+
+        # Half of all, and every one that is asked.
+        await run(names[3:])
+
+        assert logs.interface_record(
+            caplog,
+            "Most sources broke their limits in one run; none of them rests for it.",
+        ) == {"read": 3}
+
+        # What was not read is not forgiven either.
+        assert await run(()) == ["quarantined"] * 3 + [None] * 3
 
     async def test_a_source_that_only_failed_is_read_in_the_next_run(
         self, world: World
@@ -366,16 +396,22 @@ class TestOrphans:
         assert said.endswith(b"reading in ")
         await parent.wait()
 
-        async with asyncio.timeout(10):
-            while _is_alive(group):  # noqa: ASYNC110  # As above.
-                await asyncio.sleep(0.01)  # smell: the system ends the child
+        try:
+            async with asyncio.timeout(10):
+                while _is_alive(group):  # noqa: ASYNC110  # As above.
+                    await asyncio.sleep(0.01)  # smell: the system ends the child
+        finally:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(group, signal.SIGKILL)
 
     def test_a_process_that_left_its_group_ends_with_the_fetch(self) -> None:
-        """In a process of its own, since it becomes the parent of all orphans."""
+        """In a process of its own, since the command makes it the parent of all
+        orphans."""
 
         ran = subprocess.run(
             [sys.executable, "-m", "tests.fakes.orphan_keeper"],
-            env=_ENVIRONMENT,
+            # The command wants the settings of the service, here those of the tests.
+            env={**os.environ, **_ENVIRONMENT},
             capture_output=True,
             text=True,
             timeout=60,
@@ -383,7 +419,16 @@ class TestOrphans:
         )
 
         assert ran.returncode == 0, ran.stderr
-        assert ran.stdout.split() == ["left:1", "own:alive", "orphans:0"]
+        said = re.match(r"left:(\d+)\n", ran.stdout)
+        assert said is not None, ran.stdout
+        left = int(said[1])
+        survived = left in {pid for pid, _, _ in _processes()}
+
+        if survived:
+            os.kill(left, signal.SIGKILL)
+
+        assert not survived
+        assert ran.stdout.endswith("\nown:alive\n")
 
 
 class TestWhatTheProcessCanReach:

@@ -232,8 +232,9 @@ groups:
           summary: At least two content runs of the last three hours published nothing.
           runbook: docs/operations/runbooks/edition-stale.md#runs-end-without-an-edition
 
-      # One breach of the limits is over after 6 hours of rest. Longer means that the source
-      # broke them again; in the hour in which it is tried it does not count as resting.
+      # Two breaches of the limits in a row are over after 6 hours of rest. Longer means that
+      # the source broke them again, or that another one rests; in the hour in which a source
+      # is tried it does not count as resting.
       - alert: AidSourceQuarantined
         expr: max(max_over_time(aid_odd_sources{state="quarantined"}[2h])) > 0
         for: 9h
