@@ -27,30 +27,6 @@ def _fingerprint(placements: Sequence[DigestEventPlacement]) -> str:
     ).hexdigest()
 
 
-async def _merged(
-    ctx: ContentContext,
-    placements: Sequence[DigestEventPlacement],
-    groups: Sequence[Sequence[str]],
-    turns: Turns,
-) -> list[DigestEventPlacement]:
-    """A stored answer passes the same check as a new one, so that a changed check
-    counts at once."""
-
-    if len(groups) == 0:
-        return list(placements)
-
-    vectors = await rank.centroid_vectors(ctx, [entry.event for entry in placements])
-
-    return edit.apply_groups(
-        placements,
-        [
-            part
-            for group in same_story.plausible_groups(groups, vectors)
-            for part in _without_turns(group, turns)
-        ],
-    )
-
-
 def _without_turns(group: Sequence[str], turns: Turns) -> list[list[str]]:
     """A new turn and the event it continues are one story, and yet two entries: merged,
     the turn would be lost to all who had the story."""
@@ -75,15 +51,16 @@ def _without_turns(group: Sequence[str], turns: Turns) -> list[list[str]]:
     return parts
 
 
-async def merge_same_story(
-    ctx: ContentContext, placements: Sequence[DigestEventPlacement], turns: Turns
-) -> list[DigestEventPlacement]:
-    """The question holds the whole pool, some 45,000 tokens at 600 entries, and most
-    hours bring nothing new. So it is asked only when the entries or their items have
-    changed since the last answer. A failed review is not kept: the next run asks."""
+async def find_same_story(
+    ctx: ContentContext, placements: Sequence[DigestEventPlacement]
+) -> Sequence[Sequence[str]]:
+    """Groups of event ids that tell one story. The question holds the whole pool, some
+    45,000 tokens at 600 entries, and most hours bring nothing new. So it is asked only
+    when the entries or their items have changed since the last answer. A failed review
+    is not kept: the next run asks."""
 
     if len(placements) < 2:
-        return list(placements)
+        return ()
 
     fingerprint = _fingerprint(placements)
     latest = await ctx.reviews.latest()
@@ -94,13 +71,37 @@ async def merge_same_story(
             extra={"entries": len(placements)},
         )
 
-        return await _merged(ctx, placements, latest.same_story, turns)
+        return latest.same_story
 
     found = await edit.find_same_story(ctx, placements)
 
     if is_error(found):
-        return list(placements)
+        return ()
 
     await ctx.reviews.replace(PoolReview(fingerprint=fingerprint, same_story=found))
 
-    return await _merged(ctx, placements, found, turns)
+    return found
+
+
+async def merge_same_story(
+    ctx: ContentContext,
+    placements: Sequence[DigestEventPlacement],
+    groups: Sequence[Sequence[str]],
+    turns: Turns,
+) -> list[DigestEventPlacement]:
+    """A stored answer passes the same check as a new one, so that a changed check
+    counts at once."""
+
+    if len(groups) == 0:
+        return list(placements)
+
+    vectors = await rank.centroid_vectors(ctx, [entry.event for entry in placements])
+
+    return edit.apply_groups(
+        placements,
+        [
+            part
+            for group in same_story.plausible_groups(groups, vectors)
+            for part in _without_turns(group, turns)
+        ],
+    )

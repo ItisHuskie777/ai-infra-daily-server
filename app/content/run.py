@@ -360,8 +360,11 @@ async def _make_edition(ctx: ContentContext, run: _Run) -> _Assembled | ContentO
 
     run.keywords_not_admitted = chosen.keywords_not_admitted
     await run.enter(ContentStage.REVIEW)
+    # NOTE: The one question about the whole pool comes before the many about turns.
+    # After some failures in a row the rest of the stage goes without the model.
+    groups = await review.find_same_story(ctx, chosen.entries)
     stories = await _stories(ctx, chosen.entries, sources)
-    merged = await review.merge_same_story(ctx, chosen.entries, stories.turns)
+    merged = await review.merge_same_story(ctx, chosen.entries, groups, stories.turns)
     await run.enter(ContentStage.ORIGINALS)
     placements = await _traced(ctx, [select.reordered(entry) for entry in merged])
 

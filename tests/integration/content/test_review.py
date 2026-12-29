@@ -68,6 +68,14 @@ async def vectors(content: ContentWorld) -> None:
     )
 
 
+async def _reviewed(
+    content: ContentWorld, pool: list[DigestEventPlacement]
+) -> list[DigestEventPlacement]:
+    groups = await review.find_same_story(content.ctx, pool)
+
+    return await review.merge_same_story(content.ctx, pool, groups, NOTHING_JUDGED)
+
+
 async def test_a_stored_answer_does_not_get_around_the_check(
     content: ContentWorld,
 ) -> None:
@@ -75,8 +83,8 @@ async def test_a_stored_answer_does_not_get_around_the_check(
 
     content.llm.on(fake_llm.GROUPS, fake_llm.always({"same_story": [[0, 1, 2]]}))
 
-    first = await review.merge_same_story(content.ctx, POOL, NOTHING_JUDGED)
-    again = await review.merge_same_story(content.ctx, POOL, NOTHING_JUDGED)
+    first = await _reviewed(content, POOL)
+    again = await _reviewed(content, POOL)
 
     stored = await content.ctx.reviews.latest()
     assert stored is not None
@@ -90,8 +98,8 @@ async def test_an_unchanged_pool_is_reviewed_once_and_merged_every_time(
 ) -> None:
     content.llm.on(fake_llm.GROUPS, fake_llm.always({"same_story": [[0, 1]]}))
 
-    first = await review.merge_same_story(content.ctx, POOL, NOTHING_JUDGED)
-    again = await review.merge_same_story(content.ctx, POOL, NOTHING_JUDGED)
+    first = await _reviewed(content, POOL)
+    again = await _reviewed(content, POOL)
 
     assert _names(first) == ["evt-a", "evt-c"]
     assert again == first
@@ -104,11 +112,9 @@ async def test_the_answer_belongs_to_the_events_and_not_to_their_places(
     """New scores put the same entries in another order."""
 
     content.llm.on(fake_llm.GROUPS, fake_llm.always({"same_story": [[0, 1]]}))
-    await review.merge_same_story(content.ctx, POOL, NOTHING_JUDGED)
+    await _reviewed(content, POOL)
 
-    merged = await review.merge_same_story(
-        content.ctx, [POOL[2], POOL[1], POOL[0]], NOTHING_JUDGED
-    )
+    merged = await _reviewed(content, [POOL[2], POOL[1], POOL[0]])
 
     assert _names(merged) == ["evt-c", "evt-a"]
     assert _questions(content) == 1
@@ -126,10 +132,10 @@ async def test_the_answer_belongs_to_the_events_and_not_to_their_places(
 async def test_a_changed_pool_is_reviewed_again(
     content: ContentWorld, changed: list[DigestEventPlacement]
 ) -> None:
-    await review.merge_same_story(content.ctx, POOL, NOTHING_JUDGED)
+    await _reviewed(content, POOL)
 
-    await review.merge_same_story(content.ctx, changed, NOTHING_JUDGED)
-    await review.merge_same_story(content.ctx, changed, NOTHING_JUDGED)
+    await _reviewed(content, changed)
+    await _reviewed(content, changed)
 
     assert _questions(content) == 2
 
@@ -139,10 +145,10 @@ async def test_a_failed_review_changes_nothing_and_is_asked_again(
 ) -> None:
     content.llm.fail(fake_llm.GROUPS, LlmError.NETWORK)
 
-    assert await review.merge_same_story(content.ctx, POOL, NOTHING_JUDGED) == POOL
+    assert await _reviewed(content, POOL) == POOL
 
     content.llm.on(fake_llm.GROUPS, fake_llm.always({"same_story": [[0, 1]]}))
-    merged = await review.merge_same_story(content.ctx, POOL, NOTHING_JUDGED)
+    merged = await _reviewed(content, POOL)
 
     assert _names(merged) == ["evt-a", "evt-c"]
 
@@ -150,8 +156,6 @@ async def test_a_failed_review_changes_nothing_and_is_asked_again(
 async def test_fewer_than_two_entries_are_not_sent_to_the_model(
     content: ContentWorld,
 ) -> None:
-    assert (
-        await review.merge_same_story(content.ctx, POOL[:1], NOTHING_JUDGED) == POOL[:1]
-    )
+    assert await _reviewed(content, POOL[:1]) == POOL[:1]
 
     assert _questions(content) == 0
