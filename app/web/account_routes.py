@@ -84,8 +84,16 @@ def _refused(
 
 
 def _sign_up_page(
-    frame: Frame, *, error: str = "", email: str = "", is_signed_in: bool = False
+    frame: Frame,
+    *,
+    error: str = "",
+    email: str = "",
+    is_signed_in: bool = False,
+    is_subscribed: bool = False,
 ) -> HTMLResponse:
+    """`is_subscribed` is for a reader who is logged in, and has nothing to sign up
+    for."""
+
     said = pages.said_in(frame)
 
     return pages.render(
@@ -93,6 +101,7 @@ def _sign_up_page(
         "landing",
         title=said.landing_title,
         is_signed_in=is_signed_in,
+        is_subscribed=is_subscribed,
         is_wide=True,
         wording=texts.texts_in(frame.language),
         provider_url=pages.PROVIDER_FOR_DIGEST if settings.uses_oidc() else "",
@@ -336,9 +345,14 @@ async def home(request: Request, ctx: Ctx) -> HTMLResponse:
     if not isinstance(allowed, Access):
         return _sign_up_page(reader_language.frame_of(request))
 
+    user = allowed.session.user
+
+    # Somebody who stopped the digest comes here from the account page to start it
+    # again, so they still get the form.
     return _sign_up_page(
-        reader_language.frame_of(request, stored=allowed.session.user.language),
+        reader_language.account_frame(user.language),
         is_signed_in=True,
+        is_subscribed=user.status is UserStatus.ACTIVE,
     )
 
 

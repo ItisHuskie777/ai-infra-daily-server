@@ -194,7 +194,7 @@ def set_session(response: Response, token: str) -> None:
     seconds = int(sign_in.session_lifetime().total_seconds())
     _set_cookie(response, SESSION_COOKIE, token, seconds=seconds)
     clear_login_nonce(response)
-    _set_cookie(response, RETURN_COOKIE, "", seconds=0)
+    clear_return(response)
 
 
 def clear_login_nonce(response: Response) -> None:
@@ -205,6 +205,10 @@ def clear_login_nonce(response: Response) -> None:
 
 def set_return_to_account(response: Response) -> None:
     _set_cookie(response, RETURN_COOKIE, "account", seconds=_LOGIN_SECONDS)
+
+
+def clear_return(response: Response) -> None:
+    _set_cookie(response, RETURN_COOKIE, "", seconds=0)
 
 
 def is_for_account(request: Request) -> bool:

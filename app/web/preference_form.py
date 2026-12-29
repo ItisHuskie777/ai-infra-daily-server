@@ -227,10 +227,11 @@ def _is_wrong(text: str) -> bool:
     )
 
 
-def _stored_words(stored: Sequence[str], typed: str) -> str:
-    """What saving the page would replace, or nothing when it is the same."""
+def _stored_words(stored: Sequence[str], typed: str) -> tuple[str, ...] | None:
+    """What saving the page would replace, which can be an empty list, or None when it
+    is the same."""
 
-    return "" if _lines(typed) == tuple(stored) else ", ".join(stored)
+    return None if _lines(typed) == tuple(stored) else tuple(stored)
 
 
 def _faults(
@@ -361,7 +362,7 @@ async def page(
         ),
         faults=_faults(error, shown, said),
         stored={
-            name: _stored_words(words, text) if is_conflict else ""
+            name: _stored_words(words, text) if is_conflict else None
             for name, words, text in (
                 (_INCLUDE, interests.keywords_include, shown.include),
                 (_EXCLUDE, interests.keywords_exclude, shown.exclude),

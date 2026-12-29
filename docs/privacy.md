@@ -21,7 +21,7 @@ notice for readers. Every decision marked **open** belongs to the company and ha
 | A random number for the browser, the user id, and a keyed hash of both with the address, as proof that this browser was logged in to the account | Cookie `__Host-known`, in the browser only | So that strangers cannot use up the login mails of a reader | One year, also after logout, or until the account is deleted there. Without the account it proves nothing |
 | Keyed hash of the code in a login mail, which covers the random number of the browser that waits | `login_tokens.code_mac` | To sign in with a mail that is read on another device | Until it is used; the row as above |
 | The language of the pages: `en` or `zh` | Cookie `__Host-language`, in the browser only | To show the pages in it, also without a login | One year |
-| That the login was asked for on the account page: the word `account` | Cookie `__Host-return`, in the browser only | To lead back there after the login | 15 minutes, or until the login |
+| That the login was asked for on the account page: the word `account` | Cookie `__Host-return`, in the browser only | To lead back there after the login | 15 minutes, or until the login ends |
 | Address and purpose of a login mail | `outbox` | To send it | Deleted when sent, after one hour at the latest |
 | Keyed hash of an address, reason | `suppressions` | To never write again to somebody who complained, or to an address that does not exist | Not limited; survives the account |
 | The same after several temporary bounces | `suppressions`, with `expires_at` | To give a full mailbox some days of rest | `SOFT_BOUNCE_HOLD_DAYS`; the row goes with the next `aid maintain` |
@@ -49,6 +49,15 @@ the account. Without the button there is no subscription: signing up an address,
 link, stores no consent. It can be withdrawn in one step. Whether consent is the right basis for the staff of a company, or whether
 another one applies, is for the company to decide, and for its works council where there is one.
 The text of the consent and the privacy notice have to match that decision.
+
+`consents.text_version` names the text that a reader agreed to. A changed text gets a new version
+and a new row; a row stays for as long as an account can have its version.
+
+| Version | Text |
+| --- | --- |
+| `2026-12-29` | By subscribing you agree to receive one email a day with a digest of AI news. You need not answer the questions in it. If you do, we store your answers and use them to choose later stories. You can stop at any time with the link in every email. |
+| `2026-12-28-zh` | 订阅即表示你同意每天接收一封 AI 新闻摘要邮件。邮件中的问题由你自愿回答，我们会保存你的回答，用来挑选以后的内容。每封邮件里都有退订链接，你可以随时停止接收。 |
+| `2026-12-25`, before the release of 4.0 | By subscribing you agree to receive one email a day with a digest of AI news. The email shows what you see in it: your answers to its questions are stored to choose later stories. You can stop at any time with the link in every email. |
 
 ## Who else gets data
 

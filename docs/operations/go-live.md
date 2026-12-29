@@ -76,6 +76,8 @@ Write the date and a name beside it, in a copy.
       the proxy, and a forged `X-Forwarded-For` does not change it.
 - [ ] With a [login through the company](single-sign-on.md): a guest, a private account and an account
       without a verified address were refused, and the access log has no `/oidc/callback?` with a code.
+- [ ] With a login through the company: a test reader pressed "Log in again" on the account page,
+      downloaded their data and deleted the account.
 - [ ] With login by mail: `/signup` is reached from the company network only, by a rule of the ingress
       or a firewall. Otherwise anybody can sign up invented addresses, whose bounces pause sign-up
       for everybody; in a small service five are enough. `/login`, `/confirm`, `/unsubscribe`,

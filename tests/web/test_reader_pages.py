@@ -253,7 +253,10 @@ class TestRefusedForms:
         self, site: Site
     ) -> None:
         browser = await site.member()
-        first = await site.form(browser, keywords_exclude="crypto", delivery_hour="6")
+
+        first = await site.form(
+            browser, keywords_exclude="London, Ontario\n<b>x</b>", delivery_hour="6"
+        )
 
         second = await site.form(
             browser, keywords_include="kernel fusion", delivery_hour="9"
@@ -265,10 +268,55 @@ class TestRefusedForms:
 
         assert answer.status_code == 409
         assert ">\nkernel fusion</textarea>" in answer.text
-        assert "Stored now: crypto<" in answer.text
-        assert answer.text.count("Stored now:") == 1
+
+        assert re.findall(r"<li>(.*)</li>", _stored(answer, "exclude")) == [
+            "London, Ontario",
+            "&lt;b&gt;x&lt;/b&gt;",
+        ]
+
+        assert "Stored now: nothing" in _stored(answer, "include")
         assert ("delivery_hour", "6") in await answer_form(answer)
         assert accessibility.problems(answer.text) == []
+
+    @pytest.mark.parametrize("language", ReaderLanguage)
+    @pytest.mark.parametrize("box", ["include", "exclude"])
+    async def test_a_conflict_says_that_another_tab_has_emptied_a_list(
+        self, site: Site, box: str, language: ReaderLanguage
+    ) -> None:
+        """Saving again would bring the deleted words back."""
+
+        name = f"keywords_{box}"
+        browser = await site.member()
+        await site.store.execute("UPDATE users SET language = ?", (language.value,))
+        full = await site.form(browser, **{name: "crypto"})
+        await browser.post("/preferences", data=full, headers=ORIGIN)
+        open_before = await site.form(browser, delivery_hour="9")
+        emptied = await site.form(browser, **{name: ""})
+        await browser.post("/preferences", data=emptied, headers=ORIGIN)
+
+        answer = await browser.post("/preferences", data=open_before, headers=ORIGIN)
+
+        said = texts.texts_in(language).pages
+        assert answer.status_code == 409
+        assert said.words_none in _stored(answer, box)
+        assert answer.text.count(said.words_none) == 1
+        assert f' stored-{box}"' in answer.text
+
+    @pytest.mark.parametrize(
+        ("language", "joiner"),
+        [(ReaderLanguage.EN, ", "), (ReaderLanguage.ZH, "\u3001")],
+    )
+    async def test_two_fields_at_fault_are_joined_as_the_language_does(
+        self, site: Site, language: ReaderLanguage, joiner: str
+    ) -> None:
+        browser = await site.member()
+        await site.store.execute("UPDATE users SET language = ?", (language.value,))
+        long = "7" * 101
+        form = await site.form(browser, keywords_include=long, keywords_exclude=long)
+
+        answer = await browser.post("/preferences", data=form, headers=ORIGIN)
+
+        assert f'</a>{joiner}<a href="#keywords_exclude">' in answer.text
 
     async def test_a_refused_form_still_notices_what_changed_in_the_meantime(
         self, site: Site
@@ -332,10 +380,43 @@ class TestSignedIn:
 
         menu = page.partition("<nav")[2].partition("</nav>")[0]
         assert re.findall(r'href="(/\w+)"', menu) == ["/preferences", "/account"]
-        # The language can still be switched here.
-        assert "lang=zh" in menu
         assert 'href="/login"' in stranger
         assert accessibility.problems(page) == []
+
+    @pytest.mark.parametrize("language", ReaderLanguage)
+    async def test_the_start_page_leads_a_reader_to_the_preferences(
+        self, site: Site, language: ReaderLanguage
+    ) -> None:
+        """In the language of the account, whatever this browser chose earlier."""
+
+        browser = await site.member()
+        await browser.get("/login?lang=en")
+        await site.store.execute("UPDATE users SET language = ?", (language.value,))
+
+        answer = await browser.get("/")
+
+        main = answer.text.partition("<main")[2]
+        assert _language(answer) == language.value
+        assert re.findall(r'class="button" href="([^"]*)"', main) == ["/preferences"]
+        assert "<form" not in main
+        assert "lang=" not in "".join(re.findall(r'href="([^"]*)"', answer.text))
+
+    async def test_a_reader_who_stopped_the_digest_can_sign_up_on_the_start_page(
+        self, site: Site
+    ) -> None:
+        browser = await site.member()
+        csrf = await site.csrf(browser)
+
+        await browser.post(
+            "/account", data={"csrf": csrf, "action": "unsubscribe"}, headers=ORIGIN
+        )
+
+        account = (await browser.get("/account")).text
+        page = (await browser.get("/")).text
+
+        assert '<a href="/">Sign up again</a>' in account
+        assert '<form method="post" action="/signup">' in page
+        assert 'href="/account"' in page
 
     @pytest.mark.parametrize(
         ("zone", "language", "expected"),
@@ -371,6 +452,12 @@ class TestSignedIn:
         page = (await browser.get("/account")).text
 
         assert "<li>A lab released a model<" in page
+
+
+def _stored(answer: httpx.Response, box: str) -> str:
+    """What the page says is stored for a box, or an empty text."""
+
+    return answer.text.partition(f'id="stored-{box}"')[2].partition("</div>")[0]
 
 
 async def answer_form(answer: httpx.Response) -> set[tuple[str, str]]:

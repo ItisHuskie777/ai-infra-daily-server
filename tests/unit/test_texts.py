@@ -6,6 +6,7 @@ import re
 from collections.abc import Iterator
 from collections.abc import Mapping
 from datetime import timedelta
+from pathlib import Path
 
 import pytest
 
@@ -19,6 +20,7 @@ from app.models import Topic
 from app.texts import Texts
 from app.web import account_mail
 
+_PRIVACY = Path(__file__).resolve().parents[2] / "docs" / "privacy.md"
 _NAMES = re.compile(r"\{(\w*)\}")
 
 
@@ -81,6 +83,7 @@ def test_chinese_is_chinese_and_addresses_everybody_alike() -> None:
     assert unlike == {
         ".language",
         ".digest.count_joiner",
+        ".pages.name_joiner",
         ".pages.consent_version",
         ".pages.states.sent",
     }
@@ -114,6 +117,18 @@ def test_a_mail_says_how_long_its_link_works_and_no_hour(
     assert "15" in said.limits
     assert "15" in said.code_limits
     assert "UTC" not in said.limits + said.code_limits + said.unsubscribe_limits
+
+
+@pytest.mark.parametrize("language", ReaderLanguage)
+def test_the_documents_have_the_wording_of_the_current_consent(
+    language: ReaderLanguage,
+) -> None:
+    """A consent record has the version alone, so somebody has to be able to look up
+    what it said."""
+
+    said = texts.texts_in(language).pages
+
+    assert f"| `{said.consent_version}` | {said.consent} |\n" in _PRIVACY.read_text()
 
 
 def test_english_has_one_word_for_an_email() -> None:
