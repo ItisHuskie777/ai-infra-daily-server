@@ -10,6 +10,7 @@ import pytest
 from pydantic import BaseModel
 
 from app import settings
+from app.content import metered_llm
 from app.content import turn_questions
 from app.delivery import editions
 from app.delivery import select
@@ -786,7 +787,7 @@ class TestWithoutTheModel:
     async def test_early_echoes_do_not_outvote_a_turn(
         self, content: ContentWorld, ago: timedelta
     ) -> None:
-        """Nor do they move with it when the first report has a date that is too early."""
+        """Nor do they move with it when the first report has too early a date."""
 
         for source in _OUTLETS:
             await content.add_source(source)
@@ -811,6 +812,70 @@ class TestWithoutTheModel:
 
         assert events["The chief returns"] == set(_OUTLETS)
         assert set(events) == set(_TWO_EVENTS)
+
+    @pytest.mark.parametrize(("hours_between", "is_told"), [(2, True), (4, False)])
+    async def test_a_turn_comes_as_a_burst_and_echoes_trickle(
+        self, content: ContentWorld, hours_between: int, *, is_told: bool
+    ) -> None:
+        await _begin(content)
+        content.llm.fail(TURNS)
+        content.clock.advance(_DAY)
+        content.publish_items(FULL_EDITION)
+
+        for source in _OUTLETS:
+            _report(content, source, "The chief returns", _JOINS)
+            await content.run()
+            content.clock.advance(hours_between * _HOUR)
+
+        assert (len(await _events(content)) == 2) is is_told
+
+    @pytest.mark.parametrize("cosine", [_JOINS, _ALIKE])
+    async def test_one_wrong_date_in_a_burst_of_three_hides_no_turn(
+        self, content: ContentWorld, cosine: float
+    ) -> None:
+        """A day without an hour. When the report was seen speaks for it."""
+
+        await _begin(content)
+        content.llm.fail(TURNS)
+        now = content.clock.now()
+        midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        # The next day but one, in the afternoon.
+        content.clock.advance(midnight + timedelta(days=2, hours=15) - now)
+        content.publish_items(FULL_EDITION)
+
+        for source, ago in zip(_OUTLETS, (_NOW, _NOW, 15 * _HOUR), strict=True):
+            _report(content, source, "The chief returns", cosine, ago=ago)
+
+        await content.run()
+
+        assert await _relations(content) == _CONTINUED
+
+    async def test_failing_questions_about_turns_do_not_stop_the_merge(
+        self, content: ContentWorld, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """After so many failures the rest of the stage goes without the model."""
+
+        monkeypatch.setattr(metered_llm, "_FAILURES_UNTIL_GIVING_UP", 1)
+
+        def merging(user: str) -> Reply:
+            found = re.findall(r"(?m)^\[(\d+)\].*The .*chief", user)
+
+            return {"same_story": [[int(number) for number in found]]}
+
+        content.llm.on(GROUPS, merging)
+        content.llm.fail(TURNS)
+        await _begin(content)
+
+        await _turn(content, _ALIKE, after=2 * _HOUR)
+
+        entries = await content.rows(
+            "SELECT n.event_id FROM edition_entries n "
+            "JOIN events e ON e.id = n.event_id "
+            "WHERE e.title LIKE 'The %chief%' AND n.edition_id = (SELECT id FROM "
+            "editions ORDER BY published_at DESC, id DESC LIMIT 1)"
+        )
+
+        assert len(entries) == 1
 
     async def test_a_first_part_that_was_seen_late_hides_no_turn(
         self, content: ContentWorld

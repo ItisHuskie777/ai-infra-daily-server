@@ -435,6 +435,8 @@ DIGEST_PER_SECTION = {"brief": 1, "balanced": 1, "deep": DIGEST_LONG_PER_SECTION
 TURN_MIN_SOURCES = 2
 FOLLOW_UP_MIN_SOURCES = 3
 FOLLOW_UP_AFTER_HOURS = 12
+# A turn comes as a burst, and echoes trickle: so many sources within these hours.
+FOLLOW_UP_BURST_HOURS = 6
 # Each question is a call of some 500 tokens, and is asked once.
 TURN_QUESTIONS_PER_STAGE = 40
 TURN_CONCURRENCY = 5

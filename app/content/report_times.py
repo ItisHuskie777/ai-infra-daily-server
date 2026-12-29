@@ -1,6 +1,8 @@
 from collections.abc import Sequence
 from collections.abc import Set
+from datetime import UTC
 from datetime import datetime
+from datetime import time
 from datetime import timedelta
 from statistics import median_high
 from typing import NamedTuple
@@ -98,13 +100,36 @@ def turn_from(earlier: Sequence[Report], *, in_one_run: bool) -> datetime:
     return start + timedelta(hours=settings.FOLLOW_UP_AFTER_HOURS)
 
 
+def _told_at(report: Report, *, in_one_run: bool) -> datetime:
+    """A date without an hour says nothing about the hour, and when the report was seen
+    does, unless all were seen in one moment."""
+
+    has_hour = report.published_at.astimezone(UTC).time() != time.min
+
+    return report.published_at if has_hour or in_one_run else report.first_seen_at
+
+
+def _come_together(late: Sequence[Report], *, in_one_run: bool) -> bool:
+    """A turn comes as a burst, and echoes trickle."""
+
+    told = [(_told_at(one, in_one_run=in_one_run), one.source_id) for one in late]
+    span = timedelta(hours=settings.FOLLOW_UP_BURST_HOURS)
+
+    return any(
+        len({source_id for at, source_id in told if start <= at <= start + span})
+        >= settings.FOLLOW_UP_MIN_SOURCES
+        for start, _ in told
+    )
+
+
 def is_news_by_rule(
     earlier: Sequence[Report], later: Sequence[Report], *, in_one_run: bool
 ) -> bool:
     """Without the model. Vectors cannot tell a late report from a new turn. Many
     reports that come half a day later are more often a turn, and to tell a story twice
-    does less harm than to keep a turn from everybody. They have to be seen that late,
-    and most of them dated that late, because a source that was away brings old news."""
+    does less harm than to keep a turn from everybody. They have to come together, be
+    seen that late, and most of them be dated that late, because a source that was away
+    brings old news."""
 
     since = turn_from(earlier, in_one_run=in_one_run)
     late = [one for one in later if in_one_run or one.first_seen_at >= since]
@@ -115,6 +140,6 @@ def is_news_by_rule(
         newest[report.source_id] = max(known, report.published_at)
 
     return (
-        len(newest) >= settings.FOLLOW_UP_MIN_SOURCES
+        _come_together(late, in_one_run=in_one_run)
         and median_high(newest.values()) >= since
     )
