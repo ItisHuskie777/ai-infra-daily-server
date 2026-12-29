@@ -527,6 +527,31 @@ class TestChoose:
         assert len(of_lab) == 4
         assert any(entry.has_voice for entry in of_lab)
 
+    def test_voices_fill_a_section_that_had_nothing_else(self) -> None:
+        entries = [
+            entry._replace(has_voice=entry.section is DigestSection.POLICY)
+            for index, entry in enumerate(_day())
+            if index >= 60 or entry.section is not DigestSection.POLICY
+        ]
+
+        top, brief = _placed(entries)
+
+        chosen = [p.entry for p in (*top, *brief)]
+        assert sum(entry.section is DigestSection.POLICY for entry in chosen) == 9
+
+    def test_voices_fill_the_share_of_a_source_that_had_nothing_else(self) -> None:
+        entries = [
+            entry._replace(lead_source_id="lab", has_voice=True)
+            if index >= 60
+            else entry
+            for index, entry in enumerate(_day())
+        ]
+
+        top, brief = _placed(entries)
+
+        chosen = [p.entry for p in (*top, *brief)]
+        assert sum(entry.lead_source_id == "lab" for entry in chosen) == 4
+
 
 class TestTaste:
     def test_it_is_read_from_what_the_accounts_store(self) -> None:
