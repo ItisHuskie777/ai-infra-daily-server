@@ -9,8 +9,12 @@ after one that succeeds and reading the database afterwards.
 
 import asyncio
 import sqlite3
+import threading
 from collections.abc import AsyncGenerator
+from datetime import UTC
+from datetime import datetime
 from pathlib import Path
+from typing import override
 
 import pytest
 from hypothesis import given
@@ -18,6 +22,7 @@ from hypothesis import strategies as st
 
 from app import settings
 from app.adapters import database
+from app.adapters.clock import ImplementsClock
 from app.adapters.database import DatabaseError
 from app.adapters.database import SqliteDatabase
 from tests.instrumentation import logs
@@ -486,6 +491,21 @@ class TestAtomic:
         assert await _bodies(db) == ["a"]
 
 
+class _HoldingClock(ImplementsClock):
+    """Holds the statement that asks for the time until it may go on."""
+
+    def __init__(self) -> None:
+        self.was_asked = threading.Event()
+        self.may_go_on = threading.Event()
+
+    @override
+    def now(self) -> datetime:
+        self.was_asked.set()
+        self.may_go_on.wait(30)
+
+        return datetime(2026, 1, 1, tzinfo=UTC)
+
+
 class TestConnection:
     async def test_the_folder_of_the_database_is_created(self, tmp_path: Path) -> None:
         db = SqliteDatabase(str(tmp_path / "a" / "b" / "c.sqlite"))
@@ -528,6 +548,39 @@ class TestConnection:
 
         assert len(await db.fetch_all("SELECT * FROM notes")) == 2
         assert len(await other.fetch_all("SELECT * FROM notes")) == 2
+        await other.close()
+
+    async def test_a_cancelled_read_does_not_stop_the_next_write(
+        self, tmp_path: Path
+    ) -> None:
+        path = str(tmp_path / "shared.sqlite")
+        clock = _HoldingClock()
+        reader = SqliteDatabase(path, clock=clock)
+        other = SqliteDatabase(path)
+        await reader.execute("CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT)")
+        await reader.execute_many("INSERT INTO notes VALUES (?, 'a')", [(1,), (2,)])
+
+        read = asyncio.create_task(
+            reader.fetch_all("SELECT body, app_now() AS read_at FROM notes")
+        )
+
+        # The first row is being read, on the thread of the connection.
+        assert await asyncio.to_thread(clock.was_asked.wait, 30)
+        read.cancel()
+
+        with pytest.raises(asyncio.CancelledError):
+            await read
+
+        clock.may_go_on.set()
+        await other.execute("UPDATE notes SET body = 'b' WHERE id = 1")
+        await reader.execute("UPDATE notes SET body = 'c' WHERE id = 2")
+
+        assert await other.fetch_all("SELECT body FROM notes ORDER BY id") == [
+            {"body": "b"},
+            {"body": "c"},
+        ]
+
+        await reader.close()
         await other.close()
 
 
