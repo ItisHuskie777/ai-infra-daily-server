@@ -121,6 +121,11 @@ The workers pause the digests, or sign-up, when too many of the digests or of th
 of the last 20 hours bounced or drew a complaint (`app/delivery/watch.py`). A mail counts by the
 time it was sent, however late the provider reports on it.
 
+A pause of the digests, by the workers or by an operator, holds within about a second: a worker that
+waits for its rate gives its digests back, and asks for no batch again until the pause is over. What
+the provider has already been asked for is not called back. When the workers pause sign-up, they also
+drop the confirmations that were not sent yet.
+
 ## Accounts and links
 
 - Signing up and signing in work by a link in an email, which lives for 15 minutes and works

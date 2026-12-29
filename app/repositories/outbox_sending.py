@@ -67,6 +67,18 @@ class OutboxSendingRepository:
 
         return sorted(mails, key=lambda mail: (mail.refusals, mail.id))
 
+    async def time_if_held(self, mail: OutboxMail) -> datetime | None:
+        """The time of the database, or None when another worker has the mail or it is
+        gone: a pause drops confirmations."""
+
+        row = await self._db.fetch_one(
+            "SELECT app_now() AS now FROM outbox "
+            "WHERE id = ? AND claimed_by = ? AND claim_epoch = ?",
+            (mail.id, mail.claimed_by, mail.epoch),
+        )
+
+        return None if row is None else from_iso(row["now"])
+
     async def remove(self, mail: OutboxMail) -> bool:
         """The row holds an address and a working link, so it goes at once."""
 

@@ -13,6 +13,7 @@ from app.adapters.email import EmailError
 from app.delivery import watch
 from app.delivery._common import Timings
 from app.delivery.digests import DigestLoop
+from app.delivery.outbox import OutboxLoop
 from app.repositories.email_events import EmailEventRepository
 from app.repositories.email_events import EmailEventType
 from tests.fakes.delivery import DeliveryWorld
@@ -47,7 +48,9 @@ async def _by_itself(world: DeliveryWorld, *, sender: str = "news.example.org") 
 
 
 @asynccontextmanager
-async def _running(loop: DigestLoop, stop: asyncio.Event) -> AsyncGenerator[None]:
+async def _running(
+    loop: DigestLoop | OutboxLoop, stop: asyncio.Event
+) -> AsyncGenerator[None]:
     task = asyncio.create_task(loop.run())
 
     try:
@@ -139,3 +142,30 @@ class TestDigests:
         assert (asked, asked_while_paused) == (1, 0)
         assert (batch["state"], batch["attempts"]) == ("sending", 1)
         assert len(email.batches.delivered) == _READERS
+
+
+class TestAccountMail:
+    async def test_confirmations_in_the_hands_of_a_worker_are_dropped_too(
+        self, world: DeliveryWorld, monkeypatch: pytest.MonkeyPatch, clock: MovedClock
+    ) -> None:
+        # One mail in ten seconds.
+        monkeypatch.setattr(settings, "EMAIL_SENDS_PER_SECOND", 1.0)
+        monkeypatch.setattr(settings, "TRANSACTIONAL_SHARE", 0.1)
+
+        for index in range(8):
+            await world.add_mail(f"new-{index}", kind="confirm")
+
+        await world.add_mail("old-member")
+        email = TimedEmail(clock)
+        stop = asyncio.Event()
+        loop = OutboxLoop(world.context(email=email, timings=_TIMINGS), stop)
+
+        async with _running(loop, stop):
+            await clock.pause(stop, 25)
+            before = set(email.sent_at)
+            await _by_itself(world, sender="mail.example.org")
+            await clock.pause(stop, 300)
+
+        assert before == {"new-0", "new-1"}
+        assert set(email.sent_at) - before == {"old-member"}
+        assert await world.database.fetch_all("SELECT id FROM outbox") == []
