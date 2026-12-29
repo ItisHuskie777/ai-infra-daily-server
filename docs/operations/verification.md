@@ -41,6 +41,8 @@ What has been checked, and where. A line moves only when the check has been run.
 | `roles.sh` works for an administrator without superuser rights, and twice | Locally, CI |
 | The SQL of the runbooks works for the role `aid_readonly` | Locally, CI |
 | Failover of the real database service, and its address; drained nodes | Unverified, needs staging |
+| A second login for a role, as [secret-rotation.md](runbooks/secret-rotation.md) makes it, has the same rights and passes the check | Locally, CI |
+| `deploy/k8s/wait-for-job.sh` ends soon when a Job fails | Locally, CI (against a `kubectl` that answers from a list); unverified on a cluster |
 | The Job `aid-check`, the pods `aid-operator` and `aid-sql`, and the mounted certificate | Unverified, needs staging |
 | Login through an identity provider, and the attacks on it | Locally, CI (a fake provider that speaks HTTP and signs with keys of its own) |
 | The same with Entra ID, Okta, Google Workspace or Keycloak, by whose documentation it was written | Unverified, needs staging |
