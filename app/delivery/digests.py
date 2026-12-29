@@ -92,11 +92,8 @@ class DigestLoop:
         self._stop = stop
         self._breaker = pace.Breaker()
 
-        self._budget = pace.SendBudget(
-            per_second=digests_per_second(),
-            # Not a full batch at any rate: a slow one is there to spread the digests.
-            capacity=_claim_size(ctx),
-            now=time.monotonic(),
+        self._budget = create_budget(
+            claim_seconds=ctx.timings.claim, now=time.monotonic()
         )
 
         self._editions = Editions(ctx)
@@ -369,7 +366,7 @@ class DigestLoop:
 
         claimed = await self._ctx.deliveries.claim(
             self._ctx.worker,
-            limit=_claim_size(self._ctx),
+            limit=claim_size(claim_seconds=self._ctx.timings.claim),
             seconds=self._ctx.timings.claim,
             max_attempts=settings.MAX_DELIVERY_ATTEMPTS,
             regular_due_by=None if offers.regular is None else offers.regular.due_by,
@@ -617,11 +614,22 @@ def digests_per_second() -> float:
     return min(own, agreed) / settings.DELIVERY_WORKERS
 
 
-def _claim_size(ctx: DeliveryContext) -> int:
+def claim_size(*, claim_seconds: float) -> int:
     return pace.claim_size(
         per_second=digests_per_second(),
-        claim_seconds=ctx.timings.claim,
+        claim_seconds=claim_seconds,
         largest=MAX_BATCH_MESSAGES,
+    )
+
+
+def create_budget(*, claim_seconds: float, now: float) -> pace.SendBudget:
+    """What one worker may send, and save up while nothing is due."""
+
+    return pace.SendBudget(
+        per_second=digests_per_second(),
+        # Not a full batch at any rate: a slow one is there to spread the digests.
+        capacity=claim_size(claim_seconds=claim_seconds),
+        now=now,
     )
 
 
