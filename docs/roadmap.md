@@ -33,8 +33,7 @@ Limits that follow from the design and are not on the list above:
 
 Found while preparing the operation:
 
-- A command that exports the whole list of departures for a restore
-  ([privacy.md](privacy.md#restoring-a-backup)). `aid admin users deleted` prints the deleted
-  accounts only; the rest is SQL by hand.
+- A command that makes the export for a restore, and one that replays it
+  ([privacy.md](privacy.md#restoring-a-backup)). Both are SQL by hand.
 - An alert for a failed migration, which needs kube-state-metrics. A maintenance that keeps
   failing has one, from the database.

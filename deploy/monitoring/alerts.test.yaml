@@ -951,8 +951,59 @@ tests:
           - exp_labels:
               severity: ticket
             exp_annotations:
-              summary: Digests were sent, and the provider's webhook reported nothing.
+              summary: Digests were sent, and the provider's webhook reported none as delivered.
               runbook: docs/operations/runbooks/mail-provider.md#the-webhook-is-silent
+
+  - name: the webhook reports bounces and no mail as delivered
+    interval: 1m
+    input_series:
+      - series: aid_deliveries_total{job="aid-deliver",instance="a",state="sent"}
+        values: "0x9 0+25x4 100x86"
+      - series: aid_email_events_total{job="aid-api",instance="b",type="delivered"}
+        values: "0x100"
+      - series: aid_email_events_total{job="aid-api",instance="b",type="bounced_soft"}
+        values: "0x9 0+1x90"
+      - series: aid_deliveries_total{job="aid-api",instance="b",state="sent"}
+        values: "0x100"
+      - series: aid_email_events_total{job="aid-deliver",instance="a",type="delivered"}
+        values: "0x100"
+      - series: aid_email_events_total{job="aid-deliver",instance="a",type="bounced_soft"}
+        values: "0x100"
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: AidProviderEventsMissing
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: AidProviderEventsMissing
+        exp_alerts: []
+      - eval_time: 60m
+        alertname: AidProviderEventsMissing
+        exp_alerts:
+          - exp_labels:
+              severity: ticket
+            exp_annotations:
+              summary: Digests were sent, and the provider's webhook reported none as delivered.
+              runbook: docs/operations/runbooks/mail-provider.md#the-webhook-is-silent
+
+  - name: a few digests without a report are no fault
+    interval: 1m
+    input_series:
+      - series: aid_deliveries_total{job="aid-deliver",instance="a",state="sent"}
+        values: "0x9 0+5x4 20x86"
+      - series: aid_email_events_total{job="aid-api",instance="b",type="delivered"}
+        values: "0x100"
+      - series: aid_email_events_total{job="aid-api",instance="b",type="bounced_soft"}
+        values: "0x9 0+1x90"
+      - series: aid_deliveries_total{job="aid-api",instance="b",state="sent"}
+        values: "0x100"
+      - series: aid_email_events_total{job="aid-deliver",instance="a",type="delivered"}
+        values: "0x100"
+      - series: aid_email_events_total{job="aid-deliver",instance="a",type="bounced_soft"}
+        values: "0x100"
+    alert_rule_test:
+      - eval_time: 60m
+        alertname: AidProviderEventsMissing
+        exp_alerts: []
 
   - name: a login mail waits
     interval: 1m

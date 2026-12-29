@@ -12,6 +12,9 @@ from app import keys
 from app import settings
 from app.repositories.recipients import RecipientRepository
 from app.repositories.suppressions import SuppressionReason
+from app.repositories.users import User
+from app.repositories.users import UserRepository
+from app.web import account
 from app.web import webhook
 from tests.instrumentation import logs
 from tests.web.site import ANN
@@ -497,3 +500,43 @@ class TestChangedAddress:
         ) == (2)
 
         assert await site.value("SELECT user_id FROM email_events") == user_id
+
+
+class TestLocks:
+    async def test_an_event_about_a_reader_who_was_deleted_names_nobody(
+        self, site: Site
+    ) -> None:
+        """The digest was with the provider at that moment, so its delivery stays."""
+
+        await site.member()
+        user_id = await site.user_id()
+        assert await account.delete(site.ctx, user_id)
+        await site.add_delivery(user_id, message_id="message-1")
+
+        await _send(site, _event("email.complained"))
+
+        assert await site.ctx.database.fetch_all(
+            "SELECT type, user_id, delivery_id FROM email_events"
+        ) == [{"type": "complaint", "user_id": None, "delivery_id": None}]
+
+    async def test_readers_are_locked_in_the_order_of_their_ids(
+        self, site: Site, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Two transactions show a wrong order only by chance: one process gives a set
+        of the same ids the same order each time, and another process another one."""
+
+        asked: list[str] = []
+        lock = UserRepository.lock
+
+        async def recording(self: UserRepository, user_id: str) -> User | None:
+            asked.append(user_id)
+
+            return await lock(self, user_id)
+
+        monkeypatch.setattr(UserRepository, "lock", recording)
+        ids = [f"reader-{number}" for number in range(8)]
+
+        async with site.ctx.database.atomic():
+            await webhook._lock_users(site.ctx, *reversed(ids), None, ids[3])
+
+        assert asked == ids

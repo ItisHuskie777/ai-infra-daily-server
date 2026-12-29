@@ -82,11 +82,12 @@ Each role has one password, so there is a short gap in which new connections fai
 go on.
 
 1. Set it with `\password aid_app` in `psql`, which sends no plain text to the server's log. Or run
-   `deploy/postgres/roles.sh` again, which sets all seven.
+   `deploy/postgres/roles.sh` again, which sets all eight.
 2. Put the new address into the secret that uses the role, and restart: `aid_api` is in
    `aid-serve`, `aid_app` in `aid-deliver`, `aid_operator` in `aid-operator`, `aid_content` in
    `aid-content`, `aid_maintain` in `aid-maintain`, `aid_migrator` in `aid-migrate` and
-   `aid_readonly` in `aid-readonly`.
+   `aid_readonly` in `aid-readonly`. `aid_departures` is used by the job of yours that makes the
+   [export for a restore](../../privacy.md#restoring-a-backup), outside this repository.
 
 If the gap cannot be accepted, make a second login role that is a member of the first, move the
 secrets to it, and remove the first login later.

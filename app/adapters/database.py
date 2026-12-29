@@ -312,21 +312,17 @@ class SqliteDatabase(ImplementsDatabase):
 
     @override
     async def fetch_one(self, sql: str, params: Params = ()) -> Row | None:
-        async with (
-            self._locked() as connection,
-            connection.execute(sql, tuple(params)) as cursor,
-        ):
-            row = await cursor.fetchone()
+        rows = await self.fetch_all(sql, params)
 
-        return None if row is None else _to_mapping(row)
+        return rows[0] if rows else None
 
     @override
     async def fetch_all(self, sql: str, params: Params = ()) -> list[Row]:
-        async with (
-            self._locked() as connection,
-            connection.execute(sql, tuple(params)) as cursor,
-        ):
-            rows = await cursor.fetchall()
+        # NOTE: In one step on the thread of the connection. A task that is cancelled
+        # between two steps leaves a cursor open, and with it the state of the file that
+        # it reads, on which no later write is allowed.
+        async with self._locked() as connection:
+            rows = await connection.execute_fetchall(sql, tuple(params))
 
         return [_to_mapping(row) for row in rows]
 
