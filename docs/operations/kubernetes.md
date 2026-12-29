@@ -127,7 +127,9 @@ kubectl apply -k deploy/k8s/overlays/production/migrate &&
 ```
 
 The script waits for the end of a Job, prints its logs, and stops the chain as soon as the Job has
-failed: `aid-check FAILED`. Go on only after `aid-check ended well`:
+failed: `aid-check FAILED`. Any other end of the script, such as `Unable to connect to the server`,
+says nothing about the Job, which goes on: start the chain again at the line of that script, and
+delete no Job. Go on only after `aid-check ended well`:
 
 ```bash
 kubectl diff -k deploy/k8s/overlays/production/app
