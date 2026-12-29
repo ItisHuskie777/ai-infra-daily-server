@@ -380,10 +380,43 @@ class TestSignedIn:
 
         menu = page.partition("<nav")[2].partition("</nav>")[0]
         assert re.findall(r'href="(/\w+)"', menu) == ["/preferences", "/account"]
-        # The language can still be switched here.
-        assert "lang=zh" in menu
         assert 'href="/login"' in stranger
         assert accessibility.problems(page) == []
+
+    @pytest.mark.parametrize("language", ReaderLanguage)
+    async def test_the_start_page_leads_a_reader_to_the_preferences(
+        self, site: Site, language: ReaderLanguage
+    ) -> None:
+        """In the language of the account, whatever this browser chose earlier."""
+
+        browser = await site.member()
+        await browser.get("/login?lang=en")
+        await site.store.execute("UPDATE users SET language = ?", (language.value,))
+
+        answer = await browser.get("/")
+
+        main = answer.text.partition("<main")[2]
+        assert _language(answer) == language.value
+        assert re.findall(r'class="button" href="([^"]*)"', main) == ["/preferences"]
+        assert "<form" not in main
+        assert "lang=" not in "".join(re.findall(r'href="([^"]*)"', answer.text))
+
+    async def test_a_reader_who_stopped_the_digest_can_sign_up_on_the_start_page(
+        self, site: Site
+    ) -> None:
+        browser = await site.member()
+        csrf = await site.csrf(browser)
+
+        await browser.post(
+            "/account", data={"csrf": csrf, "action": "unsubscribe"}, headers=ORIGIN
+        )
+
+        account = (await browser.get("/account")).text
+        page = (await browser.get("/")).text
+
+        assert '<a href="/">Sign up again</a>' in account
+        assert '<form method="post" action="/signup">' in page
+        assert 'href="/account"' in page
 
     @pytest.mark.parametrize(
         ("zone", "language", "expected"),

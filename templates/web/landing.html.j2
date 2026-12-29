@@ -26,7 +26,9 @@
 <div class="ask">
 <h1>{{ title }}</h1>
 <p class="lead">{{ said.landing_lead }}</p>
-{% if provider_url %}
+{% if is_subscribed %}
+<p><a class="button" href="/preferences">{{ said.see_preferences }}</a></p>
+{% elif provider_url %}
 <p><a class="button" href="{{ provider_url }}">{{ said.provider_button }}</a></p>
 <p class="hint">{{ said.provider_sign_up_hint }}</p>
 {% else %}
