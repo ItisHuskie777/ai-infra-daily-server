@@ -72,7 +72,6 @@ def is_news_by_rule(
     and most of them dated that late, because a source that was away brings old news."""
 
     start = _start_of(earlier, in_one_run=in_one_run)
-
     since = start + timedelta(hours=settings.FOLLOW_UP_AFTER_HOURS)
     late = [one for one in later if in_one_run or one.first_seen_at >= since]
     newest: dict[str, datetime] = {}
