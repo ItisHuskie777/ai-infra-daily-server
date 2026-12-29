@@ -86,6 +86,15 @@ class TestText:
 
         assert await pages.with_page_text(http, _VENDOR, [item], known=set()) == [item]
 
+    async def test_no_more_of_a_page_is_kept_than_of_a_feed(self) -> None:
+        item = _item("a")
+        http = TableHttp()
+        http.serve(item.url, _page(item.url, body=b"<p>" + b"x" * 40_000))
+
+        (read,) = await pages.with_page_text(http, _VENDOR, [item], known=set())
+
+        assert read.text == "x" * normalise.MAX_TEXT
+
 
 class TestPoliteness:
     async def test_only_new_articles_of_the_own_site_without_a_text_are_asked_for(

@@ -694,6 +694,15 @@ RECORDS: tuple[Record, ...] = (
         "anomaly",
     ),
     Record(
+        "app.sources.worker",
+        "warning",
+        "Left out an item that is too large.",
+        {"source": "id of the source"},
+        "The items of a source do not fit into the answer of its process, and this one "
+        "is over its share without a single comment.",
+        "anomaly",
+    ),
+    Record(
         "app.sources.page_worker",
         "error",
         "The process that reads pages raised.",

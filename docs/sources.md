@@ -42,7 +42,8 @@ It gets 512 MB of memory and 40 seconds of processor time, a browser 2 GB and 90
 each source has a deadline. A process that goes over is killed, and the other sources go on. What
 a source gave is stored as soon as it ends.
 
-An answer has at most 4 MB. A linked page gets about an eighth: its last links are left
+An answer has at most 4 MB. When the items of a source would be more, each keeps as many of its
+comments as fit into a fortieth of that. A linked page gets about an eighth: its last links are left
 out, and a page that is still larger is left out alone, with a warning in the log.
 
 | `error` in `source_runs` | Meaning |

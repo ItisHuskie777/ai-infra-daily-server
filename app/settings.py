@@ -334,6 +334,9 @@ MAX_RESPONSE_BYTES = 10_000_000
 SOURCE_PROCESS_MEMORY_BYTES = 512 * 1024 * 1024
 SOURCE_PROCESS_CPU_SECONDS = 40
 SOURCE_PROCESS_OUTPUT_BYTES = 4_000_000
+# The share of one item in that, for an answer that would be larger. What is taken off
+# is for the frame around the items.
+SOURCE_ITEM_BYTES = SOURCE_PROCESS_OUTPUT_BYTES // MAX_ITEMS_PER_SOURCE - 1_000
 # Chromium is several processes, each with these limits, so few run at a time.
 BROWSER_PROCESS_MEMORY_BYTES = 2 * 1024 * 1024 * 1024
 BROWSER_PROCESS_CPU_SECONDS = 90
