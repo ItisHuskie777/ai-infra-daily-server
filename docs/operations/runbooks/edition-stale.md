@@ -82,8 +82,10 @@ previous edition was better: `aid admin edition hold <edition> --actor <name>` g
 
 ## A source rests or is silent
 
-Alerts `AidSourceQuarantined` and `AidSourceSilent`. The first means that a source broke the limits of
-its process at least twice in a row and is still resting; the second that a source answers and its newest
+Alerts `AidSourceQuarantined` and `AidSourceSilent`. A source that breaks the limits of its
+process twice in a row rests for six hours, and then it is tried again. One rest is too short for the
+first alert. It fires when the source broke a limit once more at that try and rests again, or when the
+rests of several sources followed one another. The second means that a source answers and its newest
 item is over 60 days old, often because the feed has moved. Which ones:
 
 ```sql
