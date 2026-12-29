@@ -50,6 +50,15 @@ link, stores no consent. It can be withdrawn in one step. Whether consent is the
 another one applies, is for the company to decide, and for its works council where there is one.
 The text of the consent and the privacy notice have to match that decision.
 
+`consents.text_version` names the text that a reader agreed to. A changed text gets a new version
+and a new row; a row stays for as long as an account can have its version.
+
+| Version | Text |
+| --- | --- |
+| `2026-12-29` | By subscribing you agree to receive one email a day with a digest of AI news. You need not answer the questions in it. If you do, we store your answers and use them to choose later stories. You can stop at any time with the link in every email. |
+| `2026-12-28-zh` | 订阅即表示你同意每天接收一封 AI 新闻摘要邮件。邮件中的问题由你自愿回答，我们会保存你的回答，用来挑选以后的内容。每封邮件里都有退订链接，你可以随时停止接收。 |
+| `2026-12-25`, before the release of 4.0 | By subscribing you agree to receive one email a day with a digest of AI news. The email shows what you see in it: your answers to its questions are stored to choose later stories. You can stop at any time with the link in every email. |
+
 ## Who else gets data
 
 | Recipient | What | Data processing agreement | Place of processing |
