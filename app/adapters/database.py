@@ -243,13 +243,21 @@ _TAKEN = (sqlite3.SQLITE_CONSTRAINT_UNIQUE, sqlite3.SQLITE_CONSTRAINT_PRIMARYKEY
 
 
 class SqliteDatabase(ImplementsDatabase):
-    __slots__ = ("_atomic_task", "_clock", "_connection", "_lock", "_path")
+    __slots__ = (
+        "_atomic_task",
+        "_clock",
+        "_connection",
+        "_lock",
+        "_opening",
+        "_path",
+    )
 
     def __init__(self, path: str, *, clock: ImplementsClock | None = None) -> None:
         self._path = path
         self._clock = system_clock.default() if clock is None else clock
         self._connection: aiosqlite.Connection | None = None
         self._lock = asyncio.Lock()
+        self._opening = asyncio.Lock()
         # The task inside an `atomic` block; it holds the lock until the block ends.
         self._atomic_task: asyncio.Task[object] | None = None
 
@@ -260,9 +268,13 @@ class SqliteDatabase(ImplementsDatabase):
 
     @override
     async def connect(self) -> None:
-        if self._connection is not None:
-            return
+        # Tasks that all come first would each open a connection, and only the last
+        # would ever be closed.
+        async with self._opening:
+            if self._connection is None:
+                self._connection = await self._open()
 
+    async def _open(self) -> aiosqlite.Connection:
         await asyncio.to_thread(
             lambda: Path(self._path).parent.mkdir(parents=True, exist_ok=True)
         )
@@ -284,8 +296,9 @@ class SqliteDatabase(ImplementsDatabase):
             if not is_ready:
                 await connection.close()
 
-        self._connection = connection
         logger.debug("Connected to the SQLite database.", extra={"path": self._path})
+
+        return connection
 
     @override
     async def close(self) -> None:

@@ -645,6 +645,23 @@ class TestConnectingAtTheSameMoment:
         assert await self._rounds(tmp_path) == []
         assert len(opened) == 240
 
+    async def test_tasks_that_all_come_first_share_one_connection(
+        self, tmp_path: Path, opened: list[object]
+    ) -> None:
+        """The loops of a worker do. Each connection that is not remembered would keep
+        its thread, and with it the process."""
+
+        adapter = SqliteDatabase(str(tmp_path / "first.sqlite"))
+
+        found = await asyncio.gather(
+            *(adapter.fetch_one("SELECT 1 AS a") for _ in range(5))
+        )
+
+        await adapter.close()
+
+        assert found == [{"a": 1}] * 5
+        assert [_works(connection) for connection in opened] == [False]
+
     async def test_a_connection_that_cannot_be_set_up_is_closed(
         self, tmp_path: Path, opened: list[object], monkeypatch: pytest.MonkeyPatch
     ) -> None:
