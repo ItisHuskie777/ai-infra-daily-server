@@ -166,22 +166,20 @@ async def _reader_of_the_story(content: ContentWorld) -> select.History:
 
     edition = await _edition(content)
 
+    received = [
+        entry
+        for entry in edition.entries
+        if "chief" in edition.headlines[entry.event_id]
+    ]
+
+    # Without a story every later entry would be news.
+    assert len(received) > 0
+
     return select.History(
-        summaries=frozenset(
-            (entry.event_id, entry.summary_signature)
-            for entry in edition.entries
-            if "chief" in edition.headlines[entry.event_id]
-        ),
-        title_keys={
-            entry.title_key: frozenset({entry.event_id})
-            for entry in edition.entries
-            if "chief" in edition.headlines[entry.event_id]
-        },
-        received=frozenset(
-            entry.event_id
-            for entry in edition.entries
-            if "chief" in edition.headlines[entry.event_id]
-        ),
+        summaries=frozenset((one.event_id, one.summary_signature) for one in received),
+        item_ids=frozenset(id_ for one in received for id_ in one.item_ids),
+        title_keys={one.title_key: frozenset({one.event_id}) for one in received},
+        received=frozenset(one.event_id for one in received),
     )
 
 
@@ -784,10 +782,17 @@ class TestWithoutTheModel:
 
         assert set(await _events(content)) == {"The board removes the chief"}
 
+    @pytest.mark.parametrize("ago", [_NOW, 2 * _DAY])
     async def test_early_echoes_do_not_outvote_a_turn(
-        self, content: ContentWorld
+        self, content: ContentWorld, ago: timedelta
     ) -> None:
-        await _begin(content)
+        """Nor do they move with it when the first report has a date that is too early."""
+
+        for source in _OUTLETS:
+            await content.add_source(source)
+
+        _report(content, "alpha", "The board removes the chief", 1, ago=ago)
+        await content.run()
         content.llm.fail(TURNS)
         content.clock.advance(2 * _HOUR)
 
@@ -902,10 +907,10 @@ class TestDatesOfFeeds:
     ) -> None:
         """Dated before the story they continue, and seen half a day after it."""
 
-        await _begin(content)
-        reader = await _reader_of_the_story(content)
         content.llm.on(TURNS, _truthful)
         content.llm.on(SUMMARY, _headline)
+        await _begin(content)
+        reader = await _reader_of_the_story(content)
         content.clock.advance(_DAY)
         content.publish_items(FULL_EDITION)
 
