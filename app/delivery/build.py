@@ -137,11 +137,19 @@ def history_of(received: Collection[str], summarised: Summarised) -> History:
         summaries.update(placed_events(placements_json))
 
     known = [summarised[key] for key in summaries if key in summarised]
+    title_keys: dict[str, frozenset[str]] = {}
+
+    for event_id, signature in summaries:
+        entry = summarised.get((event_id, signature))
+
+        if entry is not None and entry.title_key:
+            others = title_keys.get(entry.title_key, frozenset())
+            title_keys[entry.title_key] = others | {event_id}
 
     return History(
         summaries=frozenset(summaries),
         item_ids=frozenset(id for entry in known for id in entry.item_ids),
-        title_keys=frozenset(entry.title_key for entry in known if entry.title_key),
+        title_keys=title_keys,
         event_ids=frozenset(key[0] for key in summaries if key not in summarised),
         received=frozenset(event_id for event_id, _ in summaries),
     )

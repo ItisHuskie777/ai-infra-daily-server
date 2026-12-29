@@ -4,6 +4,7 @@ from collections.abc import Container
 from collections.abc import Mapping
 from collections.abc import Sequence
 from dataclasses import dataclass
+from dataclasses import field
 from typing import NamedTuple
 
 from app import settings
@@ -48,6 +49,8 @@ class Entry(NamedTuple):
     # Events that tell this story, in this edition or an earlier one: who had one of
     # them has had this.
     repeats: frozenset[str] = _NO_EVENTS
+    # Events of whose story this is the next turn.
+    continues: frozenset[str] = _NO_EVENTS
 
 
 @dataclass(frozen=True, slots=True)
@@ -66,7 +69,8 @@ class History:
 
     summaries: frozenset[tuple[str, str]] = frozenset()
     item_ids: frozenset[str] = frozenset()
-    title_keys: frozenset[str] = frozenset()
+    # With the events that were told under each.
+    title_keys: Mapping[str, frozenset[str]] = field(default_factory=dict)
     # Events received with a summary that is no longer stored.
     event_ids: frozenset[str] = frozenset()
     # Every event received.
@@ -217,7 +221,8 @@ def is_new(entry: Entry, history: History) -> bool:
     if (
         (entry.event_id, entry.summary_signature) in history.summaries
         or entry.event_id in history.event_ids
-        or entry.title_key in history.title_keys
+        # A late report with the old headline can lend it to the next turn.
+        or not history.title_keys.get(entry.title_key, _NO_EVENTS) <= entry.continues
         or not entry.repeats.isdisjoint(history.received)
     ):
         return False
@@ -232,12 +237,46 @@ def is_new(entry: Entry, history: History) -> bool:
     )
 
 
+def _turns_from(
+    first: _Ranked,
+    similar: Mapping[str, frozenset[str]],
+    *,
+    by_id: Mapping[str, _Ranked],
+    held_back: Container[str],
+) -> list[_Ranked]:
+    """The entry and the turns of its story that came after it, of those that the reader
+    can get. Where two are the next turn, the better one is."""
+
+    turns = [first]
+    passed = {first.entry.event_id}
+
+    while True:
+        event_id = turns[-1].entry.event_id
+
+        following = [
+            by_id[other]
+            for other in similar.get(event_id, ())
+            if other in by_id
+            and other not in held_back
+            and other not in passed
+            and event_id in by_id[other].entry.continues
+        ]
+
+        if len(following) == 0:
+            return turns
+
+        turns.append(min(following, key=_by_score))
+        passed.add(turns[-1].entry.event_id)
+
+
 def _without_repeats(
     ranked: Sequence[_Ranked], similar: Mapping[str, frozenset[str]]
 ) -> list[_Ranked]:
     """Walking down the ranking, an entry that tells the story of one already kept is
-    dropped."""
+    dropped. The latest turn of a story takes the place that an earlier one has
+    earned."""
 
+    by_id = {c.entry.event_id: c for c in ranked if c.entry.event_id in similar}
     kept: list[_Ranked] = []
     held_back: set[str] = set()
 
@@ -247,8 +286,16 @@ def _without_repeats(
         if event_id in held_back:
             continue
 
-        kept.append(candidate)
-        held_back.update(similar.get(event_id, ()))
+        if event_id not in by_id:
+            kept.append(candidate)
+
+            continue
+
+        turns = _turns_from(candidate, similar, by_id=by_id, held_back=held_back)
+        kept.append(turns[-1]._replace(score=candidate.score))
+
+        for turn in turns:
+            held_back.update((turn.entry.event_id, *similar[turn.entry.event_id]))
 
     return kept
 

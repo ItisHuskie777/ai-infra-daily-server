@@ -154,7 +154,7 @@ class TestReceived:
             (History(summaries=frozenset({("event", "s")})), False),
             (History(summaries=frozenset({("event", "old")})), True),
             (History(event_ids=frozenset({"event"})), False),
-            (History(title_keys=frozenset({"key"})), False),
+            (History(title_keys={"key": frozenset({"another"})}), False),
             # The report is new.
             (History(item_ids=frozenset({"two"})), True),
             # Only a comment is new.
@@ -166,6 +166,19 @@ class TestReceived:
         self, history: History, expected: bool
     ) -> None:
         assert is_new(_PLAIN._replace(title_key="key"), history) is expected
+
+    @pytest.mark.parametrize(
+        ("told_under_it", "expected"), [({"old"}, True), ({"old", "turn"}, False)]
+    )
+    def test_the_next_turn_may_have_the_headline_of_the_story_it_continues(
+        self, told_under_it: set[str], expected: bool
+    ) -> None:
+        """Not that of any other story the reader had, such as the turn itself."""
+
+        entry = _PLAIN._replace(title_key="key", continues=frozenset({"old"}))
+        history = History(title_keys={"key": frozenset(told_under_it)})
+
+        assert is_new(entry, history) is expected
 
     def test_two_new_comments_are_enough(self) -> None:
         entry = _PLAIN._replace(item_ids=frozenset({"one", "two", "three"}))
@@ -344,6 +357,54 @@ class TestChoose:
         similar = {"event-00": frozenset({"event-01"}), "event-01": frozenset()}
 
         assert _ids(_many(3), similar=similar) == [0, 2]
+
+    @pytest.mark.parametrize("has_all_pairs", [True, False])
+    def test_the_latest_turn_takes_the_place_that_the_story_earned(
+        self, *, has_all_pairs: bool
+    ) -> None:
+        """By its own score the third turn would not be in the digest."""
+
+        entries = _many(40)
+        first, second, third = entries[0], entries[1], entries[39]
+        entries[1] = second._replace(continues=frozenset({first.event_id}))
+
+        entries[39] = third._replace(
+            continues=frozenset(
+                {second.event_id, *([first.event_id] if has_all_pairs else [])}
+            )
+        )
+
+        similar = {
+            first.event_id: frozenset(
+                {second.event_id, *([third.event_id] if has_all_pairs else [])}
+            ),
+            second.event_id: frozenset({first.event_id, third.event_id}),
+            third.event_id: frozenset(
+                {second.event_id, *([first.event_id] if has_all_pairs else [])}
+            ),
+        }
+
+        chosen = _ids(entries, similar=similar)
+
+        assert chosen[0] == 39
+        assert not {0, 1} & set(chosen)
+
+    def test_a_turn_that_is_no_news_to_the_reader_does_not_take_the_story_away(
+        self,
+    ) -> None:
+        story, turn = _many(2)
+
+        entries = [
+            story,
+            turn._replace(relevance=0.1, continues=frozenset({story.event_id})),
+        ]
+
+        similar = {
+            story.event_id: frozenset({turn.event_id}),
+            turn.event_id: frozenset({story.event_id}),
+        }
+
+        assert _ids(entries, similar=similar) == [0]
 
     def test_an_entry_that_was_taken_out_is_not_chosen(self) -> None:
         assert _ids(_many(3), unpublished=frozenset({"event-01"})) == [0, 2]

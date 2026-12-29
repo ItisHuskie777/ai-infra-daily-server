@@ -38,6 +38,8 @@ class StoredEdition(Model):
     # An entry, and an event that leaves nothing new in it for a reader who had that
     # one. One of the two can be an event of an earlier edition.
     repeats: tuple[tuple[str, str], ...] = ()
+    # An entry, and an event of whose story it tells the next turn.
+    continued: tuple[tuple[str, str], ...] = ()
 
 
 class SummarisedItems(Model):
@@ -145,6 +147,12 @@ class EditionReader:
             entries=tuple(StoredEntry.model_validate(dict(row)) for row in rows),
             pairs=tuple(_pair(row) for row in pairs),
             repeats=tuple(told for row in pairs for told in _repeats_of(row)),
+            continued=tuple(
+                (later, earlier)
+                for row in pairs
+                if row["relation"] == PairRelation.CONTINUED
+                for earlier, later in [_pair(row)]
+            ),
         )
 
     async def unpublished_events(self, edition_id: str) -> frozenset[str]:

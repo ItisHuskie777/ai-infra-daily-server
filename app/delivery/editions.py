@@ -75,7 +75,11 @@ class _Refusal(pydantic.BaseModel):
 
 
 def _entry(
-    stored: StoredEntry, published_at: datetime, repeats: Mapping[str, frozenset[str]]
+    stored: StoredEntry,
+    published_at: datetime,
+    *,
+    repeats: Mapping[str, frozenset[str]],
+    continued: Mapping[str, frozenset[str]],
 ) -> Entry:
     signals = EntrySignals.model_validate_json(stored.signals_json)
     age = published_at - signals.published_at
@@ -100,6 +104,7 @@ def _entry(
         has_voice=signals.individual_voice,
         is_community_only=set(signals.item_kinds.values()) == {ItemKind.DISCUSSION},
         repeats=repeats.get(stored.event_id, frozenset()),
+        continues=continued.get(stored.event_id, frozenset()),
     )
 
 
@@ -118,13 +123,16 @@ def _grouped(pairs: Sequence[tuple[str, str]]) -> dict[str, frozenset[str]]:
 
 def prepare(stored: StoredEdition) -> PreparedEdition | _Refusal:
     repeats = _grouped(stored.repeats)
+    continued = _grouped(stored.continued)
     entries: list[Entry] = []
     emails: dict[str, render.EmailEntry] = {}
     headlines: dict[str, str] = {}
 
     for row in stored.entries:
         try:
-            entry = _entry(row, stored.head.published_at, repeats)
+            entry = _entry(
+                row, stored.head.published_at, repeats=repeats, continued=continued
+            )
         except ValueError:
             # NOTE: Neither pydantic nor json has a reader that does not raise.
             return _Refusal(event_id=row.event_id, problem="signals")
