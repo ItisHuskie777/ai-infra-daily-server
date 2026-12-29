@@ -49,6 +49,20 @@ def is_worth_asking(
     )
 
 
+def _start_of(earlier: Sequence[Report], *, in_one_run: bool) -> datetime:
+    """Where the reports were seen late, the dates of several sources say when the story
+    began. That of one alone is not believed."""
+
+    dated = _middle_date(earlier)
+    seen = min(report.first_seen_at for report in earlier)
+    has_one_source = len({report.source_id for report in earlier}) == 1
+
+    if in_one_run:
+        return dated
+
+    return seen if has_one_source else min(dated, seen)
+
+
 def is_news_by_rule(
     earlier: Sequence[Report], later: Sequence[Report], *, in_one_run: bool
 ) -> bool:
@@ -57,11 +71,7 @@ def is_news_by_rule(
     does less harm than to keep a turn from everybody. They have to be seen that late,
     and most of them dated that late, because a source that was away brings old news."""
 
-    start = (
-        _middle_date(earlier)
-        if in_one_run
-        else min(report.first_seen_at for report in earlier)
-    )
+    start = _start_of(earlier, in_one_run=in_one_run)
 
     since = start + timedelta(hours=settings.FOLLOW_UP_AFTER_HOURS)
     late = [one for one in later if in_one_run or one.first_seen_at >= since]

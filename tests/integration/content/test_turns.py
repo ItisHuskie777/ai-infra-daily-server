@@ -20,6 +20,7 @@ from tests.fakes.embeddings import planted
 from tests.fakes.embeddings import unit
 from tests.fakes.llm import GROUPS
 from tests.fakes.llm import SCORE_SHEET
+from tests.fakes.llm import SUMMARY
 from tests.fakes.llm import TURNS
 from tests.fakes.llm import Reply
 from tests.fakes.llm import always
@@ -574,6 +575,26 @@ class TestWithoutTheModel:
 
         assert set(await _events(content)) == {"The board removes the chief"}
 
+    async def test_a_first_part_that_was_seen_late_hides_no_turn(
+        self, content: ContentWorld
+    ) -> None:
+        """The service was away when the story began, and two sources date it."""
+
+        for source in _OUTLETS:
+            await content.add_source(source)
+
+        content.llm.fail(TURNS)
+
+        for source, cosine in (("alpha", 1), ("beta", 0.95)):
+            title = "The board removes the chief"
+            _report(content, source, title, cosine, ago=10 * _HOUR)
+
+        await content.run()
+
+        await _turn(content, _JOINS, after=4 * _HOUR)
+
+        assert set(await _events(content)) == set(_TWO_EVENTS)
+
     async def test_an_hour_without_the_model_is_made_good_in_the_next(
         self, content: ContentWorld
     ) -> None:
@@ -741,6 +762,37 @@ class TestWhatIsAsked:
         await content.run()
 
         assert {row[2] for row in await _relations(content)} == {"continued"}
+
+    async def test_the_turn_is_compared_with_what_was_read_before_it(
+        self, content: ContentWorld
+    ) -> None:
+        """Its first report joins the old event, whose text is written again with it.
+        The next ones are an event of their own."""
+
+        def summary(user: str) -> Reply:
+            back = "returns" in user
+
+            return {
+                "title": "The chief returns" if back else "The board acts",
+                "summary": "The chief returns" if back else "The chief is out",
+            }
+
+        content.llm.on(SUMMARY, summary)
+        await _begin(content)
+        await content.add_source("first")
+        content.llm.on(TURNS, _truthful)
+        content.clock.advance(5 * _HOUR)
+        content.publish_items(FULL_EDITION)
+        _report(content, "first", "The chief returns", _JOINS)
+        await content.run()
+        content.clock.advance(_HOUR)
+
+        for source in _OUTLETS:
+            _report(content, source, "The chief returns", _ALIKE)
+
+        await content.run()
+
+        assert await _relations(content) >= _CONTINUED
 
     async def test_many_posts_of_one_source_take_one_place(
         self, content: ContentWorld

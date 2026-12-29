@@ -2,6 +2,7 @@ import asyncio
 from collections.abc import Mapping
 from collections.abc import Sequence
 from collections.abc import Set
+from datetime import datetime
 from typing import NamedTuple
 
 from app import logging
@@ -121,9 +122,20 @@ async def _questions(
         )
     )
 
-    def known(event_id: str) -> Sequence[str]:
+    def known(event_id: str, *, before: datetime | None = None) -> Sequence[str]:
         if event_id in texts:
-            return turn_questions.known_from(texts[event_id][0])
+            # NOTE: The first report of a turn can have changed the text of the event it
+            # joined. Who read that event before does not know of the turn.
+            text = next(
+                (
+                    text
+                    for text in texts[event_id]
+                    if before is None or text.created_at < before
+                ),
+                texts[event_id][-1],
+            )
+
+            return turn_questions.known_from(text)
 
         if event_id in placements:
             reports = turn_questions.newest_of_each_source(
@@ -137,19 +149,21 @@ async def _questions(
     def question(
         pair: close_pairs.ClosePair, reports: Sequence[StoredItem]
     ) -> turn_questions.Question:
-        earlier, later = pair.earlier.event_id, pair.later.event_id
+        later = pair.later.event_id
+        seen_at = min(report.first_seen_at for report in pair.later.reports)
+        earlier = known(pair.earlier.event_id, before=seen_at)
 
         if len(reports) == 0:
             written_from = texts[later][0].item_ids if later in texts else ()
 
             return turn_questions.Question(
-                known(earlier), known(later), frozenset(written_from)
+                earlier, known(later), frozenset(written_from)
             )
 
         shown = turn_questions.newest_of_each_source(reports)
 
         return turn_questions.Question(
-            known(earlier),
+            earlier,
             [item.title for item in shown],
             frozenset(item.id for item in shown),
         )
