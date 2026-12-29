@@ -157,15 +157,18 @@ class TestMergedEntries:
     @pytest.mark.parametrize(
         ("news", "expected"),
         [
-            ((("old", "other"),), (("old", "evt-kept"),)),
-            ((("other", "next"),), (("evt-kept", "next"),)),
+            ((("old", "other"),), (("old", "evt-kept"), ("old", "other"))),
+            ((("other", "next"),), (("evt-kept", "next"), ("other", "next"))),
             # One member is from before the event and one from after it.
-            ((("other", "x"), ("x", "evt-kept")), (("x", "evt-kept"),)),
-            ((("other", "evt-kept"),), ()),
+            (
+                (("other", "x"), ("x", "evt-kept")),
+                (("x", "evt-kept"), ("other", "x")),
+            ),
+            ((("other", "evt-kept"),), (("other", "evt-kept"),)),
             ((("old", "new"),), (("old", "new"),)),
         ],
     )
-    def test_the_entry_has_what_was_said_of_its_members(
+    def test_the_entry_has_what_was_said_of_its_members_and_they_keep_it(
         self, news: tuple[tuple[str, str], ...], expected: tuple[tuple[str, str], ...]
     ) -> None:
         assert Turns(news).after_merging([self._merged()]).news == expected

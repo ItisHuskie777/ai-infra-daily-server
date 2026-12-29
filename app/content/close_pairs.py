@@ -82,6 +82,17 @@ def _origin(event: ToldEvent, paper_sources: Set[str]) -> str | None:
     return origins.pop() if len(origins) == 1 else None
 
 
+def places_of(
+    current: Sequence[ToldEvent], earlier: Sequence[ToldEvent]
+) -> dict[str, report_times.Place]:
+    """By event, for the order of the parts of a story. An event that was told keeps the
+    place it had then, whatever its entry holds today."""
+
+    return {
+        event.event_id: report_times.place_of(event) for event in (*current, *earlier)
+    }
+
+
 def find(
     current: Sequence[ToldEvent],
     earlier: Sequence[ToldEvent],
@@ -104,7 +115,8 @@ def find(
     )
 
     origins = [_origin(event, paper_sources) for event in others]
-    order = [report_times.order_key(event) for event in others]
+    places = places_of(current, earlier)
+    order = [places[event.event_id] for event in others]
 
     for row, column in numpy.argwhere(
         close >= settings.REDUNDANCY_SIMILARITY_THRESHOLD

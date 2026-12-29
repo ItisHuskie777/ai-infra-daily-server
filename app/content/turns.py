@@ -39,7 +39,8 @@ class Turns(NamedTuple):
     def after_merging(self, entries: Sequence[DigestEventPlacement]) -> Turns:
         """What was said of an event holds for the entry it was merged into. When the
         members differ, the entry is news: to tell a story twice does less harm than to
-        keep a turn from everybody."""
+        keep a turn from everybody. A member that is no entry any more is still what
+        readers of earlier editions had, so what was said of it stays as well."""
 
         entry_of = {
             item.event_id: entry.event.id
@@ -59,7 +60,10 @@ class Turns(NamedTuple):
             if pair[0] != pair[1]:
                 found[frozenset(pair)] = pair
 
-        return Turns(tuple(found.values()))
+        gone = entry_of.keys() - set(entry_of.values())
+        of_members = [pair for pair in self.news if not gone.isdisjoint(pair)]
+
+        return Turns((*found.values(), *of_members))
 
 
 NOTHING_JUDGED = Turns(())
@@ -200,15 +204,12 @@ async def judge(
     the later one that can tell something new."""
 
     vectors = await rank.centroid_vectors(ctx, [entry.event for entry in placements])
+    told = close_pairs.told_by(placements, vectors)
 
     alike = await asyncio.to_thread(
         lambda: [
             pair
-            for pair in close_pairs.find(
-                close_pairs.told_by(placements, vectors),
-                earlier,
-                paper_sources=paper_sources,
-            )
+            for pair in close_pairs.find(told, earlier, paper_sources=paper_sources)
             if pair.is_alike
         ]
     )
@@ -282,8 +283,10 @@ async def judge(
         extra={"pairs": len(pairs), "open": len(open_pairs), "answered": len(fresh)},
     )
 
+    places = close_pairs.places_of(told, earlier)
+
     news = [
-        (report_times.order_key(pair.later), ids)
+        (places[pair.later.event_id], ids)
         for ids, pair in pairs.items()
         if (
             verdicts[ids].is_new

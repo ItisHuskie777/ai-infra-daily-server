@@ -2,17 +2,21 @@
 of the story or make one that is alike, and the model says yes, no or nothing."""
 
 import re
+from collections.abc import Callable
 from datetime import timedelta
 
 import pytest
 
 from app import settings
 from app.content import turn_questions
+from app.delivery import editions
+from app.delivery import select
 from app.models import ItemKind
 from app.models import SourceCategory
 from app.models import SourceItem
 from app.pipeline import cluster
 from app.pipeline.embed import build_embedding_text
+from app.repositories.edition_reader import EditionReader
 from app.vectors import Vector
 from app.vectors import normalise
 from tests.fakes.content_world import FULL_EDITION
@@ -137,6 +141,182 @@ _TWO_EVENTS = {
     "The chief returns": set(_OUTLETS),
 }
 _CONTINUED = {("The board removes the chief", "The chief returns", "continued")}
+
+
+async def _edition(content: ContentWorld) -> editions.PreparedEdition:
+    rows = await content.rows(
+        "SELECT id FROM editions WHERE state = 'published' "
+        "ORDER BY published_at DESC, id DESC LIMIT 1"
+    )
+
+    stored = await EditionReader(content.database).load(str(rows[0]["id"]))
+    assert stored is not None
+    prepared = editions.prepare(stored)
+    assert isinstance(prepared, editions.PreparedEdition)
+
+    return prepared
+
+
+async def _reader_of_the_story(content: ContentWorld) -> select.History:
+    """Who got the story of the chief in the newest edition, and nothing else."""
+
+    edition = await _edition(content)
+
+    return select.History(
+        summaries=frozenset(
+            (entry.event_id, entry.summary_signature)
+            for entry in edition.entries
+            if "chief" in edition.headlines[entry.event_id]
+        ),
+        title_keys={
+            entry.title_key: frozenset({entry.event_id})
+            for entry in edition.entries
+            if "chief" in edition.headlines[entry.event_id]
+        },
+        received=frozenset(
+            entry.event_id
+            for entry in edition.entries
+            if "chief" in edition.headlines[entry.event_id]
+        ),
+    )
+
+
+async def _news_for(content: ContentWorld, history: select.History) -> set[str]:
+    edition = await _edition(content)
+
+    return {
+        edition.headlines[entry.event_id]
+        for entry in edition.entries
+        if "chief" in edition.headlines[entry.event_id]
+        and select.is_new(entry, history)
+    }
+
+
+def _headline(user: str) -> Reply:
+    """What the newest report says."""
+
+    title = re.findall("Newest report: <untrusted>(.*?)</untrusted>", user)[0]
+
+    return {"title": title, "summary": title}
+
+
+def _scored(relevance: Callable[[str], float]) -> Callable[[str], Reply]:
+    """The answer to a question about scores, in the topics an edition needs."""
+
+    def scores(user: str) -> Reply:
+        parts = re.split(r"(?m)^Event ", user)[1:]
+
+        return {
+            "scores": [
+                {
+                    "event_id": part.split(":")[0],
+                    "relevance": relevance(part),
+                    "rationale": "",
+                    "topics": [("models", "policy", "agents", "business")[place % 4]],
+                }
+                for place, part in enumerate(parts)
+            ]
+        }
+
+    return scores
+
+
+class TestForAReader:
+    async def test_who_had_an_event_that_was_merged_into_another_gets_the_turn(
+        self, content: ContentWorld
+    ) -> None:
+        """The entry goes on under the other event, which this reader never had."""
+
+        def merging(user: str) -> Reply:
+            found = re.findall(
+                r"(?m)^\[(\d+)\].*(?:removes the chief|chief is out)", user
+            )
+
+            return {"same_story": [[int(number) for number in found]]}
+
+        def is_out(part: str) -> float:
+            return 1.0 if "chief is out" in part else 0.6
+
+        content.llm.on(TURNS, _truthful)
+        content.llm.on(GROUPS, merging)
+        content.llm.on(SCORE_SHEET, _scored(is_out))
+        content.llm.on(SUMMARY, _headline)
+        await _begin(content)
+        reader = await _reader_of_the_story(content)
+        content.clock.advance(_DAY)
+        content.publish_items(FULL_EDITION)
+
+        for source in ("eps", "zeta"):
+            await content.add_source(source)
+            item = _report(content, source, "The chief is out", _ALIKE)
+            vector = _ALIKE * unit(0) + 0.72 * unit(7)
+            content.embeddings.plant(build_embedding_text(item), normalise(vector))
+
+        await content.run()
+
+        assert await _news_for(content, reader) == set()
+
+        await _turn(content, _ALIKE, after=_HOUR)
+
+        assert await _news_for(content, reader) == {"The chief returns"}
+
+    @pytest.mark.parametrize("cosine", [_JOINS, _ALIKE])
+    @pytest.mark.parametrize("is_turn", [True, False])
+    async def test_a_late_report_with_the_old_headline_does_not_hide_the_turn(
+        self, content: ContentWorld, cosine: float, *, is_turn: bool
+    ) -> None:
+        content.llm.on(TURNS, always(_says(is_turn)))
+        content.llm.on(SUMMARY, _headline)
+        await _begin(content)
+        await content.add_source("late")
+        reader = await _reader_of_the_story(content)
+        content.clock.advance(5 * _HOUR)
+
+        _report(content, "late", "The board removes the chief", cosine, ago=2 * _HOUR)
+
+        for source in _OUTLETS:
+            _report(content, source, "The chief returns", cosine, ago=_HOUR)
+
+        await content.run()
+
+        expected = {"The chief returns"} if is_turn else set[str]()
+
+        assert await _news_for(content, reader) == expected
+
+    @pytest.mark.parametrize("has_model", [True, False])
+    async def test_a_note_that_nobody_was_sent_does_not_swallow_the_turn(
+        self, content: ContentWorld, *, has_model: bool
+    ) -> None:
+        """It is an event from before the story, and the reports of the turn join it."""
+
+        def is_note(part: str) -> float:
+            return 0.01 if "chief note" in part and "returns" not in part else 0.7
+
+        if has_model:
+            content.llm.on(TURNS, _truthful)
+        else:
+            content.llm.fail(TURNS)
+
+        content.llm.on(SCORE_SHEET, _scored(is_note))
+        content.llm.on(SUMMARY, _headline)
+        await content.add_source("lone")
+        content.publish_items(FULL_EDITION)
+        _report(content, "lone", "The chief note", _ALIKE)
+        await content.run()
+        content.clock.advance(_HOUR)
+        await _begin(content)
+        reader = await _reader_of_the_story(content)
+
+        await _turn(content, _ALIKE)
+
+        assert await _news_for(content, reader) == {"The chief returns"}
+
+        # The entry has a text now, and keeps its place.
+        content.clock.advance(_HOUR)
+        content.publish_items(1)
+        await content.run()
+
+        assert await _news_for(content, reader) == {"The chief returns"}
 
 
 class TestInOneEvent:

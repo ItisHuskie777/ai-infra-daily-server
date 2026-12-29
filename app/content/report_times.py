@@ -3,10 +3,19 @@ from collections.abc import Set
 from datetime import datetime
 from datetime import timedelta
 from statistics import median_high
+from typing import NamedTuple
 
 from app import settings
 from app.repositories.events import Report
 from app.repositories.events import ToldEvent
+
+
+class Place(NamedTuple):
+    """In the order of the parts of a story."""
+
+    seen_at: datetime
+    began_at: datetime
+    event_id: str
 
 
 def _middle_date(reports: Sequence[Report]) -> datetime:
@@ -31,11 +40,29 @@ def _began_at(event: ToldEvent) -> datetime:
     return _middle_date(first or event.reports)
 
 
-def order_key(event: ToldEvent) -> tuple[datetime, datetime, str]:
+def _filled_at(event: ToldEvent) -> datetime:
+    """When this service had seen half of the sources that the event was first told
+    with. A note that nobody was sent can lie there for hours before the reports come
+    that make a story of it."""
+
+    seen: dict[str, datetime] = {}
+
+    for report in event.reports:
+        if event.first_told_at is None or report.first_seen_at <= event.first_told_at:
+            known = seen.get(report.source_id, report.first_seen_at)
+            seen[report.source_id] = min(known, report.first_seen_at)
+
+    return median_high(seen.values()) if len(seen) > 0 else event.created_at
+
+
+def place_of(event: ToldEvent) -> Place:
     """The later part of a story is the one that this service saw later. What a feed
     writes counts only between events of one run, which were seen together."""
 
-    return event.created_at, _began_at(event), event.event_id
+    # An event made of reports that were here already is as late as the event.
+    seen_at = max(event.created_at, _filled_at(event))
+
+    return Place(seen_at, _began_at(event), event.event_id)
 
 
 def is_worth_asking(

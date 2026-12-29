@@ -45,6 +45,8 @@ class ToldEvent(NamedTuple):
     source_ids: frozenset[str]
     # Comments, when nobody has reported it.
     reports: tuple[Report, ...]
+    # None when no text of it was written before this run.
+    first_told_at: datetime | None = None
 
 
 class ImplementsEventRepository(ABC):
@@ -214,12 +216,12 @@ class EventRepository(ImplementsEventRepository):
     @override
     async def told_since(self, since: datetime) -> list[ToldEvent]:
         told = (
-            "WITH told AS MATERIALIZED (SELECT DISTINCT event_id FROM event_summaries "
-            "WHERE created_at >= ?) "
+            "WITH told AS MATERIALIZED (SELECT event_id, MIN(created_at) AS told_at "
+            "FROM event_summaries WHERE created_at >= ? GROUP BY event_id) "
         )
 
         vectors = await self._db.fetch_all(
-            f"{told} SELECT e.id, e.created_at, i.embedding FROM told "  # nosec B608
+            f"{told} SELECT e.id, e.created_at, told.told_at, i.embedding FROM told "  # nosec B608
             "JOIN events e ON e.id = told.event_id "
             "JOIN items i ON i.id = e.centroid_item_id "
             "WHERE length(i.embedding) > 0 ORDER BY e.id",
@@ -343,6 +345,7 @@ def _to_told(event: Row, members: Sequence[Row]) -> ToldEvent:
             )
             for row in reports
         ),
+        first_told_at=from_iso(event["told_at"]),
     )
 
 
