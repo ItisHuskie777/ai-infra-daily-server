@@ -79,6 +79,7 @@ def _provider(
     throttle_rate: float = 0,
     stall_rate: float = 0,
     seed: int = 0,
+    api_key: str | None = None,
 ) -> Provider:
     return Provider(
         record,
@@ -89,6 +90,7 @@ def _provider(
         stall_rate=stall_rate,
         stall_seconds=70,
         seed=seed,
+        api_key=api_key,
         clock=clock,
         wait=clock.wait,
     )
@@ -172,6 +174,14 @@ class TestAcceptance:
         )
 
         assert (answer.status, answer.body["name"]) == (401, "missing_api_key")
+        assert record.writes == []
+
+    async def test_a_request_with_the_key_of_another_account_is_refused(self) -> None:
+        record = _Record()
+
+        answer = await _send(_provider(record, _Clock(), api_key="another"))
+
+        assert (answer.status, answer.body["name"]) == (401, "validation_error")
         assert record.writes == []
 
 

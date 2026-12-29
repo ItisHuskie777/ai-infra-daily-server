@@ -29,7 +29,8 @@ What has been checked, and where. A line moves only when the check has been run.
 | The dashboard displays as intended in Grafana | Unverified |
 | With two standbys, promoting the one that received the most doubles no digest | Locally, once, on one host; not in CI |
 | Commits that a missing standby holds are noticed by `aid config check` and the workers, and a pause made meanwhile is stored | Locally, CI (two PostgreSQL servers on one host) |
-| The API scales with the load, and stands a gateway that opens every link | Calculated, needs staging |
+| Three API processes stand a gateway that opens every link, at an even rate | Locally, [load test](capacity.md#when-a-mail-gateway-opens-every-link) |
+| The autoscaler adds API pods with the load | Unverified, needs staging |
 | Pods start under the restricted pod security level; probes, spreading and disruption budgets work | Unverified, needs staging |
 | Network policies are enforced | Unverified, needs staging |
 | The ingress writes no tokens to its log | Unverified, needs staging |

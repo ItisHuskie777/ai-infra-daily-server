@@ -15,6 +15,8 @@ from contextlib import contextmanager
 import httpx
 import pytest
 
+from scripts import local_postgres
+
 pytestmark = pytest.mark.postgres
 
 _SECRET = f"whsec_{base64.b64encode(b'a key of the serve test').decode()}"
@@ -24,13 +26,6 @@ _WITHOUT_PACKAGES = (
     "import sys; sys.modules['fastembed'] = None; sys.modules['playwright'] = None; "
     "from app import cli; cli.main()"
 )
-
-
-def _free_port() -> int:
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-
-        return int(probe.getsockname()[1])
 
 
 def _command(*words: str, **settings: str) -> subprocess.Popen[str]:
@@ -81,7 +76,7 @@ def _wait_for(url: str, process: subprocess.Popen[str]) -> httpx.Response:
 def _serving(
     postgres_url: str,
 ) -> Iterator[tuple[subprocess.Popen[str], str, str]]:
-    ports = _free_port(), _free_port()
+    ports = local_postgres.free_port(), local_postgres.free_port()
 
     process = _command(
         "serve",
@@ -167,7 +162,7 @@ class TestServe:
         assert "canary-not" not in output
 
     def test_without_a_database_it_serves_and_is_not_ready(self) -> None:
-        nowhere = f"postgresql://aid@127.0.0.1:{_free_port()}/aid"
+        nowhere = f"postgresql://aid@127.0.0.1:{local_postgres.free_port()}/aid"
 
         with _serving(nowhere) as (process, public, _):
             ready = httpx.get(f"{public}/readyz", timeout=10)
