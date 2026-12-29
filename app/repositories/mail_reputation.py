@@ -85,8 +85,11 @@ class MailReputationRepository:
         return max(0, int(str(row["mails"])))
 
     async def drop_waiting_confirmations(self) -> int:
+        """Those in the hands of a worker too: it looks for each before it sends it."""
+
         return await self._db.execute(
-            "DELETE FROM outbox WHERE kind = 'confirm' AND state = 'queued'"
+            "DELETE FROM outbox WHERE kind = 'confirm' "
+            "AND state IN ('queued', 'sending')"
         )
 
     async def _reported(

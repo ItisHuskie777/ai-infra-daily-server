@@ -222,8 +222,11 @@ class OutboxLoop:
         return False
 
     async def _send(self, mail: OutboxMail) -> None:
-        # It may have expired while it waited for the rate.
-        now = await self._ctx.database.now()
+        # It may have been dropped or have expired while it waited for the rate.
+        now = await self._ctx.outbox.time_if_held(mail)
+
+        if now is None:
+            return
 
         if mail.expires_at <= now:
             await self._ctx.outbox.remove(mail)

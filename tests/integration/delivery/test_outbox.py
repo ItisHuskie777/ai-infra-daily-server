@@ -258,6 +258,29 @@ class TestFailures:
             caplog, "The provider refuses every account mail; they wait."
         )
 
+    async def test_refusals_between_accepted_mails_raise_no_alarm(
+        self, world: DeliveryWorld, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        names = [f"stranger-{index:02}" for index in range(20)]
+        world.email = PickyEmail(*names)
+        loop = OutboxLoop(world.context(), asyncio.Event())
+
+        for index, name in enumerate(names):
+            await world.add_mail(name)
+
+            if index == 10:
+                await world.add_mail("reader")
+
+            while await loop.step():
+                pass
+
+        alarms = logs.interface_records(
+            caplog, "The provider refuses every account mail; they wait."
+        )
+
+        assert world.recipients == ["reader"]
+        assert alarms == []
+
     async def test_addresses_that_are_refused_keep_nobody_waiting(
         self, world: DeliveryWorld
     ) -> None:

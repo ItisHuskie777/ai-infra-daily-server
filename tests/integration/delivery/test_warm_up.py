@@ -3,86 +3,23 @@ two workers. Their clock and that of the database are one, and jump to the next 
 at which somebody has something to do."""
 
 import asyncio
-import heapq
-import itertools
-import time
-from collections.abc import Sequence
 from datetime import datetime
-from datetime import timedelta
-from types import SimpleNamespace
-from typing import override
 
 import pytest
 
 from app import settings
-from app.adapters.email import BatchFailure
-from app.adapters.email import EmailMessage
-from app.adapters.email import SentBatch
-from app.delivery import digests
-from app.delivery import outbox
 from app.delivery._common import Timings
 from app.delivery.digests import DigestLoop
 from app.delivery.enqueue import Enqueuer
 from app.delivery.outbox import OutboxLoop
 from tests.fakes import warm_up
 from tests.fakes.delivery import DeliveryWorld
-from tests.fakes.email import RecordingEmail
+from tests.fakes.moved_clock import MovedClock
+from tests.fakes.moved_clock import TimedEmail
 
 _TIMINGS = Timings(idle=10)
 _LOGIN_EVERY_SECONDS = 60
 _LINK_SECONDS = 900
-
-
-class _Clock:
-    """Moves on when all `sleepers` sleep, to the first that wakes up."""
-
-    def __init__(self, world: DeliveryWorld, start: datetime, sleepers: int) -> None:
-        self.seconds = 0.0
-        self._world = world
-        self._start = start
-        self._sleepers = sleepers
-        self._waking: list[tuple[float, int, asyncio.Event]] = []
-        self._numbers = itertools.count()
-
-    async def pause(self, stop: asyncio.Event, seconds: float) -> None:
-        if stop.is_set():
-            return
-
-        woken = asyncio.Event()
-        # A wait too short for a float to hold would never end.
-        at = self.seconds + max(seconds, 0.01)
-        heapq.heappush(self._waking, (at, next(self._numbers), woken))
-
-        if len(self._waking) == self._sleepers:
-            await self._move()
-
-        await woken.wait()
-
-    async def _move(self) -> None:
-        at, _, woken = heapq.heappop(self._waking)
-        self.seconds = max(self.seconds, at)
-        await self._world.set_time(self._start + timedelta(seconds=self.seconds))
-        woken.set()
-
-
-class _TimedEmail(RecordingEmail):
-    """Notes when each mail was handed over."""
-
-    __slots__ = ("_clock", "sent_at")
-
-    def __init__(self, clock: _Clock) -> None:
-        super().__init__()
-        self._clock = clock
-        self.sent_at: dict[str, float] = {}
-
-    @override
-    async def send_batch(
-        self, messages: Sequence[EmailMessage], *, idempotency_key: str
-    ) -> SentBatch | BatchFailure:
-        for message in messages:
-            self.sent_at[message.to.partition("@")[0]] = self._clock.seconds
-
-        return await super().send_batch(messages, idempotency_key=idempotency_key)
 
 
 @pytest.mark.parametrize("day", warm_up.days()[:3], ids=lambda day: f"day-{day.number}")
@@ -100,17 +37,11 @@ async def test_digests_and_login_mails_are_in_time_on_a_new_domain(
 
     await world.add_edition()
     start = await world.database.now()
-    clock = _Clock(world, start, sleepers=5)
-    email = _TimedEmail(clock)
+    clock = MovedClock(world, start, sleepers=5)
+    email = TimedEmail(clock)
     stop = asyncio.Event()
 
-    moved = SimpleNamespace(
-        monotonic=lambda: clock.seconds, time=time.time, perf_counter=time.perf_counter
-    )
-
-    for module in (digests, outbox):
-        monkeypatch.setattr(module, "pause", clock.pause)
-        monkeypatch.setattr(module, "time", moved)
+    clock.rule_the_loops(monkeypatch)
 
     async def others() -> None:
         """The readers who log in, and the step that queues what is due."""
