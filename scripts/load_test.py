@@ -20,6 +20,8 @@ runs each scenario as the next morning of the same service: `aid deliver` as oft
 - `hold`: an operator holds the edition during the peak and releases it again.
 - `web`: `aid serve` answers sign-ups, preference changes, unsubscribes and scanners of
   links while the digests go out.
+- `gateway`: a mail gateway opens every link of every digest as it arrives, at three
+  `aid serve` (`scripts/link_scanner.py`).
 
 Every scenario passes only if the provider's record shows exactly one digest for each
 reader who was due and none for anybody else, 99 % of them came within 45 minutes of the
@@ -104,10 +106,12 @@ async def _prepare(plan: Plan, server: Server) -> Stage | None:
     if not await server.make_database():
         return None
 
-    provider_port = load_processes.free_port()
+    provider_port = local_postgres.free_port()
 
     environments = smoke_test.environments(
-        server.url_of("app"), provider_url=f"http://127.0.0.1:{provider_port}"
+        api_url=server.url_of("api"),
+        app_url=server.url_of("app"),
+        provider_url=f"http://127.0.0.1:{provider_port}",
     )
 
     processes = Processes(plan.folder, environments, provider_port=provider_port)
@@ -165,8 +169,8 @@ async def _seeded(stage: Stage) -> dict[str, object]:
         "(SELECT count(*) FROM email_events) AS email_events, "
         "pg_total_relation_size('deliveries') AS deliveries_bytes, "
         "pg_database_size(current_database()) AS database_bytes, "
-        "(SELECT avg(length(html_fragment)) FROM edition_entries) AS fragment, "
-        "(SELECT max(length(html_fragment)) FROM edition_entries) AS largest"
+        "(SELECT avg(length(view_json)) FROM edition_entries) AS view, "
+        "(SELECT max(length(view_json)) FROM edition_entries) AS largest"
     )
 
     zones = await connection.fetchval(
@@ -193,8 +197,8 @@ async def _seeded(stage: Stage) -> dict[str, object]:
             table["relname"]: round(table["bytes"] / 1e6) for table in tables
         },
         "entries_of_an_edition": load_seed.ENTRIES,
-        "html_fragment_characters_mean": round(row["fragment"]),
-        "html_fragment_characters_max": row["largest"],
+        "view_characters_mean": round(row["view"]),
+        "view_characters_max": row["largest"],
         "share_in_one_zone": round(float(zones), 3),
         "jitter_minutes": stage.plan.jitter_minutes,
     }

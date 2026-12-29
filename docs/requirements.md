@@ -34,14 +34,18 @@ each reader's own.
 
 ## FR2 Normalisation and duplicates
 
-- FR2.1 The identity of an item comes from its canonical address, without tracking parameters.
-  One article seen on two days or in two sources is one item.
+- FR2.1 The identity of an item comes from its canonical address and from who names that address.
+  Tracking parameters, HTTP or HTTPS and `www.` make no difference to the address. One article
+  seen on two days is one item. What another source says at the same address is an item beside it
+  and never takes its place.
 - FR2.2 A reader never gets an item twice.
 - FR2.3 Items that tell the same are found by the similarity of their vectors.
 
 ## FR3 Events
 
-- FR3.1 Items of a rolling window of 72 hours are grouped into events by similarity.
+- FR3.1 Items of a rolling window of 72 hours are grouped into events by similarity, and items
+  with one address always. What the publisher of an address says of it comes before what anyone
+  else says.
 - FR3.2 Within an event, items are labelled as primary source, media coverage, commentary or
   discussion.
 - FR3.3 The digest shows events. An entry links to its primary source first.
@@ -56,7 +60,8 @@ each reader's own.
 
 - FR5.1 The model rates each event once against an editorial brief, which describes the
   publication and no reader. Rules rate it when the model does not answer.
-- FR5.2 Posts of individuals keep a share of at least 30 % of a selection when there are enough.
+- FR5.2 Posts of individuals keep a share of at least 30 % of a selection when there are enough
+  that matter. A post that is no news does not get in for the share.
 - FR5.4 Each event has one or two topics from a fixed list.
 - FR5.6 The digest has seven sections: models, research, infrastructure, agents and tools,
   business and products, policy and safety, other.
@@ -65,7 +70,8 @@ each reader's own.
 - FR5.9 A Chinese article is traced to what it was translated from by the links in its text, in
   two steps at most. One that links no original stays as it is.
 - FR5.10 An edition that is too thin, or made without the model for too large a part, is not
-  published. The previous one stays.
+  published. The previous one stays. In a quiet week a small edition is published; the same
+  size is refused when many sources failed, or when few entries came of many items.
 - FR5.11 An operator can hold or revoke an edition, or take one event out of every edition,
   made or to be made, and undo that.
 
@@ -84,18 +90,37 @@ each reader's own.
 
 - FR7.1 An active reader gets at most one digest per local day, at the hour and in the timezone
   they chose, and none when there is nothing new for them.
-- FR7.2 Links in the digest say more or less of this, or mute a source. They move the reader's
-  own weights and nobody else's.
+- FR7.2 Links under the top stories say more or less of this. They move the reader's own weights
+  for the source and the topics, which the preferences page shows, and nobody else's. They add
+  no keywords. A source is left out on the preferences page.
+- FR7.2a The HTML of a digest is at most 95 kB, because Gmail cuts longer ones. The brief stories
+  that matter least to the reader are left out until it fits, and can come on the next day.
 - FR7.2b At most two questions stand at the foot of the email. Each takes one answer per digest.
 - FR7.2d A link is applied wholly or not at all, and only after a button on its page.
+- FR7.5 A digest has two parts, chosen over all sections by what matters to the reader: the top
+  stories, best first, and the rest in brief, by section. One section, one source and the forums
+  each have a largest share while there is something else to show.
 - FR7.4 A reader chooses topics, keywords to include and exclude, sources to mute, and the length
-  of the digest: 10, 15 or 20 entries per section.
+  of the digest: 5 top stories and 10 in brief, 8 and 20, or 12 and what gives each section ten,
+  70 in all at most. On a quiet day it is shorter, since what is no news does not fill it up.
+- FR7.6 A reader does not get a story again that another event told them within
+  `REPEAT_LOOKBACK_DAYS`, unless it has taken a new turn that two sources, or the owner of
+  the news, report. The model decides once whether it has. When it does not answer, a rule does,
+  which wants three sources half a day later and within six hours of each other. No single date
+  that a feed writes makes or hides a turn, unless the model is silent and only three sources have
+  the turn. Who had neither part gets the latest one, in the place the story has earned.
 
 ## FR8 Accounts
 
 - FR8.1 Anybody with an address in `SIGNUP_ALLOWED_DOMAINS` can sign up. No digest is sent
   before the address is confirmed.
-- FR8.2 Signing in works by a link in an email. It lives for 15 minutes and works once.
+- FR8.2 Signing in works by a link in an email, or by the code beside it, typed into the page
+  that asked. Both live for 15 minutes and work once. Five wrong codes end the attempt.
+- FR8.2a The pages and the frame of the email are in English or Chinese. The browser's language
+  decides first, and the reader can change it.
+- FR8.2b With an identity provider configured, signing in goes through it (OpenID Connect) and no
+  mail is sent for it. An account is found by issuer and subject. An address opens one only at the
+  first login, and only if the provider vouches for it.
 - FR8.3 The answer to a sign-up or sign-in does not tell whether an address is known.
 - FR8.4 Every digest can be unsubscribed from in one step, with the button of the mail client too.
 - FR8.5 A reader can export and delete what is stored about them.
@@ -123,7 +148,7 @@ each reader's own.
   one is used for a day; without the provider, digests wait.
 - QR3 The code follows one style, which `scripts/check_style.py` checks in part.
 - QR4 The email reads well in any client and with a screen reader: it has a text part, names the
-  language of each part, and has a contrast of at least 4.5 to 1.
+  language of each part, and has a contrast of at least 4.5 to 1, in light and in dark.
 
 ## Safety
 

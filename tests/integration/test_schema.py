@@ -20,6 +20,7 @@ from app.models import DigestStyle
 from app.models import FeedbackSignal
 from app.models import ItemKind
 from app.models import Language
+from app.models import PairRelation
 from app.models import QuizQuestion
 from app.models import SourceCategory
 from app.repositories import SystemFlag
@@ -31,6 +32,7 @@ _TABLES = {
     "deliveries",
     "edition_entries",
     "edition_pairs",
+    "edition_rules",
     "editions",
     "email_events",
     "event_summaries",
@@ -38,6 +40,7 @@ _TABLES = {
     "items",
     "leases",
     "llm_usage",
+    "identities",
     "login_tokens",
     "outbox",
     "pool_keywords",
@@ -49,6 +52,7 @@ _TABLES = {
     "sessions",
     "source_runs",
     "sources",
+    "story_verdicts",
     "suppressions",
     "system_flags",
     "threads",
@@ -57,6 +61,7 @@ _TABLES = {
     "withdrawn_events",
 }
 _USER_OWNED = {
+    "identities",
     "login_tokens",
     "outbox",
     "consents",
@@ -304,6 +309,7 @@ class TestTheTwoFiles:
             ("items", "language", Language),
             ("event_summaries", "language", Language),
             ("edition_entries", "section", DigestSection),
+            ("edition_pairs", "relation", PairRelation),
             ("users", "digest_style", DigestStyle),
             ("reactions", "signal", FeedbackSignal),
             ("reactions", "question", QuizQuestion),

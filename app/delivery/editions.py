@@ -1,5 +1,6 @@
 import asyncio
 import json
+from collections.abc import Mapping
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -14,17 +15,24 @@ from app.delivery._common import DeliveryContext
 from app.delivery.select import Entry
 from app.edition_signals import EntrySignals
 from app.models import DigestSection
+from app.models import EntryView
 from app.models import ItemKind
 from app.models import Topic
+from app.pipeline import _words
 from app.pipeline import recommend
 from app.pipeline import render
 from app.repositories.edition_reader import EditionHead
 from app.repositories.edition_reader import StoredEdition
 from app.repositories.edition_reader import StoredEntry
+from app.repositories.system_flags import SystemFlag
 
 logger = logging.get_logger(__name__)
 
 _HEADS = 100
+# How long the canary readers have had an edition before everybody gets it although it
+# is held for them alone, when the one everybody may have is stale. The operators can
+# ask for longer: see `least_hold`.
+SHORTEST_HOLD = timedelta(minutes=10)
 # The editions kept in memory: the two in use, and those of batches that are repeated.
 _KEPT = 4
 _REPORTS = frozenset({ItemKind.PRIMARY, ItemKind.MEDIA})
@@ -66,7 +74,13 @@ class _Refusal(pydantic.BaseModel):
     problem: str
 
 
-def _entry(stored: StoredEntry, published_at: datetime) -> Entry:
+def _entry(
+    stored: StoredEntry,
+    published_at: datetime,
+    *,
+    repeats: Mapping[str, frozenset[str]],
+    continued: Mapping[str, frozenset[str]],
+) -> Entry:
     signals = EntrySignals.model_validate_json(stored.signals_json)
     age = published_at - signals.published_at
 
@@ -81,7 +95,7 @@ def _entry(stored: StoredEntry, published_at: datetime) -> Entry:
         * recommend.freshness(age / timedelta(hours=1)),
         sources=tuple(sorted(signals.source_weights.items())),
         lead_source_id=signals.lead_source_id,
-        keywords_text=signals.keywords_text,
+        keywords_text=_words.text_of(signals.keywords_text),
         title_key=stored.title_key,
         item_ids=frozenset(json.loads(stored.item_ids_json)),
         report_ids=frozenset(
@@ -89,55 +103,67 @@ def _entry(stored: StoredEntry, published_at: datetime) -> Entry:
         ),
         has_voice=signals.individual_voice,
         is_community_only=set(signals.item_kinds.values()) == {ItemKind.DISCUSSION},
+        repeats=repeats.get(stored.event_id, frozenset()),
+        continues=continued.get(stored.event_id, frozenset()),
     )
 
 
 def _similar(pairs: Sequence[tuple[str, str]]) -> dict[str, frozenset[str]]:
+    return _grouped([*pairs, *((second, first) for first, second in pairs)])
+
+
+def _grouped(pairs: Sequence[tuple[str, str]]) -> dict[str, frozenset[str]]:
     found: dict[str, set[str]] = {}
 
     for first, second in pairs:
         found.setdefault(first, set()).add(second)
-        found.setdefault(second, set()).add(first)
 
     return {event_id: frozenset(others) for event_id, others in found.items()}
 
 
 def prepare(stored: StoredEdition) -> PreparedEdition | _Refusal:
+    repeats = _grouped(stored.repeats)
+    continued = _grouped(stored.continued)
     entries: list[Entry] = []
+    emails: dict[str, render.EmailEntry] = {}
+    headlines: dict[str, str] = {}
 
     for row in stored.entries:
-        problem = fragments.problem_with(row.html_fragment, row.text_fragment)
-
-        if problem is not None:
-            return _Refusal(event_id=row.event_id, problem=problem)
-
         try:
-            entries.append(_entry(row, stored.head.published_at))
+            entry = _entry(
+                row, stored.head.published_at, repeats=repeats, continued=continued
+            )
         except ValueError:
             # NOTE: Neither pydantic nor json has a reader that does not raise.
             return _Refusal(event_id=row.event_id, problem="signals")
+
+        try:
+            stored_view = EntryView.model_validate_json(row.view_json)
+        except ValueError:
+            return _Refusal(event_id=row.event_id, problem="view")
+
+        view = fragments.cleaned(stored_view)
+
+        if view is None:
+            return _Refusal(event_id=row.event_id, problem="headline")
+
+        entries.append(entry)
+        headlines[row.event_id] = view.title
+
+        emails[row.event_id] = render.EmailEntry(
+            event_id=row.event_id,
+            source_id=entry.lead_source_id,
+            section=entry.section,
+            view=view,
+        )
 
     return PreparedEdition(
         head=stored.head,
         entries=tuple(entries),
         similar=_similar(stored.pairs),
-        emails={
-            row.event_id: render.EmailEntry(
-                event_id=row.event_id,
-                source_id=entry.lead_source_id,
-                section=entry.section,
-                fragment=render.EntryFragment(
-                    html=row.html_fragment, text=row.text_fragment
-                ),
-            )
-            for row, entry in zip(stored.entries, entries, strict=True)
-        },
+        emails=emails,
         topics={entry.event_id: entry.topics for entry in entries},
-        headlines={
-            row.event_id: row.headline
-            for row in stored.entries
-            if row.headline is not None
-        },
+        headlines=headlines,
     )
 
 
@@ -177,12 +203,30 @@ class Editions:
     async def offers(self, now: datetime) -> Offers:
         heads = await self._ctx.editions.published(limit=_HEADS)
 
-        return Offers(
-            regular=await self._offer(
-                [head for head in heads if head.released_at <= now], now
-            ),
-            canary=await self._offer(heads, now),
+        regular = await self._offer(
+            [head for head in heads if head.released_at <= now], now
         )
+
+        if (regular is None or regular.is_stale) and not await self._is_paused():
+            hold = max(SHORTEST_HOLD, await self._ctx.editions.least_hold())
+
+            sooner = await self._offer(
+                [
+                    head
+                    for head in heads
+                    if head.released_at <= now or now - head.published_at >= hold
+                ],
+                now,
+            )
+
+            regular = sooner if sooner is not None and not sooner.is_stale else regular
+
+        return Offers(regular=regular, canary=await self._offer(heads, now))
+
+    async def _is_paused(self) -> bool:
+        """An operator who stops the publishing wants no edition to come out sooner."""
+
+        return await self._ctx.flags.is_set(SystemFlag.PUBLISH_PAUSED)
 
     async def _offer(self, heads: Sequence[EditionHead], now: datetime) -> Offer | None:
         """The newest usable edition. An edition that is refused is passed over, and

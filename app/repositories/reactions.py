@@ -28,6 +28,7 @@ class EventTaste(Model):
     """What a reader's answer about a story teaches."""
 
     headline: str
+    language: str
     topics: tuple[Topic, ...]
 
 
@@ -96,8 +97,8 @@ class ReactionRepository:
         """From the newest summary of the event, which outlives the edition."""
 
         row = await self._db.fetch_one(
-            "SELECT headline, topics_json FROM event_summaries WHERE event_id = ? "
-            "ORDER BY created_at DESC, signature LIMIT 1",
+            "SELECT headline, language, topics_json FROM event_summaries "
+            "WHERE event_id = ? ORDER BY created_at DESC, signature LIMIT 1",
             (event_id,),
         )
 
@@ -105,5 +106,7 @@ class ReactionRepository:
             return None
 
         return EventTaste(
-            headline=str(row["headline"]), topics=_topics(row["topics_json"])
+            headline=str(row["headline"]),
+            language=str(row["language"]),
+            topics=_topics(row["topics_json"]),
         )

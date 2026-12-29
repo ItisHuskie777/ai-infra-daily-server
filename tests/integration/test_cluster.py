@@ -228,7 +228,9 @@ class TestEventWindow:
     async def test_an_empty_window_gives_an_empty_outcome(self, world: World) -> None:
         outcome = await cluster.cluster_recent_items(world.ctx)
 
-        assert outcome == cluster.ClusterOutcome(created=(), updated=())
+        assert outcome == cluster.ClusterOutcome(
+            at=world.clock.now(), created=(), updated=()
+        )
 
 
 @pytest.mark.requirement("FR2.3")
@@ -347,7 +349,10 @@ class TestMetamorphicRelations:
             first = await _clustered(world, _generated(world, case))
             again = await cluster.cluster_recent_items(world.ctx)
 
-            assert again == cluster.ClusterOutcome(created=(), updated=())
+            assert again == cluster.ClusterOutcome(
+                at=world.clock.now(), created=(), updated=()
+            )
+
             assert await partition(world) == first
             await world.close()
 

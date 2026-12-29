@@ -13,12 +13,14 @@ from collections.abc import Callable
 from collections.abc import Sequence
 from dataclasses import dataclass
 from dataclasses import field
+from ipaddress import IPv4Address
 
 import httpx
 
 from app import keys
 from app import links
 from app.keys import KeyPurpose
+from app.models import ReaderLanguage
 from app.models import Topic
 from scripts import load_checks
 from scripts.load_processes import Connection
@@ -28,6 +30,10 @@ SIGN_UPS = 1.0
 PREFERENCE_CHANGES = 5.0
 UNSUBSCRIBES = 2.0
 LINK_SCANS = 20.0
+# The test stands for the proxy that `serve` trusts, and gives everybody who signs up an
+# address of their own. From a single one, the limit for each client refuses the rest.
+PROXY = "127.0.0.1/32"
+_FIRST_CLIENT = IPv4Address("198.18.0.1")
 SESSIONS = 2_000
 # What the design allows the API at the 95th percentile.
 P95_SECONDS = 0.2
@@ -120,7 +126,9 @@ class Traffic:
         )
 
     def _unsubscribe_url(self, reader: Reader) -> str:
-        token = links.sign_unsubscribe(self._key, reader.id)
+        token = links.with_language(
+            links.sign_unsubscribe(self._key, reader.id), ReaderLanguage.EN
+        )
 
         return f"{self._base_url}/unsubscribe?token={token}"
 
@@ -131,7 +139,10 @@ class Traffic:
         return await self._client.post(
             f"{self._base_url}/signup",
             data={"email": email},
-            headers={"origin": self._origin},
+            headers={
+                "origin": self._origin,
+                "x-forwarded-for": str(_FIRST_CLIENT + number),
+            },
         )
 
     async def _change_preferences(self, number: int) -> httpx.Response:

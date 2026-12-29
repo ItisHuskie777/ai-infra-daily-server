@@ -6,7 +6,6 @@ from datetime import timedelta
 
 from app import logging
 from app import settings
-from app.content import link_policy
 from app.context import StageContext
 from app.models import EventWithItems
 from app.models import Interests
@@ -16,6 +15,8 @@ from app.models import Source
 from app.models import SourceCategory
 from app.models import Topic
 from app.pipeline import _untrusted
+from app.pipeline import addresses
+from app.pipeline import link_policy
 from app.pipeline import rank
 from app.pipeline import recommend
 from app.pipeline.rank import Rubric
@@ -111,7 +112,7 @@ async def score_window(
     )
 
     events = [
-        allowed
+        addresses.as_published(allowed, sources)
         for event in stored
         if event.id not in withdrawn
         and (
@@ -131,10 +132,11 @@ async def score_window(
 
     judged_by = rubric()
     scored: list[ScoredEvent] = []
+    budget = rank.DoubtBudget()
 
     for start in range(0, len(events), _EVENTS_PER_ROUND):
         chunk = events[start : start + _EVENTS_PER_ROUND]
-        judgements = await rank.judge(ctx, judged_by, chunk, sources)
+        judgements = await rank.judge(ctx, judged_by, chunk, sources, budget=budget)
 
         for event in chunk:
             judgement = judgements[event.id]

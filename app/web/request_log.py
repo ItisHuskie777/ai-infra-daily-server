@@ -1,6 +1,7 @@
 import time
 import uuid
 
+from starlette.requests import Request
 from starlette.types import ASGIApp
 from starlette.types import Message
 from starlette.types import Receive
@@ -10,7 +11,7 @@ from starlette.types import Send
 from app import logging
 from app import metrics
 from app.web import pages
-from app.web import privacy
+from app.web import reader_language
 
 logger = logging.get_logger(__name__)
 
@@ -63,11 +64,12 @@ class RequestLog:
         except Exception as error:
             logger.error(
                 "Request failed.",
-                extra={"error": type(error).__name__, "frames": privacy.frames(error)},
+                extra={"error": type(error).__name__, "frames": logging.frames(error)},
             )
 
             if status == 0:
-                await pages.failed()(scope, receive, send_with_id)
+                frame = reader_language.frame_of(Request(scope))
+                await pages.failed(frame)(scope, receive, send_with_id)
 
         seconds = time.perf_counter() - started
         route = getattr(scope.get("route"), "path", metrics.OTHER)

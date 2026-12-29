@@ -4,12 +4,13 @@ from collections.abc import Sequence
 from datetime import datetime
 from typing import override
 
+from app.adapters.database import Given
 from app.adapters.database import ImplementsDatabase
 from app.adapters.database import Params
 from app.adapters.database import Row
 from app.models import Model
+from app.models import ReaderLanguage
 from app.repositories import _common
-from app.result import OnSuccess
 from app.result import ServiceError
 from app.timestamps import from_iso
 from app.timestamps import to_iso
@@ -22,21 +23,25 @@ MAX_LOST_CLAIMS = 4
 # of an outage, which takes one from every digest that was being worked on. Requests
 # with one message each would then hold up everybody and exceed the provider's limit.
 _ALONE_FROM = 2
+# In the order in which the readers expected them. What was put off for a while keeps
+# its place.
+_IN_TURN = "due_at, id"
 # The error of a digest that ended by it.
 LOST_CLAIMS = "lost_claims"
 _LOST_ONE = "CASE WHEN claimed_by IS NULL THEN 0 ELSE 1 END"
+_IS_SUSPECT = f"lost_claims + {_LOST_ONE} >= {_ALONE_FROM}"
 # A mail that has gone out, or may have.
 _HANDED_OVER = "state IN ('sending', 'sent', 'unknown')"
 _CLEARED_PINS = (
     "edition_id = NULL, placements_json = NULL, subject = NULL, link_kid = NULL, "
-    "link_expires_at = NULL, render_version = NULL"
+    "link_expires_at = NULL, render_version = NULL, language = NULL"
 )
 _CLAIM_COLUMNS = (
     "deliveries.id, deliveries.user_id, deliveries.local_date, deliveries.state, "
     "deliveries.claimed_by, deliveries.claim_epoch, deliveries.due_at, "
     "deliveries.expires_at, deliveries.edition_id, deliveries.placements_json, "
     "deliveries.subject, deliveries.link_kid, deliveries.link_expires_at, "
-    "deliveries.render_version"
+    "deliveries.render_version, deliveries.language"
 )
 
 
@@ -88,6 +93,7 @@ class DeliveryPins(Model):
     link_kid: str
     link_expires_at: datetime
     render_version: int
+    language: ReaderLanguage = ReaderLanguage.EN
 
 
 class ClaimedDelivery(Model):
@@ -130,6 +136,7 @@ def _pins(row: Row) -> DeliveryPins | None:
         link_kid=str(row["link_kid"]),
         link_expires_at=from_iso(row["link_expires_at"]),
         render_version=int(str(row["render_version"])),
+        language=ReaderLanguage(str(row["language"] or ReaderLanguage.EN)),
     )
 
 
@@ -275,12 +282,13 @@ class DeliveryRepository:
 
         group, params = _due(regular_due_by, canary_due_by, canary_bound)
 
+        # NOTE: The first condition follows from the second. It is what tells the
+        # planner that the small index `deliveries_suspect` has all of them.
         alone = await self._claim(
-            f"lost_claims + {_LOST_ONE} >= ? "
+            f"lost_claims >= 1 AND {_IS_SUSPECT} "
             "AND (claimed_by IS NOT NULL AND lost_claims < ? "
             f"OR claimed_by IS NULL AND attempts < ?) AND {group}",
             (
-                _ALONE_FROM,
                 MAX_LOST_CLAIMS - 1,
                 max_attempts,
                 *params,
@@ -294,9 +302,9 @@ class DeliveryRepository:
             return alone
 
         return await self._claim(
-            f"lost_claims + {_LOST_ONE} < ? "
+            f"NOT ({_IS_SUSPECT}) "
             f"AND (claimed_by IS NOT NULL OR attempts < ?) AND {group}",
-            (_ALONE_FROM, max_attempts, *params, limit, worker, seconds),
+            (max_attempts, *params, limit, worker, seconds),
         )
 
     async def _claim(self, condition: str, params: Params) -> list[ClaimedDelivery]:
@@ -305,7 +313,7 @@ class DeliveryRepository:
                 table="deliveries",
                 where=f"{_OPEN} AND available_at <= app_now() "
                 f"AND expires_at > app_now() AND {condition}",
-                order_by="available_at",
+                order_by=_IN_TURN,
                 assignments="state = CASE WHEN edition_id IS NULL THEN 'claimed' "
                 "ELSE 'built' END, claimed_by = ?, claim_epoch = claim_epoch + 1, "
                 "attempts = attempts + CASE WHEN claimed_by IS NULL THEN 1 ELSE 0 END, "
@@ -337,7 +345,7 @@ class DeliveryRepository:
                 table="deliveries",
                 where="state = 'queued' AND available_at <= app_now() "
                 f"AND error IS NULL AND NOT {group}",
-                order_by="available_at",
+                order_by=_IN_TURN,
                 assignments="error = 'stale_edition'",
                 returning="deliveries.id",
             ),
@@ -356,7 +364,7 @@ class DeliveryRepository:
                 where="state IN ('queued', 'built') AND claimed_by IS NULL "
                 "AND available_at <= app_now() AND expires_at > app_now() "
                 "AND error IS NULL",
-                order_by="available_at",
+                order_by=_IN_TURN,
                 assignments="error = 'daily_cap'",
                 returning="deliveries.id",
             ),
@@ -365,32 +373,59 @@ class DeliveryRepository:
 
         return len(rows)
 
-    async def store_build(
-        self, delivery: ClaimedDelivery, pins: DeliveryPins, *, seconds: float
-    ) -> OnSuccess[None]:
-        """Also renews the claim."""
+    async def store_builds(
+        self,
+        builds: Sequence[tuple[ClaimedDelivery, DeliveryPins]],
+        *,
+        seconds: float,
+    ) -> list[str]:
+        """Stores what was chosen for all of them, and renews their claims."""
 
-        changed = await self._db.execute(
-            "UPDATE deliveries SET state = 'built', edition_id = ?, "  # nosec B608
-            "placements_json = ?, subject = ?, link_kid = ?, link_expires_at = ?, "
-            "render_version = ?, available_at = app_now_plus(?) "
-            "WHERE id = ? AND claimed_by = ? AND claim_epoch = ? "
-            f"AND {_common.state_in('claimed', 'built')}",
-            (
-                pins.edition_id,
-                pins.placements_json,
-                pins.subject,
-                pins.link_kid,
-                to_iso(pins.link_expires_at),
-                pins.render_version,
-                seconds,
-                delivery.id,
-                delivery.claimed_by,
-                delivery.epoch,
-            ),
+        if len(builds) == 0:
+            return []
+
+        given = self._db.dialect.given(
+            {
+                "id": "text",
+                "holder": "text",
+                "epoch": "integer",
+                "edition_id": "text",
+                "placements_json": "text",
+                "subject": "text",
+                "link_kid": "text",
+                "link_expires_at": "text",
+                "render_version": "integer",
+                "language": "text",
+            },
+            [
+                (
+                    delivery.id,
+                    delivery.claimed_by,
+                    delivery.epoch,
+                    pins.edition_id,
+                    pins.placements_json,
+                    pins.subject,
+                    pins.link_kid,
+                    to_iso(pins.link_expires_at),
+                    pins.render_version,
+                    pins.language.value,
+                )
+                for delivery, pins in builds
+            ],
         )
 
-        return None if changed == 1 else DeliveryError.LOST
+        return await self._change_given(
+            given,
+            fence="deliveries.claimed_by = given.holder "
+            "AND deliveries.claim_epoch = given.epoch "
+            f"AND deliveries.{_common.state_in('claimed', 'built')}",
+            assignments="state = 'built', edition_id = given.edition_id, "
+            "placements_json = given.placements_json, subject = given.subject, "
+            "link_kid = given.link_kid, link_expires_at = given.link_expires_at, "
+            "render_version = given.render_version, language = given.language, "
+            "available_at = app_now_plus(?)",
+            params=(seconds,),
+        )
 
     async def end(
         self, deliveries: Sequence[ClaimedDelivery], *, state: str, error: str | None
@@ -452,6 +487,24 @@ class DeliveryRepository:
             ),
             tuple(edition_ids),
         )
+
+    async def requeue_failed(self, local_date: str) -> int:
+        """Queues the digests of a day again that ended as failed, those still in time.
+        None of them was accepted: one that may have been ends as unknown. A reader who
+        has left since is found when the digest is put into a batch."""
+
+        queued = await self._db.execute_returning(
+            self._db.dialect.change_in_order(
+                table="deliveries",
+                where="local_date = ? AND state = 'failed' AND expires_at > app_now()",
+                assignments=f"state = 'queued', {_CLEARED_PINS}, attempts = 0, "
+                "lost_claims = 0, batch_id = NULL, claimed_by = NULL, error = NULL, "
+                "finished_at = NULL, available_at = app_now()",
+            ),
+            (local_date,),
+        )
+
+        return len(queued)
 
     async def cancel_open(self, user_id: str) -> int:
         """A digest that is already with the provider cannot be called back."""
@@ -542,7 +595,7 @@ class DeliveryRepository:
                 "OR (attempts >= ? AND claimed_by IS NULL) "
                 "OR (lost_claims >= ? AND claimed_by IS NOT NULL "
                 "AND available_at <= app_now()))",
-                order_by="available_at",
+                order_by=_IN_TURN,
                 assignments="error = CASE WHEN expires_at <= app_now() "
                 "THEN COALESCE(error, 'too_late') "
                 "WHEN claimed_by IS NULL THEN 'too_many_attempts' "
@@ -567,7 +620,7 @@ class DeliveryRepository:
         rows = await self._db.fetch_all(
             "SELECT d.id, d.user_id, u.email, d.local_date, d.due_at, d.expires_at, "
             "d.edition_id, d.placements_json, d.subject, d.link_kid, "
-            "d.link_expires_at, d.render_version "
+            "d.link_expires_at, d.render_version, d.language "
             "FROM deliveries d JOIN users u ON u.id = d.user_id "
             "WHERE d.batch_id = ? AND d.state = 'sending' ORDER BY d.id",
             (batch_id,),
@@ -578,11 +631,20 @@ class DeliveryRepository:
     async def mark_sent(
         self, batch_id: str, message_ids: Mapping[str, str | None]
     ) -> None:
-        await self._db.execute_many(
-            "UPDATE deliveries SET state = 'sent', provider_message_id = ?, "
-            "finished_at = app_now() "
-            "WHERE id = ? AND batch_id = ? AND state = 'sending'",
-            [(message_id, id, batch_id) for id, message_id in message_ids.items()],
+        if len(message_ids) == 0:
+            return
+
+        given = self._db.dialect.given(
+            {"id": "text", "message_id": "text"}, list(message_ids.items())
+        )
+
+        await self._change_given(
+            given,
+            fence="deliveries.batch_id = ? "
+            f"AND deliveries.{_common.state_in('sending')}",
+            fence_params=(batch_id,),
+            assignments="state = 'sent', provider_message_id = given.message_id, "
+            "finished_at = app_now()",
         )
 
     async def end_batch(self, batch_id: str, *, state: str, error: str | None) -> int:
@@ -636,6 +698,31 @@ class DeliveryRepository:
                 f"AND id IN ({_common.placeholders(len(chunk))})",
                 (error, batch_id, *chunk),
             )
+
+    async def _change_given(
+        self,
+        given: Given,
+        *,
+        fence: str,
+        assignments: str,
+        fence_params: Params = (),
+        params: Params = (),
+    ) -> list[str]:
+        """Changes many rows, each to values of its own, in one statement. They are
+        locked in the order of their ids, as in `change_in_order`."""
+
+        rows = await self._db.execute_returning(
+            f"WITH given AS MATERIALIZED ({given.source}), "  # nosec B608
+            "chosen AS MATERIALIZED (SELECT deliveries.id AS chosen_id "
+            "FROM deliveries JOIN given ON given.id = deliveries.id "
+            f"WHERE {fence} ORDER BY deliveries.id {self._db.dialect.for_update}) "
+            f"UPDATE deliveries SET {assignments} FROM chosen "
+            "JOIN given ON given.id = chosen.chosen_id "
+            "WHERE deliveries.id = chosen.chosen_id RETURNING deliveries.id",
+            (*given.params, *fence_params, *params),
+        )
+
+        return [str(row["id"]) for row in rows]
 
     async def _change_claimed(
         self,

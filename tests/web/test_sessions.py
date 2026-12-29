@@ -253,12 +253,13 @@ class TestCrossSite:
     async def test_a_form_page_lets_the_browser_send_its_origin(
         self, site: Site
     ) -> None:
-        """With `no-referrer` alone, a browser posts `Origin: null`."""
+        """With `no-referrer` alone, a browser posts `Origin: null`. `same-origin` would
+        send the address of the page, token included, to the next page of the site."""
 
         answer = await site.browser().get("/")
 
         assert answer.headers["referrer-policy"] == "no-referrer"
-        assert re.search(r'<meta name="referrer" content="same-origin">', answer.text)
+        assert re.search(r'<meta name="referrer" content="origin">', answer.text)
 
 
 async def test_the_token_of_an_older_key_still_passes(site: Site) -> None:

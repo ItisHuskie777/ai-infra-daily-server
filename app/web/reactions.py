@@ -4,16 +4,14 @@ from app import links
 from app import logging
 from app import settings
 from app.links import ActionClaims
-from app.links import ActionPurpose
+from app.links import FeedbackClaims
+from app.links import QuizClaims
 from app.models import SOURCE_WEIGHT_MAX
 from app.models import SOURCE_WEIGHT_MIN
+from app.models import DigestStyle
 from app.models import FeedbackSignal
-from app.models import Model
-from app.models import QuizQuestion
 from app.pipeline import quiz
 from app.pipeline import recommend
-from app.pipeline import taste
-from app.pipeline.taste import Direction
 from app.repositories.reactions import Reaction
 from app.repositories.reactions import ReactionKind
 from app.repositories.users import Preferences
@@ -26,10 +24,6 @@ from app.web import preferences
 from app.web.context import WebContext
 
 logger = logging.get_logger(__name__)
-
-_SIGNALS = frozenset(signal.value for signal in FeedbackSignal)
-_QUESTIONS = frozenset(question.value for question in QuizQuestion)
-_CONFIRMATION = "Tomorrow's digest will take this into account."
 
 
 class ReactionError(ServiceError):
@@ -45,19 +39,10 @@ class ReactionError(ServiceError):
         return "reactions"
 
 
-class _Learned(Model):
-    preferences: Preferences
-    message: str
-
-
-def verify(
-    ctx: WebContext, token: str, *, purpose: ActionPurpose
-) -> OnSuccess[ActionClaims]:
-    """Reads the token alone, so opening a link says nothing about what is stored."""
-
-    claims = links.verify_action(
-        ctx.keys.link, token, purpose=purpose, now=ctx.clock.now()
-    )
+def verify[C: (FeedbackClaims, QuizClaims)](
+    ctx: WebContext, token: str, *, kind: type[C]
+) -> OnSuccess[C]:
+    claims = links.verify_action(ctx.keys.link, token, kind=kind, now=ctx.clock.now())
 
     if claims is links.LinkError.EXPIRED:
         return ReactionError.EXPIRED
@@ -65,27 +50,42 @@ def verify(
     return ReactionError.INVALID if is_error(claims) else claims
 
 
-def _to_reaction(claims: ActionClaims) -> Reaction | None:
-    match claims.purpose, links.split_scope(claims.scope):
-        case "feedback", (signal, event_id, source_id) if signal in _SIGNALS:
+async def _source_id(ctx: WebContext, tag: str) -> str | None:
+    """The source a link names, or the tag itself when the source has gone, so that a
+    second use of the link is still known as one."""
+
+    if tag == "":
+        return None
+
+    return next(
+        (
+            source_id
+            for source_id in await ctx.sources.list_ids()
+            if links.source_tag(source_id) == tag
+        ),
+        tag,
+    )
+
+
+async def _to_reaction(ctx: WebContext, claims: ActionClaims) -> Reaction:
+    match claims:
+        case FeedbackClaims():
             return Reaction(
                 user_id=claims.user_id,
                 delivery_id=claims.delivery_id,
                 kind=ReactionKind.FEEDBACK,
-                event_id=event_id or None,
-                source_id=source_id or None,
-                signal=FeedbackSignal(signal),
+                event_id=claims.event_id,
+                source_id=await _source_id(ctx, claims.source_tag),
+                signal=claims.signal,
             )
-        case "quiz", (question, answer) if question in _QUESTIONS:
+        case _:
             return Reaction(
                 user_id=claims.user_id,
                 delivery_id=claims.delivery_id,
                 kind=ReactionKind.QUIZ,
-                question=QuizQuestion(question),
-                answer=answer,
+                question=claims.question,
+                answer=claims.answer,
             )
-        case _:
-            return None
 
 
 def _preferences_of(user: User) -> Preferences:
@@ -98,11 +98,14 @@ def _preferences_of(user: User) -> Preferences:
 
 
 async def _learn_from_story(
-    ctx: WebContext, user: User, reaction: Reaction, direction: Direction
-) -> OnSuccess[_Learned]:
+    ctx: WebContext, user: User, reaction: Reaction, *, is_more: bool
+) -> OnSuccess[Preferences]:
+    """Moves the weights of the source and the topics, which the reader sees on the
+    preferences page. The words of a headline teach nothing: most are general, and the
+    lists of words are the reader's own."""
+
     event_id, source_id = reaction.event_id, reaction.source_id
     story = None if event_id is None else await ctx.reactions.event_taste(event_id)
-    is_more = direction == "more"
     is_source_known = False
 
     if source_id is not None:
@@ -127,42 +130,38 @@ async def _learn_from_story(
 
     if story is not None:
         topic_step = settings.TOPIC_WEIGHT_STEP * (1 if is_more else -1)
-        preferred = taste.with_preference(interests, story.headline, direction)
 
-        interests = preferred.model_copy(
+        interests = interests.model_copy(
             update={
                 "topic_weights": recommend.adjust_topic_weights(
-                    preferred.topic_weights, story.topics, topic_step
+                    interests.topic_weights, story.topics, topic_step
                 )
             }
         )
 
-    return _Learned(
-        preferences=_preferences_of(user).model_copy(update={"interests": interests}),
-        message=_CONFIRMATION,
-    )
+    return _preferences_of(user).model_copy(update={"interests": interests})
 
 
 async def _learn_from_feedback(
     ctx: WebContext, user: User, reaction: Reaction
-) -> OnSuccess[_Learned]:
+) -> OnSuccess[Preferences]:
     match reaction.signal:
         case FeedbackSignal.MORE_LIKE_THIS:
-            return await _learn_from_story(ctx, user, reaction, "more")
+            return await _learn_from_story(ctx, user, reaction, is_more=True)
         case FeedbackSignal.LESS_LIKE_THIS:
-            return await _learn_from_story(ctx, user, reaction, "less")
+            return await _learn_from_story(ctx, user, reaction, is_more=False)
         case FeedbackSignal.MUTE_SOURCE if reaction.source_id is not None:
             if not await ctx.user_sources.set_muted(
                 user.id, reaction.source_id, muted=True
             ):
                 return ReactionError.GONE
 
-            return _Learned(preferences=_preferences_of(user), message=_CONFIRMATION)
+            return _preferences_of(user)
         case _:
             return ReactionError.INVALID
 
 
-def _learn_from_answer(user: User, reaction: Reaction) -> OnSuccess[_Learned]:
+def _learn_from_answer(user: User, reaction: Reaction) -> OnSuccess[Preferences]:
     if reaction.question is None:
         return ReactionError.INVALID
 
@@ -176,34 +175,24 @@ def _learn_from_answer(user: User, reaction: Reaction) -> OnSuccess[_Learned]:
     if is_error(outcome):
         return ReactionError.INVALID
 
-    return _Learned(
-        preferences=Preferences(
-            timezone=user.timezone,
-            delivery_hour=user.delivery_hour,
-            digest_style=outcome.digest_style,
-            interests=outcome.interests,
-        ),
-        message=outcome.message,
+    return _preferences_of(user).model_copy(
+        update={"digest_style": outcome.digest_style, "interests": outcome.interests}
     )
 
 
 async def _learn(
     ctx: WebContext, user: User, reaction: Reaction
-) -> OnSuccess[_Learned]:
+) -> OnSuccess[Preferences]:
     if reaction.kind is ReactionKind.QUIZ:
         return _learn_from_answer(user, reaction)
 
     return await _learn_from_feedback(ctx, user, reaction)
 
 
-async def apply(ctx: WebContext, claims: ActionClaims) -> OnSuccess[str]:
-    """Applies a verified link once and returns the text to show."""
+async def apply(ctx: WebContext, claims: ActionClaims) -> OnSuccess[DigestStyle]:
+    """Applies a verified link once and returns the length the emails have now."""
 
-    reaction = _to_reaction(claims)
-
-    if reaction is None:
-        return ReactionError.INVALID
-
+    reaction = await _to_reaction(ctx, claims)
     outcome = await _apply(ctx, reaction)
 
     logger.info(
@@ -218,7 +207,7 @@ async def apply(ctx: WebContext, claims: ActionClaims) -> OnSuccess[str]:
     return outcome
 
 
-async def _apply(ctx: WebContext, reaction: Reaction) -> OnSuccess[str]:
+async def _apply(ctx: WebContext, reaction: Reaction) -> OnSuccess[DigestStyle]:
     async with ctx.database.atomic():
         # NOTE: The lock comes first, so a second answer of the reader waits here and
         # then reads what the first one stored. The version cannot change under it.
@@ -245,14 +234,10 @@ async def _apply(ctx: WebContext, reaction: Reaction) -> OnSuccess[str]:
 
         await ctx.users.save_preferences(
             user.id,
-            learned.preferences.model_copy(
-                update={
-                    "interests": preferences.within_bounds(
-                        learned.preferences.interests
-                    )
-                }
+            learned.model_copy(
+                update={"interests": preferences.within_bounds(learned.interests)}
             ),
             version=user.interests_version,
         )
 
-    return learned.message
+    return learned.digest_style

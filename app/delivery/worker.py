@@ -1,7 +1,9 @@
 import asyncio
 import random
+import time
 
 from app import logging
+from app import metrics
 from app.delivery import watch
 from app.delivery._common import DeliveryContext
 from app.delivery._common import pause
@@ -25,6 +27,7 @@ async def _tick(ctx: DeliveryContext, stop: asyncio.Event) -> None:
         try:
             await watch.pause_if_unwelcome(ctx)
             await enqueuer.tick()
+            metrics.LAST_ENQUEUE_TIMESTAMP.set(time.time())
         except Exception:
             logger.exception("Queueing the digests failed; trying again.")
 

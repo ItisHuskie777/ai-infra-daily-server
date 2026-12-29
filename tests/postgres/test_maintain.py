@@ -76,6 +76,22 @@ async def _fill(store: ImplementsDatabase) -> None:
     await rows.add(store, "rate_limits", bucket_hmac="r", window_start=old)
     await rows.add(store, "email_events", id="v", provider_event_id="v", at=old)
     await rows.add(store, "audit_log", id="old", at=old)
+
+    await rows.add(
+        store, "send_batches", id="open", state="sending", at=old, payload=b"address"
+    )
+
+    await rows.add_delivery(store, "active", days=2, state="sending", batch_id="open")
+
+    await rows.add(
+        store,
+        "suppressions",
+        email_hmac="h",
+        reason="soft_bounce",
+        at=old,
+        expires_at=old,
+    )
+
     await rows.add(store, "threads", id="t", at=old)
     await rows.add(store, "events", id="e", thread_id="t", at=old)
 
@@ -118,7 +134,15 @@ class TestCommand:
         assert "aid maintain: succeeded" in ended.stdout
         assert await left(database, "users") == ["active"]
         assert await left(database, "editions") == ["newest"]
-        assert await left(database, "deliveries", "local_date") == [rows.date_ago(20)]
+
+        assert await left(database, "deliveries", "local_date") == [
+            rows.date_ago(20),
+            rows.date_ago(2),
+        ]
+
+        assert await database.fetch_all("SELECT id, payload FROM send_batches") == [
+            {"id": "open", "payload": None}
+        ]
 
         for table, key in (
             ("sessions", "token_hash"),
@@ -126,7 +150,7 @@ class TestCommand:
             ("outbox", "id"),
             ("rate_limits", "bucket_hmac"),
             ("email_events", "id"),
-            ("send_batches", "id"),
+            ("suppressions", "email_hmac"),
             ("event_summaries", "signature"),
             ("items", "id"),
             ("events", "id"),

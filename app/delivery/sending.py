@@ -2,6 +2,8 @@ import asyncio
 import time
 from collections.abc import Awaitable
 from collections.abc import Callable
+from collections.abc import Mapping
+from collections.abc import Sequence
 from datetime import datetime
 from datetime import timedelta
 
@@ -10,7 +12,6 @@ from app import metrics
 from app.adapters.email import BatchFailure
 from app.adapters.email import EmailError
 from app.adapters.email import SentBatch
-from app.delivery import batches
 from app.delivery import payload
 from app.delivery._common import DeliveryContext
 from app.delivery.batches import OpenBatch
@@ -22,14 +23,9 @@ logger = logging.get_logger(__name__)
 
 # The provider remembers a key for 24 hours. After that a repeat would be a new mail.
 KEY_LIFETIME = timedelta(hours=23)
-# How long to keep away when a quota is spent, or a key or a domain is refused.
-LONG_WAIT_SECONDS = 300.0
 _STORE_ATTEMPTS = 3
-# A refusal says whose fault it is only if other mail is accepted about that time.
-_ACCEPTED_WITHIN = timedelta(hours=1)
-# The provider's names for a message that is not well formed. The adapter reports no
-# more than this name, since the text of a refusal can quote the address.
-_INVALID_MESSAGE = "validation_error"
+_FIRST_WAIT_AFTER_REFUSAL = 60.0
+_LONGEST_WAIT_AFTER_REFUSAL = 1_800.0
 
 
 async def stored(ctx: DeliveryContext, action: Callable[[], Awaitable[bool]]) -> bool:
@@ -58,7 +54,23 @@ async def stored(ctx: DeliveryContext, action: Callable[[], Awaitable[bool]]) ->
     return False
 
 
-def count_answer(outcome: SentBatch | BatchFailure, *, seconds: float) -> None:
+def wait_after_refusal(attempts: int) -> float:
+    return min(
+        _FIRST_WAIT_AFTER_REFUSAL * 2.0 ** min(attempts - 1, 10),
+        _LONGEST_WAIT_AFTER_REFUSAL,
+    )
+
+
+def count_refusals() -> None:
+    """The breaker opened because everything is refused. For whoever is called, that is
+    an account the provider does not serve, whatever name it gave the refusals."""
+
+    metrics.EMAIL_BATCHES.increment(outcome=EmailError.NOT_AUTHORISED.value)
+
+
+def count_answer(
+    outcome: SentBatch | BatchFailure, *, seconds: float, was_reduced: bool = False
+) -> None:
     metrics.EMAIL_SEND_SECONDS.observe(seconds)
 
     if isinstance(outcome, SentBatch):
@@ -72,39 +84,28 @@ def count_answer(outcome: SentBatch | BatchFailure, *, seconds: float) -> None:
     if outcome.status is not None:
         metrics.EMAIL_PROVIDER_RESPONSES.increment(status=str(outcome.status))
 
-    if outcome.error is EmailError.CONFLICT:
+    # A batch that lost a reader since it was asked for has other bytes on purpose.
+    if outcome.error is EmailError.CONFLICT and not was_reduced:
         metrics.EMAIL_CONFLICTS.increment()
 
 
-async def suppress_if_invalid(
-    ctx: DeliveryContext, address: str, failure: BatchFailure, *, now: datetime
-) -> bool:
-    """For a message refused on its own. Without other mail accepted lately, the fault
-    can be in every message, and then no address is to blame."""
-
-    if failure.code != _INVALID_MESSAGE or not await ctx.batches.any_sent_since(
-        now - _ACCEPTED_WITHIN
-    ):
-        return False
-
-    await ctx.recipients.suppress_invalid(batches.address_macs(ctx, address)[0])
-
-    return True
-
-
 class Sender:
-    __slots__ = ("_breaker", "_ctx")
+    __slots__ = ("_accepted_at", "_breaker", "_ctx")
 
     def __init__(self, ctx: DeliveryContext, breaker: Breaker) -> None:
         self._ctx = ctx
         self._breaker = breaker
+        # When this process last made a request that was accepted, by the clock of the
+        # database. Another process may have another key.
+        self._accepted_at: datetime | None = None
 
     async def send(self, opened: OpenBatch) -> None:
         """No transaction is open while the provider works."""
 
         if len(opened.addressed) == 0:
-            # Its edition or its readers are gone.
-            await self.give_up(opened.batch, was_asked=opened.is_repeat, error="gone")
+            await self.give_up(
+                opened.batch, was_asked=opened.is_repeat, error=opened.problem
+            )
 
             return
 
@@ -114,19 +115,23 @@ class Sender:
             opened.messages, idempotency_key=opened.batch.id
         )
 
-        count_answer(outcome, seconds=time.monotonic() - started)
+        count_answer(
+            outcome,
+            seconds=time.monotonic() - started,
+            was_reduced=opened.is_reduced,
+        )
 
         if isinstance(outcome, SentBatch):
             self._breaker.accepted()
-            await self._store(lambda: self._sent(opened, outcome))
+            await self._store(lambda: self._sent(opened, outcome, started))
 
             return
 
-        await self._failed(opened, outcome)
+        await self._failed(opened, outcome, asked_at=started)
 
     async def give_up(self, batch: SendBatch, *, was_asked: bool, error: str) -> None:
         """Ends a batch that must not be repeated. If the provider was asked, its
-        digests may have gone out, so they count as sent and are not made again."""
+        digests may have gone out, so they end as `unknown` and are not made again."""
 
         state = "unknown" if was_asked else "expired"
 
@@ -156,7 +161,9 @@ class Sender:
     async def _store(self, action: Callable[[], Awaitable[bool]]) -> bool:
         return await stored(self._ctx, action)
 
-    async def _sent(self, opened: OpenBatch, answer: SentBatch) -> bool:
+    async def _sent(
+        self, opened: OpenBatch, answer: SentBatch, asked_at: float
+    ) -> bool:
         ctx = self._ctx
         pairs = list(zip(opened.addressed, answer.message_ids, strict=True))
 
@@ -166,11 +173,7 @@ class Sender:
 
             await ctx.deliveries.mark_sent(
                 opened.batch.id,
-                {
-                    entry.delivery_id: message_id
-                    for entry, message_id in pairs
-                    if entry.delivery_id is not None
-                },
+                {entry.delivery_id: message_id for entry, message_id in pairs},
             )
 
             # A member without a message in this attempt can have had one in the first.
@@ -180,7 +183,8 @@ class Sender:
 
             now = await ctx.database.now()
 
-        due = [entry.due_at for entry in opened.addressed if entry.due_at is not None]
+        self._accepted_at = now - timedelta(seconds=time.monotonic() - asked_at)
+        due = [entry.due_at for entry in opened.addressed]
         metrics.DELIVERIES.increment(len(due), state="sent")
         metrics.DELIVERIES.increment(left, state="unknown")
 
@@ -201,19 +205,22 @@ class Sender:
 
         return True
 
-    async def _failed(self, opened: OpenBatch, failure: BatchFailure) -> None:
+    async def _failed(
+        self, opened: OpenBatch, failure: BatchFailure, *, asked_at: float
+    ) -> None:
         now = time.monotonic()
         wait = failure.retry_after_seconds
+        breaker = self._breaker
 
         match failure.error:
             case EmailError.THROTTLED:
-                wait = self._breaker.failed(now=now, wait=wait)
+                wait = breaker.throttled(now=now, asked_at=asked_at, wait=wait)
                 await self._not_accepted(opened, wait, reason="throttled")
             case EmailError.QUOTA:
-                wait = self._breaker.failed(now=now, wait=wait or LONG_WAIT_SECONDS)
+                wait = breaker.stopped(now=now, wait=wait)
                 await self._not_accepted(opened, wait, reason="quota")
             case EmailError.NOT_AUTHORISED | EmailError.NOT_CONFIGURED:
-                wait = self._breaker.failed(now=now, wait=LONG_WAIT_SECONDS)
+                wait = breaker.stopped(now=now)
 
                 logger.error(
                     "The provider refuses this service; sending stops for a while.",
@@ -221,14 +228,19 @@ class Sender:
                 )
 
                 await self._not_accepted(opened, wait, reason="batch_dissolved")
-            case EmailError.PERMANENT_BATCH if not opened.is_repeat or failure.code:
+            case EmailError.UNREACHABLE:
+                wait = breaker.failed(now=now, asked_at=asked_at)
+                await self._not_accepted(opened, wait, reason="unreachable")
+            case EmailError.PERMANENT_BATCH:
                 await self._refused(opened, failure)
             case EmailError.CONFLICT:
-                await self.give_up(opened.batch, was_asked=True, error="conflict")
+                await self.give_up(
+                    opened.batch,
+                    was_asked=True,
+                    error="reader_left" if opened.is_reduced else "conflict",
+                )
             case _:
-                # Also a refusal without the provider's own name for it, of a batch
-                # that may have been accepted before: a proxy can have written it.
-                wait = self._breaker.failed(now=now, wait=wait)
+                wait = breaker.failed(now=now, asked_at=asked_at, wait=wait)
                 await self._repeat_later(opened, wait, error=failure.error)
 
     async def _repeat_later(
@@ -280,32 +292,98 @@ class Sender:
     async def _refused(self, opened: OpenBatch, failure: BatchFailure) -> None:
         """A message in the batch is at fault, so halves find out which."""
 
-        if self._breaker.refused(now=time.monotonic()):
+        now = time.monotonic()
+
+        if self._breaker.refused(now=now):
+            count_refusals()
+
             logger.error(
                 "The provider refuses every batch; sending stops for a while.",
                 extra={"code": failure.code},
             )
 
-            await self._not_accepted(
-                opened, LONG_WAIT_SECONDS, reason="batch_dissolved"
-            )
+            wait = self._breaker.seconds_open(now=now)
+            await self._not_accepted(opened, wait, reason="batch_dissolved")
 
             return
 
-        if len(opened.addressed) == 1:
+        wait = wait_after_refusal(opened.batch.attempts)
+
+        if opened.is_repeat:
+            # NOTE: Never in halves. The first attempt may have been accepted, and a
+            # half has a key the provider does not know.
+            await self._repeat_later(opened, wait, error=failure.error)
+
+            return
+
+        ids = [entry.delivery_id for entry in opened.addressed]
+
+        if len(ids) > 1:
+            middle = (len(ids) + 1) // 2
+            await self._split(opened, failure, [ids[:middle], ids[middle:]])
+        elif self._is_to_blame(opened):
             await self._refused_alone(opened, failure)
+        else:
+            await self._ask_again(opened, failure, ids, delay_seconds=wait)
 
-            return
+    def _is_to_blame(self, opened: OpenBatch) -> bool:
+        """Whether a message that was refused alone is at fault. Only if this process
+        has had other mail accepted since the message was first on its own. Otherwise
+        the key or the domain may be."""
 
-        ids = [entry.delivery_id for entry in opened.addressed if entry.delivery_id]
-        middle = (len(ids) + 1) // 2
+        return (
+            self._accepted_at is not None
+            and self._accepted_at > opened.batch.created_at
+        )
 
-        async def split() -> bool:
+    async def _split(
+        self,
+        opened: OpenBatch,
+        failure: BatchFailure,
+        parts: Sequence[Sequence[str]],
+    ) -> None:
+        """Into batches with keys of their own, since nothing was accepted."""
+
+        batches = {self._ctx.ids.new(): part for part in parts}
+
+        await self._replace(
+            opened,
+            failure,
+            batches,
+            create=lambda: self._ctx.batches.create_pending(list(batches)),
+        )
+
+    async def _ask_again(
+        self,
+        opened: OpenBatch,
+        failure: BatchFailure,
+        ids: Sequence[str],
+        *,
+        delay_seconds: float,
+    ) -> None:
+        """Under a new key, for a provider that remembers its refusals."""
+
+        batch_id = self._ctx.ids.new()
+
+        await self._replace(
+            opened,
+            failure,
+            {batch_id: ids},
+            create=lambda: self._ctx.batches.create_again(
+                opened.batch, batch_id, delay_seconds=delay_seconds
+            ),
+        )
+
+    async def _replace(
+        self,
+        opened: OpenBatch,
+        failure: BatchFailure,
+        batches: Mapping[str, Sequence[str]],
+        *,
+        create: Callable[[], Awaitable[None]],
+    ) -> None:
+        async def replace() -> bool:
             ctx = self._ctx
-
-            halves = {
-                ctx.ids.new(): half for half in (ids[:middle], ids[middle:]) if half
-            }
 
             async with ctx.database.atomic():
                 if not await ctx.batches.finish(
@@ -313,11 +391,11 @@ class Sender:
                 ):
                     return False
 
-                await ctx.batches.create_pending(list(halves))
+                await create()
 
-                for batch_id, half in halves.items():
+                for batch_id, part in batches.items():
                     await ctx.deliveries.move_to_batch(
-                        half, source=opened.batch.id, target=batch_id
+                        part, source=opened.batch.id, target=batch_id
                     )
 
                 # A member whose account has gone since had no message to move.
@@ -329,12 +407,14 @@ class Sender:
 
             return True
 
-        await self._store(split)
+        await self._store(replace)
 
     async def _refused_alone(self, opened: OpenBatch, failure: BatchFailure) -> None:
+        """Ends the digest and says nothing about the address: whether that works is
+        for the bounces to tell."""
+
         async def end() -> bool:
             ctx = self._ctx
-            now = await ctx.database.now()
 
             async with ctx.database.atomic():
                 if not await ctx.batches.finish(
@@ -342,14 +422,8 @@ class Sender:
                 ):
                     return False
 
-                is_invalid = await suppress_if_invalid(
-                    ctx, opened.addressed[0].message.to, failure, now=now
-                )
-
                 count = await ctx.deliveries.end_batch(
-                    opened.batch.id,
-                    state="failed",
-                    error="invalid_address" if is_invalid else "refused",
+                    opened.batch.id, state="failed", error="refused"
                 )
 
             metrics.DELIVERIES.increment(count, state="failed")

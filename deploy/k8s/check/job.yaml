@@ -1,0 +1,199 @@
+# Each command checks its own settings, secret and database role, with the image, the
+# settings and the secrets that the rollout is going to use.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: aid-check
+automountServiceAccountToken: false
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: aid-check
+  labels:
+    app.kubernetes.io/name: aid-check
+spec:
+  # Its time runs while the node pulls the images, and that of `content` has 2 GB.
+  activeDeadlineSeconds: 1200
+  backoffLimit: 0
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: aid-check
+        app.kubernetes.io/part-of: ai-infra-daily
+    spec:
+      serviceAccountName: aid-check
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: migrate
+          image: aid-runtime
+          args: ["aid", "config", "check", "--database", "--command", "migrate"]
+          envFrom:
+            - secretRef:
+                name: aid-migrate
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: database-ca
+              mountPath: /etc/aid/database-ca
+              readOnly: true
+        - name: serve
+          image: aid-runtime
+          # What the whole deployment opens at most: the sum in docs/operations/kubernetes.md.
+          args:
+            - aid
+            - config
+            - check
+            - --database
+            - --connections
+            - "108"
+            - --command
+            - serve
+          envFrom:
+            - configMapRef:
+                name: aid-serve
+            - secretRef:
+                name: aid-serve
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: database-ca
+              mountPath: /etc/aid/database-ca
+              readOnly: true
+        - name: deliver
+          image: aid-runtime
+          args: ["aid", "config", "check", "--database", "--command", "deliver"]
+          envFrom:
+            - configMapRef:
+                name: aid-deliver
+            - secretRef:
+                name: aid-deliver
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: database-ca
+              mountPath: /etc/aid/database-ca
+              readOnly: true
+        - name: operator
+          image: aid-runtime
+          # It reads what `admin` reads, and more.
+          args: ["aid", "config", "check", "--database", "--command", "import-legacy"]
+          envFrom:
+            - configMapRef:
+                name: aid-operator
+            - secretRef:
+                name: aid-operator
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: database-ca
+              mountPath: /etc/aid/database-ca
+              readOnly: true
+        - name: content
+          image: aid-content
+          args: ["aid", "config", "check", "--database", "--command", "content"]
+          envFrom:
+            - configMapRef:
+                name: aid-content
+            - secretRef:
+                name: aid-content
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: database-ca
+              mountPath: /etc/aid/database-ca
+              readOnly: true
+        - name: maintain
+          image: aid-runtime
+          args: ["aid", "config", "check", "--database", "--command", "maintain"]
+          envFrom:
+            - configMapRef:
+                name: aid-maintain
+            - secretRef:
+                name: aid-maintain
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: database-ca
+              mountPath: /etc/aid/database-ca
+              readOnly: true
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+        # `ca.crt`, which `sslrootcert` in DATABASE_URL names.
+        - name: database-ca
+          configMap:
+            name: aid-database-ca

@@ -35,6 +35,8 @@ class PreferenceError(ServiceError):
     TOO_MANY_INTERESTS = "too_many_interests"
     INVALID_INTEREST = "invalid_interest"
     INVALID_TOPIC_WEIGHT = "invalid_topic_weight"
+    # A value of the form that its page does not offer.
+    INVALID_CHOICE = "invalid_choice"
     # Somebody else saved in the meantime, another tab or a link in an email.
     VERSION_CONFLICT = "version_conflict"
     UNKNOWN_SOURCE = "unknown_source"
@@ -52,7 +54,7 @@ class SourceChange(Model):
     muted: bool | None = None
 
 
-def _is_entry(text: str) -> bool:
+def is_entry(text: str) -> bool:
     return (
         0 < len(text) <= MAX_ENTRY_LENGTH and text.isprintable() and text.strip() != ""
     )
@@ -71,7 +73,7 @@ def check(preferences: Preferences) -> PreferenceError | None:
     if any(len(entries) > MAX_ENTRIES for entries in lists):
         return PreferenceError.TOO_MANY_INTERESTS
 
-    if not all(_is_entry(entry) for entries in lists for entry in entries):
+    if not all(is_entry(entry) for entries in lists for entry in entries):
         return PreferenceError.INVALID_INTEREST
 
     if not all(

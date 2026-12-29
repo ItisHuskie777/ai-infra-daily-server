@@ -14,6 +14,14 @@ class Language(StrEnum):
     OTHER = "other"
 
 
+class ReaderLanguage(StrEnum):
+    """What the service itself can say to a reader. Stories keep the language they were
+    written in."""
+
+    EN = "en"
+    ZH = "zh"
+
+
 class SourceCategory(StrEnum):
     MEDIA = "media"
     VENDOR = "vendor"
@@ -47,6 +55,25 @@ class DigestStyle(StrEnum):
     BRIEF = "brief"
     BALANCED = "balanced"
     DEEP = "deep"
+
+
+class PairRelation(StrEnum):
+    """Of two events that are alike; one mail shows one of them in any case."""
+
+    SIMILAR = "similar"
+    # Who has had one has had the other.
+    REPEAT = "repeat"
+    # The second is news to who had the first, and not the other way round.
+    CONTINUED = "continued"
+
+
+class StoryTier(StrEnum):
+    """How much room a story gets in one reader's digest."""
+
+    # With its summary.
+    TOP = "top"
+    # A headline and where it leads.
+    BRIEF = "brief"
 
 
 class FeedbackSignal(StrEnum):
@@ -134,6 +161,15 @@ class XConfig(Model):
     handle: str | None = None
 
 
+class SitemapConfig(Model):
+    """The list of its pages that a site keeps for search engines, for a publisher that
+    has no feed. Only pages whose address starts with `prefix` are read."""
+
+    kind: Literal["sitemap"] = "sitemap"
+    url: str
+    prefix: str = Field(min_length=1)
+
+
 type SourceConfig = Annotated[
     RssConfig
     | HackerNewsConfig
@@ -141,12 +177,13 @@ type SourceConfig = Annotated[
     | BlueskyConfig
     | YoutubeConfig
     | XiaohongshuConfig
-    | XConfig,
+    | XConfig
+    | SitemapConfig,
     Field(discriminator="kind"),
 ]
 
 type SourceKind = Literal[
-    "rss", "hn", "reddit", "bluesky", "youtube", "xiaohongshu", "x"
+    "rss", "hn", "reddit", "bluesky", "youtube", "xiaohongshu", "x", "sitemap"
 ]
 
 
@@ -182,7 +219,10 @@ class Comment(Model):
 
 
 class SourceItem(Model):
-    """A normalised piece of content; `id` is the sha-256 hex of `canonical_url`."""
+    """A normalised piece of content. `canonical_url` is the address of what it is
+    about and `url` where a reader is sent; they differ for a discussion. `id` stands
+    for the two of who said it and `canonical_url`, so several items can share one
+    address (`app/sources/normalise.py`)."""
 
     id: str = Field(min_length=64, max_length=64)
     source_id: str = Field(min_length=1)
@@ -245,6 +285,32 @@ class DigestEventPlacement(Model):
     event: RankedEvent
     section: DigestSection
     item_ids: tuple[str, ...]
+
+
+class TakeView(Model):
+    """A comment quoted word for word, in its own language."""
+
+    quote: str = Field(min_length=1)
+    language: Language
+    author: str
+    url: str
+    stance: str = ""
+
+
+class EntryView(Model):
+    """One story as every reader sees it. The content run writes it to
+    `edition_entries.view_json`; delivery cleans every field again and makes the mail.
+    There is no markup in it."""
+
+    title: str = Field(min_length=1)
+    summary: str
+    language: Language
+    url: str | None
+    # The host of `url`, in ASCII.
+    domain: str | None
+    # From 1: the day of the story that this is.
+    day_number: int = Field(default=1, ge=1)
+    takes: tuple[TakeView, ...] = ()
 
 
 class SourceHealth(Model):

@@ -1,8 +1,13 @@
 {% extends "base.html.j2" %}
 {% block content %}
+{% if story %}
+<p class="story"{% if story_language %} lang="{{ story_language }}"{% endif %}>{{ story }}</p>
+{% endif %}
 {% for paragraph in paragraphs %}
 <p>{{ paragraph }}</p>
 {% endfor %}
+{% if button or next %}
+<div class="actions">
 {% if button %}
 <form method="post" action="{{ button.action }}">
 {% for name, value in button.fields.items() %}
@@ -10,5 +15,10 @@
 {% endfor %}
 <button type="submit">{{ button.label }}</button>
 </form>
+{% endif %}
+{% if next %}
+<p><a href="{{ next.path }}">{{ next.label }}</a></p>
+{% endif %}
+</div>
 {% endif %}
 {% endblock %}

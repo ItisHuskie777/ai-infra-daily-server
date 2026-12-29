@@ -62,8 +62,10 @@ import pydantic
 from app import settings
 from app.adapters.database import Dialect
 from app.adapters.database import ImplementsDatabase
+from app.adapters.database import Login
 from app.adapters.database import Params
 from app.adapters.database import Row
+from app.adapters.database import ServerState
 from app.adapters.http import HttpResponse
 from app.context import StageContext
 from app.models import Source
@@ -539,11 +541,30 @@ class GatedDatabase(ImplementsDatabase):
             await self._inner.close()
 
     @override
+    async def server_state(self) -> ServerState:
+        return await self._inner.server_state()
+
+    @override
+    async def login(self) -> Login:
+        return await self._inner.login()
+
+    @override
+    async def confirms_commits(self) -> bool:
+        return await self._inner.confirms_commits()
+
+    @override
     async def execute(self, sql: str, params: Params = ()) -> int:
         await self._gate.passage(_statement(sql), lane=DATABASE_LANE)
 
         with self._gate.working():
             return await self._inner.execute(sql, params)
+
+    @override
+    async def execute_if_free(self, sql: str, params: Params = ()) -> int:
+        await self._gate.passage(_statement(sql), lane=DATABASE_LANE)
+
+        with self._gate.working():
+            return await self._inner.execute_if_free(sql, params)
 
     @override
     async def execute_many(self, sql: str, rows: Iterable[Params]) -> None:

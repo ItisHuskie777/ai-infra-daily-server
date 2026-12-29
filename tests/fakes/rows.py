@@ -56,8 +56,8 @@ _DEFAULTS: dict[str, dict[str, object]] = {
         "topics_json": "[]",
         "item_ids_json": "[]",
         "signals_json": "{}",
-        "html_fragment": "",
-        "text_fragment": "",
+        "view_json": '{"title":"H","summary":"S","language":"en","url":null,'
+        '"domain":null}',
         "title_key": "h",
     },
     "deliveries": {"state": "sent", "placements_json": '[["e","s","models",0]]'},
@@ -93,6 +93,7 @@ _TIMES: dict[str, tuple[str, ...]] = {
     "runs": ("started_at", "finished_at"),
     "source_runs": ("started_at", "finished_at"),
     "audit_log": ("created_at",),
+    "suppressions": ("created_at",),
 }
 
 

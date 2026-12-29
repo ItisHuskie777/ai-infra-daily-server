@@ -1,6 +1,7 @@
 import contextvars
 import json
 import sys
+import traceback
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC
@@ -10,6 +11,7 @@ from logging import Logger as _LoggingLogger
 from logging import LogRecord as _LoggingRecord
 from logging import StreamHandler as _LoggingStreamHandler
 from logging import getLogger as _get_stdlib_logger  # noqa: N813
+from pathlib import Path
 from typing import override
 
 from app import redaction
@@ -72,6 +74,12 @@ def get_logger(name: str) -> _LoggingLogger:
     return _get_stdlib_logger(name)
 
 
+def current_scope() -> dict[str, object]:
+    """The fields of the scopes this runs in, to be handed to another process."""
+
+    return dict(_context.get({}))
+
+
 @contextmanager
 def scoped(**fields: object) -> Iterator[None]:
     """Attaches fields (a run id, a source id) to every log line inside the block."""
@@ -82,3 +90,14 @@ def scoped(**fields: object) -> Iterator[None]:
         yield
     finally:
         _context.reset(token)
+
+
+def frames(error: BaseException) -> list[str]:
+    """Where an unexpected exception was raised. A log record has this and the class,
+    and not the message: a database quotes the row it refuses, and with it an
+    address."""
+
+    return [
+        f"{Path(frame.filename).name}:{frame.lineno} {frame.name}"
+        for frame in traceback.extract_tb(error.__traceback__)
+    ]

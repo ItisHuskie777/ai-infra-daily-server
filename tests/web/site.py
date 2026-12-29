@@ -7,6 +7,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from dataclasses import field
 from datetime import UTC
+from datetime import date as date_type
 from datetime import datetime
 from datetime import timedelta
 
@@ -15,26 +16,37 @@ import httpx
 from app import keys
 from app import links
 from app import settings
+from app import texts
 from app.adapters import clock
 from app.adapters.database import ImplementsDatabase
 from app.adapters.ids import TimeOrderedIds
 from app.keys import Keyrings
 from app.links import ActionClaims
-from app.links import ActionPurpose
+from app.links import FeedbackClaims
+from app.links import QuizClaims
+from app.models import FeedbackSignal
+from app.models import QuizQuestion
+from app.models import ReaderLanguage
 from app.outbox_payload import OutboxPayload
+from app.repositories.suppressions import SuppressionReason
 from app.web import context
+from app.web import webhook
 from app.web.app import create_internal_app
 from app.web.app import create_public_app
 from app.web.context import WebContext
+from tests.instrumentation.accessibility import Page
 
 BASE_URL = "https://news.example.org"
 ORIGIN = {"origin": BASE_URL}
+CONSENT = texts.texts_in(ReaderLanguage.EN).pages.consent
+CONSENT_VERSION = texts.texts_in(ReaderLanguage.EN).pages.consent_version
 ANN = "ann@example.org"
 BOB = "bob@example.org"
 # Every table the web process may write.
 WRITTEN = (
     "users",
     "consents",
+    "identities",
     "login_tokens",
     "sessions",
     "rate_limits",
@@ -67,10 +79,18 @@ def keyrings() -> Keyrings:
 @dataclass
 class Site:
     ctx: WebContext
+    # For the test itself, which may look at and change everything.
     store: ImplementsDatabase
+    # What an operator command is given: on PostgreSQL, the role it has.
+    operated: ImplementsDatabase
     # Everything that must not be found in a log: tokens, cookies, addresses.
     private: set[str] = field(default_factory=set)
     _open: list[httpx.AsyncClient] = field(default_factory=list)
+
+    def operator(self, keyrings: Keyrings) -> WebContext:
+        return context.create_context(
+            self.operated, clock=self.ctx.clock, ids=self.ctx.ids, keyrings=keyrings
+        )
 
     def browser(self, *, peer: str = "203.0.113.7") -> httpx.AsyncClient:
         return self._client(create_public_app(self.ctx), peer)
@@ -110,6 +130,21 @@ class Site:
 
         return url
 
+    async def code(self, email: str) -> str:
+        """The code in the newest mail to the address."""
+
+        row = await self.store.fetch_one(
+            "SELECT payload_json FROM outbox WHERE email = ? "
+            "ORDER BY created_at DESC, id DESC LIMIT 1",
+            (email,),
+        )
+
+        assert row is not None, "no mail"
+        code = OutboxPayload.model_validate_json(str(row["payload_json"])).code
+        self.private.add(code)
+
+        return code
+
     async def ask(
         self, browser: httpx.AsyncClient, path: str, email: str
     ) -> httpx.Response:
@@ -145,6 +180,35 @@ class Site:
         assert found is not None
 
         return found[1]
+
+    async def form(self, browser: httpx.AsyncClient, **changes: str) -> dict[str, str]:
+        """The form of the preferences as a browser would send it."""
+
+        page = Page((await browser.get("/preferences")).text)
+        fields: dict[str, str] = {}
+
+        for node in page.nodes:
+            name = node.attributes.get("name", "")
+
+            if node.tag == "input" and (
+                node.attributes.get("type") == "hidden" or "checked" in node.attributes
+            ):
+                fields[name] = node.attributes["value"]
+            elif node.tag == "textarea":
+                # A browser drops the line break after the tag, as HTML says.
+                fields[name] = "".join(
+                    child for child in node.children if isinstance(child, str)
+                ).removeprefix("\n")
+            elif node.tag == "select":
+                fields[name] = next(
+                    option.attributes["value"]
+                    for option in node.walk()
+                    if "selected" in option.attributes
+                )
+
+        self.private.add(fields["csrf"])
+
+        return {**fields, **changes}
 
     async def user_id(self, email: str = ANN) -> str:
         return str(await self.value("SELECT id FROM users WHERE email = ?", email))
@@ -192,8 +256,8 @@ class Site:
         await self.store.execute(
             "INSERT INTO edition_entries (edition_id, event_id, signature, "
             "summary_signature, section, rank, score, topics_json, item_ids_json, "
-            "signals_json, html_fragment, text_fragment, title_key) "
-            "VALUES (?, ?, 's', 's', 'models', 0, 0.5, '[]', '[]', '{}', '', '', 't')",
+            "signals_json, view_json, title_key) "
+            "VALUES (?, ?, 's', 's', 'models', 0, 0.5, '[]', '[]', '{}', '{}', 't')",
             (edition_id, event_id),
         )
 
@@ -212,25 +276,48 @@ class Site:
             (event_id,),
         )
 
-    def action_token(
+    def feedback_token(
         self,
-        purpose: ActionPurpose,
-        *scope: str,
+        signal: FeedbackSignal,
+        event_id: str = "event-1",
+        source_id: str | None = "alpha",
+        *,
         user_id: str,
-        delivery_id: str,
+        date: str = "2026-12-24",
         lifetime: timedelta = timedelta(days=1),
     ) -> str:
-        token = links.sign_action(
-            self.ctx.keys.link[0],
-            ActionClaims(
-                purpose=purpose,
+        return self._signed(
+            FeedbackClaims(
                 user_id=user_id,
-                delivery_id=delivery_id,
-                scope=links.join_scope(*scope),
+                local_date=date_type.fromisoformat(date),
                 expires_at=datetime.now(tz=UTC) + lifetime,
-            ),
+                signal=signal,
+                event_id=event_id,
+                source_tag="" if source_id is None else links.source_tag(source_id),
+            )
         )
 
+    def quiz_token(
+        self,
+        question: QuizQuestion,
+        answer: str,
+        *,
+        user_id: str,
+        date: str = "2026-12-24",
+        lifetime: timedelta = timedelta(days=1),
+    ) -> str:
+        return self._signed(
+            QuizClaims(
+                user_id=user_id,
+                local_date=date_type.fromisoformat(date),
+                expires_at=datetime.now(tz=UTC) + lifetime,
+                question=question,
+                answer=answer,
+            )
+        )
+
+    def _signed(self, claims: ActionClaims) -> str:
+        token = links.sign_action(self.ctx.keys.link[0], claims)
         self.private.add(token)
 
         return token
@@ -254,17 +341,37 @@ class Site:
 
 
 @asynccontextmanager
-async def open_site(store: ImplementsDatabase) -> AsyncGenerator[Site]:
+async def open_site(
+    store: ImplementsDatabase,
+    *,
+    served: ImplementsDatabase | None = None,
+    operated: ImplementsDatabase | None = None,
+) -> AsyncGenerator[Site]:
     site = Site(
         ctx=context.create_context(
-            store,
+            served or store,
             clock=clock.default(),
             ids=TimeOrderedIds(),
             keyrings=keyrings(),
         ),
         store=store,
+        operated=operated or store,
     )
 
     yield site
 
     await site.close()
+
+
+async def suppress(
+    site: Site,
+    user_id: str,
+    reason: SuppressionReason = SuppressionReason.HARD_BOUNCE,
+) -> None:
+    """What the webhook does about a dead address or a complaint."""
+
+    async with site.ctx.database.atomic():
+        user = await site.ctx.users.lock(user_id)
+        assert user is not None
+        assert user.email is not None
+        await webhook._suppress(site.ctx, user.email, user, reason)

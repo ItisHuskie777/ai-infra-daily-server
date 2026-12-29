@@ -5,7 +5,6 @@ import asyncio
 import json
 import os
 import signal
-import socket
 import sys
 from asyncio.subprocess import Process
 from collections import Counter
@@ -24,6 +23,8 @@ import asyncpg  # type: ignore[import-untyped]
 import httpx
 from prometheus_client import parser
 
+from scripts import local_postgres
+
 type Connection = asyncpg.Connection[asyncpg.Record]
 
 _ROOT = Path(__file__).resolve().parent.parent
@@ -37,15 +38,17 @@ _POLL_SECONDS = 0.2
 _SAMPLE_SECONDS = 2.0
 PASSWORDS = {
     f"AID_{role.upper()}_PASSWORD": f"load-test-{role}"
-    for role in ("migrator", "app", "content", "maintain")
+    for role in (
+        "migrator",
+        "api",
+        "app",
+        "operator",
+        "content",
+        "maintain",
+        "readonly",
+        "departures",
+    )
 }
-
-
-def free_port() -> int:
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-
-        return int(probe.getsockname()[1])
 
 
 @dataclass(slots=True)
@@ -172,7 +175,8 @@ class Server:
             ("log_statement_sample_rate", str(share)),
             ("log_parameter_max_length", "0"),
         ):
-            await connection.execute(f"ALTER ROLE aid_app SET {name} = '{value}'")
+            for role in ("aid_api", "aid_app", "aid_operator"):
+                await connection.execute(f"ALTER ROLE {role} SET {name} = '{value}'")
 
         await connection.close()
 
@@ -299,7 +303,7 @@ class Processes:
         `port` is the public one of `serve`."""
 
         command = name.split("-", maxsplit=1)[0]
-        internal_port = free_port()
+        internal_port = local_postgres.free_port()
         environment = {**self._environments[command]}
         environment["INTERNAL_PORT"] = str(internal_port)
 
@@ -328,6 +332,39 @@ class Processes:
 
         self.running["provider"] = Service("provider", process, None)
         await _until_answered(f"http://127.0.0.1:{self._provider_port}/healthz")
+
+    async def start_scanner(self, number: int, *arguments: str) -> Path:
+        """Where it writes what it saw, once it is stopped."""
+
+        name = f"scanner-{number}"
+        result = self._folder / f"{name}.json"
+
+        process = await self._run(
+            name,
+            sys.executable,
+            "-m",
+            "scripts.link_scanner",
+            "--result",
+            str(result),
+            *arguments,
+            environment={},
+        )
+
+        self.running[name] = Service(name, process, None)
+
+        return result
+
+    async def stop_scanners(self) -> list[int]:
+        """How each ended."""
+
+        names = [name for name in self.running if name.startswith("scanner-")]
+        scanners = [self.running.pop(name).process for name in names]
+
+        for process in scanners:
+            if process.returncode is None:
+                process.send_signal(signal.SIGTERM)
+
+        return [await process.wait() for process in scanners]
 
     async def outcomes(self) -> dict[str, int]:
         """What became of the requests to the provider."""
@@ -538,7 +575,8 @@ class Sampler:
             row = await self._connection.fetchrow(
                 "SELECT count(*) AS open, "
                 "count(*) FILTER (WHERE state <> 'idle') AS busy "
-                "FROM pg_stat_activity WHERE usename = 'aid_app'"
+                "FROM pg_stat_activity "
+                "WHERE usename IN ('aid_api', 'aid_app', 'aid_operator')"
             )
         except asyncpg.PostgresError, asyncpg.InterfaceError, OSError:
             # NOTE: The test restarts the server, and the driver has no other way to

@@ -2,7 +2,6 @@ import argparse
 import math
 from collections.abc import Collection
 from collections.abc import Sequence
-from enum import StrEnum
 from pathlib import Path
 from typing import override
 
@@ -29,7 +28,6 @@ from app.result import is_error
 from app.web import account_mail
 from app.web import context
 from app.web import preferences
-from app.web import privacy
 from app.web.context import WebContext
 from app.web.preferences import SourceChange
 
@@ -74,10 +72,6 @@ def configure(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--email", required=True, help="address of the user who gets the preferences"
     )
-
-
-def _one_of[T: StrEnum](kind: type[T], value: object, default: T) -> T:
-    return next((member for member in kind if member.value == value), default)
 
 
 def _number(value: object) -> float | None:
@@ -135,9 +129,9 @@ def preferences_from(found: Version3Preferences) -> Preferences:
         delivery_hour=settings.DEFAULT_DELIVERY_HOUR
         if hour is None or hour not in range(24)
         else int(hour),
-        digest_style=_one_of(
-            DigestStyle, found.profile.get("digest_style"), DigestStyle.BALANCED
-        ),
+        # NOTE: Not the one of version 3, where a style was the length of the summaries.
+        # The number of stories, about ten for each section, was the same for all.
+        digest_style=DigestStyle.DEEP,
         interests=preferences.within_bounds(interests),
     )
 
@@ -270,6 +264,14 @@ async def execute(ctx: WebContext, path: Path, *, email: str) -> int:
             "service does not have them (the first content run adds the default ones)"
         )
 
+    if settings.uses_oidc():
+        print(
+            "No mail is sent. Whoever logs in with the address within 7 days finds the "
+            "preferences."
+        )
+
+        return _common.OK
+
     print(
         f"A mail with a link is on its way. The link works for {minutes} minutes; "
         "after that, signing up with the address within 7 days keeps the preferences."
@@ -288,7 +290,7 @@ async def run(args: argparse.Namespace) -> int:
         # a database can quote an address.
         logger.error(
             "Import failed.",
-            extra={"error": type(error).__name__, "frames": privacy.frames(error)},
+            extra={"error": type(error).__name__, "frames": logging.frames(error)},
         )
 
         print("aid import-legacy: the import failed; see the log")

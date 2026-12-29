@@ -1,0 +1,12 @@
+{% extends "base.html.j2" %}
+{% block content %}
+{% for paragraph in paragraphs %}
+<p>{{ paragraph }}</p>
+{% endfor %}
+{% if asks_support %}
+<p><a class="button" href="mailto:{{ support_email }}">{{ said.write_to_us.format(address=support_email) }}</a></p>
+<p><a href="{{ provider_url }}">{{ label }}</a></p>
+{% else %}
+<p><a class="button" href="{{ provider_url }}">{{ label }}</a></p>
+{% endif %}
+{% endblock %}

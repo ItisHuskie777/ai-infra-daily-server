@@ -1,53 +1,84 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="{{ language }}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
+<meta name="color-scheme" content="light dark">
 {# Under `no-referrer`, the header of every response, a browser sends `Origin: null` with
-a form. This keeps the address inside this site and lets the site see its own origin. #}
-<meta name="referrer" content="same-origin">
-<title>{{ title }} - {{ site_name }}</title>
+a form. This lets the site see its own origin and never sends the path or the token of a
+link, not even to this site. #}
+<meta name="referrer" content="origin">
+<title>{% if error %}{{ said.error_prefix }} {% endif %}{{ title }} - {{ site_name }}</title>
 <style>
-body { margin: 0 auto; padding: 1.5rem 1rem 3rem; max-width: 42rem; background-color: #ffffff; color: #1f2937; font: 1.0625rem/1.6 system-ui, sans-serif; }
-h1 { font-size: 1.6rem; line-height: 1.3; }
-h2 { font-size: 1.25rem; margin-top: 2rem; }
-a { color: #1d4ed8; }
-label { display: block; margin-top: 1rem; font-weight: 600; }
-label.inline { display: inline; margin: 0; font-weight: 400; }
-input, select, textarea, button { font: inherit; }
-input[type="email"], textarea { box-sizing: border-box; width: 100%; max-width: 28rem; padding: 0.5rem; border: 1px solid #6b7280; border-radius: 4px; }
-select { padding: 0.4rem; border: 1px solid #6b7280; border-radius: 4px; background-color: #ffffff; color: #1f2937; }
-button { margin-top: 1rem; padding: 0.6rem 1.4rem; border: 0; border-radius: 4px; background-color: #1d4ed8; color: #ffffff; cursor: pointer; }
-button.danger { background-color: #b91c1c; }
-:focus-visible { outline: 3px solid #1d4ed8; outline-offset: 2px; }
-.hint { margin: 0.25rem 0; color: #4b5563; font-size: 0.95rem; }
-.error { padding: 0.75rem 1rem; border-left: 4px solid #b91c1c; background-color: #fef2f2; color: #7f1d1d; }
-.done { padding: 0.75rem 1rem; border-left: 4px solid #15803d; background-color: #f0fdf4; color: #14532d; }
-table { border-collapse: collapse; width: 100%; }
-th, td { padding: 0.4rem 0.5rem; border-bottom: 1px solid #d1d5db; text-align: left; }
-nav a { margin-right: 1rem; }
-footer { margin-top: 3rem; padding-top: 1rem; border-top: 1px solid #d1d5db; color: #4b5563; font-size: 0.95rem; }
+:root { color-scheme: light dark; --surface: #ffffff; --ink: #142024; --soft: #4e5d63; --rule: #c9d2d5; --control: #6b7a80; --accent: #0a5566; --on-accent: #ffffff; --tint: #eaf3f5; --bad: #a3261b; --bad-tint: #fcefed; --good: #1f6b3b; --good-tint: #edf6ef; }
+@media (prefers-color-scheme: dark) { :root { --surface: #151d20; --ink: #e4ebed; --soft: #a3b2b8; --rule: #35434a; --control: #7f9097; --accent: #84cbda; --on-accent: #0c2a32; --tint: #1b2b30; --bad: #ffb0a6; --bad-tint: #3a1d1a; --good: #9ad6ae; --good-tint: #17301f; } }
+* { box-sizing: border-box; }
+html { scroll-padding-bottom: 6rem; }
+body { margin: 0 auto; padding: 0 1rem 2.5rem; max-width: 60rem; background: var(--surface); color: var(--ink); font: 1rem/1.55 "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, "PingFang SC", "Microsoft YaHei", "Noto Sans SC", sans-serif; overflow-wrap: break-word; }
+:lang(zh) { line-height: 1.7; }
+header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 1.5rem; padding: 1rem 0 0.6rem; border-bottom: 3px solid var(--ink); }
+.name { color: var(--ink); font-size: 1.125rem; font-weight: 700; text-decoration: none; }
+nav { display: flex; flex-wrap: wrap; gap: 0 1.25rem; }
+header a { display: inline-block; padding: 0.3rem 0; }
+nav a[aria-current] { color: var(--ink); font-weight: 600; text-decoration: none; }
+main { max-width: 42rem; padding-top: 2.5rem; }
+main.wide { max-width: none; }
+h1 { margin: 0 0 0.75rem; font-size: 1.875rem; line-height: 1.2; letter-spacing: -0.01em; text-wrap: balance; }
+h1:lang(zh) { line-height: 1.35; letter-spacing: 0; }
+h2 { margin: 0 0 0.25rem; font-size: 1.125rem; line-height: 1.35; }
+p { margin: 0 0 1rem; }
+a { color: var(--accent); text-underline-offset: 0.15em; }
+label, legend { font-weight: 600; }
+input, select, textarea, button { font: inherit; color: inherit; }
+input[type="email"], input[type="text"], textarea, select { width: 100%; max-width: 100%; min-height: 2.75rem; padding: 0.5rem 0.7rem; border: 1px solid var(--control); border-radius: 3px; background: var(--surface); }
+input[type="radio"], input[type="checkbox"] { width: 1.25rem; height: 1.25rem; margin: 0; accent-color: var(--accent); }
+input[aria-invalid], select[aria-invalid], textarea[aria-invalid] { border: 2px solid var(--bad); }
+button, .button { min-height: 2.75rem; padding: 0.55rem 1.4rem; border: 1px solid var(--accent); border-radius: 3px; background: var(--accent); color: var(--on-accent); font-weight: 600; cursor: pointer; }
+.button { display: inline-block; max-width: 100%; overflow-wrap: anywhere; text-align: center; text-decoration: none; }
+button.quiet { background: transparent; color: var(--accent); }
+button.danger { border-color: var(--bad); background: transparent; color: var(--bad); }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.hint { margin: 0.25rem 0 0.75rem; color: var(--soft); font-size: 0.9375rem; }
+.error, .done { margin: 0 0 1.25rem; padding: 0.75rem 1rem; }
+.error { background: var(--bad-tint); color: var(--bad); }
+.error a { color: inherit; font-weight: 600; }
+.done { background: var(--good-tint); color: var(--good); }
+.part { display: grid; gap: 0.5rem 2.5rem; margin: 0; padding: 1.75rem 0; border: 0; border-top: 1px solid var(--rule); }
+.part > * { min-width: 0; }
+.actions { display: flex; flex-wrap: wrap; gap: 0.75rem 1.5rem; align-items: center; }
+.actions p { margin: 0; }
+.pair { display: grid; gap: 1rem; margin: 0 0 1.25rem; }
+.story { margin: 0 0 1.5rem; padding-left: 1rem; border-left: 3px solid var(--accent); font-size: 1.125rem; font-weight: 600; line-height: 1.4; }
+footer { margin-top: 3.5rem; padding-top: 1rem; border-top: 1px solid var(--rule); color: var(--soft); font-size: 0.9375rem; }
+@media (min-width: 40rem) { .pair { grid-template-columns: 8rem minmax(0, 1fr); } }
+@media (min-width: 48rem) { .part { grid-template-columns: 13rem minmax(0, 1fr); } }
+{% block style %}{% endblock %}
+
 </style>
 </head>
 <body>
 <header>
-<nav aria-label="Main">
-<a href="/">{{ site_name }}</a>
-{% if signed_in|default(false) %}
-<a href="/preferences">Preferences</a>
-<a href="/account">Account</a>
+<a class="name" href="/" lang="en">{{ site_name }}</a>
+<nav aria-label="{{ said.navigation }}">
+{% if switch_url %}
+<a href="{{ switch_url }}" lang="{{ other.language }}" hreflang="{{ other.language }}">{{ other.name }}</a>
+{% endif %}
+{% if is_signed_in %}
+<a href="/preferences"{% if current == "/preferences" %} aria-current="page"{% endif %}>{{ said.preferences }}</a>
+<a href="/account"{% if current == "/account" %} aria-current="page"{% endif %}>{{ said.account }}</a>
 {% else %}
-<a href="/login">Log in</a>
+<a href="/login"{% if current == "/login" %} aria-current="page"{% endif %}>{{ said.log_in }}</a>
 {% endif %}
 </nav>
 </header>
-<main>
-<h1>{{ title }}</h1>
+<main{% if is_wide %} class="wide"{% endif %}>
+{% block heading %}<h1>{{ title }}</h1>{% endblock %}
+
 {% block content %}{% endblock %}
 </main>
 <footer>
-<p>Questions? Write to <a href="mailto:{{ support_email }}">{{ support_email }}</a>. How we handle your data: <a href="{{ privacy_url }}">privacy notice</a>.</p>
+<p>{{ said.questions }} <a href="mailto:{{ support_email }}">{{ support_email }}</a> &middot; <a href="{{ privacy_url }}">{{ said.privacy }}</a></p>
 </footer>
 </body>
 </html>

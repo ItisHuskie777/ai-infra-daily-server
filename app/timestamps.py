@@ -13,3 +13,13 @@ def to_iso(value: datetime) -> str:
 
 def from_iso(value: object) -> datetime:
     return datetime.fromisoformat(str(value))
+
+
+def readable(value: object) -> datetime | None:
+    """For a time that another process has worked out: PostgreSQL knows years that
+    Python does not."""
+
+    try:
+        return from_iso(value)
+    except ValueError:
+        return None

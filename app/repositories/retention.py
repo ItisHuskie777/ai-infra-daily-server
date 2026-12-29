@@ -167,6 +167,25 @@ class RetentionRepository:
             limit=limit,
         )
 
+    async def clear_payloads(self, *, before: datetime) -> int:
+        """The delivery workers do this too, but for when none runs."""
+
+        return await self._db.execute(
+            "UPDATE send_batches SET payload = NULL "
+            "WHERE state IN ('pending', 'sending') AND payload IS NOT NULL "
+            "AND (created_at < ? OR EXISTS "
+            "(SELECT 1 FROM deliveries d JOIN users u ON u.id = d.user_id "
+            "WHERE d.batch_id = send_batches.id AND u.status = 'deleted'))",
+            (to_iso(before),),
+        )
+
+    async def delete_ended_holds(self) -> int:
+        """In one statement, since its role may not read the hash that is the key."""
+
+        return await self._db.execute(
+            "DELETE FROM suppressions WHERE expires_at <= app_now()"
+        )
+
     async def delete_email_events(self, *, before: datetime, limit: int) -> int:
         return await self._delete(
             "email_events", "id", "created_at < ?", (to_iso(before),), limit=limit
@@ -188,7 +207,7 @@ class RetentionRepository:
         )
 
     async def delete_event_summaries(self, *, before: datetime, limit: int) -> int:
-        """An edition takes the headline for its subject from here."""
+        """The digests of an edition are compared through these with the ones before."""
 
         return await self._delete(
             "event_summaries",

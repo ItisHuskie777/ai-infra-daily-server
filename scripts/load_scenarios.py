@@ -2,19 +2,33 @@
 the conditions of `scripts/load_verdict.py` that all of them have."""
 
 import asyncio
+import json
+import math
 import os
 import time
 from collections.abc import Awaitable
 from collections.abc import Callable
 from collections.abc import Mapping
+from collections.abc import Sequence
+from datetime import UTC
+from datetime import datetime
 from datetime import timedelta
+from pathlib import Path
 
+from app import keys
+from app import links
 from app import settings
 from app.adapters.postgres import PostgresDatabase
+from app.delivery import editions
+from app.keys import KeyPurpose
+from app.links import FeedbackClaims
+from app.models import FeedbackSignal
+from app.models import ReaderLanguage
 from app.repositories.editions import EditionRepository
 from app.timestamps import to_iso
 from scripts import load_checks
 from scripts import load_processes
+from scripts import local_postgres
 from scripts.load_morning import Due
 from scripts.load_morning import Morning
 from scripts.load_morning import Stage
@@ -28,6 +42,7 @@ from scripts.load_morning import until_canaries_are_done
 from scripts.load_morning import until_done
 from scripts.load_morning import until_share
 from scripts.load_morning import wait_for
+from scripts.load_traffic import P95_SECONDS
 from scripts.load_traffic import SESSIONS
 from scripts.load_traffic import Traffic
 from scripts.load_traffic import write_sessions
@@ -64,6 +79,14 @@ _FAULTS = (
 
 
 _REFUSED = "Email provider refused a batch."
+
+
+# A gateway opens each of the 24 links of a digest, and 45 digests go out in a second.
+_LINKS_OF_A_DIGEST = 24
+_SCANS_PER_SECOND = 1_100
+_SCANNED_APIS = 3
+_SCANNED_PATHS = 24_000
+_SIGNALS = tuple(FeedbackSignal)
 
 
 type Scenario = Callable[[Morning], Awaitable[None]]
@@ -117,25 +140,25 @@ async def _break_things(morning: Morning) -> int:
 async def _faults(morning: Morning) -> None:
     """Passes when the objective is met all the same, and every fault did happen."""
 
-    # A small run has few requests, so more of them have to fail. With this seed every
-    # kind of fault is among the first 40.
-    rates = (
-        ("0.1", "0.05", "0.03")
+    # A small run has some ten requests. With its seed every kind of fault is among the
+    # first six, and there are few after them.
+    errors, throttles, stalls, seed = (
+        ("0.1", "0.05", "0.03", "10155")
         if morning.stage.plan.is_small
-        else ("0.05", "0.02", "0.01")
+        else ("0.05", "0.02", "0.01", "3")
     )
 
     await start_workers(
         morning,
         *_PROVIDER,
         "--error-rate",
-        rates[0],
+        errors,
         "--throttle-rate",
-        rates[1],
+        throttles,
         "--stall-rate",
-        rates[2],
+        stalls,
         "--seed",
-        "3",
+        seed,
         workers=morning.stage.plan.workers,
     )
 
@@ -172,10 +195,9 @@ async def _faults(morning: Morning) -> None:
 
 async def _late(morning: Morning) -> None:
     """Passes when the objective is met all the same, everybody gets the late edition,
-    and nobody anything before it was released."""
+    nobody anything before its short hold ended, and the first ones right after it."""
 
     stage = morning.stage
-    hold = timedelta(minutes=settings.CANARY_HOLD_MINUTES)
     await start_workers(morning, *_PROVIDER, workers=stage.plan.workers)
     await skip_to(morning, morning.top - timedelta(seconds=2))
 
@@ -188,14 +210,14 @@ async def _late(morning: Morning) -> None:
         morning.failures.append(f"{len(early)} digests came from an old edition")
 
     await skip_to(morning, morning.top + _LATE)
-    database = PostgresDatabase(stage.server.url_of("app"))
+    database = PostgresDatabase(stage.server.url_of("content"))
 
     was_published = await EditionRepository(database).publish(
-        morning.edition.id, hold=hold
+        morning.edition.id, hold=timedelta(minutes=settings.CANARY_HOLD_MINUTES)
     )
 
     await database.close()
-    released_at = stage.clock.now() + hold
+    released_at = stage.clock.now() + editions.SHORTEST_HOLD
     say(f"{morning.name}: the edition is published")
 
     if not was_published:
@@ -209,17 +231,13 @@ async def _late(morning: Morning) -> None:
     await until_done(morning)
     await judge(morning)
 
-    before = {
-        line.to
+    regular = [
+        stage.clock.at(line.at)
         for line in morning.record.digests()
-        if stage.clock.at(line.at) < released_at - timedelta(seconds=1)
-        and not morning.due[line.to].is_canary
-    }
+        if not morning.due[line.to].is_canary
+    ]
 
-    if before:
-        morning.failures.append(
-            f"{len(before)} readers got the edition before its release"
-        )
+    morning.failures.extend(load_checks.judge_release(regular, released_at=released_at))
 
     others = await morning.connection.fetchval(
         "SELECT count(*) FROM deliveries WHERE created_at >= $1 AND edition_id <> $2",
@@ -247,7 +265,7 @@ async def _hold(morning: Morning) -> None:
     await until_canaries_are_done(morning)
     await skip_to(morning, morning.top - timedelta(seconds=2))
     await until_share(morning, _HOLD_AT)
-    environment = {"DATABASE_URL": stage.server.url_of("app")}
+    environment = {"DATABASE_URL": stage.server.url_of("operator")}
 
     async def change(action: str) -> None:
         code = await morning.processes.run(
@@ -309,23 +327,15 @@ async def _judge_leavers(morning: Morning, left: Mapping[str, Due]) -> None:
         to_iso(morning.top - timedelta(hours=1)),
     )
 
-    times = {row["email"]: row for row in rows}
     got = {line.to for line in morning.record.digests()} & left.keys()
 
-    wrong = {
-        email
-        for email in got
-        if email not in times or times[email]["batch_at"] > times[email]["left_at"]
-    }
-
-    if unknown := left.keys() - times.keys():
-        morning.failures.append(f"{len(unknown)} unsubscribes are not stored")
-
-    if wrong:
-        morning.failures.append(
-            f"{len(wrong)} got a digest that was put together after they left: "
-            f"{load_checks.shown(wrong)}"
+    morning.failures.extend(
+        load_checks.judge_leavers(
+            left.keys(),
+            got=got,
+            times={row["email"]: (row["left_at"], row["batch_at"]) for row in rows},
         )
+    )
 
     morning.figures["unsubscribed"] = {
         "readers": len(left),
@@ -346,7 +356,7 @@ async def _web(morning: Morning) -> None:
     rest = regular[len(early) :]
     staying = rest[: min(SESSIONS, len(rest) // 2)]
     await write_sessions(morning.connection, staying)
-    port = load_processes.free_port()
+    port = local_postgres.free_port()
 
     traffic = Traffic(
         f"http://127.0.0.1:{port}",
@@ -400,6 +410,99 @@ def _judge_account_mail(morning: Morning, traffic: Traffic) -> None:
     }
 
 
+def _write_scanned_paths(morning: Morning, events: Sequence[str], path: Path) -> None:
+    """Of feedback, and one in as many as a digest has to unsubscribe."""
+
+    key = keys.derive(
+        morning.stage.environments["serve"]["SECRET_KEYS"], KeyPurpose.LINK
+    )
+
+    readers = [one.reader.id for one in morning.due.values()]
+    expires_at = datetime.now(UTC) + timedelta(days=7)
+    paths: list[str] = []
+
+    for number in range(_SCANNED_PATHS):
+        user_id = readers[number % len(readers)]
+        signal = _SIGNALS[number % len(_SIGNALS)]
+        is_unsubscribe = number % _LINKS_OF_A_DIGEST == 0
+
+        token = (
+            links.sign_unsubscribe(key, user_id)
+            if is_unsubscribe
+            else links.sign_action(
+                key,
+                FeedbackClaims(
+                    user_id=user_id,
+                    local_date=morning.top.date(),
+                    expires_at=expires_at,
+                    signal=signal,
+                    event_id=events[number % len(events)],
+                ),
+            )
+        )
+
+        page = "unsubscribe" if is_unsubscribe else "feedback"
+        signed = links.with_language(token, ReaderLanguage.EN)
+        paths.append(f"/{page}?token={signed}")
+
+    path.write_text("\n".join(paths), "utf-8")
+
+
+async def _gateway(morning: Morning) -> None:
+    """Passes when every link opens and the 95th percentile is within 200 ms."""
+
+    stage = morning.stage
+
+    events = await morning.connection.fetch(
+        "SELECT event_id FROM edition_entries WHERE edition_id = $1", morning.edition.id
+    )
+
+    paths = stage.plan.folder / morning.name / "paths.txt"
+    _write_scanned_paths(morning, [row["event_id"] for row in events], paths)
+    ports: list[int] = []
+
+    for number in range(1, _SCANNED_APIS + 1):
+        ports.append(local_postgres.free_port())
+        await morning.processes.start(f"serve-{number}", port=ports[-1])
+
+        if not await load_processes.until_ready(f"http://127.0.0.1:{ports[-1]}"):
+            morning.failures.append(f"API {number} is not ready")
+
+    await start_workers(morning, *_PROVIDER, workers=stage.plan.workers)
+    await until_canaries_are_done(morning)
+    await skip_to(morning, morning.top - timedelta(seconds=2))
+
+    results = [
+        await morning.processes.start_scanner(
+            number,
+            "--paths",
+            str(paths),
+            "--per-second",
+            str(round(_SCANS_PER_SECOND / _SCANNED_APIS, 1)),
+            str(port),
+        )
+        for number, port in enumerate(ports, start=1)
+    ]
+
+    await until_done(morning)
+
+    if any(code != 0 for code in await morning.processes.stop_scanners()):
+        morning.failures.append("a scanner failed, so the links were not opened")
+
+        return
+
+    await judge(morning)
+    figures = [json.loads(result.read_text("utf-8")) for result in results]
+    morning.figures["scanners"] = figures
+
+    for number, seen in enumerate(figures, start=1):
+        if seen["answers"].keys() != {"200"}:
+            morning.failures.append(f"scanner {number} got {seen['answers']}")
+
+        if seen["seconds"].get("p95", math.inf) > P95_SECONDS:
+            morning.failures.append(f"scanner {number}: p95 above {P95_SECONDS} s")
+
+
 async def _play(
     stage: Stage,
     name: str,
@@ -442,31 +545,38 @@ async def _play(
     }
 
 
+_ONCE: dict[str, Scenario] = {
+    "clean": _clean,
+    "faults": _faults,
+    "late": _late,
+    "hold": _hold,
+    "web": _web,
+    "gateway": _gateway,
+}
+
+
 async def run_scenario(stage: Stage, name: str) -> list[dict[str, object]]:
-    workers = stage.plan.workers
+    if name == "capacity":
+        return [
+            await _play(
+                stage,
+                f"capacity-{count}",
+                _capacity(count),
+                workers=count,
+                is_limited=False,
+            )
+            for count in stage.plan.capacity_workers
+        ]
 
-    match name:
-        case "capacity":
-            return [
-                await _play(
-                    stage,
-                    f"capacity-{count}",
-                    _capacity(count),
-                    workers=count,
-                    is_limited=False,
-                )
-                for count in stage.plan.capacity_workers
-            ]
-        case "faults":
-            return [await _play(stage, name, _faults, workers=workers)]
-        case "late":
-            return [await _play(stage, name, _late, workers=workers, has_edition=False)]
-        case "hold":
-            return [await _play(stage, name, _hold, workers=workers)]
-        case "web":
-            return [await _play(stage, name, _web, workers=workers)]
-        case _:
-            return [await _play(stage, name, _clean, workers=workers)]
+    return [
+        await _play(
+            stage,
+            name,
+            _ONCE[name],
+            workers=stage.plan.workers,
+            has_edition=name != "late",
+        )
+    ]
 
 
-SCENARIOS = ("clean", "capacity", "faults", "late", "hold", "web")
+SCENARIOS = ("clean", "capacity", "faults", "late", "hold", "web", "gateway")

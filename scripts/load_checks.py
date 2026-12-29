@@ -23,6 +23,9 @@ from app import settings
 ON_TIME = timedelta(minutes=45)
 ON_TIME_SHARE = 0.99
 _SHOWN = 5
+# The clocks of the provider and the test are read one after the other.
+_CLOCK_MARGIN = timedelta(seconds=1)
+_RELEASE_MARGIN = timedelta(minutes=1)
 _LATENESS_MINUTES = (0, 1, 5, 10, 15, 30, 45, 60)
 _STATEMENT = re.compile(
     r"^(?P<at>\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d+) UTC .*?duration: (?P<ms>[\d.]+) ms"
@@ -115,6 +118,85 @@ def judge_receipts(
     ):
         if found:
             failures.append(f"{len(found)} {text}: {shown(found)}")
+
+    return failures
+
+
+def judge_stored(
+    accepted: Mapping[str, str],
+    stored: Mapping[str, tuple[str, str | None]],
+    *,
+    owed: Collection[str],
+) -> list[str]:
+    """The service must know what it did. `accepted` has the id the provider gave to the
+    digest of each address, `stored` the state and the id the service noted."""
+
+    wrong = {
+        address
+        for address, message_id in accepted.items()
+        if stored.get(address) != ("sent", message_id)
+    }
+
+    unsent = {
+        address
+        for address in owed
+        if address not in stored or stored[address][0] != "sent"
+    }
+
+    failures: list[str] = []
+
+    for found, text in (
+        (wrong, "accepted digests are not stored as sent"),
+        (unsent, "readers have no digest that is stored as sent"),
+    ):
+        if found:
+            failures.append(f"{len(found)} {text}: {shown(found)}")
+
+    return failures
+
+
+def judge_release(moments: Sequence[datetime], *, released_at: datetime) -> list[str]:
+    """`moments` are those at which readers who are no canaries got the edition."""
+
+    before = sum(at < released_at - _CLOCK_MARGIN for at in moments)
+    failures: list[str] = []
+
+    if before:
+        failures.append(f"{before} readers got the edition before its release")
+
+    if len(moments) == 0 or min(moments) > released_at + _RELEASE_MARGIN:
+        failures.append("the edition was held for longer than it should")
+
+    return failures
+
+
+def judge_leavers(
+    left: Collection[str],
+    *,
+    got: Collection[str],
+    times: Mapping[str, tuple[str, str | None]],
+) -> list[str]:
+    """`times` has for each stored unsubscribe its time and that of the batch with the
+    digest of the same reader. After the unsubscribe there may be no batch."""
+
+    unknown = set(left) - times.keys()
+
+    wrong = {
+        address
+        for address in set(got) & set(left) & times.keys()
+        if (batch_at := times[address][1]) is None or batch_at > times[address][0]
+    }
+
+    failures: list[str] = []
+
+    if unknown:
+        failures.append(f"{len(unknown)} unsubscribes are not stored")
+
+    if wrong:
+        failures.append(
+            f"{len(wrong)} got a digest that was put together after they left: "
+            f"{shown(wrong)}"
+        )
 
     return failures
 

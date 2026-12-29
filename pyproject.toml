@@ -7,11 +7,13 @@ dynamic = ["version"]
 dependencies = [
     "aiosqlite>=0.22.1",
     "asyncpg>=0.32.0",
+    "cryptography>=51.0.1",
     "fastapi>=0.162.0",
     "fastembed>=0.9.1",
     "feedparser>=6.0.14",
     "httpx>=0.28.1",
     "jinja2>=3.1.6",
+    "joserfc>=1.8.0",
     "numpy>=2.5.4",
     "openai>=3.46.0",
     "playwright>=1.64.1",
@@ -49,7 +51,8 @@ build-backend = "hatchling.build"
 path = "app/version.py"
 
 [tool.hatch.build.targets.wheel]
-packages = ["app"]
+packages = ["app", "scripts"]
+explicit_package_bases = true
 
 [tool.ruff]
 line-length = 88
@@ -70,13 +73,15 @@ known-first-party = ["app"]
 "app/commands/*.py" = ["T201"]
 # The Chinese writing rules are written with Chinese punctuation on purpose.
 "app/pipeline/_style.py" = ["RUF001"]
+"app/texts/zh.py" = ["RUF001"]
 
 [tool.mypy]
 python_version = "3.14"
 strict = true
 implicit_reexport = true
 warn_unreachable = true
-packages = ["app"]
+packages = ["app", "scripts"]
+explicit_package_bases = true
 plugins = ["pydantic.mypy"]
 
 [[tool.mypy.overrides]]
@@ -95,8 +100,8 @@ markers = [
 ]
 
 [tool.bandit]
-# The scanner reads the service. B101 is `assert`, which the service uses in one place
-# to narrow a type and nowhere to check input.
+# The scanner reads the service. B101 is `assert`, which the service uses to narrow a
+# type that the lines above it have settled, and nowhere to check input.
 skips = ["B101"]
 
 [tool.coverage.run]

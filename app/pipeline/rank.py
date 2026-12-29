@@ -26,10 +26,11 @@ logger = logging.get_logger(__name__)
 
 _RANK_BATCH_SIZE = 15
 _ITEMS_PER_EVENT_IN_PROMPT = 5
-# When a batch has this many events that are as good as thrown away, they alone are
-# asked about again, in parts of this size, and those answers are believed. A title that
-# has the others thrown away and scores itself high is then not among them. One that
-# scores itself low too reaches two others, which it could do without being noticed.
+# When a batch has this many events that are as good as thrown away, or most of it is
+# below what any reader gets, they alone are asked about again, in parts of this size,
+# and those answers are believed. A title that has the others thrown away and scores
+# itself high is then not among them. One that scores itself low too reaches two others,
+# which it could do without being noticed.
 _SMALL_BATCH_SIZE = 3
 # The parts of the instructions that do not depend on whom the events are ranked for.
 SCALE_RULE = (
@@ -108,10 +109,11 @@ def _describe_event(event: EventWithItems, sources: Mapping[str, Source]) -> str
     for item in event.items[:_ITEMS_PER_EVENT_IN_PROMPT]:
         source = sources[item.source_id].name if item.source_id in sources else None
         author = "" if item.author is None else f", {item.author}"
+        by = _untrusted.fence(author, limit=_untrusted.NAME_LIMIT)
 
         lines.append(
             f"  - [{item.kind}] {_untrusted.fence(item.title)} "
-            f"({source or item.source_id}{_untrusted.fence(author)})"
+            f"({source or item.source_id}{by})"
         )
 
     return "\n".join(lines)
@@ -183,8 +185,17 @@ def _heuristic_topics(text: str) -> tuple[Topic, ...]:
 def _doubtful(
     events: Sequence[EventWithItems], scores: Mapping[str, Judgement]
 ) -> list[EventWithItems]:
-    """One title in a batch can tell the model to score others zero. They can also be
+    """One title in a batch can tell the model to score the others low. They can also be
     papers that deserve no better, so these events are only asked about again."""
+
+    unwanted = [
+        event
+        for event in events
+        if scores[event.id].relevance < settings.MIN_READER_RELEVANCE
+    ]
+
+    if len(unwanted) >= _SMALL_BATCH_SIZE and len(unwanted) * 2 > len(events):
+        return unwanted
 
     worthless = [
         event
@@ -248,11 +259,29 @@ def _signature(event: EventWithItems, rubric: Rubric) -> str:
     return hashlib.sha256(material.encode()).hexdigest()[:_SIGNATURE_LENGTH]
 
 
+class DoubtBudget:
+    """How many low scores the stage may still ask about again. The events come here in
+    parts, and the limit is for all of them."""
+
+    __slots__ = ("_left",)
+
+    def __init__(self) -> None:
+        self._left = settings.RANK_DOUBTED_PER_STAGE
+
+    def take(self, events: Sequence[EventWithItems]) -> Sequence[EventWithItems]:
+        taken = events[: self._left]
+        self._left -= len(taken)
+
+        return taken
+
+
 async def judge(
     ctx: StageContext,
     rubric: Rubric,
     events: Sequence[EventWithItems],
     sources: Mapping[str, Source],
+    *,
+    budget: DoubtBudget,
 ) -> dict[str, Judgement]:
     """Reuses stored scores for unchanged events and scores the rest in concurrent
     batches; only scores that came from the model are stored."""
@@ -291,8 +320,18 @@ async def judge(
 
     batches = await score_all(pending, size=_RANK_BATCH_SIZE)
     doubtful = [event for batch in batches for event in _doubtful(batch, scores)]
+    first = {event.id: scores[event.id] for event in doubtful}
     # NOTE: These answers replace the first and are not doubted, so this ends here.
-    await score_all(doubtful, size=_SMALL_BATCH_SIZE)
+    asked_again = budget.take(doubtful)
+    await score_all(asked_again, size=_SMALL_BATCH_SIZE)
+
+    # Without a second answer the first one counts. It is not kept, because a title that
+    # gives orders to the model would have it kept for good.
+    unsettled = {event.id for event in doubtful[len(asked_again) :]} | {
+        id_ for id_ in first if not scores[id_].from_model
+    }
+
+    scores.update({id_: first[id_] for id_ in unsettled})
 
     await ctx.events.save_scores(
         {
@@ -303,7 +342,7 @@ async def judge(
                 signature=signatures[event.id],
             )
             for event in pending
-            if scores[event.id].from_model
+            if scores[event.id].from_model and event.id not in unsettled
         }
     )
 
@@ -312,7 +351,8 @@ async def judge(
         extra={
             "events": len(events),
             "reused": len(events) - len(pending),
-            "asked_again": len(doubtful),
+            "doubted": len(doubtful),
+            "unsettled": len(unsettled),
         },
     )
 
@@ -341,21 +381,13 @@ def topics_in_field(
 async def load_threads(
     ctx: StageContext, events: Sequence[EventWithItems]
 ) -> dict[str, Thread]:
-    threads: dict[str, Thread] = {}
+    wanted = {event.thread_id for event in events if event.thread_id is not None}
+    threads = await ctx.threads.find_many(sorted(wanted))
 
-    for thread_id in {
-        event.thread_id for event in events if event.thread_id is not None
-    }:
-        found = await ctx.threads.find_by_id(thread_id)
-
-        if is_error(found):
-            logger.warning(
-                "Event refers to a missing thread.", extra={"thread_id": thread_id}
-            )
-
-            continue
-
-        threads[thread_id] = found
+    for thread_id in sorted(wanted - threads.keys()):
+        logger.warning(
+            "Event refers to a missing thread.", extra={"thread_id": thread_id}
+        )
 
     return threads
 
@@ -363,15 +395,4 @@ async def load_threads(
 async def centroid_vectors(
     ctx: StageContext, events: Sequence[RankedEvent]
 ) -> dict[str, Vector]:
-    vectors: dict[str, Vector] = {}
-
-    for event in events:
-        if event.centroid_item_id is None:
-            continue
-
-        vector = await ctx.items.find_embedding(event.centroid_item_id)
-
-        if vector is not None:
-            vectors[event.id] = vector
-
-    return vectors
+    return await ctx.events.centroid_vectors([event.id for event in events])

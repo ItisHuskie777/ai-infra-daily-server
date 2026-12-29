@@ -24,6 +24,7 @@ from app.result import is_error
 logger = logging.get_logger(__name__)
 
 _BUSY_SECONDS = 5.0
+_HOLD_SECONDS = 60.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -36,11 +37,9 @@ class BuiltDigest:
 
 @dataclass(frozen=True, slots=True)
 class Addressed:
-    """A message and the delivery it is for: None when the account has gone since."""
-
     message: EmailMessage
-    delivery_id: str | None
-    due_at: datetime | None
+    delivery_id: str
+    due_at: datetime
 
 
 @dataclass(frozen=True, slots=True)
@@ -51,6 +50,10 @@ class OpenBatch:
     addressed: tuple[Addressed, ...]
     # The provider may have accepted it on an earlier attempt.
     is_repeat: bool
+    # A reader of the first attempt has left since and is no longer in it.
+    is_reduced: bool = False
+    # Why nothing is left to send, when nothing is.
+    problem: str = "gone"
 
     @property
     def messages(self) -> tuple[EmailMessage, ...]:
@@ -291,22 +294,104 @@ def _addressed(
     )
 
 
-def _addressed_as_stored(
-    stored: bytes, members: Sequence[BatchMember]
-) -> tuple[Addressed, ...]:
-    """An address belongs to one user, so it says whose message it is."""
+@dataclass(frozen=True, slots=True)
+class _Standing:
+    """What is true of a stored batch while its rows are locked."""
 
-    by_address = {member.email: member for member in members}
+    is_published: bool
+    # The edition or a story in the batch was taken back.
+    is_withdrawn: bool
+    verdict: _Verdict
 
-    return tuple(
-        Addressed(
-            message=message,
-            delivery_id=None if member is None else member.id,
-            due_at=None if member is None else member.due_at,
-        )
-        for message in payload.unpack(stored)
-        for member in (by_address.get(message.to),)
+
+async def _lock_and_judge(
+    ctx: DeliveryContext,
+    batch: SendBatch,
+    members: Sequence[BatchMember],
+    *,
+    now: datetime,
+) -> _Standing | None:
+    """Within the transaction of the caller. The order of the locks is that of every
+    other step: edition, readers, batch. None when the batch is no longer held."""
+
+    edition_id = members[0].pins.edition_id
+    is_published = await ctx.editions.lock_published(edition_id)
+    unpublished = await ctx.editions.unpublished_events(edition_id)
+
+    verdict = await _judge(
+        ctx,
+        {member.user_id: member.email for member in members if member.email},
+        now=now,
+        batch_id=batch.id,
     )
+
+    if not await ctx.batches.lock(batch):
+        return None
+
+    return _Standing(
+        is_published=is_published,
+        is_withdrawn=not is_published or _holds_any(members, unpublished),
+        verdict=verdict,
+    )
+
+
+async def _still_wanted(
+    ctx: DeliveryContext,
+    batch: SendBatch,
+    members: Sequence[BatchMember],
+    *,
+    now: datetime,
+) -> list[BatchMember] | None:
+    """The members of a batch that may have been accepted who would still get it: none
+    when its edition was revoked or a story in it withdrawn. None when the batch has to
+    wait, or is no longer held. An operator's change comes before this or sees that the
+    request was made."""
+
+    if len(members) == 0:
+        return []
+
+    async with ctx.database.atomic():
+        standing = await _lock_and_judge(ctx, batch, members, now=now)
+
+        if standing is None:
+            return None
+
+        if not standing.is_published and await ctx.batches.waits_for_a_hold(batch):
+            await ctx.batches.release(batch, delay_seconds=_HOLD_SECONDS)
+
+            return None
+
+        if standing.is_withdrawn:
+            return []
+
+        verdict = standing.verdict
+
+        if _is_any_busy(members, verdict):
+            await ctx.batches.release(batch, delay_seconds=_BUSY_SECONDS)
+
+            return None
+
+    # Another digest since then would be the fault of this service, not their wish.
+    return [
+        member
+        for member in members
+        if member.user_id in verdict.accepted
+        or verdict.refused.get(member.user_id) == "too_soon"
+    ]
+
+
+def _holds_any(members: Sequence[BatchMember], unpublished: frozenset[str]) -> bool:
+    return any(
+        event_id in unpublished
+        for member in members
+        for event_id, _ in build.placed_events(member.pins.placements_json)
+    )
+
+
+def _is_any_busy(members: Sequence[BatchMember], verdict: _Verdict) -> bool:
+    known = verdict.accepted | verdict.refused.keys()
+
+    return any(member.user_id not in known for member in members if member.email)
 
 
 async def _start_pending(
@@ -321,39 +406,20 @@ async def _start_pending(
     and edition are looked at again as for a new batch."""
 
     async with ctx.database.atomic():
-        edition_id = members[0].pins.edition_id
-        is_published = await ctx.editions.lock_published(edition_id)
-        unpublished = await ctx.editions.unpublished_events(edition_id)
+        standing = await _lock_and_judge(ctx, batch, members, now=now)
 
-        verdict = await _judge(
-            ctx,
-            {
-                member.user_id: member.email
-                for member in members
-                if member.email is not None
-            },
-            now=now,
-            batch_id=batch.id,
-        )
-
-        if not await ctx.batches.lock(batch):
+        if standing is None:
             return None
 
-        is_withdrawn = not is_published or any(
-            event_id in unpublished
-            for member in members
-            for event_id, _ in build.placed_events(member.pins.placements_json)
-        )
-
-        if is_withdrawn:
+        if standing.is_withdrawn:
             await ctx.deliveries.leave_batch(batch.id, delay_seconds=0, keep_pins=False)
             await ctx.batches.finish(batch, state="dissolved", error="edition")
 
             return None
 
-        known = verdict.accepted | verdict.refused.keys()
+        verdict = standing.verdict
 
-        if any(member.user_id not in known for member in members if member.email):
+        if _is_any_busy(members, verdict):
             await ctx.batches.release(batch, delay_seconds=_BUSY_SECONDS)
 
             return None
@@ -389,46 +455,81 @@ async def _start_pending(
     )
 
 
-async def reopen(
+async def _repeat(
     ctx: DeliveryContext, batch: SendBatch, editions: Editions, *, now: datetime
 ) -> OpenBatch | None:
-    """A claimed batch, ready to be asked for. One that may have been accepted is
-    repeated as it was, whatever has happened to its readers or its edition: under the
-    same key the provider answers what it answered then."""
+    """A batch that may have been accepted, as it was, whatever is deployed since, but
+    without the readers who have left. The key keeps that safe: if the first attempt
+    was accepted, the provider answers other bytes with a conflict and sends nothing;
+    if it was not, these messages are the first."""
 
     members = await ctx.deliveries.members(batch.id)
+    wanted = await _still_wanted(ctx, batch, members, now=now)
 
-    if batch.payload is not None:
+    if wanted is None:
+        return None
+
+    if len(wanted) == 0:
         return OpenBatch(
-            batch=batch,
-            addressed=_addressed_as_stored(batch.payload, members),
-            is_repeat=True,
+            batch=batch, addressed=(), is_repeat=True, problem="withdrawn_or_left"
         )
 
-    edition = (
-        await editions.get(members[0].pins.edition_id) if len(members) > 0 else None
-    )
+    if batch.payload is not None:
+        by_address = {member.email: member for member in wanted}
+        messages = await asyncio.to_thread(payload.unpack, batch.payload)
+
+        return OpenBatch(
+            batch=batch,
+            addressed=tuple(
+                Addressed(message=message, delivery_id=member.id, due_at=member.due_at)
+                for message in messages
+                for member in (by_address.get(message.to),)
+                if member is not None
+            ),
+            is_repeat=True,
+            is_reduced=any(message.to not in by_address for message in messages),
+        )
+
+    edition = await editions.get(wanted[0].pins.edition_id)
 
     if edition is None:
-        return OpenBatch(batch=batch, addressed=(), is_repeat=batch.state == "sending")
+        return OpenBatch(batch=batch, addressed=(), is_repeat=True)
 
-    digests = await asyncio.to_thread(_render_members, ctx, members, edition)
+    digests = await asyncio.to_thread(_render_members, ctx, wanted, edition)
+    is_reduced = len(wanted) < len(members)
+    sha256 = build.batch_sha256([digests[member.id] for member in wanted])
 
-    if batch.state == "pending":
-        return await _start_pending(ctx, batch, members, digests, now=now)
-
-    sha256 = build.batch_sha256(
-        [digests[member.id] for member in members if member.id in digests]
-    )
-
-    if sha256 != batch.payload_sha256:
-        # The key keeps this safe. If the first attempt was accepted, the provider
-        # answers with a conflict; if it was not, these messages are the first.
+    if sha256 != batch.payload_sha256 and not is_reduced:
         logger.warning(
             "A batch is not rendered as it was the first time.",
             extra={"batch_id": batch.id, "attempts": batch.attempts},
         )
 
     return OpenBatch(
-        batch=batch, addressed=_addressed(members, digests), is_repeat=True
+        batch=batch,
+        addressed=_addressed(wanted, digests),
+        is_repeat=True,
+        is_reduced=is_reduced,
     )
+
+
+async def reopen(
+    ctx: DeliveryContext, batch: SendBatch, editions: Editions, *, now: datetime
+) -> OpenBatch | None:
+    """A claimed batch, ready to be asked for."""
+
+    if batch.state == "sending":
+        return await _repeat(ctx, batch, editions, now=now)
+
+    members = await ctx.deliveries.members(batch.id)
+
+    edition = (
+        await editions.get(members[0].pins.edition_id) if len(members) > 0 else None
+    )
+
+    if edition is None:
+        return OpenBatch(batch=batch, addressed=(), is_repeat=False)
+
+    digests = await asyncio.to_thread(_render_members, ctx, members, edition)
+
+    return await _start_pending(ctx, batch, members, digests, now=now)

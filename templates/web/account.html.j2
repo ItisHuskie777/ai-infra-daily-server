@@ -1,52 +1,64 @@
 {% extends "base.html.j2" %}
+{% block style %}
+.mails { margin: 0; padding: 0; list-style: none; }
+.mails li { padding: 0.6rem 0; border-top: 1px solid var(--rule); }
+.mails li:first-child { border-top: 0; padding-top: 0; }
+.mails b { font-weight: 400; }
+.mails span { display: block; color: var(--soft); font-size: 0.9375rem; }
+.sure { display: flex; gap: 0.7rem; margin: 0 0 1rem; }
+.sure input { flex: none; margin-top: 0.15rem; }
+.sure label { font-weight: 400; }
+{% endblock %}
 {% block content %}
 {% if error %}
 <p class="error" role="alert">{{ error }}</p>
 {% endif %}
-<p>You are logged in as <strong>{{ email }}</strong>.</p>
+<p>{{ said.logged_in_as }} <strong>{{ email }}</strong></p>
+<section class="part"><h2>{{ said.daily_email }}</h2>
+<div>
 {% if is_subscribed %}
-<p>You receive the daily email.</p>
+<p>{{ said.is_on.format(hour=hour, zone=zone) }} <a href="/preferences">{{ said.change_hour }}</a></p>
 <form method="post" action="/account">
 <input type="hidden" name="csrf" value="{{ csrf }}">
 <input type="hidden" name="action" value="unsubscribe">
-<button type="submit">Stop the daily email</button>
+<button type="submit" class="quiet">{{ said.stop }}</button>
 </form>
 {% else %}
-<p>You do not receive the daily email. To start it again, <a href="/">sign up</a> with the same address.</p>
+<p>{{ said.provider_is_off if provider_url else said.is_off }}</p>
+<p><a href="{{ provider_url or "/" }}">{{ said.provider_start_again if provider_url else said.start_again }}</a></p>
 {% endif %}
-<h2>Last emails</h2>
+</div></section>
+<section class="part"><h2>{{ said.last_emails }}</h2>
 {% if deliveries %}
-<table>
-<thead><tr><th scope="col">Date</th><th scope="col">State</th><th scope="col">Subject</th></tr></thead>
-<tbody>
+<ul class="mails">
 {% for delivery in deliveries %}
-<tr><td>{{ delivery.local_date }}</td><td>{{ delivery.state }}</td><td>{{ delivery.subject or "" }}</td></tr>
+<li>{% if language != "en" and delivery.headline.isascii() %}<b lang="en">{{ delivery.headline }}</b>{% else %}{{ delivery.headline }}{% endif %}<span>{{ delivery.day }}{% if delivery.note %} &middot; {{ delivery.note }}{% endif %}</span></li>
 {% endfor %}
-</tbody>
-</table>
+</ul>
+{% elif is_subscribed %}
+<p>{{ said.first_email.format(hour=hour, zone=zone) }}</p>
 {% else %}
-<p>There are none yet.</p>
+<p>{{ said.no_emails }}</p>
 {% endif %}
-<h2>Your data</h2>
+</section>
+<section class="part"><h2>{{ said.log_out }}</h2>
+<div class="actions">
+<form method="post" action="/logout"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="quiet">{{ said.log_out_here }}</button></form>
+<form method="post" action="/logout-all"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="quiet">{{ said.log_out_everywhere }}</button></form>
+</div></section>
+<section class="part"><h2>{{ said.your_data }}</h2>
+<div>
 {% if is_recent %}
-<p><a href="/api/me/export">Download everything stored about you</a> as a JSON file.</p>
-<h2>Delete the account</h2>
+<p><a href="/api/me/export">{{ said.download }}</a></p>
 <form method="post" action="/account">
 <input type="hidden" name="csrf" value="{{ csrf }}">
 <input type="hidden" name="action" value="delete">
-<p><input type="checkbox" id="sure" name="sure" value="yes" required> <label class="inline" for="sure">Delete my account and everything stored about me. This cannot be undone.</label></p>
-<button type="submit" class="danger">Delete the account</button>
+<p class="sure"><input type="checkbox" id="sure" name="sure" value="yes" required> <label for="sure">{{ said.delete_sure }}</label></p>
+<button type="submit" class="danger">{{ said.delete }}</button>
 </form>
 {% else %}
-<p>To download your data or to delete the account, <a href="/login">log in again</a>. Both need a login of the last 15 minutes.</p>
+<p>{{ said.needs_login }}</p>
+<p><a href="{{ login_url }}">{{ said.log_in_again }}</a></p>
 {% endif %}
-<h2>Log out</h2>
-<form method="post" action="/logout">
-<input type="hidden" name="csrf" value="{{ csrf }}">
-<button type="submit">Log out</button>
-</form>
-<form method="post" action="/logout-all">
-<input type="hidden" name="csrf" value="{{ csrf }}">
-<button type="submit">Log out on every device</button>
-</form>
+</div></section>
 {% endblock %}

@@ -13,8 +13,14 @@ from app.metrics import Gauge
 from app.metrics import Histogram
 
 FROZEN = {
+    "aid_ready": set(),
+    "aid_odd_sources": {"state"},
+    "aid_last_enqueue_timestamp_seconds": set(),
+    "aid_database_failover_unsafe": set(),
+    "aid_database_commits_hang": set(),
     "aid_http_requests_total": {"route", "method", "status"},
     "aid_http_request_seconds": {"route"},
+    "aid_oidc_logins_total": {"outcome"},
     "aid_content_runs_total": {"outcome"},
     "aid_content_stage_seconds": {"stage"},
     "aid_edition_age_seconds": set(),
@@ -37,6 +43,8 @@ FROZEN = {
     "aid_db_pool_in_use": set(),
     "aid_db_pool_size": set(),
     "aid_flag": {"name"},
+    "aid_mail_unwelcome_level": {"mail", "event"},
+    "aid_account_mail_limited_total": {"budget"},
     "aid_lease_lost_total": {"name"},
     "aid_last_tick_timestamp_seconds": set(),
     "aid_last_content_success_timestamp_seconds": set(),

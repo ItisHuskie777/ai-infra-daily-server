@@ -61,14 +61,15 @@ jobs:
         run: |
           set -o pipefail
 
-          for overlay in deploy/k8s/overlays/*/app deploy/k8s/overlays/*/migrate; do
+          for overlay in deploy/k8s/overlays/*/app deploy/k8s/overlays/*/check deploy/k8s/overlays/*/migrate; do
             echo "$overlay"
             kustomize build "$overlay" \
               | kubeconform -strict -summary -kubernetes-version "$KUBERNETES_VERSION"
           done
 
           kubeconform -strict -summary -kubernetes-version "$KUBERNETES_VERSION" \
-            deploy/k8s/secrets.example.yaml
+            deploy/k8s/secrets.example.yaml deploy/k8s/sql/pod.yaml \
+            deploy/k8s/components/single-sign-on/networkpolicy.yaml
 
       # The variables have no default, so each gets a value that means nothing.
       - name: Compose file
@@ -87,7 +88,7 @@ jobs:
       - name: Dockerfile and shell scripts
         run: |
           hadolint deploy/Dockerfile
-          shellcheck deploy/every.sh deploy/postgres/roles.sh
+          shellcheck deploy/every.sh deploy/k8s/wait-for-job.sh deploy/postgres/roles.sh
 
   runtime-image:
     name: runtime image
@@ -172,9 +173,13 @@ jobs:
     timeout-minutes: 15
     env:
       AID_MIGRATOR_PASSWORD: test-migrator
+      AID_API_PASSWORD: test-api
       AID_APP_PASSWORD: test-app
+      AID_OPERATOR_PASSWORD: test-operator
       AID_CONTENT_PASSWORD: test-content
       AID_MAINTAIN_PASSWORD: test-maintain
+      AID_READONLY_PASSWORD: test-readonly
+      AID_DEPARTURES_PASSWORD: test-departures
     services:
       postgres:
         image: postgres:16.16@sha256:8c56a5f8982cf54400049fdfa1887ac6c3894f9a3c2e1c96646a69a7b9751084
@@ -212,4 +217,5 @@ jobs:
         run: >
           uv run python -m scripts.smoke_test
           --migrator-url "postgresql://aid_migrator:$AID_MIGRATOR_PASSWORD@127.0.0.1:5432/aid"
+          --api-url "postgresql://aid_api:$AID_API_PASSWORD@127.0.0.1:5432/aid"
           --app-url "postgresql://aid_app:$AID_APP_PASSWORD@127.0.0.1:5432/aid"

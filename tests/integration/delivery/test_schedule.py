@@ -7,7 +7,11 @@ from datetime import timedelta
 import pytest
 
 from app import settings
+from app.adapters.email import BatchFailure
+from app.adapters.email import EmailError
 from app.delivery.enqueue import Enqueuer
+from app.repositories import EditionControl
+from app.repositories.system_flags import SystemFlag
 from app.timestamps import to_iso
 from tests.fakes.delivery import DATE
 from tests.fakes.delivery import MORNING
@@ -38,6 +42,34 @@ async def _dates(world: DeliveryWorld, user: str) -> list[tuple[str, str]]:
     )
 
     return [(str(row["local_date"]), str(row["due_at"])[:16]) for row in rows]
+
+
+async def _set_least_hold(world: DeliveryWorld, *, minutes: int) -> None:
+    await world.database.execute(
+        "UPDATE edition_rules SET min_hold_seconds = ?", (minutes * 60,)
+    )
+
+
+async def _digest_in_state(world: DeliveryWorld, state: str, *, hours: float) -> None:
+    """One digest for ann at eight, and the time so many hours later."""
+
+    await world.add_user("ann")
+    await world.add_edition()
+
+    if state != "sent":
+        world.email.batches.script(BatchFailure(error=EmailError.TIMEOUT))
+
+    await world.morning()
+
+    # As if no worker had come to ask again.
+    await world.database.execute(
+        "UPDATE send_batches SET available_at = ?",
+        (to_iso(MORNING + timedelta(hours=5)),),
+    )
+
+    await world.advance(hours=hours)
+    await world.deliver()
+    assert (await world.delivery("ann"))["state"] == state
 
 
 class TestDue:
@@ -110,6 +142,39 @@ class TestDue:
         assert made == 0
         assert await world.states() == {f"ann:{DATE}": "queued"}
         assert world.recipients == []
+
+
+class TestTurns:
+    async def test_a_digest_that_was_put_off_keeps_its_turn(
+        self, world: DeliveryWorld
+    ) -> None:
+        """With everybody else before it, it would be the last of the morning."""
+
+        await world.add_user("later", jitter=3)
+        await world.add_user("ann")
+        await world.enqueue()
+        await world.set_time(MORNING + timedelta(minutes=3))
+        await world.enqueue()
+
+        await world.database.execute(
+            "UPDATE deliveries SET available_at = ? WHERE user_id = 'ann'",
+            (to_iso(MORNING + timedelta(minutes=4)),),
+        )
+
+        await world.advance(minutes=2)
+        now = await world.database.now()
+
+        (first,) = await world.context().deliveries.claim(
+            "worker",
+            limit=1,
+            seconds=180,
+            max_attempts=5,
+            regular_due_by=now,
+            canary_due_by=now,
+            canary_bound="",
+        )
+
+        assert first.user_id == "ann"
 
 
 class TestOneDigestADay:
@@ -215,6 +280,64 @@ class TestOneDigestADay:
         assert world.recipients == ["ann"]
         assert sorted((await world.states()).values()) == ["cancelled", "sent"]
 
+    @pytest.mark.parametrize(
+        ("state", "hours"), [("sent", 2.5), ("sending", 2.5), ("unknown", 7)]
+    )
+    async def test_a_digest_that_may_have_arrived_keeps_the_next_date_away(
+        self, world: DeliveryWorld, state: str, hours: float
+    ) -> None:
+        """Midnight on Kiritimati is at 10:00 UTC, two hours after ann's digest."""
+
+        await _digest_in_state(world, state, hours=hours)
+
+        await world.database.execute(
+            "UPDATE users SET timezone = 'Pacific/Kiritimati', delivery_hour = 0"
+        )
+
+        made = await world.enqueue()
+
+        assert made == 0
+        assert await world.states() == {f"ann:{DATE}": state}
+
+    async def test_the_next_date_comes_when_the_gap_is_over(
+        self, world: DeliveryWorld
+    ) -> None:
+        """Noon on Kiritimati is at 22:00 UTC, 14 hours after ann's digest."""
+
+        await _digest_in_state(world, "sent", hours=14)
+
+        await world.database.execute(
+            "UPDATE users SET timezone = 'Pacific/Kiritimati', delivery_hour = 12"
+        )
+
+        assert await world.enqueue() == 1
+
+    @pytest.mark.parametrize(
+        ("state", "hours"), [("sent", 2.5), ("sending", 2.5), ("unknown", 7)]
+    )
+    async def test_a_second_digest_is_not_sent_after_one_that_may_have_arrived(
+        self, world: DeliveryWorld, state: str, hours: float
+    ) -> None:
+        """It was queued by a worker that had read the other timezone."""
+
+        await _digest_in_state(world, state, hours=hours)
+        now = to_iso(await world.database.now())
+        later = to_iso(await world.database.now() + timedelta(hours=6))
+        await world.add_edition("next", first=100)
+
+        await world.database.execute(
+            "INSERT INTO deliveries (id, user_id, local_date, state, due_at, "
+            "expires_at, available_at, created_at) "
+            "VALUES ('ann:2026-12-08', 'ann', '2026-12-08', 'queued', ?, ?, ?, ?)",
+            (now, later, now, now),
+        )
+
+        await world.deliver()
+
+        second = await world.delivery("ann", "2026-12-08")
+        assert (second["state"], second["error"]) == ("cancelled", "too_soon")
+        assert len(world.email.batches.attempts) == 1
+
 
 class TestCanaries:
     async def test_the_canary_group_leads_and_gets_the_edition_that_is_on_hold(
@@ -299,6 +422,63 @@ class TestStaleEdition:
         await world.deliver()
 
         assert (await world.delivery("ann"))["edition_id"] == "new"
+
+    @pytest.mark.parametrize(
+        ("least", "minutes", "edition_id"),
+        [
+            (0, 9, None),
+            (0, 11, "late"),
+            (20, 19, None),
+            (20, 21, "late"),
+            (30, 29, None),
+        ],
+    )
+    async def test_a_late_edition_is_held_for_a_shorter_time(
+        self, world: DeliveryWorld, least: int, minutes: int, edition_id: str | None
+    ) -> None:
+        """The other one is stale, so the readers wait already. What the operators set
+        as the least still holds."""
+
+        await _set_least_hold(world, minutes=least)
+        await world.add_user("ann")
+        await world.add_edition("yesterday", age=timedelta(hours=8), first=50)
+        await world.add_edition("late", age=timedelta(minutes=minutes))
+
+        await world.morning()
+
+        assert (await world.delivery("ann"))["edition_id"] == edition_id
+
+    @pytest.mark.parametrize("action", ["hold", "pause"])
+    async def test_an_operator_can_keep_a_late_edition_back(
+        self, world: DeliveryWorld, action: str
+    ) -> None:
+        await _set_least_hold(world, minutes=0)
+        await world.add_user("ann")
+        await world.add_edition("late", age=timedelta(minutes=11))
+
+        async with world.database.atomic():
+            if action == "hold":
+                await EditionControl(world.database).hold("late")
+            else:
+                await world.context().flags.change(
+                    SystemFlag.PUBLISH_PAUSED, is_set=True, actor="operator"
+                )
+
+        await world.morning()
+
+        assert world.recipients == []
+
+    async def test_a_hold_is_not_shortened_while_there_is_a_fresh_edition(
+        self, world: DeliveryWorld
+    ) -> None:
+        await _set_least_hold(world, minutes=0)
+        await world.add_user("ann")
+        await world.add_edition("today", age=timedelta(hours=2), first=50)
+        await world.add_edition("next", age=timedelta(minutes=11))
+
+        await world.morning()
+
+        assert (await world.delivery("ann"))["edition_id"] == "today"
 
     async def test_an_edition_that_is_too_old_is_never_sent(
         self, world: DeliveryWorld

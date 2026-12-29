@@ -13,11 +13,10 @@ from app.delivery import build
 from app.delivery import editions
 from app.edition_signals import EntrySignals
 from app.models import DigestSection
-from app.models import FeedbackSignal
+from app.models import EntryView
 from app.models import ItemKind
 from app.models import Language
 from app.models import Topic
-from app.pipeline import render
 from app.repositories.edition_reader import EditionHead
 from app.repositories.edition_reader import StoredEdition
 from app.repositories.edition_reader import StoredEntry
@@ -43,14 +42,12 @@ def _edition(chance: random.Random) -> StoredEdition:
             for number in range(chance.randint(1, 8))
         }
 
-        fragment = render.render_entry_fragment(
-            render.EntryContent(
-                headline=f"Headline {index} about a release that people talk about",
-                summary=_SENTENCE * 4,
-                language=Language.EN,
-                url=f"https://news.example.org/articles/2026/12/{index}",
-                feedback=(FeedbackSignal.MORE_LIKE_THIS, FeedbackSignal.LESS_LIKE_THIS),
-            )
+        view = EntryView(
+            title=f"Headline {index} about a release that people talk about",
+            summary=_SENTENCE * 4,
+            language=Language.EN,
+            url=f"https://news.example.org/articles/2026/12/{index}",
+            domain="news.example.org",
         )
 
         signals = EntrySignals(
@@ -73,10 +70,8 @@ def _edition(chance: random.Random) -> StoredEdition:
                 topics_json=f'["{chance.choice(topics)}","{chance.choice(topics)}"]',
                 item_ids_json=str(sorted(kinds)).replace("'", '"'),
                 signals_json=signals.model_dump_json(),
-                html_fragment=fragment.html,
-                text_fragment=fragment.text,
+                view_json=view.model_dump_json(),
                 title_key=f"headline{index}",
-                headline=f"Headline {index}",
             )
         )
 

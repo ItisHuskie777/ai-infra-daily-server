@@ -9,4 +9,3 @@ from . import serve
 from ._common import CONFIGURATION
 from ._common import FAILED
 from ._common import OK
-from ._common import USAGE

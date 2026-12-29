@@ -5,18 +5,18 @@ over all of them, which for thousands of small products costs several times the 
 must hold the library to one thread while it runs and give the limit back after.
 
 The number of threads cannot be seen in the stage's output, so the test reads it
-from inside the stage: the clock here notes the library's limit whenever the service
-asks for the time, which clustering does once at its start and once per new event."""
+from inside the stage: it notes the library's limit when the stage asks for the
+age of the events, which is before the products, and when it stores new ones, after."""
 
-import dataclasses
+from collections.abc import Sequence
 from datetime import datetime
-from typing import override
 
 import pytest
 import threadpoolctl
 
-from app.adapters.clock import ImplementsClock
+from app.models import Event
 from app.pipeline import cluster
+from app.repositories.events import EventRepository
 from tests.fakes.adapters import make_item
 from tests.fakes.database import InjectedFault
 from tests.fakes.embeddings import unit
@@ -35,26 +35,27 @@ def _linear_algebra_threads() -> list[int]:
     ]
 
 
-class _SamplingClock(ImplementsClock):
-    __slots__ = ("_inner", "seen")
-
-    def __init__(self, inner: ImplementsClock) -> None:
-        self._inner = inner
-        self.seen: list[int] = []
-
-    @override
-    def now(self) -> datetime:
-        self.seen.extend(_linear_algebra_threads())
-
-        return self._inner.now()
-
-
 @pytest.mark.requirement("QA1")
 async def test_clustering_holds_the_linear_algebra_library_to_one_thread(
-    world: World,
+    world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    clock = _SamplingClock(world.clock)
-    ctx = dataclasses.replace(world.ctx, clock=clock)
+    seen: list[int] = []
+    create = EventRepository.create
+    creation_times = EventRepository.creation_times
+
+    async def sampling(self: EventRepository, event: Event) -> None:
+        seen.extend(_linear_algebra_threads())
+        await create(self, event)
+
+    async def sampling_before(
+        self: EventRepository, event_ids: Sequence[str]
+    ) -> dict[str, datetime]:
+        seen.extend(_linear_algebra_threads())
+
+        return await creation_times(self, event_ids)
+
+    monkeypatch.setattr(EventRepository, "create", sampling)
+    monkeypatch.setattr(EventRepository, "creation_times", sampling_before)
 
     items = [
         make_item("alpha", f"post-{index}", published_at=world.clock.now())
@@ -68,12 +69,12 @@ async def test_clustering_holds_the_linear_algebra_library_to_one_thread(
         # would pass whatever the stage did.
         assert _linear_algebra_threads() == [_THREADS_OUTSIDE]
 
-        await cluster.cluster_recent_items(ctx)
+        await cluster.cluster_recent_items(world.ctx)
         after = _linear_algebra_threads()
 
     assert len(await partition(world)) == 3
-    assert len(clock.seen) >= 4
-    assert set(clock.seen) == {1}
+    # Two samples are from before the products, and one is from each new event.
+    assert seen == [1] * 5
     assert after == [_THREADS_OUTSIDE]
 
 

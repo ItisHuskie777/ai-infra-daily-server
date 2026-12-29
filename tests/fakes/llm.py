@@ -17,6 +17,7 @@ SCORE_SHEET = "_ScoreSheet"
 GROUPS = "_Groups"
 SUMMARY = "_ModelSummary"
 VERDICT = "_Verdict"
+TURNS = "_Turns"
 
 
 def score_every_event(
@@ -69,6 +70,7 @@ class ScriptedLlm(ImplementsLlm):
                 {"title": "A scripted headline", "summary": "Someone did something."}
             ),
             VERDICT: always({}),
+            TURNS: always({}),
         }
 
     def on(self, schema_name: str, handler: Handler) -> None:

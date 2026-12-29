@@ -12,10 +12,17 @@ from app.adapters.llm import LlmError
 from app.models import DigestEventPlacement
 from app.models import ItemKind
 from app.models import Language
+from app.models import RssConfig
+from app.models import Source
+from app.models import SourceCategory
 from app.models import SourceItem
+from app.pipeline import _untrusted
 from app.pipeline import originals
+from app.result import is_error
+from app.sources import identity
 from app.sources import normalise
 from tests.fakes.adapters import make_item
+from tests.fakes.http import response
 from tests.fakes.llm import VERDICT
 from tests.fakes.llm import always
 from tests.fakes.world import World
@@ -135,8 +142,8 @@ class TestOriginalFound:
         traced = await _attach(world, [placement])
 
         (call,) = world.llm.calls_for(VERDICT)
-        assert f"[0] {other_url}\n" in call.user
-        assert f"[1] {_ORIGINAL_URL}\n" in call.user
+        assert f"[0] {_untrusted.fence(other_url)}\n" in call.user
+        assert f"[1] {_untrusted.fence(_ORIGINAL_URL)}\n" in call.user
         assert traced[0].event.items[0].title == "We release a new model"
 
     async def test_a_translation_of_a_report_is_followed_to_the_announcement(
@@ -178,6 +185,103 @@ class TestOriginalFound:
         assert traced[0].item_ids[0] == normalise.item_id_for(report_url)
         # The report links nothing, so no second question is asked.
         assert len(world.llm.calls_for(VERDICT)) == 1
+
+
+class TestRedirect:
+    async def test_the_original_has_the_address_it_was_read_at(
+        self, world: World
+    ) -> None:
+        """A link at the site of a vendor can lead to the words of anybody."""
+
+        link = "https://vendor.example.org/redirect?to=elsewhere"
+        placement = await _zh_placement(world, 1)
+        world.http.serve(_article_url(placement), _zh_page(link))
+        world.http.serve(link, response(_ORIGINAL_URL, _ORIGINAL_PAGE))
+        world.llm.on(VERDICT, always({"original": 0}))
+
+        traced = await _attach(world, [placement])
+
+        lead = traced[0].event.items[0]
+        assert (lead.url, lead.canonical_url) == (_ORIGINAL_URL, _ORIGINAL_URL)
+        (call,) = world.llm.calls_for(VERDICT)
+        assert "vendor.example.org" not in call.user
+
+
+class TestOriginalKnownBefore:
+    """Another source has named the address of the original already."""
+
+    async def _with_known(
+        self, world: World, *, category: SourceCategory, url: str
+    ) -> tuple[SourceItem, DigestEventPlacement, list[DigestEventPlacement]]:
+        source = Source(
+            id="known",
+            name="Known",
+            category=category,
+            language=Language.EN,
+            enabled=True,
+            weight=1.0,
+            config=RssConfig(url=url),
+        )
+
+        await world.ctx.sources.seed([source], now=world.clock.now())
+
+        known = normalise.build_item(
+            source_id="known",
+            origin="known",
+            kind=identity.kind_of(source),
+            url=_ORIGINAL_URL,
+            title="What the known source says",
+            text="Its own text.",
+            published_at=world.clock.now(),
+        )
+
+        assert not is_error(known)
+        await make_event(world, "evt-known", [known])
+        placement = await _zh_placement(world, 1)
+        world.http.serve(_article_url(placement), _zh_page(_ORIGINAL_URL))
+        world.http.serve(_ORIGINAL_URL, _ORIGINAL_PAGE)
+        world.llm.on(VERDICT, always({"original": 0}))
+
+        return known, placement, await _attach(world, [placement])
+
+    async def test_the_item_of_its_publisher_is_the_original(
+        self, world: World
+    ) -> None:
+        known, placement, traced = await self._with_known(
+            world,
+            category=SourceCategory.VENDOR,
+            url="https://lab.example.com/feed",
+        )
+
+        assert traced[0].item_ids == (known.id, *placement.item_ids)
+        assert traced[0].event.items[0].event_id == "evt-known"
+
+    async def test_what_a_stranger_says_of_it_is_not_the_original(
+        self, world: World
+    ) -> None:
+        known, placement, traced = await self._with_known(
+            world,
+            category=SourceCategory.MEDIA,
+            url="https://stranger.example.net/feed",
+        )
+
+        original_id = normalise.item_id_for(_ORIGINAL_URL)
+        assert original_id != known.id
+        assert traced[0].item_ids == (original_id, *placement.item_ids)
+        assert traced[0].event.items[0].title == "We release a new model"
+
+    async def test_an_entry_is_dropped_when_another_carries_the_address(
+        self, world: World
+    ) -> None:
+        _, placement, _ = await self._with_known(
+            world,
+            category=SourceCategory.MEDIA,
+            url="https://stranger.example.net/feed",
+        )
+
+        carrying = await placement_for(world, "evt-known")
+
+        assert await _attach(world, [carrying, placement]) == [carrying]
 
 
 class TestEntryLeftAlone:

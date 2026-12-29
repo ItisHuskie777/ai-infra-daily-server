@@ -6,6 +6,7 @@ from datetime import datetime
 from datetime import timedelta
 
 from app import logging
+from app.adapters import child
 from app.commands import _common
 from app.content import context as content_context
 from app.content import run as content_run
@@ -78,6 +79,7 @@ async def run(args: argparse.Namespace) -> int:
     """SIGTERM cancels the work, and a run that is cancelled records that and gives its
     lease back. That is the normal end of the loop, and an interruption of `--once`."""
 
+    child.adopt_orphans()
     task = asyncio.current_task()
     assert task is not None
     asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, task.cancel)

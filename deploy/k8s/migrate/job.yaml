@@ -48,7 +48,14 @@ spec:
           volumeMounts:
             - name: tmp
               mountPath: /tmp
+            - name: database-ca
+              mountPath: /etc/aid/database-ca
+              readOnly: true
       volumes:
         - name: tmp
           emptyDir:
             sizeLimit: 64Mi
+        # `ca.crt`, which `sslrootcert` in DATABASE_URL names.
+        - name: database-ca
+          configMap:
+            name: aid-database-ca

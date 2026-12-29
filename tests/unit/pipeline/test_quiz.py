@@ -18,7 +18,6 @@ from app.models import Interests
 from app.models import QuizQuestion
 from app.models import Topic
 from app.pipeline import quiz
-from app.pipeline import recommend
 from app.pipeline.quiz import QuizError
 
 pytestmark = pytest.mark.requirement("FR7.2b")
@@ -97,7 +96,6 @@ class TestLengthLadder:
         assert outcome == quiz.QuizOutcome(
             digest_style=expected,
             interests=interests,
-            message=f"The digest edition is now {expected.value}.",
         )
 
 
@@ -108,12 +106,9 @@ class TestTopicAnswers:
     ) -> None:
         outcome = resolve(QuizQuestion.TOPICS, topic.value)
 
-        label = recommend.TOPIC_LABELS[topic].lower()
-
         assert outcome == quiz.QuizOutcome(
             digest_style=DigestStyle.BALANCED,
             interests=Interests(topic_weights={topic: 1.3}),
-            message=f"More on {label} from now on.",
         )
 
     @pytest.mark.parametrize("topic", list(Topic))
@@ -122,12 +117,9 @@ class TestTopicAnswers:
     ) -> None:
         outcome = resolve(QuizQuestion.FEWER_TOPICS, topic.value)
 
-        label = recommend.TOPIC_LABELS[topic].lower()
-
         assert outcome == quiz.QuizOutcome(
             digest_style=DigestStyle.BALANCED,
             interests=Interests(topic_weights={topic: 0.7}),
-            message=f"Less on {label} from now on.",
         )
 
     def test_other_weights_are_kept(self) -> None:
@@ -201,7 +193,6 @@ class TestInvalidAnswers:
         if isinstance(outcome, quiz.QuizOutcome):  # smell: the other half is INVALID
             # One answer changes the style or the interests, never both.
             assert outcome.digest_style is style or outcome.interests == interests
-            assert outcome.message != ""
 
 
 class TestQuizzesForStories:
@@ -235,25 +226,13 @@ class TestQuizzesForStories:
 
         more, fewer = quiz.quizzes_for_stories(stories, date=DAY_FEWER)
 
-        assert [(option.answer, option.label) for option in more.options] == [
-            ("agents", "Agents"),
-            ("models", "Model releases"),
-            ("tooling", "Developer tools"),
-            ("policy", "Safety and policy"),
-        ]
-
-        assert fewer.options == more.options
-        assert more.prompt == "Which of today's topics do you want more of?"
-        assert fewer.prompt == "Which of today's topics do you want less of?"
+        assert more.answers == ("agents", "models", "tooling", "policy")
+        assert fewer.answers == more.answers
 
     def test_the_length_offers_less_same_more(self) -> None:
         (length,) = quiz.quizzes_for_stories([], date=DAY_LENGTH)
 
-        assert [(option.answer, option.label) for option in length.options] == [
-            ("less", "Too long"),
-            ("same", "About right"),
-            ("more", "Too short"),
-        ]
+        assert length.answers == ("less", "same", "more")
 
     @given(
         day=st.dates(min_value=date(2020, 1, 1), max_value=date(2035, 1, 1)),
@@ -270,7 +249,7 @@ class TestQuizzesForStories:
         assert len({entry.question for entry in asked}) == len(asked)
 
         assert all(
-            isinstance(resolve(entry.question, option.answer), quiz.QuizOutcome)
+            isinstance(resolve(entry.question, answer), quiz.QuizOutcome)
             for entry in asked
-            for option in entry.options
+            for answer in entry.answers
         )

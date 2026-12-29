@@ -1,0 +1,58 @@
+# SQL for a person during an incident. The role reads, sees no address, and is stopped after
+# 30 seconds a statement. The pod ends by itself. docs/operations/kubernetes.md has the use.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: aid-sql
+  namespace: ai-infra-daily
+  labels:
+    app.kubernetes.io/name: aid-sql
+    app.kubernetes.io/part-of: ai-infra-daily
+spec:
+  automountServiceAccountToken: false
+  restartPolicy: Never
+  activeDeadlineSeconds: 3600
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 10001
+    runAsGroup: 10001
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: psql
+      image: postgres:16.16@sha256:8c56a5f8982cf54400049fdfa1887ac6c3894f9a3c2e1c96646a69a7b9751084
+      command: ["sleep", "3600"]
+      env:
+        - name: PGUSER
+          value: aid_readonly
+        - name: PGDATABASE
+          value: aid
+        - name: PGSSLMODE
+          value: verify-full
+        - name: PGSSLROOTCERT
+          value: /etc/aid/database-ca/ca.crt
+        # Nothing is written to a file of the pod.
+        - name: PSQL_HISTORY
+          value: /dev/null
+      envFrom:
+        - secretRef:
+            name: aid-readonly
+      resources:
+        requests:
+          cpu: 50m
+          memory: 64Mi
+        limits:
+          memory: 256Mi
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: ["ALL"]
+      volumeMounts:
+        - name: database-ca
+          mountPath: /etc/aid/database-ca
+          readOnly: true
+  volumes:
+    - name: database-ca
+      configMap:
+        name: aid-database-ca

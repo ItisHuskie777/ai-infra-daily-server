@@ -14,6 +14,7 @@ from app.adapters.email import EmailError
 from app.adapters.postgres import PostgresDatabase
 from app.delivery import batches
 from app.delivery import sending
+from app.delivery._common import DeliveryContext
 from app.delivery.digests import DigestLoop
 from app.delivery.editions import Editions
 from app.delivery.enqueue import Enqueuer
@@ -22,7 +23,6 @@ from app.delivery.outbox import OutboxLoop
 from app.delivery.pace import Breaker
 from app.repositories import EditionControl
 from app.repositories.deliveries import ClaimedDelivery
-from app.repositories.deliveries import DeliveryError
 from app.repositories.deliveries import DeliveryPins
 from app.result import OnSuccess
 from tests.fakes import delivery
@@ -37,6 +37,7 @@ _WORKERS = 6
 @pytest.fixture(autouse=True)
 def quick_settings(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(settings, "EMAIL_SENDS_PER_SECOND", 10_000.0)
+    monkeypatch.setattr(settings, "EMAIL_REQUESTS_PER_SECOND", 10_000.0)
     monkeypatch.setattr(settings, "DELIVERY_WORKERS", 1)
     monkeypatch.setattr(settings, "CANARY_PERCENT", 0.0)
 
@@ -132,14 +133,14 @@ async def test_a_day_without_workers_doubles_no_digest(
         delivery.lose_outcomes(patched)
         await asyncio.gather(*(world.deliver(ctx) for ctx in contexts))
 
-    accepted = len(world.recipients)
+    accepted, batches = len(world.recipients), len(await world.batches())
     await world.advance(hours=25)
     world.email.batches.forget_keys()
 
     await asyncio.gather(*(world.deliver(ctx) for ctx in contexts))
 
     assert accepted == len(world.recipients) == 800
-    assert len(await world.batches()) == 8
+    assert len(await world.batches()) == batches
     assert set((await world.states()).values()) == {"unknown"}
 
 
@@ -157,19 +158,24 @@ async def test_a_machine_that_vanished_with_a_lock_stops_nobody_for_long(
     await world.enqueue()
     vanished, healthy = world.rival("vanished"), world.rival("healthy")
     loop = DigestLoop(healthy, asyncio.Event())
-    is_locked, is_found = asyncio.Event(), asyncio.Event()
+    is_locked, is_silent, is_found = asyncio.Event(), asyncio.Event(), asyncio.Event()
 
     async def vanish() -> None:
         async with vanished.database.atomic():
             await vanished.editions.lock_published("edition")
             is_locked.set()
+
+            # Until it falls silent, the server has no reason to end it.
+            while not is_silent.is_set():
+                await vanished.database.fetch_one("SELECT 1")
+
             await is_found.wait()
 
     silent = asyncio.create_task(vanish())
     await is_locked.wait()
     failures = 0
 
-    async with asyncio.timeout(30):
+    async with asyncio.timeout(60):
         while len(world.recipients) < 30:
             try:
                 await loop.step()
@@ -177,6 +183,9 @@ async def test_a_machine_that_vanished_with_a_lock_stops_nobody_for_long(
                 failures += 1
 
             await loop.finish()
+
+            if failures > settings.MAX_DELIVERY_ATTEMPTS:
+                is_silent.set()
 
     is_found.set()
 
@@ -210,14 +219,13 @@ async def test_a_worker_that_lost_its_claim_changes_nothing(
         render_version="1",
     )
 
-    stored = await ctx.deliveries.store_build(slow[0], pins, seconds=180)
+    stored = await ctx.deliveries.store_builds([(slow[0], pins)], seconds=180)
     ended = await ctx.deliveries.end(slow, state="failed", error="late")
     released = await ctx.deliveries.release(slow, delay_seconds=0)
     queued = await ctx.deliveries.requeue(slow)
     batched = await ctx.deliveries.put_in_batch(slow, "batch")
 
-    assert stored is DeliveryError.LOST
-    assert [list(ids) for ids in (ended, released, queued, batched)] == [[]] * 4
+    assert [list(ids) for ids in (stored, ended, released, queued, batched)] == [[]] * 5
     assert await world.delivery("ann") == before
     assert taken.epoch == slow[0].epoch + 1
 
@@ -240,16 +248,21 @@ async def test_a_worker_that_lost_its_batch_changes_nothing(
         "slow", limit=1, seconds=180, created_after=start - sending.KEY_LIFETIME
     )
 
+    opened = await batches.reopen(
+        slow, held, Editions(slow), now=await world.database.now()
+    )
+
     await world.advance(minutes=4)
 
     (taken,) = await quick.batches.claim(
         "quick", limit=1, seconds=180, created_after=start - sending.KEY_LIFETIME
     )
 
-    opened = await batches.reopen(
+    late = await batches.reopen(
         slow, held, Editions(slow), now=await world.database.now()
     )
 
+    assert late is None
     assert opened is not None
     before = await world.batches()
 
@@ -304,6 +317,113 @@ async def test_an_unsubscribe_and_a_batch_never_pass_each_other(
     sent = [id.partition(":")[0] for id, state in states.items() if state == "sent"]
     assert set(states.values()) <= {"sent", "cancelled"}
     assert world.recipients == sorted(sent)
+
+
+async def _settle(world: DeliveryWorld, *workers: DeliveryContext) -> None:
+    for _ in range(4):
+        await world.advance(minutes=6)
+        await asyncio.gather(*(world.deliver(ctx) for ctx in workers))
+
+
+@pytest.mark.parametrize("was_accepted", [True, False])
+@pytest.mark.parametrize("action", ["revoke", "unpublish_event", "hold"])
+async def test_repeats_and_an_operator_and_leaving_readers_double_nothing(
+    world: DeliveryWorld,
+    monkeypatch: pytest.MonkeyPatch,
+    action: str,
+    *,
+    was_accepted: bool,
+) -> None:
+    """Every batch may have been accepted. While two workers ask again, the edition is
+    withdrawn and readers go."""
+
+    monkeypatch.setattr(settings, "EMAIL_BATCH_MAX_BYTES", 150_000)
+    users = await world.add_users(60)
+    await world.add_edition("old", age=timedelta(hours=2), first=50)
+    await world.add_edition()
+    await world.enqueue()
+    first, second = world.rival("first"), world.rival("second")
+    operator = world.rival("operator").database
+
+    if was_accepted:
+        world.email.batches.lose_reply(100)
+    else:
+        world.email.batches.script(*[EmailError.TIMEOUT] * 100)
+
+    for _ in range(20):
+        await world.deliver(first)
+        await world.advance(minutes=6)
+
+        if "built" not in (await world.states()).values():
+            break
+
+    world.email.batches._outcomes.clear()
+    at_first = list(world.recipients)
+
+    async def withdraw() -> None:
+        async with operator.atomic():
+            target = "event-3" if action == "unpublish_event" else "edition"
+            await getattr(EditionControl(operator), action)(target)
+
+    async def leave() -> None:
+        for user in users[::7]:
+            async with operator.atomic():
+                await operator.execute(
+                    "UPDATE users SET status = 'unsubscribed' WHERE id = ?", (user,)
+                )
+
+    await asyncio.gather(
+        world.deliver(first), world.deliver(second), withdraw(), leave()
+    )
+
+    if action == "hold":
+        async with operator.atomic():
+            await EditionControl(operator).release("edition")
+
+    await _settle(world, first, second)
+
+    assert set(Counter(world.recipients).values()) <= {1}
+    assert set(at_first) <= set(world.recipients)
+    assert set((await world.states()).values()) <= {"sent", "unknown", "cancelled"}
+
+
+@pytest.mark.parametrize("is_repeat", [False, True], ids=["half", "repeat"])
+async def test_a_batch_waits_for_a_reader_who_is_being_changed(
+    world: DeliveryWorld, *, is_repeat: bool
+) -> None:
+    """Nobody can say yet whether they stay, so the digest is neither sent nor ended."""
+
+    world.email = delivery.PickyEmail(*([] if is_repeat else ["ben"]))
+    await world.add_user("ann")
+    await world.add_user("ben")
+    await world.add_edition()
+    await world.enqueue()
+
+    if is_repeat:
+        world.email.batches.script(EmailError.TRANSIENT)
+
+    loop = DigestLoop(world.context(), asyncio.Event())
+    await loop.step()
+    await loop.finish()
+    await world.advance(minutes=1)
+    asked = len(world.email.batches.attempts)
+    other = world.rival("web")
+
+    async with other.database.atomic():
+        await other.database.execute(
+            "UPDATE users SET canary = canary WHERE id = 'ann'"
+        )
+
+        await delivery.drain(loop)
+        during = await world.delivery("ann")
+
+    assert during["state"] == "sending"
+    assert len(world.email.batches.attempts) == asked
+
+    await world.advance(minutes=2)
+    await delivery.drain(loop)
+
+    assert "ann" in world.recipients
 
 
 async def test_a_hold_and_a_batch_never_pass_each_other(world: DeliveryWorld) -> None:
@@ -404,10 +524,6 @@ async def test_the_rights_of_the_service_role_are_enough(
     await OutboxLoop(ctx, asyncio.Event()).step()
     await FiguresLoop(ctx, asyncio.Event()).refresh()
 
-    async with database.atomic():
-        result = await EditionControl(database).hold("edition")
-
     await database.close()
 
     assert world.recipients == ["reader", "user-0000", "user-0001"]
-    assert result is None

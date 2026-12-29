@@ -10,6 +10,7 @@ every accepted date is later written to the database.
 
 import hashlib
 import re
+import time
 from datetime import UTC
 from datetime import datetime
 from datetime import timedelta
@@ -22,6 +23,7 @@ from hypothesis import example
 from hypothesis import given
 from hypothesis import strategies as st
 
+from app.models import Comment
 from app.models import Engagement
 from app.models import ItemKind
 from app.models import Language
@@ -96,6 +98,42 @@ class TestCanonicaliseUrl:
             ("HTTPS://example.org/a", "https://example.org/a"),
             ("https://example.org/a/", "https://example.org/a"),
             ("https://example.org/a//", "https://example.org/a"),
+            ("http://example.org/a", "https://example.org/a"),
+            ("http://example.org:443/a", "https://example.org/a"),
+            ("https://www.example.org/a", "https://example.org/a"),
+            ("https://www.www.example.org/a", "https://example.org/a"),
+            ("https://www.com/a", "https://www.com/a"),
+            (
+                "https://arxiv.org/pdf/2401.01234v3.pdf",
+                "https://arxiv.org/abs/2401.01234",
+            ),
+            (
+                "http://www.arxiv.org/abs/2401.01234v1",
+                "https://arxiv.org/abs/2401.01234",
+            ),
+            (
+                "https://arxiv.org/html/2401.01234v2#S1",
+                "https://arxiv.org/abs/2401.01234",
+            ),
+            (
+                "https://export.arxiv.org/abs/cs/0112017v1",
+                "https://arxiv.org/abs/cs/0112017",
+            ),
+            (
+                "https://arxiv.org/pdf/math.GT/0309136",
+                "https://arxiv.org/abs/math.GT/0309136",
+            ),
+            ("https://arxiv.org/list/cs.AI/new", "https://arxiv.org/list/cs.AI/new"),
+            (
+                "https://evil.example/pdf/2401.01234",
+                "https://evil.example/pdf/2401.01234",
+            ),
+            # One step of a recursion for each slash ended the run.
+            pytest.param(
+                f"https://example.org/a{' /' * 5_000}",
+                "https://example.org/a",
+                id="deep",
+            ),
             ("https://example.org/a#section", "https://example.org/a"),
             ("https://example.org/a?b=2&a=1", "https://example.org/a?a=1&b=2"),
             ("https://example.org/a?utm_source=x&id=7", "https://example.org/a?id=7"),
@@ -146,14 +184,24 @@ class TestCanonicaliseUrl:
         self, url: str
     ) -> None:
         given_parts = parts_of(url)
-        canonical = urlsplit(normalise.canonicalise_url(url))
+        tidied = urlsplit(normalise.tidy_url(url))
 
-        assert canonical.scheme == given_parts["scheme"].lower()
-        default_port = {"http": ":80", "https": ":443"}[canonical.scheme]
+        assert tidied.scheme == given_parts["scheme"].lower()
+        default_port = {"http": ":80", "https": ":443"}[tidied.scheme]
         port = "" if given_parts["port"] == default_port else given_parts["port"]
-        assert canonical.netloc == (given_parts["host"] + port).lower()
-        assert canonical.fragment == ""
-        assert "#" not in normalise.canonicalise_url(url)
+        assert tidied.netloc == (given_parts["host"] + port).lower()
+        assert "#" not in normalise.tidy_url(url)
+
+    @given(url=urls)
+    @pinned("url", URL_COVER)
+    def test_the_name_of_a_page_is_that_of_its_tidy_address(self, url: str) -> None:
+        tidied = normalise.tidy_url(url)
+        secure = tidied.replace("http://", "https://", 1)
+
+        assert normalise.canonicalise_url(tidied) == normalise.canonicalise_url(url)
+        assert urlsplit(normalise.canonicalise_url(url)).scheme == "https"
+        assume(not urlsplit(tidied).netloc.endswith((":80", ":443")))
+        assert normalise.canonicalise_url(secure) == normalise.canonicalise_url(url)
 
     @given(url=urls)
     @pinned("url", URL_COVER)
@@ -270,7 +318,17 @@ class TestCanonicaliseUrl:
 @pytest.mark.requirement("FR1.5")
 class TestParseDatetime:
     @pytest.mark.parametrize(
-        "value", [None, "", "   ", "yesterday", "2026-13-40", "12"]
+        "value",
+        [
+            None,
+            "",
+            "   ",
+            "yesterday",
+            "2026-13-40",
+            "12",
+            f"Mon, 02 Nov 2026 08:00:00 +{'9' * 30}",
+            "Mon, 02 Nov 2026 " * 100_000,
+        ],
     )
     def test_a_missing_or_unreadable_date_gives_the_fallback(
         self, value: str | None
@@ -390,10 +448,51 @@ class TestStripHtml:
             (f"a{NBSP}{NBSP}b\t\tc", "a b c"),
             ("  a  \n\n  b  ", "a\nb"),
             ("", ""),
+            ("a <> b", "a <> b"),
+            ("<img alt='5 > 3'>kept", "kept"),
+            ("it's 1 < 2, isn't it", "it's 1 < 2, isn't it"),
+            ("a <!-- open", "a <!-- open"),
+            ("a <!-- <b>open</b>", "a open"),
+            ("<script>open <b>end</b>", "open end"),
+            ("a<!-- <script> -->b<script>c</script>", "a b"),
         ],
     )
     def test_examples(self, markup: str, text: str) -> None:
         assert normalise.strip_html(markup) == text
+
+    @pytest.mark.parametrize(
+        "piece",
+        [
+            "<!--",
+            "<script>",
+            "<style",
+            "<![CDATA[",
+            "<",
+            "</",
+            "<br ",
+            "<td ",
+            '<a x="',
+            "<a x='>",
+            "\r",
+            "\u2003",
+            "\n ",
+            "&#",
+        ],
+    )
+    def test_the_time_grows_with_the_length_alone(self, piece: str) -> None:
+        """A quadratic search took minutes for half a million characters of any of
+        these, and stood in the way of everything else the process did."""
+
+        started = time.process_time()
+
+        normalise.strip_html(piece * (450_000 // len(piece)))
+
+        assert time.process_time() - started < 5
+
+    def test_a_cut_in_a_tag_leaves_none_of_the_tag(self) -> None:
+        markup = "word " + "<p>" * 200_000
+
+        assert normalise.strip_html(markup) == "word"
 
     @given(markup=st.text(alphabet="ab <>/p&;\n", max_size=40))
     def test_the_result_has_no_outer_space_and_no_blank_line(self, markup: str) -> None:
@@ -531,6 +630,66 @@ class TestBuildItem:
 
         assert isinstance(item, SourceItem)
         assert item.language is language
+
+    def test_the_origin_is_part_of_the_id_and_the_address_is_not_changed(self) -> None:
+        ids: set[str] = set()
+
+        for origin in ("hn", "vendor"):
+            item = self.build(origin=origin)
+            assert isinstance(item, SourceItem)
+            assert item.canonical_url == "https://example.org/post"
+            ids.add(item.id)
+
+        assert len(ids) == 2
+
+    def test_every_field_is_cut_and_a_second_pass_changes_nothing(self) -> None:
+        long = "word\x00 \ud800" * 100_000
+
+        # A model refuses half a surrogate pair by itself.
+        said = long.replace("\ud800", "")
+
+        comment = Comment(
+            id=said, author=said, text=said, score=10**400, url="javascript:alert(1)"
+        )
+
+        item = self.build(
+            title=long,
+            author=long,
+            text=long,
+            tags=[long] * 500,
+            comments=[comment] * 500,
+            engagement=Engagement(score=10**400, likes=-(10**400)),
+        )
+
+        assert isinstance(item, SourceItem)
+        assert len(item.model_dump_json()) < 100_000
+        assert item.model_dump_json().encode().find(b"\x00") == -1
+        assert len(item.title) <= 300
+        assert len(item.text) <= 10_000
+        assert (len(item.comments), len(item.tags)) == (20, 20)
+        assert item.comments[0].url is None
+
+        again = normalise.build_item(
+            source_id=item.source_id,
+            kind=item.kind,
+            url=item.url,
+            canonical_source=item.canonical_url,
+            title=item.title,
+            text=item.text,
+            published_at=item.published_at,
+            author=item.author,
+            engagement=item.engagement,
+            comments=item.comments,
+            tags=item.tags,
+        )
+
+        assert again == item
+
+    @pytest.mark.parametrize(
+        "url", [f"https://example.org/{'a' * 2_000}", "https://example.org/a\x00b"]
+    )
+    def test_an_address_no_page_has_is_refused(self, url: str) -> None:
+        assert self.build(url=url) is NormaliseError.INVALID_ITEM
 
     def test_the_other_fields_are_passed_through(self) -> None:
         engagement = Engagement(likes=3)

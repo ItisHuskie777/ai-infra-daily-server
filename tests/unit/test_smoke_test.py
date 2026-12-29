@@ -26,7 +26,9 @@ def test_the_reader_is_always_in_the_hour_after_noon(hour: int) -> None:
 @pytest.mark.parametrize("command", ["serve", "deliver"])
 def test_a_process_gets_what_its_command_requires(command: str) -> None:
     given = smoke_test.environments(
-        "postgresql://aid_app@127.0.0.1/aid", provider_url="http://127.0.0.1:8025"
+        api_url="postgresql://aid_api@127.0.0.1/aid",
+        app_url="postgresql://aid_app@127.0.0.1/aid",
+        provider_url="http://127.0.0.1:8025",
     )
 
     checked = subprocess.run(
@@ -34,6 +36,7 @@ def test_a_process_gets_what_its_command_requires(command: str) -> None:
             Path(sys.executable).parent / "aid",
             "config",
             "check",
+            "--allow-examples",
             "--command",
             command,
         ],
@@ -69,4 +72,4 @@ def test_an_edition_passes_the_gate_and_fills_every_section() -> None:
 
     assert len(rows) >= 20
     assert len({row[4] for row in rows}) == 7
-    assert all('href="https://example.org/stories/' in str(row[10]) for row in rows)
+    assert all('"url":"https://example.org/stories/' in str(row[10]) for row in rows)

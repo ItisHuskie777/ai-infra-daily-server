@@ -5,19 +5,9 @@ namespace: ai-infra-daily
 resources:
   - ../../../base
 components:
+  - ../../../settings
+  - ../settings
   - ../images
-configMapGenerator:
-  - name: aid-serve
-    behavior: merge
-    literals:
-      - PUBLIC_BASE_URL=https://digest.example.org
-      # The addresses of the ingress controller's pods.
-      - TRUSTED_PROXIES=192.0.2.0/24
-  - name: aid-deliver
-    behavior: merge
-    literals:
-      - PUBLIC_BASE_URL=https://digest.example.org
-      - DELIVERY_DAILY_CAP=500
 patches:
   - target:
       kind: Ingress

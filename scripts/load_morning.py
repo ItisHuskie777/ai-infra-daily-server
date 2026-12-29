@@ -22,6 +22,7 @@ from scripts.load_processes import Sampler
 from scripts.load_processes import Server
 from scripts.load_processes import ShiftedClock
 from scripts.load_seed import Edition
+from scripts.load_traffic import PROXY
 from scripts.load_traffic import Reader
 
 READERS = 50_000
@@ -182,8 +183,11 @@ def _environments(
 
     if not is_limited:
         deliver["EMAIL_SENDS_PER_SECOND"] = "10000"
+        deliver["EMAIL_REQUESTS_PER_SECOND"] = "1000"
 
-    return stage.environments | {"deliver": deliver}
+    serve = stage.environments["serve"] | {"TRUSTED_PROXIES": PROXY}
+
+    return stage.environments | {"deliver": deliver, "serve": serve}
 
 
 async def open_morning(

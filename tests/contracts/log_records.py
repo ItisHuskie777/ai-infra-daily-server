@@ -51,6 +51,53 @@ RECORDS: tuple[Record, ...] = (
         traceback=True,
     ),
     Record(
+        "app.adapters.identity_provider",
+        "warning",
+        "The identity provider cannot be used.",
+        {"reason": "what was missing or wrong, from a fixed list"},
+        "The provider did not answer, or not with what OpenID Connect says. Nobody "
+        "can log in meanwhile; what was read last is used for a day.",
+        "anomaly",
+    ),
+    Record(
+        "app.adapters.identity_provider",
+        "warning",
+        "The identity provider refuses this service.",
+        {
+            "status": "of the answer",
+            "error": "the code of RFC 6749, or `other`",
+        },
+        "The token endpoint refuses the client: a wrong or expired secret, or a "
+        "registration that does not fit.",
+        "anomaly",
+    ),
+    Record(
+        "app.adapters.identity_provider",
+        "warning",
+        "ID token refused.",
+        {"reason": "the check that failed, from a fixed list"},
+        "A token of the provider did not pass a check. Nobody was logged in.",
+        "anomaly",
+    ),
+    Record(
+        "app.web.oidc",
+        "warning",
+        "The identity provider does not say when somebody logged in.",
+        {},
+        "It names the claim auth_time in its discovery document and leaves it out of "
+        "the token. A login for the account page was refused.",
+        "anomaly",
+    ),
+    Record(
+        "app.web.oidc",
+        "warning",
+        "The identity provider refused a login request.",
+        {},
+        "The provider sent a browser back with an error that no reader causes, such "
+        "as a scope or an address that is not registered.",
+        "anomaly",
+    ),
+    Record(
         "app.adapters.database",
         "error",
         "Database migration has an unterminated statement.",
@@ -80,8 +127,49 @@ RECORDS: tuple[Record, ...] = (
         "app.adapters.postgres",
         "warning",
         "The database cannot be reached; trying again.",
-        {"delay_seconds": "the wait before the next attempt"},
-        "The server refused a connection, or no server answered.",
+        {
+            "delay_seconds": "the wait before the next attempt",
+            "error": "name of the exception",
+        },
+        "The server refused a connection, no server answered, or the one that did is "
+        "a standby.",
+        "anomaly",
+    ),
+    Record(
+        "app.adapters.postgres",
+        "warning",
+        "The database server is read-only; connecting again.",
+        {},
+        "A write was refused, or readiness asked. The server became a standby, or its "
+        "disk is full.",
+        "anomaly",
+    ),
+    Record(
+        "app.adapters.postgres",
+        "warning",
+        "No database connection was free in time.",
+        {"connections": "the size of the pool"},
+        "Every connection of the process was in use for longer than a task may wait.",
+        "anomaly",
+    ),
+    Record(
+        "app.adapters.postgres",
+        "warning",
+        "A migration waits for a table that is in use; trying again.",
+        {
+            "migration": "file name of the migration",
+            "delay_seconds": "the wait before the next attempt",
+        },
+        "A long transaction holds a table that the migration changes. The service goes "
+        "on in between.",
+        "anomaly",
+    ),
+    Record(
+        "app.adapters.postgres",
+        "error",
+        "A migration gave up: a table it needs stayed in use.",
+        {"migration": "file name of the migration"},
+        "Every attempt met the lock. Nothing of the file is applied.",
         "anomaly",
     ),
     Record(
@@ -148,6 +236,15 @@ RECORDS: tuple[Record, ...] = (
     Record(
         "app.adapters.email",
         "warning",
+        "Email provider took too long to finish its answer.",
+        {},
+        "The answer did not end in time. The batch may have been accepted, so it is "
+        "asked for again under its key.",
+        "anomaly",
+    ),
+    Record(
+        "app.adapters.email",
+        "warning",
         "Email provider accepted a batch without an id per message.",
         {
             "messages": "number of messages in the batch",
@@ -199,6 +296,15 @@ RECORDS: tuple[Record, ...] = (
         "HTTP response too large.",
         {"url": "the URL asked for"},
         "The body of an answer is over the size limit and was dropped.",
+        "anomaly",
+    ),
+    Record(
+        "app.adapters.http",
+        "warning",
+        "HTTP response in an unreadable coding.",
+        {"url": "the URL asked for"},
+        "The body of an answer is compressed in a way that was not asked for, more "
+        "than once, or is damaged. It was dropped.",
         "anomaly",
     ),
     Record(
@@ -327,6 +433,18 @@ RECORDS: tuple[Record, ...] = (
     ),
     Record(
         "app.content.run",
+        "warning",
+        "The edition is small because there was little news.",
+        {
+            "entries": "how many the edition has",
+            "items": "how many items the scored events had",
+        },
+        "An edition far below the usual size was published, since the sources "
+        "answered and the usual part of the items became entries.",
+        "anomaly",
+    ),
+    Record(
+        "app.content.run",
         "error",
         "The content run published nothing.",
         {
@@ -343,6 +461,15 @@ RECORDS: tuple[Record, ...] = (
         {"event_id": "the event"},
         "Nothing was left of a headline or a text once its links were removed; the "
         "summary counts as failed.",
+        "anomaly",
+    ),
+    Record(
+        "app.content.turn_questions",
+        "warning",
+        "A new turn of a story was told by a rule and not by the model.",
+        {"error": "the model error"},
+        "The model did not say whether later reports continue a story. The rule tells "
+        "more of them, so a reader can get a story twice.",
         "anomaly",
     ),
     Record(
@@ -542,6 +669,78 @@ RECORDS: tuple[Record, ...] = (
         "anomaly",
     ),
     Record(
+        "app.sources.fetch_all",
+        "warning",
+        "A source has published nothing for long.",
+        {"source": "id of the source", "detail": "the day of its newest item"},
+        "The source answers, and its newest item is months old: it has moved or ended.",
+        "anomaly",
+    ),
+    Record(
+        "app.sources.isolated_pages",
+        "warning",
+        "Reading linked pages failed.",
+        {"error": "what ended the process that read them"},
+        "The pages that an article links to were not read, so the entry stays without "
+        "its original.",
+        "anomaly",
+    ),
+    Record(
+        "app.sources.page_worker",
+        "warning",
+        "Left out a linked page that is too large.",
+        {"url": "the address asked for", "bytes": "size of what was read of it"},
+        "One page would take the room of the others in the answer of the process.",
+        "anomaly",
+    ),
+    Record(
+        "app.sources.worker",
+        "warning",
+        "Left out an item that is too large.",
+        {"source": "id of the source"},
+        "The items of a source do not fit into the answer of its process, and this one "
+        "is over its share without a single comment.",
+        "anomaly",
+    ),
+    Record(
+        "app.sources.page_worker",
+        "error",
+        "The process that reads pages raised.",
+        {},
+        "The process that reads the pages an article links to raised. None of them is "
+        "used.",
+        "anomaly",
+        traceback=True,
+    ),
+    Record(
+        "app.sources.fetch_all",
+        "error",
+        "Most sources broke their limits in one run; none of them rests for it.",
+        {"read": "number of sources that were read"},
+        "More than half of the sources that were read, and at least three, broke a "
+        "limit of their process. The cause is the machine or the service.",
+        "anomaly",
+    ),
+    Record(
+        "app.sources.worker",
+        "error",
+        "The process of a source raised.",
+        {"source": "id of the source"},
+        "An adapter raised in the process that reads its source. The source is then "
+        "recorded as `adapter_raised`.",
+        "anomaly",
+        traceback=True,
+    ),
+    Record(
+        "app.sources.pages",
+        "warning",
+        "Reading the pages of a source took too long.",
+        {"read": "number of pages that were read in time"},
+        "The time for the pages of new articles was over. The rest keep the text of "
+        "the feed.",
+        "anomaly",
+    ),
+    Record(
         "app.sources.hn",
         "warning",
         "Failed to fetch HN comments.",
@@ -638,6 +837,14 @@ RECORDS: tuple[Record, ...] = (
     Record(
         "app.web.readiness",
         "warning",
+        "Not ready: the database server is read-only.",
+        {},
+        "The address leads to a standby, or the server refuses writes.",
+        "anomaly",
+    ),
+    Record(
+        "app.web.readiness",
+        "warning",
         "Not ready: the schema is not one this code knows.",
         {
             "version": "number of the newest migration",
@@ -664,8 +871,8 @@ RECORDS: tuple[Record, ...] = (
             "budget": "`sign_up`, `login`, `known_browser` or `unsubscribe`",
             "limit": "SIGNUP_MAILS_PER_HOUR",
         },
-        "No more account mail of this kind goes out this hour; the pages say what they "
-        "always say.",
+        "The last account mail of this kind has gone out for this hour. Whoever asks "
+        "now is told to try again later, whatever the address.",
         "anomaly",
     ),
     Record(
@@ -776,6 +983,14 @@ RECORDS: tuple[Record, ...] = (
         "anomaly",
     ),
     Record(
+        "app.delivery.outbox",
+        "error",
+        "The provider refuses every account mail; they wait.",
+        {},
+        "Twenty in a row were refused as messages, so the fault is not in one of them.",
+        "anomaly",
+    ),
+    Record(
         "app.delivery.sending",
         "error",
         "The provider refuses this service; sending stops for a while.",
@@ -832,14 +1047,17 @@ RECORDS: tuple[Record, ...] = (
     Record(
         "app.delivery.watch",
         "error",
-        "Digests paused: too many bounces or complaints.",
+        "Mail paused: too many bounces or complaints.",
         {
-            "sends": "digests looked at",
-            "bounces": "hard bounces among them",
-            "complaints": "complaints among them",
+            "flag": "`delivery_paused` or `signup_paused`",
+            "sends": "digests or account mails sent in the last 20 hours or since "
+            "the flag was last changed",
+            "bounces": "those of them that bounced, softly too",
+            "complaints": "those of them that drew a complaint",
+            "dropped": "confirmation mails that waited and are not sent",
         },
         "The ratio passed BOUNCE_PAUSE_RATIO or COMPLAINT_PAUSE_RATIO. An operator "
-        "resumes with `aid admin resume delivery_paused`.",
+        "resumes with `aid admin resume <flag>`.",
         "anomaly",
     ),
     Record(

@@ -17,6 +17,7 @@ from app.adapters.postgres import PostgresDatabase
 from app.repositories.deliveries import ClaimedDelivery
 from app.repositories.deliveries import DeliveryPins
 from app.repositories.deliveries import DeliveryRepository
+from app.repositories.mail_reputation import MailReputationRepository
 from app.repositories.outbox_sending import OutboxMail
 from app.repositories.outbox_sending import OutboxSendingRepository
 from app.repositories.send_batches import SendBatch
@@ -106,6 +107,8 @@ def _literal(value: object) -> str:
     match value:
         case None:
             return "NULL"
+        case list():
+            return f"ARRAY[{', '.join(_literal(one) for one in value)}]"
         case str():
             return "'" + value.replace("'", "''") + "'"
         case _:
@@ -121,6 +124,39 @@ def _passed_over(node: dict[str, object]) -> int:
     assert isinstance(children, list)
 
     return round(here) + sum(_passed_over(child) for child in children)
+
+
+def _scanned(node: dict[str, object]) -> int:
+    """The most rows of `deliveries` that one scan returned."""
+
+    children = node.get("Plans", [])
+    assert isinstance(children, list)
+
+    is_scan = (
+        node.get("Relation Name") == "deliveries" and node["Node Type"] != "ModifyTable"
+    )
+
+    here = float(str(node.get("Actual Rows", 0))) if is_scan else 0
+
+    return max(round(here), *(_scanned(child) for child in children), 0)
+
+
+async def _read(
+    connection: asyncpg.Connection[asyncpg.Record], sql: str, params: Sequence[object]
+) -> int:
+    values = ", ".join(_literal(value) for value in params)
+    transaction = connection.transaction()
+    await transaction.start()
+    await connection.execute(f"PREPARE asked AS {postgres.translate(sql)}")
+
+    text = await connection.fetchval(
+        f"EXPLAIN (ANALYZE, FORMAT JSON) EXECUTE asked ({values})"
+    )
+
+    await transaction.rollback()
+    await connection.execute("DEALLOCATE asked")
+
+    return _scanned(json.loads(text)[0]["Plan"])
 
 
 async def _worst(
@@ -174,7 +210,8 @@ async def _change_deliveries(database: _Recording) -> None:
         render_version=1,
     )
 
-    await repository.store_build(many[0], pins, seconds=180)
+    await repository.store_builds([(one, pins) for one in many], seconds=180)
+    await repository.mark_sent("batch", {one.id: "message" for one in many})
     await repository.end(many, state="skipped", error=None)
     await repository.release(many[:7], delay_seconds=0)
     await repository.requeue(many[:1])
@@ -193,6 +230,7 @@ async def _change_batches(database: _Recording) -> None:
         epoch=1,
         payload_sha256=None,
         payload=None,
+        created_at=MORNING,
     )
 
     await repository.lock(batch)
@@ -211,6 +249,7 @@ async def _change_mails(database: _Recording) -> None:
         claimed_by="worker",
         epoch=1,
         attempts=1,
+        refusals=0,
         expires_at=MORNING,
     )
 
@@ -231,6 +270,134 @@ async def test_a_change_of_one_row_never_reads_every_open_one(
         sql: await _worst(connection, sql, params) for sql, params in database.asked
     }
 
-    assert len(passed_over) == 12
+    assert len(passed_over) == 13
     # The other digests of one reader may be read, but not those of every reader.
     assert {sql: rows for sql, rows in passed_over.items() if rows > _OPEN / 10} == {}
+
+
+async def test_a_claim_reads_the_first_in_turn_and_not_the_whole_backlog(
+    postgres_url: str, connection: asyncpg.Connection[asyncpg.Record]
+) -> None:
+    await connection.execute(
+        "UPDATE deliveries SET state = 'queued', claimed_by = NULL, "
+        "expires_at = '9999' WHERE local_date = 'now'"
+    )
+
+    database = _Recording(postgres_url)
+
+    await DeliveryRepository(database).claim(
+        "worker",
+        limit=100,
+        seconds=180,
+        max_attempts=5,
+        regular_due_by=MORNING,
+        canary_due_by=MORNING,
+        canary_bound="",
+    )
+
+    passed_over = [
+        await _worst(connection, sql, params) for sql, params in database.asked
+    ]
+
+    assert len(passed_over) == 2
+    assert max(passed_over) <= _OPEN / 10
+
+    # Read and sorted, a backlog would not show above.
+    assert [await _read(connection, sql, params) for sql, params in database.asked] == [
+        0,
+        100,
+    ]
+
+
+_AFTER_A_MORNING = """
+INSERT INTO users (id, email, status, timezone, delivery_hour, digest_style,
+  jitter_slot, created_at, updated_at)
+SELECT 'user-' || n, n || '@example.org', 'active', 'UTC', 8, 'brief', 0, '', ''
+FROM generate_series(1, 2000) n;
+
+INSERT INTO send_batches (id, state, available_at, created_at, finished_at)
+SELECT 'batch-' || day || '-' || n, 'sent', '', '', app_now_plus(-86400 * day)
+FROM generate_series(0, 29) day, generate_series(1, 20) n;
+
+INSERT INTO deliveries (id, user_id, local_date, state, batch_id, available_at,
+  due_at, expires_at, created_at)
+SELECT 'user-' || n || ':' || day, 'user-' || n, 'day-' || day, 'sent',
+  'batch-' || day || '-' || 1 + n % 20, '', '', '', ''
+FROM generate_series(1, 2000) n, generate_series(0, 29) day;
+
+INSERT INTO email_events (id, provider_event_id, provider_message_id, type,
+  created_at, mail_sent_at, sender_domain)
+SELECT 'event-' || day || '-' || n, 'event-' || day || '-' || n,
+  -- Every other bounce is of a mail that arrived.
+  'mail-' || day || '-' || CASE WHEN n % 100 = 1 THEN n - 1 ELSE n END,
+  CASE WHEN n % 50 = 0 THEN 'soft_bounce' ELSE 'delivered' END, '',
+  app_now_plus(-86400 * day), 'news.example.org'
+FROM generate_series(1, 4000) n, generate_series(0, 29) day;
+
+INSERT INTO rate_limits (bucket_hmac, window_start, count)
+SELECT 'bucket-' || n, app_now(), 1 FROM generate_series(1, 20000) n;
+"""
+
+
+class _Watched(PostgresDatabase):
+    """Answers, and keeps what it was asked."""
+
+    def __init__(self, url: str) -> None:
+        super().__init__(url)
+        self.asked: list[tuple[str, Params]] = []
+
+    @override
+    async def fetch_one(self, sql: str, params: Params = ()) -> Row | None:
+        self.asked.append((sql, params))
+
+        return await super().fetch_one(sql, params)
+
+
+async def test_the_watch_reads_no_table_from_end_to_end(postgres_url: str) -> None:
+    """Every worker asks at every tick, over three months of events."""
+
+    connection = await asyncpg.connect(postgres_url)
+    await connection.execute(_AFTER_A_MORNING)
+    await connection.execute("VACUUM ANALYZE")
+    database = _Watched(postgres_url)
+    mail = MailReputationRepository(database)
+    since = await database.now() - timedelta(hours=12)
+    database.asked.clear()
+
+    reported = await mail.reported_of_others("mail.example.org", since=since)
+    digests = await mail.digests_sent(since=since)
+    await mail.reported_of("mail.example.org", since=since)
+    await mail.account_mails_sent(("bucket-1", "bucket-2"), since=since)
+
+    plans = [
+        json.loads(
+            await connection.fetchval(
+                f"EXPLAIN (FORMAT JSON) {postgres.translate(sql)}", *params
+            )
+        )
+        for sql, params in database.asked
+    ]
+
+    await connection.close()
+    await database.close()
+
+    text = json.dumps(plans)
+    assert (reported.bounces, digests, len(plans)) == (41, 2_000, 4)
+    assert "email_events_unwelcome" in text
+    assert "send_batches_sent" in text
+
+    # The outbox is empty here, and a scan of it is the best plan.
+    for table in ("email_events", "send_batches", "deliveries", "rate_limits"):
+        assert not _is_scanned(plans, table)
+
+
+def _is_scanned(plan: object, table: str) -> bool:
+    match plan:
+        case {"Node Type": "Seq Scan", "Relation Name": name} if name == table:
+            return True
+        case dict():
+            return any(_is_scanned(part, table) for part in plan.values())
+        case list():
+            return any(_is_scanned(part, table) for part in plan)
+        case _:
+            return False

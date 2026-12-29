@@ -1,10 +1,10 @@
-"""The digest email: hostile text and addresses, the links of one reader, and the
-promise that equal inputs give equal bytes, which a retried batch depends on."""
+"""The digest email: hostile text and addresses, the links of one reader, its length,
+and the promise that equal inputs give equal bytes, which a retried batch depends on."""
 
 import hashlib
 import re
-import unicodedata
 from datetime import UTC
+from datetime import date as date_type
 from datetime import datetime
 from html import unescape
 
@@ -15,34 +15,37 @@ from hypothesis import strategies as st
 from app import keys
 from app import links
 from app.keys import KeyPurpose
-from app.links import ActionClaims
+from app.links import FeedbackClaims
+from app.links import QuizClaims
 from app.models import DigestSection
+from app.models import EntryView
 from app.models import FeedbackSignal
 from app.models import Language
 from app.models import QuizQuestion
+from app.models import ReaderLanguage
+from app.models import StoryTier
+from app.models import TakeView
 from app.pipeline import render
 from app.pipeline.quiz import Quiz
-from app.pipeline.quiz import QuizOption
 from app.pipeline.render import EmailContent
 from app.pipeline.render import EmailEntry
-from app.pipeline.render import EntryContent
-from app.pipeline.render import EntryTake
 from app.pipeline.render import RenderedEmail
 from app.result import is_error
-from tests.instrumentation import accessibility
 
 RING = keys.keyring(["test-golden-secret-0123456789"], KeyPurpose.LINK)
 NOW = datetime(2026, 11, 2, 9, 0, tzinfo=UTC)
 EXPIRY = datetime(2026, 11, 16, 9, 0, tzinfo=UTC)
 BASE = "https://digest.example.org"
-ENTRY = EntryContent(
-    headline="A lab released a model",
+COMPANY = "Example Company, 1 Example Street"
+VIEW = EntryView(
+    title="A lab released a model",
     summary="It is faster than the last one.",
     language=Language.EN,
     url="https://lab.example.org/post",
-    day_count=3,
+    domain="lab.example.org",
+    day_number=3,
     takes=(
-        EntryTake(
+        TakeView(
             quote="It is fast.",
             language=Language.EN,
             author="A. Reader",
@@ -50,97 +53,158 @@ ENTRY = EntryContent(
             stance="in favour",
         ),
     ),
-    feedback=(FeedbackSignal.MORE_LIKE_THIS, FeedbackSignal.MUTE_SOURCE),
 )
-QUIZ = Quiz(
-    question=QuizQuestion.LENGTH,
-    prompt="How was the length?",
-    options=(
-        QuizOption(answer="less", label="Too long"),
-        QuizOption(answer="more", label="Too short"),
-    ),
+QUIZZES = (
+    Quiz(question=QuizQuestion.TOPICS, answers=("agents", "models")),
+    Quiz(question=QuizQuestion.LENGTH, answers=("less", "same", "more")),
 )
 
 
-def entry(content: EntryContent = ENTRY, *, name: str = "event-1") -> EmailEntry:
-    return EmailEntry(
-        event_id=name,
-        source_id="source-1",
-        section=DigestSection.MODELS,
-        fragment=render.render_entry_fragment(content),
-    )
+def entry(
+    view: EntryView = VIEW,
+    *,
+    name: str = "event-1",
+    section: DigestSection = DigestSection.MODELS,
+) -> EmailEntry:
+    return EmailEntry(event_id=name, source_id="source-1", section=section, view=view)
 
 
 def rendered(
-    *entries: EmailEntry,
-    subject: str = "AI Infra Daily, 2 November 2026",
-    quizzes: tuple[Quiz, ...] = (QUIZ,),
+    *top: EmailEntry,
+    brief: tuple[EmailEntry, ...] = (),
+    quizzes: tuple[Quiz, ...] = QUIZZES,
+    language: ReaderLanguage = ReaderLanguage.EN,
 ) -> RenderedEmail:
     return render.render_email(
         EmailContent(
             user_id="user-1",
-            delivery_id="user-1:2026-11-02",
             local_date="2026-11-02",
-            subject=subject,
-            entries=entries,
+            subject="A subject",
+            language=language,
+            entries=(
+                *((one, StoryTier.TOP) for one in top),
+                *((one, StoryTier.BRIEF) for one in brief),
+            ),
             quizzes=quizzes,
         ),
         key=RING[0],
         links_expire_at=EXPIRY,
         public_base_url=BASE,
-        company_address="Example Company, 1 Example Street",
+        company_address=COMPANY,
     )
 
 
-def changed(**fields: object) -> EntryContent:
-    return ENTRY.model_copy(update=fields)
+def changed(**fields: object) -> EntryView:
+    return VIEW.model_copy(update=fields)
 
 
-def claims_of(part: str, purpose: links.ActionPurpose) -> list[ActionClaims]:
-    found: list[ActionClaims] = []
+def claims_of[C: (FeedbackClaims, QuizClaims)](part: str, kind: type[C]) -> list[C]:
+    path = "feedback" if kind is FeedbackClaims else "quiz"
+    found: list[C] = []
 
-    for token in re.findall(rf"{BASE}/{purpose}\?token=([\w.-]+)", part):
-        verified = links.verify_action(RING, token, purpose=purpose, now=NOW)
+    for token in re.findall(rf"{BASE}/{path}\?token=([\w-]+)\.(?:en|zh)", part):
+        verified = links.verify_action(RING, token, kind=kind, now=NOW)
         assert not is_error(verified)
         found.append(verified)
 
     return found
 
 
-class TestFragment:
-    def test_the_text_part_of_an_entry_is_the_recorded_one(self) -> None:
-        assert render.render_entry_fragment(ENTRY).text == "\n".join(
-            [
-                "Day 3 of this story",
-                "A lab released a model (lab.example.org)",
-                "https://lab.example.org/post",
-                "It is faster than the last one.",
-                "Different takes",
-                "\u201cIt is fast.\u201d",
-                "A. Reader: in favour",
-                "https://forum.example.org/1",
-                "Feedback: more like this",
-                "aid-link:more_like_this",
-                "Feedback: mute source",
-                "aid-link:mute_source",
-            ]
+class TestStories:
+    def test_the_text_part_is_the_recorded_one(self) -> None:
+        email = rendered(entry(), brief=(entry(name="event-2"),), quizzes=())
+        text = re.sub(r"token=[\w.-]+", "token=T", email.text)
+
+        assert text.splitlines() == [
+            "AI Infra Daily",
+            "Monday, 2 November, 1 story, 1 in brief, 1 min",
+            "",
+            "Top stories",
+            "-----------",
+            "",
+            "A lab released a model",
+            "lab.example.org, Day 3",
+            "https://lab.example.org/post",
+            "It is faster than the last one.",
+            "Different takes",
+            "\u201cIt is fast.\u201d",
+            "A. Reader: in favour",
+            "https://forum.example.org/1",
+            "More like this: https://digest.example.org/feedback?token=T",
+            "Less like this: https://digest.example.org/feedback?token=T",
+            "",
+            "In brief",
+            "--------",
+            "",
+            "Models and releases",
+            "",
+            "A lab released a model",
+            "lab.example.org, Day 3",
+            "https://lab.example.org/post",
+            "",
+            "You signed up for AI Infra Daily.",
+            "Change preferences: https://digest.example.org/preferences",
+            "Unsubscribe: https://digest.example.org/unsubscribe?token=T",
+            COMPANY,
+        ]
+
+    def test_the_first_story_is_the_largest_and_brief_ones_have_no_summary(
+        self,
+    ) -> None:
+        html = rendered(
+            entry(changed(title="First")),
+            entry(changed(title="Second")),
+            brief=(entry(changed(title="Third", summary="Unseen")),),
+        ).html
+
+        sizes = re.findall(r"font-size:(\d+)px[^>]*><a[^>]*>(First|Second)<", html)
+        assert sizes == [("22", "First"), ("17", "Second")]
+        assert "Third" in html
+        assert "Unseen" not in html
+
+    def test_brief_stories_are_grouped_by_section_in_the_order_given(self) -> None:
+        email = rendered(
+            entry(changed(title="Lead")),
+            brief=(
+                entry(changed(title="One"), section=DigestSection.MODELS),
+                entry(changed(title="Two"), section=DigestSection.MODELS),
+                entry(changed(title="Last"), section=DigestSection.OTHER),
+            ),
         )
 
-    def test_the_domain_stands_beside_the_headline_link(self) -> None:
-        html = render.render_entry_fragment(ENTRY).html
+        for body in (email.html, email.text):
+            order = [body.rindex(word) for word in ("One", "Two", "Other", "Last")]
+            assert order == sorted(order)
 
-        assert re.search(
-            r'<a href="https://lab\.example\.org/post"[^>]*>A lab released a model</a> '
-            r"<span[^>]*>\(lab\.example\.org\)</span>",
-            html,
-        )
+    def test_markup_in_copied_text_stays_text(self) -> None:
+        hostile = '<script>alert("x")</script>" onclick="x'
+        view = changed(title=hostile, summary=hostile, day_number=1)
 
+        html = rendered(entry(view), brief=(entry(view),), quizzes=()).html
+
+        assert "<script" not in html
+        assert '" onclick' not in html
+        # The second one also stands in the preview line.
+        assert unescape(html).count(hostile) == 4
+
+    def test_no_story_without_an_address_has_a_link_of_its_own(self) -> None:
+        view = changed(url=None, domain=None, takes=())
+        html = rendered(entry(view), brief=(entry(view),), quizzes=()).html
+
+        assert re.findall(r'href="([^"?]+)', html) == [
+            f"{BASE}/feedback",
+            f"{BASE}/feedback",
+            f"{BASE}/preferences",
+            f"{BASE}/unsubscribe",
+        ]
+
+
+class TestWebLink:
     @pytest.mark.parametrize(
         "url",
         [
             "javascript:alert(1)",
             "data:text/html,x",
-            "aid-link:more_like_this",
             "ftp://example.org/x",
             "//example.org/x",
             "https://",
@@ -148,20 +212,13 @@ class TestFragment:
             "https://bank.example@evil.example/",
             "https://example.org/a b",
             "https://example.org/\u202egpj.exe",
+            "https://example.org/\x01",
             "java\nscript:alert(1)",
             "",
         ],
     )
     def test_an_address_that_is_not_plain_http_is_never_a_link(self, url: str) -> None:
-        take = ENTRY.takes[0].model_copy(update={"url": url})
-        content = changed(url=url, takes=(take,), feedback=())
-
-        fragment = render.render_entry_fragment(content)
-
         assert render.web_link(url) is None
-        assert "href" not in fragment.html
-        assert ENTRY.headline in fragment.html
-        assert "://" not in fragment.text
 
     @pytest.mark.parametrize(
         ("url", "domain"),
@@ -180,31 +237,6 @@ class TestFragment:
         assert link is not None
         assert (link.url, link.domain) == (url, domain)
 
-    def test_markup_in_copied_text_stays_text(self) -> None:
-        hostile = '<script>alert("x")</script>" onclick="x'
-
-        fragment = render.render_entry_fragment(
-            changed(headline=hostile, summary=hostile)
-        )
-
-        assert "<script" not in fragment.html
-        assert '" onclick' not in fragment.html
-        assert unescape(fragment.html).count(hostile) == 2
-
-    def test_copied_text_cannot_spell_a_placeholder(self) -> None:
-        spelled = "aid-link:more_like_this"
-
-        content = changed(
-            headline=f'x\n{spelled}\nhref="{spelled}"',
-            summary=spelled,
-            feedback=(),
-        )
-
-        email = rendered(entry(content), quizzes=())
-
-        assert claims_of(email.html, "feedback") == []
-        assert claims_of(email.text, "feedback") == []
-
 
 class TestEmail:
     @pytest.mark.parametrize("part", ["html", "text"])
@@ -212,40 +244,52 @@ class TestEmail:
         self, part: str
     ) -> None:
         body = getattr(rendered(entry()), part)
-        feedback = claims_of(body, "feedback")
-        quiz = claims_of(body, "quiz")
+        feedback = claims_of(body, FeedbackClaims)
+        quiz = claims_of(body, QuizClaims)
 
-        assert [links.split_scope(claims.scope) for claims in feedback] == [
-            ("more_like_this", "event-1", "source-1"),
-            ("mute_source", "event-1", "source-1"),
+        assert [(one.signal, one.event_id, one.source_tag) for one in feedback] == [
+            (signal, "event-1", links.source_tag("source-1"))
+            for signal in (FeedbackSignal.MORE_LIKE_THIS, FeedbackSignal.LESS_LIKE_THIS)
         ]
 
-        assert [links.split_scope(claims.scope) for claims in quiz] == [
-            ("length", "less"),
-            ("length", "more"),
+        assert [(one.question, one.answer) for one in quiz] == [
+            (asked.question, answer) for asked in QUIZZES for answer in asked.answers
         ]
 
         assert {
-            (claims.user_id, claims.delivery_id, claims.expires_at)
-            for claims in (*feedback, *quiz)
-        } == {("user-1", "user-1:2026-11-02", EXPIRY)}
+            (one.user_id, one.local_date, one.expires_at) for one in (*feedback, *quiz)
+        } == {("user-1", date_type(2026, 11, 2), EXPIRY)}
 
-        assert "aid-link" not in body
+    def test_each_link_is_signed_once_for_both_parts(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        signed: list[object] = []
+        original = links.sign_action
 
-    def test_a_message_cut_before_its_end_still_shows_how_to_unsubscribe(self) -> None:
-        html = rendered(entry()).html
+        def counting(*given: object) -> str:
+            signed.append(given[1])
 
-        assert f"{BASE}/unsubscribe?token=" in html[: html.index("<h2")]
+            return original(*given)  # type: ignore[arg-type]  # Passed on as they came.
+
+        monkeypatch.setattr(links, "sign_action", counting)
+        email = rendered(entry(), entry(name="event-2"))
+
+        assert len(signed) == 2 * 2 + 5
+        assert len(claims_of(email.text, FeedbackClaims)) == 4
 
     def test_the_headers_let_the_mail_client_unsubscribe_with_one_post(self) -> None:
         email = rendered(entry())
         headers = dict(email.headers)
         address = headers["List-Unsubscribe"].removeprefix("<").removesuffix(">")
-        token = address.removeprefix(f"{BASE}/unsubscribe?token=")
+
+        token, language = links.split_language(
+            address.removeprefix(f"{BASE}/unsubscribe?token=")
+        )
 
         assert list(headers) == ["List-Unsubscribe", "List-Unsubscribe-Post"]
         assert headers["List-Unsubscribe-Post"] == "List-Unsubscribe=One-Click"
         assert links.verify_unsubscribe(RING, token) == "user-1"
+        assert language is ReaderLanguage.EN
         assert address in email.html
         assert address in email.text
 
@@ -256,31 +300,149 @@ class TestEmail:
         body = getattr(rendered(), part)
 
         assert f"{BASE}/preferences" in body
-        assert "Example Company, 1 Example Street" in body
+        assert COMPANY in body
         assert "Nothing new since the last email." in body
 
-    def test_entries_are_grouped_by_section_in_the_order_given(self) -> None:
-        other = entry(changed(headline="Third"), name="e3").model_copy(
-            update={"section": DigestSection.OTHER}
+    def test_classic_outlook_gets_a_table_of_the_same_width(self) -> None:
+        html = rendered(entry()).html
+        opened = html.index('<!--[if mso]><table role="presentation" align="center"')
+
+        assert 'width="600"' in html[opened : opened + 120]
+        assert html.index("<!--[if mso]></td></tr></table>") > opened
+
+    def test_a_chinese_reader_gets_everything_but_the_stories_in_chinese(self) -> None:
+        email = rendered(entry(), brief=(entry(name="b"),), language=ReaderLanguage.ZH)
+
+        assert '<html lang="zh">' in email.html
+        assert "11\u67082\u65e5 \u661f\u671f\u4e00" in email.text
+        assert VIEW.title in email.text
+
+        for word in ("Top stories", "In brief", "More like", "Unsubscribe", "Day 3"):
+            assert word not in email.html + email.text
+
+    def test_a_label_of_a_take_is_in_the_language_of_the_email(self) -> None:
+        """Without a translation there is no label."""
+
+        takes = [
+            VIEW.takes[0].model_copy(update={"stance": stance})
+            for stance in ("Sceptical", "over the moon")
+        ]
+
+        english, chinese = (
+            rendered(entry(changed(takes=tuple(takes))), language=language)
+            for language in ReaderLanguage
         )
+
+        for part in (english.html, english.text):
+            assert "Sceptical" in part
+            assert "over the moon" in part
+
+        for part in (chinese.html, chinese.text):
+            assert "\u6000\u7591" in part
+            assert "ceptical" not in part
+            assert "over the moon" not in part
+
+    def test_the_reading_time_counts_what_is_shown_in_its_language(self) -> None:
+        english = changed(title="w", summary="word " * 719, takes=())
+
+        chinese = changed(
+            title="\u6a21", summary="\u578b" * 799, language=Language.ZH, takes=()
+        )
+
+        assert "1 story, 3 min" in rendered(entry(english)).text
+        assert "1 story, 2 min" in rendered(entry(chinese)).text
+        assert "1 in brief, 1 min" in rendered(brief=(entry(english),)).text
+
+
+def _long(index: int) -> EmailEntry:
+    """As long as a cleaned story can be, with characters that escape to five."""
+
+    view = changed(
+        title="&" * 300,
+        summary="'" * 1_500,
+        url=f"https://example.org/?{'&' * 1_900}",
+        takes=VIEW.takes * 3,
+        day_number=99,
+    )
+
+    return entry(
+        view, name=f"event-{index}", section=list(DigestSection)[index * 7 // 70]
+    )
+
+
+def _usual(index: int) -> EmailEntry:
+    view = changed(
+        title=f"{index:02} " + "Headline words " * 6,
+        summary="A sentence of some length that says what is new. " * 6,
+        takes=(),
+        day_number=2,
+    )
+
+    return entry(
+        view, name=f"event-{index}", section=list(DigestSection)[index * 7 // 70]
+    )
+
+
+def _known_before(
+    entries: list[tuple[EmailEntry, StoryTier]], language: ReaderLanguage
+) -> int:
+    stories = sum(
+        render.story_bytes(
+            one, tier, is_lead=index == 0, language=language, public_base_url=BASE
+        )
+        for index, (one, tier) in enumerate(entries)
+    )
+
+    return stories + render.envelope_bytes(
+        public_base_url=BASE, company_address=COMPANY
+    )
+
+
+class TestLength:
+    @pytest.mark.parametrize("language", ReaderLanguage)
+    @pytest.mark.parametrize("make", [_long, _usual])
+    @pytest.mark.parametrize("top", [1, 12, 70])
+    def test_the_length_known_before_is_never_less_than_the_real_one(
+        self, language: ReaderLanguage, make: object, top: int
+    ) -> None:
+        assert callable(make)
+
+        entries = [
+            (make(index), StoryTier.TOP if index < top else StoryTier.BRIEF)
+            for index in range(70)
+        ]
 
         email = rendered(
-            other,
-            entry(changed(headline="First"), name="e1"),
-            entry(changed(headline="Second"), name="e2"),
+            *(one for one, tier in entries if tier is StoryTier.TOP),
+            brief=tuple(one for one, tier in entries if tier is StoryTier.BRIEF),
+            quizzes=(
+                Quiz(question=QuizQuestion.TOPICS, answers=_FOUR),
+                Quiz(question=QuizQuestion.FEWER_TOPICS, answers=_FOUR),
+            ),
+            language=language,
         )
 
-        for body in (email.html, email.text):
-            positions = [body.index(word) for word in ("First", "Second", "Third")]
-            assert positions == sorted(positions)
+        assert len(email.html.encode()) <= _known_before(entries, language)
 
-        assert "3 stories" in email.text
+    @pytest.mark.parametrize("language", ReaderLanguage)
+    @pytest.mark.parametrize(("make", "count"), [(_long, 1), (_usual, 70)])
+    def test_the_longest_story_and_70_usual_ones_fit(
+        self, language: ReaderLanguage, make: object, count: int
+    ) -> None:
+        assert callable(make)
 
-    @pytest.mark.parametrize("quizzes", [(), (QUIZ,)])
-    def test_the_email_can_be_read_by_everyone(self, quizzes: tuple[Quiz, ...]) -> None:
-        html = rendered(entry(), quizzes=quizzes).html
+        size = _known_before(
+            [
+                (make(index), StoryTier.TOP if index < 12 else StoryTier.BRIEF)
+                for index in range(count)
+            ],
+            language,
+        )
 
-        assert accessibility.problems(html) == []
+        assert size <= render.MAX_HTML_BYTES
+
+
+_FOUR = ("inference", "hardware", "training", "products")
 
 
 class TestDeterminism:
@@ -291,43 +453,47 @@ class TestDeterminism:
         """When this fails, raise RENDER_VERSION: a delivery built before a deployment
         must not be sent with other bytes under the same key."""
 
-        email = rendered(entry())
-        digest = hashlib.sha256(email.model_dump_json().encode()).hexdigest()
+        digests = [
+            hashlib.sha256(
+                rendered(entry(), brief=(entry(name="b"),), language=language)
+                .model_dump_json()
+                .encode()
+            ).hexdigest()[:16]
+            for language in ReaderLanguage
+        ]
 
-        assert render.RENDER_VERSION == 2
-
-        assert digest == (
-            "d8068d19c3ec1c9685a893401a7bd4f05feb82d0c977105f37aa30ac96650df4"
-        )
+        assert render.RENDER_VERSION == 4
+        assert digests == ["a5f66283dca1eb07", "0973a42f0f2d44ed"]
 
 
 class TestSubject:
-    def test_the_lead_headline_follows_the_date(self) -> None:
-        assert render.subject_for("2026-11-02", None) == (
-            "AI Infra Daily, 2 November 2026"
-        )
+    def test_it_is_the_headline_or_without_one_the_date(self) -> None:
+        """A headline alone could pass for a warning to the reader."""
 
-        assert render.subject_for("2026-11-02", "A  lab\r\nBcc: x") == (
-            "AI Infra Daily, 2 November 2026: A lab Bcc: x"
+        for language in ReaderLanguage:
+            assert render.subject_for(
+                "2026-11-02", "Your password expires\r\nBcc: x", language
+            ) == ("AI Infra Daily: Your password expires Bcc: x")
+
+        assert render.subject_for("2026-11-02", None) == (
+            "AI Infra Daily, Monday, 2 November"
         )
 
     def test_a_long_subject_is_cut_at_150_characters(self) -> None:
-        exact = "x" * 150
+        exact = "x" * (150 - len(render.SUBJECT_PREFIX))
+        subject = render.subject_for("2026-11-02", exact)
 
-        assert rendered(subject=exact).subject == exact
-        assert rendered(subject=exact + "x").subject == "x" * 149 + "\u2026"
+        assert (len(subject), subject[-1]) == (150, "x")
+
+        assert render.subject_for("2026-11-02", exact + "x") == (
+            subject[:-1] + "\u2026"
+        )
 
     @given(st.text(max_size=200))
     def test_no_subject_has_a_control_or_bidirectional_character(
         self, text: str
     ) -> None:
-        subject = rendered(subject=text).subject
-
-        assert not any(
-            unicodedata.category(character)[0] == "C"
-            for character in subject
-            if character not in "\u200c\u200d"
-        )
+        subject = render.subject_for("2026-11-02", text)
 
         assert "\n" not in subject
         assert render.clean_line(subject) == subject

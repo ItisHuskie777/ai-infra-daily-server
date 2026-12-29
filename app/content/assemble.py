@@ -1,47 +1,70 @@
 from collections.abc import Mapping
 from collections.abc import Sequence
+from collections.abc import Set
 from datetime import datetime
 
-import numpy
-
 from app import settings
+from app.content import close_pairs
 from app.content import editorial
-from app.content import link_policy
 from app.content import pool
 from app.content import summaries
+from app.content.turns import Turns
 from app.edition_signals import EntrySignals
 from app.models import DigestEventPlacement
-from app.models import FeedbackSignal
+from app.models import EntryView
 from app.models import ItemKind
+from app.models import PairRelation
 from app.models import Source
 from app.models import StoredItem
+from app.models import TakeView
 from app.models import Thread
+from app.pipeline import addresses
+from app.pipeline import link_policy
 from app.pipeline import recommend
 from app.pipeline import render
-from app.pipeline.render import EntryContent
-from app.pipeline.render import EntryTake
+from app.pipeline.render import WebLink
 from app.repositories.editions import EditionEntry
+from app.repositories.editions import EditionPair
 from app.repositories.event_summaries import StoredSummary
-from app.vectors import Vector
+from app.repositories.events import ToldEvent
+from app.sources import identity
 
-# Muting a source and the rest are on the preferences page; every link in the email is
-# some 250 characters, and mail clients cut a long message off.
-_FEEDBACK = (FeedbackSignal.MORE_LIKE_THIS, FeedbackSignal.LESS_LIKE_THIS)
 _NEUTRAL_WEIGHT = 1.0
 
 
-def _link_of(placement: DigestEventPlacement, summary: StoredSummary) -> str | None:
+def _link_of(
+    placement: DigestEventPlacement,
+    summary: StoredSummary,
+    sources: Mapping[str, Source],
+) -> WebLink | None:
     """Where the headline points: to the page the text was written from. An item of a
-    community has the address of its thread there."""
+    community has the address of its thread there. Who only names an address of another
+    source does not speak for it, so the reader is led to the one who says it."""
 
-    urls = [summary.payload.url, *(i.url for i in _ordered_items(placement))]
+    items = _ordered_items(placement)
+    borrowed = [item for item in items if addresses.is_borrowed(item, sources)]
+    spoken_for = {item.url for item in items if item not in borrowed}
+    not_theirs = {item.url for item in borrowed} - spoken_for
+
+    urls = [
+        *(
+            url
+            for url in (summary.payload.url, *(item.url for item in items))
+            if url not in not_theirs
+        ),
+        *(
+            identity.home_of(sources[item.source_id])
+            for item in borrowed
+            if item.source_id in sources
+        ),
+    ]
 
     return next(
         (
-            url
+            link
             for url in urls
             if url is not None
-            and render.web_link(url) is not None
+            and (link := render.web_link(url)) is not None
             and not link_policy.is_blocked(url)
         ),
         None,
@@ -54,17 +77,23 @@ def _ordered_items(placement: DigestEventPlacement) -> list[StoredItem]:
     return [by_id[item_id] for item_id in placement.item_ids]
 
 
-def _content(
-    placement: DigestEventPlacement, summary: StoredSummary, thread: Thread | None
-) -> EntryContent:
-    return EntryContent(
-        headline=summary.headline,
+def _view(
+    placement: DigestEventPlacement,
+    summary: StoredSummary,
+    thread: Thread | None,
+    sources: Mapping[str, Source],
+) -> EntryView:
+    link = _link_of(placement, summary, sources)
+
+    return EntryView(
+        title=summary.headline,
         summary=summary.summary,
         language=summary.language,
-        url=_link_of(placement, summary),
-        day_count=1 if thread is None else max(1, thread.day_count),
+        url=None if link is None else link.url,
+        domain=None if link is None else link.domain,
+        day_number=1 if thread is None else max(1, thread.day_count),
         takes=tuple(
-            EntryTake(
+            TakeView(
                 quote=take.quote,
                 language=take.language,
                 author=take.author,
@@ -74,7 +103,6 @@ def _content(
             for take in summary.payload.takes
             if settings.TAKES_ENABLED and not link_policy.is_blocked(take.url)
         ),
-        feedback=_FEEDBACK,
     )
 
 
@@ -94,8 +122,11 @@ def _signals(
             id_: sources[id_].weight if id_ in sources else _NEUTRAL_WEIGHT
             for id_ in source_ids
         },
-        coverage_factor=recommend.coverage_boost(len(source_ids)),
-        substance_factor=recommend.substance(sum(len(item.text) for item in items)),
+        coverage_factor=recommend.coverage_boost(len(addresses.coverage(items))),
+        substance_factor=recommend.substance(
+            sum(len(item.text) for item in items),
+            has_primary=recommend.has_primary(items),
+        ),
         published_at=max(item.published_at for item in items),
         item_kinds={item.id: item.kind for item in items},
         keywords_text=pool.keywords_text(
@@ -127,10 +158,6 @@ def create_entries(
         if summary is None:
             continue
 
-        fragment = render.render_entry_fragment(
-            _content(placement, summary, threads.get(event.thread_id or ""))
-        )
-
         entries.append(
             EditionEntry(
                 event_id=event.id,
@@ -153,8 +180,9 @@ def create_entries(
                     relevance=relevance[event.id],
                     sources=sources,
                 ),
-                html_fragment=fragment.html,
-                text_fragment=fragment.text,
+                view=_view(
+                    placement, summary, threads.get(event.thread_id or ""), sources
+                ),
                 title_key=summary.title_key,
             )
         )
@@ -167,18 +195,27 @@ def create_entries(
     ]
 
 
-def similar_pairs(vectors: Mapping[str, Vector]) -> list[tuple[str, str]]:
-    """The entries close enough to tell one story, each pair once in id order."""
+def pairs_of(
+    current: Sequence[ToldEvent],
+    earlier: Sequence[ToldEvent],
+    *,
+    turns: Turns,
+    paper_sources: Set[str],
+) -> list[EditionPair]:
+    """What the choice for a reader has to know of the entries that are alike, and with
+    them of the events of earlier editions."""
 
-    ids = sorted(vectors)
+    pairs: list[EditionPair] = []
 
-    if len(ids) < 2:
-        return []
+    for pair in close_pairs.find(current, earlier, paper_sources=paper_sources):
+        first, second = sorted((pair.earlier.event_id, pair.later.event_id))
+        order = turns.order_of(first, second)
 
-    matrix = numpy.stack([vectors[id_] for id_ in ids])
-    close = matrix @ matrix.T >= settings.REDUNDANCY_SIMILARITY_THRESHOLD
+        if order is not None:
+            pairs.append(EditionPair(*order, PairRelation.CONTINUED))
+        elif pair.is_alike:
+            pairs.append(EditionPair(first, second, PairRelation.REPEAT))
+        elif pair.earlier_is_current and pair.later_is_current:
+            pairs.append(EditionPair(first, second, PairRelation.SIMILAR))
 
-    return [
-        (ids[first], ids[second])
-        for first, second in numpy.argwhere(numpy.triu(close, k=1))
-    ]
+    return sorted(pairs)

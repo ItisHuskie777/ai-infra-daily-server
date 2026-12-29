@@ -2,8 +2,10 @@
 The files are made with the migrations of version 3, kept beside the fakes."""
 
 import argparse
+import asyncio
 import json
 import sqlite3
+from collections.abc import Iterator
 from contextlib import closing
 from html import unescape
 from pathlib import Path
@@ -11,13 +13,18 @@ from pathlib import Path
 import pytest
 
 from app import keys
+from app import settings
+from app.adapters.database import ImplementsDatabase
 from app.adapters.database import SqliteDatabase
+from app.adapters.postgres import PostgresDatabase
 from app.commands import _common
 from app.commands import import_legacy
 from app.models import DigestStyle
-from app.web import sign_in
+from tests.fakes import stores
 from tests.instrumentation import logs
 from tests.web.site import ANN
+from tests.web.site import CONSENT
+from tests.web.site import CONSENT_VERSION
 from tests.web.site import ORIGIN
 from tests.web.site import Site
 
@@ -28,7 +35,7 @@ _PROFILE: dict[str, object] = {
     "email": _OWNER,
     "timezone": "Asia/Shanghai",
     "delivery_hour": 7,
-    "digest_style": "deep",
+    "digest_style": "brief",
 }
 _INTERESTS: dict[str, object] = {
     "topics": ["inference"],
@@ -106,6 +113,26 @@ def old(tmp_path: Path) -> Path:
     return _file(tmp_path / "old.sqlite3", profile=_PROFILE, interests=_INTERESTS)
 
 
+@pytest.fixture(params=["sqlite", pytest.param("postgres", marks=pytest.mark.postgres)])
+def unmigrated(
+    request: pytest.FixtureRequest, tmp_path: Path
+) -> Iterator[ImplementsDatabase]:
+    """Closed by the command that opens it."""
+
+    if request.param == "sqlite":
+        yield SqliteDatabase(str(tmp_path / "empty.sqlite3"))
+
+        return
+
+    server = request.getfixturevalue("postgres_server")
+    name = stores.new_name()
+    asyncio.run(stores.create(server, name, options="TEMPLATE template0"))
+
+    yield PostgresDatabase(stores.address_of(server, name))
+
+    asyncio.run(stores.drop(server, name))
+
+
 async def _add_sources(site: Site) -> None:
     for source in ("alpha", "beta", "same", "x-home", "xiaohongshu-following"):
         await site.add_source(source, source)
@@ -124,6 +151,10 @@ async def _counts(site: Site) -> list[object]:
     ]
 
 
+async def _execute(site: Site, path: Path, *, email: str) -> int:
+    return await import_legacy.execute(site.operator(site.ctx.keys), path, email=email)
+
+
 class TestImport:
     async def test_the_owner_becomes_a_pending_user_with_the_same_choices(
         self, site: Site, old: Path
@@ -131,9 +162,7 @@ class TestImport:
         await _add_sources(site)
         before = _state(old)
 
-        assert (
-            await import_legacy.execute(site.ctx, old, email=" Ann@Example.org ") == 0
-        )
+        assert await _execute(site, old, email=" Ann@Example.org ") == 0
 
         user = await site.store.fetch_one("SELECT * FROM users")
         assert user is not None
@@ -165,11 +194,27 @@ class TestImport:
         assert chosen[0]["weight"] == 0.5
         assert _state(old) == before
 
+    async def test_with_an_identity_provider_no_mail_is_sent(
+        self,
+        site: Site,
+        old: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        monkeypatch.setattr(settings, "OIDC_ISSUER", "https://login.example.org")
+
+        assert await _execute(site, old, email=ANN) == 0
+
+        assert await site.value("SELECT status FROM users") == "pending"
+        assert await site.value("SELECT count(*) FROM outbox") == 0
+        assert await site.value("SELECT count(*) FROM login_tokens") == 0
+        assert "No mail is sent" in capsys.readouterr().out
+
     async def test_nothing_private_of_the_old_service_is_copied(
         self, site: Site, old: Path, capsys: pytest.CaptureFixture[str]
     ) -> None:
         await _add_sources(site)
-        assert await import_legacy.execute(site.ctx, old, email=ANN) == 0
+        assert await _execute(site, old, email=ANN) == 0
 
         stored = str(
             [
@@ -191,7 +236,7 @@ class TestImport:
     async def test_the_link_in_the_mail_confirms_in_a_browser_that_asked_for_nothing(
         self, site: Site, old: Path
     ) -> None:
-        await import_legacy.execute(site.ctx, old, email=ANN)
+        await _execute(site, old, email=ANN)
         assert await site.value("SELECT count(*) FROM consents") == 0
         browser = site.browser()
         link = await site.mail(ANN)
@@ -201,15 +246,15 @@ class TestImport:
             "/confirm", data={"token": link.partition("token=")[2]}, headers=ORIGIN
         )
 
-        assert sign_in.CONSENT_TEXT in opened
+        assert CONSENT in opened
         assert ">Subscribe</button>" in opened
-        assert sign_in.CONSENT_TEXT in unescape(unread.text)
+        assert CONSENT in unescape(unread.text)
         assert await site.value("SELECT status FROM users") == "pending"
 
         entered = await site.follow(browser, link)
 
         assert await site.value("SELECT text_version FROM consents") == (
-            sign_in.CONSENT_TEXT_VERSION
+            CONSENT_VERSION
         )
 
         assert entered.headers["location"] == "/preferences"
@@ -219,7 +264,7 @@ class TestImport:
     async def test_after_the_link_has_expired_a_sign_up_keeps_the_choices(
         self, site: Site, old: Path
     ) -> None:
-        await import_legacy.execute(site.ctx, old, email=ANN)
+        await _execute(site, old, email=ANN)
         await site.expire("login_tokens")
         assert (await site.member(ANN)) is not None
 
@@ -249,13 +294,13 @@ class TestImport:
     ) -> None:
         path = _file(tmp_path / "v3", profile=profile, interests=interests)
 
-        assert await import_legacy.execute(site.ctx, path, email=ANN) == 0
+        assert await _execute(site, path, email=ANN) == 0
 
         user = await site.store.fetch_one("SELECT * FROM users")
         assert user is not None
         stored = json.loads(str(user["interests_json"]))
 
-        assert user["digest_style"] == "balanced"
+        assert user["digest_style"] == "deep"
         assert user["timezone"] != "Mars/Base"
         assert 0 <= int(str(user["delivery_hour"])) <= 23
         assert (stored["topics"], stored["topic_weights"]) == ([], {})
@@ -265,7 +310,7 @@ class TestRefusal:
     async def _refused(self, site: Site, path: Path, email: str = ANN) -> None:
         before = await _counts(site)
 
-        assert await import_legacy.execute(site.ctx, path, email=email) == 1
+        assert await _execute(site, path, email=email) == 1
 
         assert await _counts(site) == before
 
@@ -325,15 +370,14 @@ class TestRefusal:
     async def test_a_failure_of_the_database_is_told_without_the_address(
         self,
         old: Path,
-        tmp_path: Path,
+        unmigrated: ImplementsDatabase,
         monkeypatch: pytest.MonkeyPatch,
         caplog: pytest.LogCaptureFixture,
         capsys: pytest.CaptureFixture[str],
     ) -> None:
         """The database of the service was never migrated."""
 
-        empty = SqliteDatabase(str(tmp_path / "empty.sqlite3"))
-        monkeypatch.setattr(_common, "open_database", lambda: empty)
+        monkeypatch.setattr(_common, "open_database", lambda: unmigrated)
 
         code = await import_legacy.run(argparse.Namespace(database=old, email=ANN))
 

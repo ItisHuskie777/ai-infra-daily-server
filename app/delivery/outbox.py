@@ -1,10 +1,13 @@
 import asyncio
 import time
 from collections.abc import Sequence
-from datetime import UTC
+from datetime import datetime
+from datetime import timedelta
 
 from app import logging
 from app import settings
+from app import texts
+from app.adapters.email import NO_AUTOMATIC_ANSWER
 from app.adapters.email import BatchFailure
 from app.adapters.email import EmailError
 from app.adapters.email import EmailMessage
@@ -12,71 +15,66 @@ from app.delivery import pace
 from app.delivery import sending
 from app.delivery._common import DeliveryContext
 from app.delivery._common import pause
-from app.models import Model
 from app.outbox_payload import OutboxPayload
 from app.pipeline import render
 from app.repositories.outbox_sending import OutboxMail
+from app.texts import WordedMail
 
 logger = logging.get_logger(__name__)
 
 _CLAIM_LIMIT = 10
 _KEEP_SECONDS = 3_600.0
 _PURGE_SECONDS = 60.0
+# So many in a row can be the fault of the account and not of the addresses.
+_REFUSALS_FOR_AN_ALARM = 20
 
 
-class _Wording(Model):
-    subject: str
-    request: str
-    action: str
-    limits: str
+def _filled(wording: WordedMail) -> WordedMail:
+    return WordedMail(
+        subject=wording.subject.format(name=render.DIGEST_NAME),
+        request=wording.request.format(name=render.DIGEST_NAME),
+        action=wording.action,
+    )
 
 
-_SAME_BROWSER = (
-    "The link works once, until {time} UTC, in the browser you asked for it with."
-)
-_WORDING = {
-    "confirm": _Wording(
-        subject=f"Confirm your subscription to {render.DIGEST_NAME}",
-        request=f"Somebody asked to send {render.DIGEST_NAME} to this address. "
-        "Confirm it with this link:",
-        action="Confirm the subscription",
-        limits=_SAME_BROWSER,
-    ),
-    "login": _Wording(
-        subject=f"Log in to {render.DIGEST_NAME}",
-        request=f"Somebody asked to log in to {render.DIGEST_NAME} with this address. "
-        "Log in with this link:",
-        action="Log in",
-        limits=_SAME_BROWSER,
-    ),
-    "unsubscribe": _Wording(
-        subject=f"Unsubscribe from {render.DIGEST_NAME}",
-        request=f"Somebody asked to stop {render.DIGEST_NAME} to this address. "
-        "Stop it with this link:",
-        action="Unsubscribe",
-        limits="The link works until {time} UTC.",
-    ),
-}
+def mails_per_second() -> float:
+    """What this worker may send of the share that the digests leave."""
+
+    return (
+        settings.EMAIL_SENDS_PER_SECOND
+        * settings.TRANSACTIONAL_SHARE
+        / settings.DELIVERY_WORKERS
+    )
 
 
 def message_for(mail: OutboxMail) -> EmailMessage:
     """Equal mails give equal bytes, since a mail can be asked for twice."""
 
     payload = OutboxPayload.model_validate_json(mail.payload_json)
-    wording = _WORDING[mail.kind]
+    said = texts.texts_in(payload.language).account_mail
 
-    limits = wording.limits.format(
-        time=f"{payload.expires_at.astimezone(UTC):%H:%M on %Y-%m-%d}"
-    )
+    match mail.kind:
+        case "confirm":
+            wording, limits = _filled(said.confirm), said.limits
+        case "login":
+            wording, limits = _filled(said.login), said.limits
+        case _:
+            wording, limits = _filled(said.unsubscribe), said.unsubscribe_limits
+
+    if payload.code != "":
+        limits = said.code_limits
 
     address = render.clean_line(settings.COMPANY_ADDRESS)
+    code = [f"{said.code}\n{payload.code}\n{said.code_warning}"] if payload.code else []
 
     html = render.ENVIRONMENT.get_template("account_mail.html.j2").render(
-        subject=wording.subject,
-        request=wording.request,
-        action=wording.action,
+        digest_name=render.DIGEST_NAME,
+        language=payload.language.value,
+        wording=wording,
+        said=said,
         limits=limits,
         url=payload.url,
+        code=payload.code,
         company_address=address,
     )
 
@@ -84,13 +82,15 @@ def message_for(mail: OutboxMail) -> EmailMessage:
         sender=settings.EMAIL_FROM_TRANSACTIONAL,
         to=mail.email,
         subject=wording.subject,
+        reply_to=settings.SUPPORT_EMAIL,
+        headers=(NO_AUTOMATIC_ANSWER,),
         html=html,
         text="\n\n".join(
             [
                 f"{wording.request}\n{payload.url}",
+                *code,
                 limits,
-                "If you did not ask for this, ignore this email. Nothing changes "
-                "without the link.",
+                said.not_you,
                 address,
             ]
         )
@@ -102,7 +102,16 @@ class OutboxLoop:
     """Goes on while digests are paused: the flag is about digests, and nobody could
     log in or leave otherwise."""
 
-    __slots__ = ("_breaker", "_budget", "_ctx", "_purged_at", "_stop")
+    __slots__ = (
+        "_accepted_at",
+        "_breaker",
+        "_budget",
+        "_ctx",
+        "_purged_at",
+        "_refusals",
+        "_refused_at",
+        "_stop",
+    )
 
     def __init__(self, ctx: DeliveryContext, stop: asyncio.Event) -> None:
         self._ctx = ctx
@@ -110,12 +119,7 @@ class OutboxLoop:
         # Apart from that of the digests: a refused digest domain or a digest rate that
         # is too high says nothing about these.
         self._breaker = pace.Breaker()
-
-        per_second = (
-            settings.EMAIL_SENDS_PER_SECOND
-            * settings.TRANSACTIONAL_SHARE
-            / settings.DELIVERY_WORKERS
-        )
+        per_second = mails_per_second()
 
         self._budget = pace.SendBudget(
             per_second=per_second,
@@ -124,6 +128,11 @@ class OutboxLoop:
         )
 
         self._purged_at: float | None = None
+        # When this loop last made a request that was accepted, and when each mail was
+        # first refused, by the clock of the database.
+        self._accepted_at: datetime | None = None
+        self._refused_at: dict[str, datetime] = {}
+        self._refusals = 0
 
     async def run(self) -> None:
         while not self._stop.is_set():
@@ -144,6 +153,11 @@ class OutboxLoop:
         if self._purged_at is None or now - self._purged_at > _PURGE_SECONDS:
             self._purged_at = now
             await self._ctx.outbox.purge(keep_seconds=_KEEP_SECONDS)
+            oldest = await self._ctx.database.now() - timedelta(seconds=_KEEP_SECONDS)
+
+            self._refused_at = {
+                id: at for id, at in self._refused_at.items() if at > oldest
+            }
 
         if self._breaker.is_open(now=now):
             return False
@@ -192,10 +206,14 @@ class OutboxLoop:
             if self._breaker.is_open(now=now):
                 return False
 
-            wait = self._budget.seconds_until(1, now=now)
+            wait = max(
+                self._budget.seconds_until(1, now=now),
+                self._ctx.requests.seconds_until(1, now=now),
+            )
 
             if wait <= 0:
                 self._budget.take(1, now=now)
+                self._ctx.requests.take(1, now=now)
 
                 return True
 
@@ -204,8 +222,13 @@ class OutboxLoop:
         return False
 
     async def _send(self, mail: OutboxMail) -> None:
-        # It may have expired while it waited for the rate.
-        if mail.expires_at <= await self._ctx.database.now():
+        # It may have been dropped or have expired while it waited for the rate.
+        now = await self._ctx.outbox.time_if_held(mail)
+
+        if now is None:
+            return
+
+        if mail.expires_at <= now:
             await self._ctx.outbox.remove(mail)
 
             return
@@ -223,19 +246,24 @@ class OutboxLoop:
         sending.count_answer(outcome, seconds=time.monotonic() - started)
 
         if isinstance(outcome, BatchFailure):
-            await self._failed(mail, outcome)
+            await self._failed(mail, outcome, asked_at=started)
 
             return
 
         self._breaker.accepted()
+        self._refusals = 0
+        self._accepted_at = now
         await self._store_end(mail)
 
     async def _store_end(self, mail: OutboxMail) -> None:
         await sending.stored(self._ctx, lambda: self._ctx.outbox.remove(mail))
 
-    async def _failed(self, mail: OutboxMail, failure: BatchFailure) -> None:
+    async def _failed(
+        self, mail: OutboxMail, failure: BatchFailure, *, asked_at: float
+    ) -> None:
         now = time.monotonic()
         wait = failure.retry_after_seconds
+        breaker = self._breaker
 
         match failure.error:
             case EmailError.CONFLICT:
@@ -244,30 +272,54 @@ class OutboxLoop:
 
                 return
             case EmailError.PERMANENT_BATCH:
-                self._breaker.refused(now=now)
-
-                await sending.suppress_if_invalid(
-                    self._ctx,
-                    mail.email,
-                    failure,
-                    now=await self._ctx.database.now(),
-                )
-
-                await self._ctx.outbox.fail(mail)
+                await self._refused(mail)
 
                 return
             case EmailError.NOT_AUTHORISED | EmailError.NOT_CONFIGURED:
-                wait = self._breaker.failed(now=now, wait=sending.LONG_WAIT_SECONDS)
+                wait = breaker.stopped(now=now)
 
                 logger.error(
                     "The provider refuses the account mails; they wait.",
                     extra={"error": failure.error, "wait_seconds": wait},
                 )
             case EmailError.QUOTA:
-                wait = self._breaker.failed(
-                    now=now, wait=wait or sending.LONG_WAIT_SECONDS
-                )
+                wait = breaker.stopped(now=now, wait=wait)
+            case EmailError.THROTTLED:
+                wait = breaker.throttled(now=now, asked_at=asked_at, wait=wait)
             case _:
-                wait = self._breaker.failed(now=now, wait=wait)
+                wait = breaker.failed(now=now, asked_at=asked_at, wait=wait)
 
         await self._ctx.outbox.release(mail, delay_seconds=wait)
+
+    async def _refused(self, mail: OutboxMail) -> None:
+        """The mail is at fault only if this process has had another one accepted since
+        it was refused first. Until then the key or the domain may be, and the mail
+        waits for as long as its link works."""
+
+        first = self._refused_at.get(mail.id)
+
+        if first is None:
+            self._refused_at[mail.id] = await self._ctx.database.now()
+            self._note_refusal()
+        elif self._accepted_at is not None and self._accepted_at > first:
+            del self._refused_at[mail.id]
+            await self._ctx.outbox.fail(mail)
+
+            return
+
+        await self._ctx.outbox.release(
+            mail,
+            delay_seconds=sending.wait_after_refusal(mail.attempts),
+            was_refused=True,
+        )
+
+    def _note_refusal(self) -> None:
+        """Raises the alarm and stops nothing. A stranger chooses the addresses of these
+        mails, and could otherwise keep everybody from logging in. The account mails
+        have a rate of their own, and each waits longer after every refusal."""
+
+        self._refusals += 1
+
+        if self._refusals % _REFUSALS_FOR_AN_ALARM == 0:
+            sending.count_refusals()
+            logger.error("The provider refuses every account mail; they wait.")

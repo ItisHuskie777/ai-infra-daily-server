@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from datetime import timedelta
 from pathlib import Path
+from typing import NamedTuple
 from typing import override
 
 import aiosqlite
@@ -48,6 +49,34 @@ class DatabaseError(ServiceError):
         return "database"
 
 
+class ServerState(NamedTuple):
+    # False on a standby, and on a server that was set to refuse writes.
+    is_writable: bool
+    # Whether a commit waits until a standby has it too.
+    replicates_synchronously: bool
+
+
+class Login(NamedTuple):
+    """Who a connection is, and how much room the server has for more of them."""
+
+    role: str
+    is_superuser: bool
+    # The roles whose rights it has, its own among them.
+    has_rights_of: frozenset[str]
+    # The roles it belongs to in any way; it may be able to take their place.
+    belongs_to: frozenset[str]
+    # Without those that the server keeps for its administrators.
+    connections: int
+
+
+@dataclass(frozen=True, slots=True)
+class Given:
+    """Rows of values as a table for one statement: a query and its parameters."""
+
+    source: str
+    params: Params
+
+
 @dataclass(frozen=True, slots=True)
 class Dialect:
     """What the engines do not share; everything else in a repository is one text."""
@@ -58,6 +87,38 @@ class Dialect:
     skip_locked: str
     # Ends a SELECT that locks its rows in the order it names; empty on SQLite too.
     for_update: str
+    # Whether a parameter can be an array. A statement on many rows of values has then
+    # one text, and one plan, for any number of them.
+    has_arrays: bool
+
+    def given(self, columns: Mapping[str, str], rows: Sequence[Params]) -> Given:
+        """`columns` are names and types of PostgreSQL, written in a repository. There
+        MUST be at least one row."""
+
+        names = ", ".join(columns)
+
+        if self.has_arrays:
+            arrays = ", ".join(f"?::{kind}[]" for kind in columns.values())
+
+            return Given(
+                source=f"SELECT * FROM unnest({arrays}) AS row ({names})",  # nosec B608
+                params=[
+                    # What the adapter does for a single text: no NUL is let through.
+                    [
+                        value.replace("\x00", "") if isinstance(value, str) else value
+                        for value in column
+                    ]
+                    for column in zip(*rows, strict=True)
+                ],
+            )
+
+        first = ", ".join(f"? AS {name}" for name in columns)
+        others = f" UNION ALL SELECT {', '.join('?' * len(columns))}"
+
+        return Given(
+            source=f"SELECT {first}{others * (len(rows) - 1)}",
+            params=[value for row in rows for value in row],
+        )
 
     def claim(
         self,
@@ -95,7 +156,7 @@ class Dialect:
         )
 
 
-SQLITE = Dialect(name="sqlite", skip_locked="", for_update="")
+SQLITE = Dialect(name="sqlite", skip_locked="", for_update="", has_arrays=False)
 
 
 class ImplementsDatabase(ABC):
@@ -112,6 +173,11 @@ class ImplementsDatabase(ABC):
     @abstractmethod
     async def execute(self, sql: str, params: Params = ()) -> int:
         """Returns the number of rows the statement changed."""
+
+    @abstractmethod
+    async def execute_if_free(self, sql: str, params: Params = ()) -> int:
+        """Like `execute`, but 0 when a row has the unique value already, also one that
+        another transaction is writing. A block it is part of goes on."""
 
     @abstractmethod
     async def execute_many(self, sql: str, rows: Iterable[Params]) -> None: ...
@@ -153,19 +219,45 @@ class ImplementsDatabase(ABC):
         exception is a fault of the program and goes on."""
 
     @abstractmethod
+    async def server_state(self) -> ServerState:
+        """Asks the server. A connection to one that has become read-only is given up,
+        so that the next statement can reach the one that took its place."""
+
+    @abstractmethod
+    async def login(self) -> Login: ...
+
+    @abstractmethod
+    async def confirms_commits(self) -> bool:
+        """Commits something that no table shows, and says whether the server confirmed
+        it within seconds. With its synchronous standby away a server answers every
+        read and confirms nothing."""
+
+    @abstractmethod
     async def migrate(self, directory: Path) -> OnSuccess[list[str]]:
         """Applies every `*.sql` file not yet recorded, in name order, each in its own
-        transaction; returns the names applied. Safe to run from several processes."""
+        transaction unless its first line says otherwise; returns the names applied.
+        Safe to run from several processes."""
+
+
+_TAKEN = (sqlite3.SQLITE_CONSTRAINT_UNIQUE, sqlite3.SQLITE_CONSTRAINT_PRIMARYKEY)
 
 
 class SqliteDatabase(ImplementsDatabase):
-    __slots__ = ("_atomic_task", "_clock", "_connection", "_lock", "_path")
+    __slots__ = (
+        "_atomic_task",
+        "_clock",
+        "_connection",
+        "_lock",
+        "_opening",
+        "_path",
+    )
 
     def __init__(self, path: str, *, clock: ImplementsClock | None = None) -> None:
         self._path = path
         self._clock = system_clock.default() if clock is None else clock
         self._connection: aiosqlite.Connection | None = None
         self._lock = asyncio.Lock()
+        self._opening = asyncio.Lock()
         # The task inside an `atomic` block; it holds the lock until the block ends.
         self._atomic_task: asyncio.Task[object] | None = None
 
@@ -176,9 +268,13 @@ class SqliteDatabase(ImplementsDatabase):
 
     @override
     async def connect(self) -> None:
-        if self._connection is not None:
-            return
+        # Tasks that all come first would each open a connection, and only the last
+        # would ever be closed.
+        async with self._opening:
+            if self._connection is None:
+                self._connection = await self._open()
 
+    async def _open(self) -> aiosqlite.Connection:
         await asyncio.to_thread(
             lambda: Path(self._path).parent.mkdir(parents=True, exist_ok=True)
         )
@@ -200,8 +296,9 @@ class SqliteDatabase(ImplementsDatabase):
             if not is_ready:
                 await connection.close()
 
-        self._connection = connection
         logger.debug("Connected to the SQLite database.", extra={"path": self._path})
+
+        return connection
 
     @override
     async def close(self) -> None:
@@ -219,6 +316,16 @@ class SqliteDatabase(ImplementsDatabase):
         return cursor.rowcount
 
     @override
+    async def execute_if_free(self, sql: str, params: Params = ()) -> int:
+        try:
+            return await self.execute(sql, params)
+        except sqlite3.IntegrityError as error:
+            if error.sqlite_errorcode not in _TAKEN:
+                raise
+
+            return 0
+
+    @override
     async def execute_many(self, sql: str, rows: Iterable[Params]) -> None:
         async with self._write() as connection:
             await connection.executemany(sql, [tuple(row) for row in rows])
@@ -232,21 +339,17 @@ class SqliteDatabase(ImplementsDatabase):
 
     @override
     async def fetch_one(self, sql: str, params: Params = ()) -> Row | None:
-        async with (
-            self._locked() as connection,
-            connection.execute(sql, tuple(params)) as cursor,
-        ):
-            row = await cursor.fetchone()
+        rows = await self.fetch_all(sql, params)
 
-        return None if row is None else _to_mapping(row)
+        return rows[0] if rows else None
 
     @override
     async def fetch_all(self, sql: str, params: Params = ()) -> list[Row]:
-        async with (
-            self._locked() as connection,
-            connection.execute(sql, tuple(params)) as cursor,
-        ):
-            rows = await cursor.fetchall()
+        # NOTE: In one step on the thread of the connection. A task that is cancelled
+        # between two steps leaves a cursor open, and with it the state of the file that
+        # it reads, on which no later write is allowed.
+        async with self._locked() as connection:
+            rows = await connection.execute_fetchall(sql, tuple(params))
 
         return [_to_mapping(row) for row in rows]
 
@@ -283,6 +386,30 @@ class SqliteDatabase(ImplementsDatabase):
             logger.exception("SQLite failed during a unit of work.")
 
             return DatabaseError.FAILED
+
+    @override
+    async def server_state(self) -> ServerState:
+        await self.fetch_one("SELECT 1")
+
+        return ServerState(is_writable=True, replicates_synchronously=False)
+
+    @override
+    async def login(self) -> Login:
+        """A file has no roles, and one connection."""
+
+        return Login(
+            role="",
+            is_superuser=False,
+            has_rights_of=frozenset(),
+            belongs_to=frozenset(),
+            connections=1,
+        )
+
+    @override
+    async def confirms_commits(self) -> bool:
+        """There is no other server to wait for."""
+
+        return True
 
     @override
     async def migrate(self, directory: Path) -> OnSuccess[list[str]]:

@@ -233,6 +233,64 @@ class TestDeliveries:
 
         assert await left(store, "send_batches") == ["new", "open", "used"]
 
+    async def test_no_stored_message_outlives_its_use_or_an_account_in_it(
+        self, ctx: MaintenanceContext
+    ) -> None:
+        """No worker runs that would do it, as after a long pause of the service."""
+
+        store = ctx.database
+        await rows.add(store, "users", id="active")
+        await rows.add(store, "users", id="gone", status="deleted", deleted_at=ago())
+
+        for name, user_id, hours in (
+            ("fresh", "active", 22),
+            ("useless", "active", 25),
+            ("left", "gone", 1),
+        ):
+            await rows.add(
+                store,
+                "send_batches",
+                id=name,
+                state="sending",
+                at=ago(hours=hours),
+                payload=b"addresses",
+            )
+
+            await rows.add_delivery(
+                store, user_id, days=hours // 24, state="sending", batch_id=name
+            )
+
+        await _purge(ctx)
+
+        assert await store.fetch_all(
+            "SELECT id FROM send_batches WHERE payload IS NOT NULL"
+        ) == [{"id": "fresh"}]
+
+        assert len(await left(store, "send_batches")) == 3
+
+    async def test_a_hold_goes_when_it_is_over_and_a_reason_for_good_stays(
+        self, ctx: MaintenanceContext
+    ) -> None:
+        store = ctx.database
+
+        for name, expires_at in (
+            ("over", ago(minutes=1)),
+            ("held", ago(minutes=-5)),
+            ("for good", None),
+        ):
+            await rows.add(
+                store,
+                "suppressions",
+                email_hmac=name,
+                reason="soft_bounce",
+                at=ago(days=500),
+                expires_at=expires_at,
+            )
+
+        await _purge(ctx)
+
+        assert await left(store, "suppressions", "email_hmac") == ["for good", "held"]
+
     async def test_reports_of_the_provider_stay_for_ninety_days(
         self, ctx: MaintenanceContext
     ) -> None:
@@ -309,7 +367,7 @@ class TestEditions:
 
 
 class TestContent:
-    async def test_a_summary_stays_while_an_edition_takes_its_headline_from_it(
+    async def test_a_summary_stays_while_an_edition_names_it(
         self, ctx: MaintenanceContext
     ) -> None:
         store = ctx.database
@@ -409,12 +467,27 @@ class TestContent:
             store, "items", id="loose", published_at=ago(days=100), first_seen_at=old
         )
 
+        # Published long ago and found now: the next run is still to look at it.
+        await rows.add(
+            store,
+            "items",
+            id="found-lately",
+            published_at=ago(days=100),
+            first_seen_at=ago(days=1),
+        )
+
         await rows.add(store, "editions", id="newest", at=old)
         await rows.add(store, "edition_entries", edition_id="newest", event_id="shown")
 
         await _purge(ctx)
 
-        assert await left(store, "items") == ["lately", "shown", "undated"]
+        assert await left(store, "items") == [
+            "found-lately",
+            "lately",
+            "shown",
+            "undated",
+        ]
+
         assert await left(store, "events") == ["lately", "shown", "undated"]
         assert await left(store, "threads") == ["lately", "shown", "undated"]
 

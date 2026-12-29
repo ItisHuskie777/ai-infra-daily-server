@@ -22,6 +22,7 @@ _WHOLE = (
     "RESEND_API_KEY",
     "LLM_API_KEY",
     "REDDIT_CLIENT_SECRET",
+    "OIDC_CLIENT_SECRET",
 )
 # Settings that hold several secrets, each of which is replaced by itself.
 _LISTS = (

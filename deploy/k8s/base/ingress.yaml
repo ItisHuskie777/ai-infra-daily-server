@@ -35,6 +35,9 @@ spec:
             path: /feedback
           - <<: *link
             path: /quiz
+          # The code of the identity provider is in the address too.
+          - <<: *link
+            path: /oidc
 ---
 apiVersion: networking.k8s.io/v1
 kind: Ingress

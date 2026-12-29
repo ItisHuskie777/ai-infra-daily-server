@@ -1,7 +1,7 @@
 # One host with Docker Compose
 
-`compose.yaml` runs PostgreSQL, the migration, the API, one delivery worker, the hourly
-content run and the daily purge. It suits development and a small installation. It has
+`compose.yaml` runs PostgreSQL, the migration, the API, one delivery worker, a container for operator
+commands, the hourly content run and the daily purge. It suits development and a small installation. It has
 one of everything: when the host is down, no digest is sent.
 
 ## Settings
@@ -12,7 +12,7 @@ ignores it. Compose stops and names the variable when one of these is missing:
 | Variable | Value |
 | --- | --- |
 | `POSTGRES_PASSWORD` | Password of the superuser |
-| `AID_MIGRATOR_PASSWORD`, `AID_APP_PASSWORD`, `AID_CONTENT_PASSWORD`, `AID_MAINTAIN_PASSWORD` | Passwords of the four roles. They become part of an address, so use letters and digits only |
+| `AID_MIGRATOR_PASSWORD`, `AID_API_PASSWORD`, `AID_APP_PASSWORD`, `AID_OPERATOR_PASSWORD`, `AID_CONTENT_PASSWORD`, `AID_MAINTAIN_PASSWORD`, `AID_READONLY_PASSWORD`, `AID_DEPARTURES_PASSWORD` | Passwords of the eight roles. They become part of an address, so use letters and digits only |
 | `SECRET_KEYS`, `EMAIL_HMAC_KEYS` | One `openssl rand -hex 32` each, not the same one |
 | `RESEND_API_KEY` | A key that may only send |
 | `RESEND_WEBHOOK_SECRETS` | From the page of the webhook at the provider |
@@ -23,7 +23,10 @@ ignores it. Compose stops and names the variable when one of these is missing:
 | `LLM_API_KEY`, `LLM_BASE_URL`, `LLM_MODEL` | The model provider |
 
 Optional: `OPERATOR_TOKENS`, `TRUSTED_PROXIES`, `DEFAULT_TIMEZONE`, `EMAIL_SENDS_PER_SECOND`,
-`DELIVERY_DAILY_CAP`, `API_PUBLISH_PORT`, `INTERNAL_PUBLISH_PORT`.
+`DIGEST_SENDS_PER_SECOND`, `DELIVERY_DAILY_CAP`, `LINK_DOMAIN_BLOCKLIST`, `API_PUBLISH_PORT`,
+`INTERNAL_PUBLISH_PORT`, and
+`OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `OIDC_TRUST_EMAIL` and
+`OIDC_ALLOW_PRIVATE_ADDRESS` for a [login through the company](single-sign-on.md).
 
 ## Running
 
@@ -35,6 +38,17 @@ docker compose logs -f content deliver
 
 The passwords of the roles are set when the volume is empty. Changing one in `.env`
 later does not change it in the database.
+
+Operator commands run in the container `operator`, which has the database role for them, and SQL
+by a role that only reads and sees no address:
+
+```bash
+docker compose exec operator aid admin status
+docker compose exec postgres psql -h 127.0.0.1 -U aid_readonly -d aid
+```
+
+There is one database server, so `DATABASE_REPLICATION` is `none`: nothing takes over when it is
+lost, and what was written after the last backup is gone.
 
 Both ports are published on the loopback address and speak plain HTTP. Put a TLS proxy in
 front of port 8000 and leave port 9090 closed. The proxy must not write query strings to
@@ -56,12 +70,12 @@ Each line is one accepted recipient. The file disappears with the container.
 
 Make the small file `v3-import.sqlite3` as in
 [kubernetes.md](kubernetes.md#taking-over-the-preferences-of-version-3), after the first content
-run, and pass it into the container of the API:
+run, and pass it into the container `operator`:
 
 ```bash
-docker compose exec -T api sh -c 'cat > /tmp/v3.sqlite3' < v3-import.sqlite3
-docker compose exec api aid import-legacy /tmp/v3.sqlite3 --email reader@example.org
-docker compose exec api rm /tmp/v3.sqlite3
+docker compose exec -T operator sh -c 'cat > /tmp/v3.sqlite3' < v3-import.sqlite3
+docker compose exec operator aid import-legacy /tmp/v3.sqlite3 --email reader@example.org
+docker compose exec operator rm /tmp/v3.sqlite3
 ```
 
 ## Backups

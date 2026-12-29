@@ -6,24 +6,23 @@ import random
 from collections.abc import AsyncGenerator
 from collections.abc import Awaitable
 from collections.abc import Callable
-from collections.abc import Sequence
 from datetime import datetime
 from datetime import timedelta
 
 import pytest
 
 from app import settings
-from app.adapters.database import ImplementsDatabase
 from app.adapters.postgres import PostgresDatabase
 from app.content_figures import ContentOutcome
 from app.repositories import EditionControl
-from app.repositories import withdrawals
 from app.repositories.deliveries import ClaimedDelivery
 from app.repositories.deliveries import DeliveryRepository
+from app.repositories.edition_reader import EditionReader
 from app.repositories.editions import EditionRepository
+from app.repositories.editions import EditionSize
 from app.repositories.retention import RetentionRepository
-from app.repositories.withdrawals import EntrySources
 from app.result import OnSuccess
+from app.result import is_error
 from tests.fakes import delivery
 from tests.fakes import stores
 from tests.fakes.content_world import FULL_EDITION
@@ -55,7 +54,7 @@ async def as_role(postgres_url: str) -> AsyncGenerator[Connect]:
 
 @pytest.fixture
 def operator(as_role: Connect) -> PostgresDatabase:
-    return as_role("aid_app")
+    return as_role("aid_operator")
 
 
 @pytest.fixture
@@ -122,14 +121,16 @@ def _when_the_draft_is_stored(
 ) -> None:
     """The run asks for the sizes of earlier editions between its last two writes."""
 
-    ask = EditionRepository.entry_counts_since
+    ask = EditionRepository.sizes_since
 
-    async def act_and_ask(self: EditionRepository, since: datetime) -> list[int]:
+    async def act_and_ask(
+        self: EditionRepository, since: datetime
+    ) -> list[EditionSize]:
         await act()
 
         return await ask(self, since)
 
-    monkeypatch.setattr(EditionRepository, "entry_counts_since", act_and_ask)
+    monkeypatch.setattr(EditionRepository, "sizes_since", act_and_ask)
 
 
 class TestContentRun:
@@ -231,19 +232,18 @@ class TestContentRun:
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         event_id = await _some_event(content)
-        turn_marks = withdrawals.turn_marks
+        publish = EditionRepository.publish
         commands: list[asyncio.Task[OnSuccess[tuple[str, ...]]]] = []
 
-        async def start_and_turn(
-            db: ImplementsDatabase, entries: Sequence[EntrySources]
-        ) -> None:
-            if len(commands) == 0:
-                commands.append(asyncio.create_task(_unpublish(operator, event_id)))
-                await _until_one_waits(operator)
+        async def start_and_publish(
+            self: EditionRepository, edition_id: str, *, hold: timedelta
+        ) -> bool:
+            commands.append(asyncio.create_task(_unpublish(operator, event_id)))
+            await _until_one_waits(operator)
 
-            await turn_marks(db, entries)
+            return await publish(self, edition_id, hold=hold)
 
-        monkeypatch.setattr(withdrawals, "turn_marks", start_and_turn)
+        monkeypatch.setattr(EditionRepository, "publish", start_and_publish)
 
         result = await content.run()
         (withdrawn,) = await asyncio.gather(*commands)
@@ -258,6 +258,7 @@ async def world(
     postgres_url: str, monkeypatch: pytest.MonkeyPatch
 ) -> AsyncGenerator[DeliveryWorld]:
     monkeypatch.setattr(settings, "EMAIL_SENDS_PER_SECOND", 10_000.0)
+    monkeypatch.setattr(settings, "EMAIL_REQUESTS_PER_SECOND", 10_000.0)
     monkeypatch.setattr(settings, "CANARY_PERCENT", 0.0)
     built = await delivery.create_world(delivery.postgres(postgres_url))
 
@@ -269,7 +270,11 @@ async def world(
 
 class TestPurge:
     async def test_the_mark_lives_as_long_as_the_event(
-        self, content: ContentWorld, operator: PostgresDatabase, as_role: Connect
+        self,
+        content: ContentWorld,
+        operator: PostgresDatabase,
+        as_role: Connect,
+        database: PostgresDatabase,
     ) -> None:
         event_id = await _some_event(content)
         await _unpublish(operator, event_id)
@@ -282,10 +287,10 @@ class TestPurge:
             return await content.rows("SELECT event_id FROM withdrawn_events")
 
         shown = await purge_events()
-        await content.database.execute("DELETE FROM editions")
+        await database.execute("DELETE FROM editions")
         with_items = await purge_events()
-        await content.database.execute("UPDATE items SET event_id = NULL")
-        await content.database.execute("DELETE FROM event_summaries")
+        await database.execute("UPDATE items SET event_id = NULL")
+        await database.execute("DELETE FROM event_summaries")
         gone = await purge_events()
 
         assert shown == with_items == [{"event_id": event_id}]
@@ -390,3 +395,90 @@ def _claimed(id: str) -> ClaimedDelivery:
         expires_at=MORNING,
         pins=None,
     )
+
+
+async def _look(database: PostgresDatabase) -> frozenset[str] | None:
+    """What a worker asks right before it stores a batch: which events are out of the
+    edition, or None when the edition may not be sent."""
+
+    editions = EditionReader(database)
+
+    async with database.atomic():
+        if not await editions.lock_published("edition"):
+            return None
+
+        return frozenset(await editions.unpublished_events("edition"))
+
+
+async def _act(operator: PostgresDatabase, action: str) -> object:
+    control = EditionControl(operator)
+
+    async with operator.atomic():
+        match action:
+            case "hold":
+                return await control.hold("edition")
+            case "revoke":
+                return await control.revoke("edition")
+            case _:
+                return await control.unpublish_event("event-3")
+
+
+@pytest.fixture
+async def edition(postgres_url: str) -> AsyncGenerator[PostgresDatabase]:
+    """Is published, and this looks at it with every right."""
+
+    world = await delivery.create_world(delivery.postgres(postgres_url))
+    await world.add_edition()
+    database = PostgresDatabase(postgres_url)
+
+    yield database
+
+    await database.close()
+    await world.close()
+    await world.database.close()
+
+
+@pytest.mark.parametrize("action", ["hold", "revoke", "unpublish_event"])
+class TestOrder:
+    """The lock of a worker, which has no right on the state of an edition."""
+
+    async def test_an_operator_waits_for_the_batch_that_is_being_stored(
+        self,
+        action: str,
+        edition: PostgresDatabase,
+        operator: PostgresDatabase,
+        as_role: Connect,
+    ) -> None:
+        worker = as_role("aid_app")
+
+        async with worker.atomic():
+            is_published = await EditionReader(worker).lock_published("edition")
+            acting = asyncio.create_task(_act(operator, action))
+            await _until_one_waits(edition)
+            unpublished = await EditionReader(worker).unpublished_events("edition")
+            has_acted = acting.done()
+
+        result = await acting
+
+        assert is_published
+        assert unpublished == frozenset()
+        assert not has_acted
+        assert not is_error(result)
+
+    async def test_a_batch_waits_for_an_operator_and_sees_the_change(
+        self,
+        action: str,
+        edition: PostgresDatabase,
+        operator: PostgresDatabase,
+        as_role: Connect,
+    ) -> None:
+        async with operator.atomic():
+            await _act(operator, action)
+            looking = asyncio.create_task(_look(as_role("aid_app")))
+            await _until_one_waits(edition)
+            has_looked = looking.done()
+
+        seen = await looking
+
+        assert not has_looked
+        assert seen == (frozenset({"event-3"}) if action == "unpublish_event" else None)

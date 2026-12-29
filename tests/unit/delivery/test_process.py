@@ -3,6 +3,7 @@
 import subprocess
 import sys
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app import metrics
@@ -28,7 +29,7 @@ def test_the_command_needs_neither_the_browser_nor_the_embedding_model() -> None
     assert (finished.returncode, finished.stderr) == (0, "")
 
 
-def test_the_port_serves_the_metrics_and_nothing_else() -> None:
+def test_the_port_serves_the_metrics_and_no_pages() -> None:
     with TestClient(metrics_port.create_app()) as client:
         shown = client.get("/metrics")
 
@@ -42,6 +43,20 @@ def test_the_port_serves_the_metrics_and_nothing_else() -> None:
     assert shown.headers["x-content-type-options"] == "nosniff"
     assert "aid_delivery_queue_depth" in shown.text
     assert others == [404] * 4
+
+
+def test_the_worker_is_ready_after_a_first_round_of_both_loops(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    statuses: list[int] = []
+
+    with TestClient(metrics_port.create_app()) as client:
+        for enqueued_at, ticked_at in ((0, 0), (5, 0), (0, 5), (5, 5)):
+            monkeypatch.setattr(metrics.LAST_ENQUEUE_TIMESTAMP, "_last", enqueued_at)
+            monkeypatch.setattr(metrics.LAST_TICK_TIMESTAMP, "_last", ticked_at)
+            statuses.append(client.get("/readyz").status_code)
+
+    assert statuses == [503, 503, 503, 200]
 
 
 async def test_a_port_that_is_taken_is_reported() -> None:

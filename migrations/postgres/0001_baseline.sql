@@ -23,7 +23,8 @@ CREATE TABLE sources (
   id TEXT COLLATE "C" NOT NULL PRIMARY KEY,
   name TEXT COLLATE "C" NOT NULL,
   kind TEXT COLLATE "C" NOT NULL
-    CHECK (kind IN ('rss', 'hn', 'reddit', 'bluesky', 'youtube', 'xiaohongshu', 'x')),
+    CHECK (kind IN ('rss', 'hn', 'reddit', 'bluesky', 'youtube', 'xiaohongshu', 'x',
+      'sitemap')),
   category TEXT COLLATE "C" NOT NULL
     CHECK (category IN ('media', 'vendor', 'author', 'community', 'paper')),
   language TEXT COLLATE "C" NOT NULL CHECK (language IN ('en', 'zh', 'other')),
@@ -32,6 +33,8 @@ CREATE TABLE sources (
   config_json TEXT COLLATE "C" NOT NULL,
   -- Where the permission to read the source is written down.
   terms_reference TEXT COLLATE "C",
+  -- What the source broke until then does not count against it any more.
+  forgiven_at TEXT COLLATE "C",
   created_at TEXT COLLATE "C" NOT NULL,
   updated_at TEXT COLLATE "C" NOT NULL
 );
@@ -90,6 +93,7 @@ CREATE TABLE items (
   event_id TEXT COLLATE "C" REFERENCES events (id)
 );
 CREATE INDEX items_published ON items (published_at);
+CREATE INDEX items_address ON items (canonical_url);
 CREATE INDEX items_event ON items (event_id);
 CREATE INDEX items_source ON items (source_id, published_at);
 
@@ -118,6 +122,19 @@ CREATE TABLE withdrawn_events (
   withdrawn_at TEXT COLLATE "C" NOT NULL,
   PRIMARY KEY (event_id, withdrawn_with)
 );
+
+-- What the model said of two events that are alike: whether the later one is news to who
+-- had the earlier one. A row with one event twice is about what that event had gained.
+CREATE TABLE story_verdicts (
+  later_id TEXT COLLATE "C" NOT NULL REFERENCES events (id) ON DELETE CASCADE,
+  earlier_id TEXT COLLATE "C" NOT NULL REFERENCES events (id) ON DELETE CASCADE,
+  is_new INTEGER NOT NULL CHECK (is_new IN (0, 1)),
+  judged_at TEXT COLLATE "C" NOT NULL,
+  -- The reports whose titles the model was shown.
+  item_ids_json TEXT COLLATE "C" NOT NULL,
+  PRIMARY KEY (later_id, earlier_id)
+);
+CREATE INDEX story_verdicts_earlier ON story_verdicts (earlier_id);
 
 -- One row: which entries of the pool the last review found to be one story.
 CREATE TABLE pool_reviews (
@@ -156,19 +173,33 @@ CREATE TABLE edition_entries (
   topics_json TEXT COLLATE "C" NOT NULL,
   item_ids_json TEXT COLLATE "C" NOT NULL,
   signals_json TEXT COLLATE "C" NOT NULL,
-  html_fragment TEXT COLLATE "C" NOT NULL,
-  text_fragment TEXT COLLATE "C" NOT NULL,
+  -- What the reader sees, as plain fields: `EntryView` in `app/models.py`.
+  view_json TEXT COLLATE "C" NOT NULL,
   title_key TEXT COLLATE "C" NOT NULL,
   unpublished INTEGER NOT NULL DEFAULT 0 CHECK (unpublished IN (0, 1)),
   PRIMARY KEY (edition_id, event_id)
 );
 
+-- Events that are alike: one mail shows one of them. Who has had one of a repeat has had
+-- the other. In a story that has continued, b is news to who had a, and a is none to who
+-- had b. One of the two can be of an earlier edition.
 CREATE TABLE edition_pairs (
   edition_id TEXT COLLATE "C" NOT NULL REFERENCES editions (id) ON DELETE CASCADE,
   event_a TEXT COLLATE "C" NOT NULL,
   event_b TEXT COLLATE "C" NOT NULL,
+  relation TEXT COLLATE "C" NOT NULL DEFAULT 'repeat'
+    CHECK (relation IN ('similar', 'repeat', 'continued')),
   PRIMARY KEY (edition_id, event_a, event_b)
 );
+
+-- One row: what the content run cannot change about its own editions. Readers other than
+-- the canaries wait at least this long for one, however the run is configured. The run
+-- asks for longer (`CANARY_HOLD_MINUTES`); this is the wait for an edition that is late.
+CREATE TABLE edition_rules (
+  id TEXT COLLATE "C" NOT NULL PRIMARY KEY CHECK (id = 'current'),
+  min_hold_seconds INTEGER NOT NULL CHECK (min_hold_seconds BETWEEN 0 AND 86400)
+);
+INSERT INTO edition_rules (id, min_hold_seconds) VALUES ('current', 600);
 
 CREATE TABLE runs (
   id TEXT COLLATE "C" NOT NULL PRIMARY KEY,
@@ -225,6 +256,8 @@ CREATE TABLE users (
   delivery_hour INTEGER NOT NULL CHECK (delivery_hour BETWEEN 0 AND 23),
   digest_style TEXT COLLATE "C" NOT NULL
     CHECK (digest_style IN ('brief', 'balanced', 'deep')),
+  -- Of the pages and the emails; the stories keep their own.
+  language TEXT COLLATE "C" NOT NULL DEFAULT 'en' CHECK (language IN ('en', 'zh')),
   interests_json TEXT COLLATE "C" NOT NULL DEFAULT '{}',
   interests_version INTEGER NOT NULL DEFAULT 0,
   canary INTEGER NOT NULL DEFAULT 0 CHECK (canary IN (0, 1)),
@@ -249,18 +282,31 @@ CREATE TABLE consents (
 );
 CREATE INDEX consents_user ON consents (user_id);
 
+-- Accounts at the identity provider. A login finds its user here and not by the address,
+-- which can change hands. Each user has one, so a second needs an operator.
+CREATE TABLE identities (
+  issuer TEXT COLLATE "C" NOT NULL,
+  subject TEXT COLLATE "C" NOT NULL,
+  user_id TEXT COLLATE "C" NOT NULL UNIQUE REFERENCES users (id) ON DELETE CASCADE,
+  created_at TEXT COLLATE "C" NOT NULL,
+  PRIMARY KEY (issuer, subject)
+);
+
 CREATE TABLE login_tokens (
   token_hash TEXT COLLATE "C" NOT NULL PRIMARY KEY,
   user_id TEXT COLLATE "C" NOT NULL REFERENCES users (id) ON DELETE CASCADE,
   email_hmac TEXT COLLATE "C" NOT NULL,
   purpose TEXT COLLATE "C" NOT NULL CHECK (purpose IN ('confirm', 'login')),
   nonce_hash TEXT COLLATE "C" NOT NULL,
+  -- Of the code to type; NULL without a waiting browser, and once it was used.
+  code_mac TEXT COLLATE "C",
   created_at TEXT COLLATE "C" NOT NULL,
   expires_at TEXT COLLATE "C" NOT NULL,
   used_at TEXT COLLATE "C"
 );
 CREATE INDEX login_tokens_address ON login_tokens (email_hmac, purpose);
 CREATE INDEX login_tokens_user ON login_tokens (user_id);
+CREATE INDEX login_tokens_nonce ON login_tokens (nonce_hash);
 CREATE INDEX login_tokens_expiry ON login_tokens (expires_at);
 
 CREATE TABLE sessions (
@@ -268,7 +314,10 @@ CREATE TABLE sessions (
   user_id TEXT COLLATE "C" NOT NULL REFERENCES users (id) ON DELETE CASCADE,
   created_at TEXT COLLATE "C" NOT NULL,
   expires_at TEXT COLLATE "C" NOT NULL,
-  last_seen_at TEXT COLLATE "C" NOT NULL
+  last_seen_at TEXT COLLATE "C" NOT NULL,
+  -- When the person proved who they are, which can be long before the session. NULL when
+  -- the identity provider did not say.
+  authenticated_at TEXT COLLATE "C"
 );
 CREATE INDEX sessions_user ON sessions (user_id);
 CREATE INDEX sessions_expiry ON sessions (expires_at);
@@ -284,9 +333,10 @@ CREATE TABLE rate_limits (
 CREATE TABLE suppressions (
   email_hmac TEXT COLLATE "C" NOT NULL PRIMARY KEY,
   reason TEXT COLLATE "C" NOT NULL
-    CHECK (reason IN ('hard_bounce', 'soft_bounce', 'complaint', 'invalid_address',
-      'manual')),
-  created_at TEXT COLLATE "C" NOT NULL
+    CHECK (reason IN ('hard_bounce', 'soft_bounce', 'complaint', 'invalid_address')),
+  created_at TEXT COLLATE "C" NOT NULL,
+  -- Set for a hold after soft bounces, which stops digests only. NULL is for good.
+  expires_at TEXT COLLATE "C"
 );
 
 CREATE TABLE user_sources (
@@ -323,6 +373,7 @@ CREATE TABLE deliveries (
   link_kid TEXT COLLATE "C",
   link_expires_at TEXT COLLATE "C",
   render_version INTEGER,
+  language TEXT COLLATE "C" CHECK (language IN ('en', 'zh')),
   batch_id TEXT COLLATE "C",
   provider_message_id TEXT COLLATE "C",
   error TEXT COLLATE "C",
@@ -330,9 +381,16 @@ CREATE TABLE deliveries (
   finished_at TEXT COLLATE "C",
   UNIQUE (user_id, local_date)
 );
-CREATE INDEX deliveries_open ON deliveries (available_at)
+CREATE INDEX deliveries_open ON deliveries (due_at, id)
   WHERE state IN ('queued', 'claimed', 'built');
+-- Digests that may be what killed their workers. There are none on most days, and each
+-- claim looks for them first.
+CREATE INDEX deliveries_suspect ON deliveries (due_at, id)
+  WHERE state IN ('queued', 'claimed', 'built') AND lost_claims >= 1;
 CREATE INDEX deliveries_batch ON deliveries (batch_id);
+-- For an event of the provider about a digest, whoever has the address by now.
+CREATE INDEX deliveries_message ON deliveries (provider_message_id)
+  WHERE provider_message_id IS NOT NULL;
 
 CREATE TABLE send_batches (
   id TEXT COLLATE "C" NOT NULL PRIMARY KEY,
@@ -351,6 +409,7 @@ CREATE TABLE send_batches (
 );
 CREATE INDEX send_batches_open ON send_batches (available_at)
   WHERE state IN ('pending', 'sending');
+CREATE INDEX send_batches_sent ON send_batches (finished_at) WHERE state = 'sent';
 
 -- One mail to one address. It is claimed and fenced like a delivery, and is worthless
 -- once the token in it has expired. No user stands behind a mail to an unknown address.
@@ -363,6 +422,7 @@ CREATE TABLE outbox (
   state TEXT COLLATE "C" NOT NULL
     CHECK (state IN ('queued', 'sending', 'sent', 'failed')),
   attempts INTEGER NOT NULL DEFAULT 0,
+  refusals INTEGER NOT NULL DEFAULT 0,
   claim_epoch INTEGER NOT NULL DEFAULT 0,
   claimed_by TEXT COLLATE "C",
   available_at TEXT COLLATE "C" NOT NULL,
@@ -371,7 +431,7 @@ CREATE TABLE outbox (
   created_at TEXT COLLATE "C" NOT NULL,
   sent_at TEXT COLLATE "C"
 );
-CREATE INDEX outbox_open ON outbox (available_at)
+CREATE INDEX outbox_open ON outbox (refusals, available_at)
   WHERE state IN ('queued', 'sending');
 CREATE INDEX outbox_user ON outbox (user_id);
 
@@ -412,11 +472,19 @@ CREATE TABLE email_events (
   type TEXT COLLATE "C" NOT NULL
     CHECK (type IN ('sent', 'delivered', 'delayed', 'hard_bounce', 'soft_bounce',
       'complaint', 'failed')),
-  created_at TEXT COLLATE "C" NOT NULL
+  created_at TEXT COLLATE "C" NOT NULL,
+  -- When the provider took the mail, by its own account, and from which domain of ours.
+  mail_sent_at TEXT COLLATE "C",
+  sender_domain TEXT COLLATE "C"
 );
 CREATE INDEX email_events_user ON email_events (user_id);
 -- For the daily purge: three months hold some millions of events.
 CREATE INDEX email_events_created ON email_events (created_at);
+-- For what else was reported of a mail: whose it was, and whether it arrived.
+CREATE INDEX email_events_message ON email_events (provider_message_id);
+-- For the automatic pause, which every worker decides on at every tick.
+CREATE INDEX email_events_unwelcome ON email_events (mail_sent_at)
+  WHERE type IN ('hard_bounce', 'soft_bounce', 'complaint');
 
 -- Append-only: no role of the service may change a row, and only the purge deletes.
 CREATE TABLE audit_log (
@@ -427,3 +495,4 @@ CREATE TABLE audit_log (
   detail_json TEXT COLLATE "C" NOT NULL DEFAULT '{}',
   created_at TEXT COLLATE "C" NOT NULL
 );
+CREATE INDEX audit_log_target ON audit_log (target, created_at);

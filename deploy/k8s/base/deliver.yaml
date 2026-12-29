@@ -50,8 +50,8 @@ spec:
           ports:
             - name: internal
               containerPort: 9090
-          # The process answers. Whether it makes progress is an alert and not a probe:
-          # a restart does not mend a database or a provider that is away.
+          # The process answers. Whether it goes on making progress is an alert and not a
+          # probe: a restart does not mend a database or a provider that is away.
           startupProbe:
             httpGet: &live
               path: /metrics
@@ -63,6 +63,14 @@ spec:
             periodSeconds: 15
             timeoutSeconds: 10
             failureThreshold: 8
+          # It has looked for due digests and gone through its queue once, so a rollout of
+          # a version that cannot do that does not end well.
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: internal
+            periodSeconds: 5
+            timeoutSeconds: 5
           resources:
             requests:
               cpu: 500m
@@ -78,10 +86,17 @@ spec:
           volumeMounts:
             - name: tmp
               mountPath: /tmp
+            - name: database-ca
+              mountPath: /etc/aid/database-ca
+              readOnly: true
       volumes:
         - name: tmp
           emptyDir:
             sizeLimit: 64Mi
+        # `ca.crt`, which `sslrootcert` in DATABASE_URL names.
+        - name: database-ca
+          configMap:
+            name: aid-database-ca
 ---
 apiVersion: v1
 kind: Service
@@ -89,6 +104,8 @@ metadata:
   name: aid-deliver-internal
 spec:
   clusterIP: None
+  # The figures of a pod that is not ready are the ones that say why.
+  publishNotReadyAddresses: true
   selector:
     app.kubernetes.io/name: aid-deliver
   ports:

@@ -1,7 +1,10 @@
 import asyncio
+from collections.abc import AsyncGenerator
 from collections.abc import Mapping
 from collections.abc import Sequence
+from contextlib import asynccontextmanager
 from datetime import datetime
+from datetime import timedelta
 
 from app import logging
 from app import redaction
@@ -13,8 +16,11 @@ from app.models import Source
 from app.models import SourceHealth
 from app.models import SourceItem
 from app.repositories import SourceRun
+from app.result import OnSuccess
 from app.result import is_error
+from app.sources import quarantine
 from app.sources._common import FetchError
+from app.sources.worker import BROWSER_KINDS
 
 logger = logging.get_logger(__name__)
 
@@ -34,15 +40,69 @@ class _Settled(Model):
         return self.error is None
 
 
-def _newest_first(items: Sequence[SourceItem]) -> list[SourceItem]:
-    return sorted(items, key=lambda item: item.published_at, reverse=True)
+class _Slots:
+    """How many sources are read at a time, and how many of them with a browser."""
+
+    __slots__ = ("_all", "_browsers")
+
+    def __init__(self) -> None:
+        self._all = asyncio.Semaphore(settings.SOURCE_FETCH_CONCURRENCY)
+        self._browsers = asyncio.Semaphore(settings.BROWSER_CONCURRENCY)
+
+    @asynccontextmanager
+    async def taken_by(self, source: Source) -> AsyncGenerator[None]:
+        if source.kind not in BROWSER_KINDS:
+            async with self._all:
+                yield
+
+            return
+
+        # NOTE: This one first, or waiting browsers would hold the places of the rest.
+        async with self._browsers, self._all:
+            yield
+
+
+def _kept(items: Sequence[SourceItem], *, now: datetime) -> tuple[SourceItem, ...]:
+    """The newest ones. Some feeds write the local time as if it were UTC, so an article
+    can come from the future; it would stay the freshest news for hours."""
+
+    dated = [
+        item
+        if item.published_at <= now
+        else item.model_copy(update={"published_at": now})
+        for item in items
+    ]
+
+    dated.sort(key=lambda item: item.published_at, reverse=True)
+
+    return tuple(dated[: settings.MAX_ITEMS_PER_SOURCE])
+
+
+def _age_note(items: Sequence[SourceItem], *, now: datetime) -> str | None:
+    """What is odd about a source that answers and has published nothing for long."""
+
+    newest = max((item.published_at for item in items), default=now)
+
+    if now - newest <= timedelta(days=settings.SOURCE_STALE_DAYS):
+        return None
+
+    return f"newest item of {newest.date().isoformat()}"
+
+
+def _settled(fetched: OnSuccess[list[SourceItem]], *, now: datetime) -> _Settled:
+    if is_error(fetched):
+        return _Settled(error=str(fetched))
+
+    items = _kept(fetched, now=now)
+
+    return _Settled(items=items, detail=_age_note(items, now=now))
 
 
 async def _fetch_one(
     ctx: StageContext,
     source: Source,
     adapters: Mapping[str, ImplementsSourceAdapter],
-    semaphore: asyncio.Semaphore,
+    slots: _Slots,
 ) -> _Settled:
     adapter = adapters.get(source.kind)
 
@@ -51,13 +111,17 @@ async def _fetch_one(
 
     # NOTE: Each fetch is a task of its own, so the scope covers this source only.
     # The adapters below log URLs; the scope is what ties a line to its source.
-    async with semaphore:
+    async with slots.taken_by(source):
         with logging.scoped(source_id=source.id):
             # NOTE: Adapter boundary; a vendor exception becomes a value so siblings
             # keep running (FR1.5).
             try:
                 async with asyncio.timeout(settings.SOURCE_DEADLINE_SECONDS):
                     fetched = await adapter.fetch(ctx, source)
+
+                # NOTE: Inside, since what an adapter returns can be as odd as what it
+                # raises: a time without a zone cannot be compared with one that has it.
+                return _settled(fetched, now=ctx.clock.now())
             except asyncio.CancelledError:
                 raise
             except TimeoutError:
@@ -76,17 +140,33 @@ async def _fetch_one(
                     detail=redaction.redact(str(cause)),
                 )
 
-    if is_error(fetched):
-        return _Settled(error=str(fetched))
 
-    return _Settled(
-        items=tuple(_newest_first(fetched)[: settings.MAX_ITEMS_PER_SOURCE])
-    )
-
-
-async def _record_run(
+async def _store(
     ctx: StageContext, source: Source, settled: _Settled, started_at: datetime
-) -> SourceHealth:
+) -> None:
+    if settled.ok:
+        logger.info(
+            "Fetched source.",
+            extra={"source": source.id, "count": len(settled.items)},
+        )
+    else:
+        logger.error(
+            "Source fetch failed.",
+            extra={
+                "source": source.id,
+                "error": settled.error,
+                "detail": settled.detail,
+            },
+        )
+
+    if settled.ok and settled.detail is not None:
+        logger.warning(
+            "A source has published nothing for long.",
+            extra={"source": source.id, "detail": settled.detail},
+        )
+
+    await ctx.items.insert_new(settled.items, first_seen_at=ctx.clock.now())
+
     await ctx.sources.record_run(
         SourceRun(
             source_id=source.id,
@@ -99,13 +179,29 @@ async def _record_run(
         )
     )
 
-    return SourceHealth(
-        source_id=source.id,
-        name=source.name,
-        ok=settled.ok,
-        error=settled.error,
-        item_count=len(settled.items),
+
+async def _fetch_and_store(
+    ctx: StageContext,
+    source: Source,
+    adapters: Mapping[str, ImplementsSourceAdapter],
+    slots: _Slots,
+    *,
+    rests_since: datetime | None,
+) -> _Settled:
+    started_at = ctx.clock.now()
+
+    settled = (
+        await _fetch_one(ctx, source, adapters, slots)
+        if rests_since is None
+        else _Settled(
+            error=str(FetchError.QUARANTINED),
+            detail=f"since {rests_since.isoformat(timespec='seconds')}",
+        )
     )
+
+    await _store(ctx, source, settled, started_at)
+
+    return settled
 
 
 async def fetch_all(
@@ -114,42 +210,60 @@ async def fetch_all(
     *,
     adapters: Mapping[str, ImplementsSourceAdapter],
 ) -> FetchOutcome:
-    """Fetches every enabled source; a failure is recorded and reported in source order,
-    never propagated (FR1.5). Items are deduplicated by id across sources."""
+    """Fetches every enabled source and stores what each gives as soon as it ends, so a
+    run that is stopped keeps what it has. A failure is recorded and reported in source
+    order, never propagated (FR1.5). A source that keeps breaking the limits of its
+    process is left alone for some hours. Items are deduplicated by id across
+    sources."""
 
     enabled = [source for source in sources if source.enabled]
-    started_at = ctx.clock.now()
-    semaphore = asyncio.Semaphore(settings.SOURCE_FETCH_CONCURRENCY)
+    slots = _Slots()
+    now = ctx.clock.now()
 
-    settled = await asyncio.gather(
-        *(_fetch_one(ctx, source, adapters, semaphore) for source in enabled)
+    reads = await ctx.sources.last_reads(
+        not_asked=str(FetchError.QUARANTINED),
+        since=now - timedelta(hours=settings.SOURCE_READS_HOURS),
     )
 
-    seen: set[str] = set()
-    items: list[SourceItem] = []
-    health: list[SourceHealth] = []
+    resting = quarantine.resting(reads, now=now)
 
-    for source, result in zip(enabled, settled, strict=True):
-        if result.ok:
-            logger.info(
-                "Fetched source.",
-                extra={"source": source.id, "count": len(result.items)},
+    settled = await asyncio.gather(
+        *(
+            _fetch_and_store(
+                ctx, source, adapters, slots, rests_since=resting.get(source.id)
             )
-        else:
-            logger.error(
-                "Source fetch failed.",
-                extra={
-                    "source": source.id,
-                    "error": result.error,
-                    "detail": result.detail,
-                },
+            for source in enabled
+        )
+    )
+
+    read = {
+        source.id: result.error
+        for source, result in zip(enabled, settled, strict=True)
+        if source.id not in resting
+    }
+
+    if quarantine.is_our_fault(list(read.values())):
+        logger.error(
+            "Most sources broke their limits in one run; none of them rests for it.",
+            extra={"read": len(read)},
+        )
+
+        await ctx.sources.forgive(read, now=ctx.clock.now())
+
+    items = {
+        item.id: item for result in reversed(settled) for item in reversed(result.items)
+    }
+
+    return FetchOutcome(
+        items=tuple(reversed(items.values())),
+        health=tuple(
+            SourceHealth(
+                source_id=source.id,
+                name=source.name,
+                ok=result.ok,
+                error=result.error,
+                item_count=len(result.items),
             )
-
-        health.append(await _record_run(ctx, source, result, started_at))
-
-        for item in result.items:
-            if item.id not in seen:
-                seen.add(item.id)
-                items.append(item)
-
-    return FetchOutcome(items=tuple(items), health=tuple(health))
+            for source, result in zip(enabled, settled, strict=True)
+        ),
+    )

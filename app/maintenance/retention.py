@@ -14,6 +14,9 @@ LEFT_USERS = timedelta(days=30)
 PLACEMENTS = timedelta(days=14)
 DELIVERIES = timedelta(days=30)
 EMAIL_EVENTS = timedelta(days=90)
+# The provider knows the key of a batch for less than this, so after it nobody asks for
+# the same bytes again.
+PAYLOADS = timedelta(days=1)
 ITEM_TEXTS = timedelta(days=30)
 EVENT_SUMMARIES = timedelta(days=30)
 # The rows of items, events and threads, which keep a page from being taken for news
@@ -137,12 +140,18 @@ async def placements(ctx: MaintenanceContext, now: datetime, batches: Batches) -
 async def send_batches(
     ctx: MaintenanceContext, now: datetime, batches: Batches
 ) -> None:
+    batches.rows += await ctx.retention.clear_payloads(before=now - PAYLOADS)
+
     await batches.drain(
         lambda limit: ctx.retention.delete_send_batches(
             before=now - DELIVERIES, limit=limit
         ),
         size=_ROWS,
     )
+
+
+async def holds(ctx: MaintenanceContext, now: datetime, batches: Batches) -> None:
+    batches.rows += await ctx.retention.delete_ended_holds()
 
 
 async def email_events(

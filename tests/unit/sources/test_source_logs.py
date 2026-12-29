@@ -15,7 +15,7 @@ from app.adapters.browser import BrowserError
 from app.adapters.browser import RenderedPage
 from app.adapters.http import HttpError
 from app.adapters.http import HttpResponse
-from app.context import ImplementsSourceAdapter
+from app.context import ImplementsSourceReader
 from app.models import BlueskyConfig
 from app.models import HackerNewsConfig
 from app.models import RssConfig
@@ -263,7 +263,7 @@ class TestXiaohongshu:
     ids=["rss", "youtube", "hn", "bluesky"],
 )
 def test_a_source_that_answers_with_an_error_status_is_logged_with_the_status(
-    adapter: ImplementsSourceAdapter,
+    adapter: ImplementsSourceReader,
     config: SourceConfig,
     url: str,
     status: int,

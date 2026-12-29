@@ -1,5 +1,6 @@
 from abc import ABC
 from abc import abstractmethod
+from collections.abc import Collection
 from collections.abc import Sequence
 from datetime import datetime
 from typing import override
@@ -12,6 +13,7 @@ from app.models import Model
 from app.models import Source
 from app.models import SourceConfig
 from app.repositories._common import StoreError
+from app.repositories._common import from_iso
 from app.repositories._common import to_iso
 from app.result import OnSuccess
 
@@ -28,7 +30,20 @@ class SourceRun(Model):
     item_count: int
 
 
+class SourceRead(Model):
+    """What became of one time a source was asked."""
+
+    source_id: str
+    started_at: datetime
+    error: str | None
+
+
 class ImplementsSourceRepository(ABC):
+    @abstractmethod
+    async def list_ids(self) -> list[str]:
+        """Without the rest of a source: its address can contain a key, and the role of
+        the API may not read that."""
+
     @abstractmethod
     async def list_all(self) -> list[Source]: ...
 
@@ -61,12 +76,27 @@ class ImplementsSourceRepository(ABC):
     @abstractmethod
     async def record_run(self, run: SourceRun) -> None: ...
 
+    @abstractmethod
+    async def last_reads(self, *, not_asked: str, since: datetime) -> list[SourceRead]:
+        """The last two of each source, newest first. A run that ended with the error
+        `not_asked` is none, and what was forgiven is left out."""
+
+    @abstractmethod
+    async def forgive(self, source_ids: Collection[str], *, now: datetime) -> None:
+        """What the sources broke until now does not count against them any more."""
+
 
 class SourceRepository(ImplementsSourceRepository):
     __slots__ = ("_db",)
 
     def __init__(self, db: ImplementsDatabase) -> None:
         self._db = db
+
+    @override
+    async def list_ids(self) -> list[str]:
+        rows = await self._db.fetch_all("SELECT id FROM sources ORDER BY id")
+
+        return [str(row["id"]) for row in rows]
 
     @override
     async def list_all(self) -> list[Source]:
@@ -187,6 +217,35 @@ class SourceRepository(ImplementsSourceRepository):
                 run.detail,
                 run.item_count,
             ),
+        )
+
+    @override
+    async def last_reads(self, *, not_asked: str, since: datetime) -> list[SourceRead]:
+        rows = await self._db.fetch_all(
+            "SELECT source_id, started_at, error FROM ("
+            "SELECT r.source_id, r.started_at, r.error, row_number() OVER ("
+            "PARTITION BY r.source_id ORDER BY r.started_at DESC, r.id DESC) AS place "
+            "FROM source_runs r JOIN sources s ON s.id = r.source_id "
+            "WHERE r.started_at >= ? AND r.error IS DISTINCT FROM ? "
+            "AND (s.forgiven_at IS NULL OR r.started_at > s.forgiven_at)"
+            ") AS read WHERE place <= 2 ORDER BY source_id, place",
+            (to_iso(since), not_asked),
+        )
+
+        return [
+            SourceRead(
+                source_id=str(row["source_id"]),
+                started_at=from_iso(row["started_at"]),
+                error=None if row["error"] is None else str(row["error"]),
+            )
+            for row in rows
+        ]
+
+    @override
+    async def forgive(self, source_ids: Collection[str], *, now: datetime) -> None:
+        await self._db.execute_many(
+            "UPDATE sources SET forgiven_at = ? WHERE id = ?",
+            [(to_iso(now), source_id) for source_id in sorted(source_ids)],
         )
 
 

@@ -9,9 +9,12 @@
 2. A log call has a constant message; the values go in `extra`. A message built with an
    f-string or `%` cannot be selected by a test or grouped by a log tool.
 3. An `Implements*` class is abstract.
-4. Imports point inward: the pipeline, the sources and the repositories do not import
-   the web package or the command line, and the repositories do not import the pipeline.
-5. A module of the service has no docstring, and a `match` has a `case _:`.
+4. Imports point inward: only the command line imports the web package, the delivery
+   workers, the content run or the maintenance; those four do not import each other;
+   and the repositories do not import the pipeline.
+5. A module of the service has no docstring, and a `match` has a `case _:`. In a command
+   that case does no work, since it is what a forgotten or misspelt action falls into:
+   it awaits nothing.
 6. In a function, a compound statement and one of several lines have a blank line on
    both sides; a jump and what follows a docstring have one before them. Other
    statements stand together, except in a test, whose phases are set apart.
@@ -50,23 +53,20 @@ _LOG_METHODS = {"debug", "info", "warning", "error", "exception", "critical"}
 _RAISES_ALLOWED = {
     ("commands/admin.py", "_actor"): "argparse rejects a value by ArgumentTypeError",
 }
+_COMMAND_LINE = ("app.cli", "app.commands")
+_PROGRAMS = ("app.web", "app.delivery", "app.content", "app.maintenance")
 _FORBIDDEN_IMPORTS = {
-    "pipeline": ("app.web", "app.cli", "app.commands"),
-    "sources": ("app.web", "app.cli", "app.commands"),
-    "repositories": (
-        "app.web",
-        "app.cli",
-        "app.commands",
-        "app.pipeline",
-        "app.sources",
-    ),
-    "adapters": (
-        "app.web",
-        "app.cli",
-        "app.commands",
-        "app.pipeline",
-        "app.repositories",
-    ),
+    **{
+        program.removeprefix("app."): (
+            *_COMMAND_LINE,
+            *(other for other in _PROGRAMS if other != program),
+        )
+        for program in _PROGRAMS
+    },
+    "pipeline": (*_COMMAND_LINE, *_PROGRAMS),
+    "sources": (*_COMMAND_LINE, *_PROGRAMS),
+    "repositories": (*_COMMAND_LINE, *_PROGRAMS, "app.pipeline", "app.sources"),
+    "adapters": (*_COMMAND_LINE, *_PROGRAMS, "app.pipeline", "app.repositories"),
 }
 
 
@@ -141,7 +141,10 @@ def _imports(tree: ast.Module, name: str) -> list[str]:
 
     for node in ast.walk(tree):
         if isinstance(node, ast.ImportFrom) and node.module is not None:
-            modules = [node.module, *(f"{node.module}.{a.name}" for a in node.names)]
+            modules = [
+                node.module,
+                *(f"{node.module}.{alias.name}" for alias in node.names),
+            ]
         elif isinstance(node, ast.Import):
             modules = [alias.name for alias in node.names]
         else:
@@ -168,17 +171,30 @@ def _shape(tree: ast.Module, name: str) -> list[str]:
         found.append(f"{name}:1: module docstring")
 
     for node in ast.walk(tree):
-        if isinstance(node, ast.Match) and not any(
-            isinstance(case.pattern, ast.MatchAs) and case.pattern.pattern is None
+        if not isinstance(node, ast.Match):
+            continue
+
+        defaults = [
+            case
             for case in node.cases
-        ):
+            if isinstance(case.pattern, ast.MatchAs) and case.pattern.pattern is None
+        ]
+
+        if not defaults:
             found.append(f"{name}:{node.lineno}: match without a `case _:`")
+
+        if name.startswith("commands/"):
+            found.extend(
+                f"{name}:{case.pattern.lineno}: `case _:` does the work of an action"
+                for case in defaults
+                if any(isinstance(part, ast.Await) for part in ast.walk(case))
+            )
 
     return found
 
 
 def _first_line(node: ast.stmt) -> int:
-    decorators = getattr(node, "decorator_list", [])
+    decorators: list[ast.expr] = getattr(node, "decorator_list", [])
 
     return min([node.lineno, *(entry.lineno for entry in decorators)])
 

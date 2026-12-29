@@ -83,24 +83,28 @@ async def test_the_most_common_keywords_come_first(store: ImplementsDatabase) ->
     assert await keywords.most_common(limit=2) == ["c", "a"]
 
 
-async def test_the_median_is_taken_of_published_editions_of_the_window(
+async def test_the_sizes_are_those_of_the_window_refused_editions_too(
     store: ImplementsDatabase,
 ) -> None:
     now = await store.now()
 
     for name, state, count, age in (
         ("e1", "published", 30, 1),
-        ("e2", "held", 40, 2),
+        ("e2", "held", 40, 1),
         ("e3", "gated", 3, 1),
         ("e4", "revoked", 50, 1),
-        ("e5", "published", 99, 9),
+        ("e5", "published", 99, 3),
     ):
         await store.execute(
-            "INSERT INTO editions (id, run_id, state, created_at, published_at, "
-            "entry_count) VALUES (?, 'r', ?, app_now(), app_now_plus(?), ?)",
-            (name, state, -age * 86_400, count),
+            "INSERT INTO editions (id, run_id, state, created_at, entry_count, "
+            "stats_json) VALUES (?, 'r', ?, app_now_plus(?), ?, ?)",
+            (name, state, -age * 86_400, count, f'{{"items":{count * 2},"x":1}}'),
         )
 
-    counts = await EditionRepository(store).entry_counts_since(now - timedelta(days=7))
+    sizes = await EditionRepository(store).sizes_since(now - timedelta(days=2))
 
-    assert sorted(counts) == [30, 40]
+    assert sorted((size.entries, size.items) for size in sizes) == [
+        (3, 6),
+        (30, 60),
+        (40, 80),
+    ]

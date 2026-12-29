@@ -9,10 +9,12 @@ from app import keys
 from app import settings
 from app.keys import Keyrings
 from app.models import Model
+from app.models import ReaderLanguage
 from app.repositories.sessions import Session
 from app.result import OnSuccess
 from app.result import ServiceError
 from app.web import client_address
+from app.web import reader_language
 from app.web import sign_in
 from app.web import tokens
 from app.web.account_mail import KnownBrowser
@@ -23,10 +25,15 @@ from app.web.context import WebContext
 SESSION_COOKIE = "__Host-session"
 LOGIN_COOKIE = "__Host-login"
 KNOWN_BROWSER_COOKIE = "__Host-known"
+# Where a login leads that was asked for on the account page.
+RETURN_COOKIE = "__Host-return"
+# An attempt to log in at the identity provider, until the browser comes back.
+FLOW_COOKIE = "__Host-oidc"
 CSRF_HEADER = "x-csrf-token"
-_SESSION_SECONDS = 30 * 24 * 3_600
 _LOGIN_SECONDS = 15 * 60
+_FLOW_SECONDS = 10 * 60
 _KNOWN_BROWSER_SECONDS = 365 * 24 * 3_600
+_LANGUAGE_SECONDS = 365 * 24 * 3_600
 # The id of the browser, the user and the proof.
 _KNOWN_BROWSER_PARTS = 3
 _BEARER = "bearer "
@@ -184,12 +191,52 @@ def _set_cookie(response: Response, name: str, value: str, *, seconds: int) -> N
 
 
 def set_session(response: Response, token: str) -> None:
-    _set_cookie(response, SESSION_COOKIE, token, seconds=_SESSION_SECONDS)
+    seconds = int(sign_in.session_lifetime().total_seconds())
+    _set_cookie(response, SESSION_COOKIE, token, seconds=seconds)
+    clear_login_nonce(response)
+    clear_return(response)
+
+
+def clear_login_nonce(response: Response) -> None:
+    """The links and codes that this browser asked for are of no use after this."""
+
     _set_cookie(response, LOGIN_COOKIE, "", seconds=0)
+
+
+def set_return_to_account(response: Response) -> None:
+    _set_cookie(response, RETURN_COOKIE, "account", seconds=_LOGIN_SECONDS)
+
+
+def clear_return(response: Response) -> None:
+    _set_cookie(response, RETURN_COOKIE, "", seconds=0)
+
+
+def is_for_account(request: Request) -> bool:
+    return request.cookies.get(RETURN_COOKIE) == "account"
+
+
+def path_after_login(request: Request) -> str:
+    """One of two paths, never the value of the cookie."""
+
+    return "/account" if is_for_account(request) else "/preferences"
+
+
+def set_language(response: Response, language: ReaderLanguage) -> None:
+    _set_cookie(
+        response, reader_language.COOKIE, language.value, seconds=_LANGUAGE_SECONDS
+    )
 
 
 def set_login_nonce(response: Response, nonce: str) -> None:
     _set_cookie(response, LOGIN_COOKIE, nonce, seconds=_LOGIN_SECONDS)
+
+
+def set_flow(response: Response, flow: str) -> None:
+    _set_cookie(response, FLOW_COOKIE, flow, seconds=_FLOW_SECONDS)
+
+
+def clear_flow(response: Response) -> None:
+    _set_cookie(response, FLOW_COOKIE, "", seconds=0)
 
 
 def set_known_browser(

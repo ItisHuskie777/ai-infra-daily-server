@@ -3,6 +3,7 @@ import json
 
 import pytest
 
+from app import metrics
 from app import settings
 from app.delivery.digests import DigestLoop
 from app.models import ItemKind
@@ -34,8 +35,38 @@ class TestMorning:
         assert sent["state"] == "sent"
         assert sent["edition_id"] == "edition"
         assert str(sent["provider_message_id"]).startswith("msg-")
-        assert sent["subject"] == "AI Infra Daily, 7 December 2026: Story 0"
+        assert sent["subject"] == "AI Infra Daily: Story 0"
         assert [batch["state"] for batch in await world.batches()] == ["sent"]
+
+    async def test_an_answer_goes_to_a_person_and_none_is_automatic(
+        self, world: DeliveryWorld
+    ) -> None:
+        await world.add_user("ann")
+        await world.add_edition()
+
+        await world.morning()
+
+        (message,) = world.email.batches.delivered
+        assert message.reply_to == settings.SUPPORT_EMAIL
+        named = dict(message.headers)
+        assert named["X-Auto-Response-Suppress"] == "OOF, AutoReply"
+        assert "List-Unsubscribe" in named
+
+    async def test_a_worker_that_waits_for_its_rate_does_not_look_stalled(
+        self, world: DeliveryWorld, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(settings, "DIGEST_SENDS_PER_SECOND", 0.01)
+        monkeypatch.setattr(metrics.LAST_TICK_TIMESTAMP, "_last", 0.0)
+        await world.add_user("ann")
+        await world.add_edition()
+        await world.enqueue()
+        stop = asyncio.Event()
+        asyncio.get_running_loop().call_later(0.5, stop.set)
+
+        await DigestLoop(world.context(), stop).step()
+
+        assert world.recipients == []
+        assert metrics.LAST_TICK_TIMESTAMP.last_set > 0
 
     async def test_the_placements_name_event_summary_section_and_position(
         self, world: DeliveryWorld
@@ -48,9 +79,9 @@ class TestMorning:
         stored = json.loads(str((await world.delivery("ann"))["placements_json"]))
 
         assert stored[:3] == [
-            ["event-0", "item-0", "models", 0],
-            ["event-7", "item-7", "models", 1],
-            ["event-1", "item-1", "research", 0],
+            ["event-0", "item-0", "models", 0, "top", 0],
+            ["event-1", "item-1", "research", 1, "top", 1],
+            ["event-2", "item-2", "infrastructure", 2, "top", 2],
         ]
 
     async def test_no_batch_is_above_the_limits_of_the_provider(
@@ -92,6 +123,59 @@ class TestWhatWasReceived:
         skipped = await world.delivery("ann", "2026-12-08")
         assert (skipped["state"], skipped["error"]) == ("skipped", "nothing_new")
         assert world.recipients == ["ann", "new"]
+
+    async def test_a_story_told_by_another_event_yesterday_is_not_sent_again(
+        self, world: DeliveryWorld
+    ) -> None:
+        await world.add_user("ann")
+        await world.add_edition(entries=3)
+        await world.morning()
+        await world.advance(days=1)
+
+        await world.add_edition(
+            "next", first=10, entries=3, pairs=[("event-1", "event-11")]
+        )
+
+        await world.morning()
+
+        sent = await _placed(world, "ann", "2026-12-08")
+        assert sent == {"event-10", "event-12"}
+
+    @pytest.mark.parametrize(
+        ("pair", "is_sent"),
+        [(("event-1", "event-11"), True), (("event-11", "event-1"), False)],
+        ids=["the-new-turn", "what-came-before-it"],
+    )
+    async def test_a_story_that_has_continued_goes_on_and_not_back(
+        self, world: DeliveryWorld, pair: tuple[str, str], *, is_sent: bool
+    ) -> None:
+        await world.add_user("ann")
+        await world.add_edition(entries=3)
+        await world.morning()
+        await world.advance(days=1)
+        await world.add_edition("next", first=10, entries=3, pairs=[pair])
+        await world.database.execute("UPDATE edition_pairs SET relation = 'continued'")
+
+        await world.morning()
+
+        sent = await _placed(world, "ann", "2026-12-08")
+        assert ("event-11" in sent) is is_sent
+
+    async def test_an_edition_whose_time_cannot_be_read_stops_nobody(
+        self, world: DeliveryWorld
+    ) -> None:
+        await world.add_user("ann")
+        await world.add_edition(entries=3)
+        await world.add_edition("far", first=10, entries=3)
+
+        await world.database.execute(
+            "UPDATE editions SET released_at = '10266-01-01T00:00:00.000000Z' "
+            "WHERE id = 'far'"
+        )
+
+        await world.morning()
+
+        assert world.recipients == ["ann"]
 
     async def test_a_story_comes_back_only_with_enough_that_is_new(
         self, world: DeliveryWorld
@@ -209,6 +293,28 @@ class TestDailyCap:
             "SELECT DISTINCT error FROM deliveries WHERE state = 'built'"
         ) == [{"error": "daily_cap"}]
 
+    async def test_the_day_of_the_cap_is_a_whole_day(
+        self, world: DeliveryWorld, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(settings, "DELIVERY_DAILY_CAP", 3)
+
+        for index, hour in enumerate((8, 8, 12, 12, 12)):
+            await world.add_user(f"user-{index}", hour=hour)
+
+        await world.add_edition()
+        await world.morning()
+        await world.advance(hours=4)
+        await world.add_edition("noon", first=100)
+        await world.morning()
+        first_day = len(world.recipients)
+        await world.advance(days=1)
+        await world.add_edition("next", first=200)
+
+        await world.morning()
+
+        assert first_day == 3
+        assert len(world.recipients) == 6
+
 
 class TestFailuresOfTheWorker:
     async def test_a_digest_that_cannot_be_built_costs_only_its_reader(
@@ -270,3 +376,22 @@ class TestFailuresOfTheWorker:
 
         assert world.recipients == ["ann"]
         logs.interface_record(caplog, "The delivery loop failed; trying again.")
+
+
+async def test_no_story_comes_back_within_the_days_of_the_lookback(
+    world: DeliveryWorld,
+) -> None:
+    await world.add_user("ann")
+    await world.add_edition("first")
+    await world.morning()
+    await world.advance(days=settings.REPEAT_LOOKBACK_DAYS)
+    await world.add_edition("second", entries=24)
+
+    await world.morning()
+
+    first, second = (message.html for message in world.email.batches.delivered)
+    told = {number for number in range(24) if f">Story {number}<" in first}
+    retold = {number for number in range(24) if f">Story {number}<" in second}
+    assert told
+    assert retold
+    assert told.isdisjoint(retold)

@@ -3,6 +3,8 @@ from datetime import datetime
 from datetime import timedelta
 from datetime import tzinfo
 
+import numpy
+
 from app import logging
 from app import settings
 from app.context import StageContext
@@ -11,26 +13,55 @@ from app.models import Thread
 from app.pipeline.embed import build_embedding_text
 from app.result import is_error
 from app.vectors import Vector
-from app.vectors import cosine_similarity
 
 logger = logging.get_logger(__name__)
 
 
-class _Candidate:
-    __slots__ = ("thread_id", "vector")
+class _Candidates:
+    """The threads an event can join, as one matrix that grows with the threads this
+    run makes: thousands of threads are compared with every new event."""
 
-    def __init__(self, thread_id: str, vector: Vector) -> None:
-        self.thread_id = thread_id
-        self.vector = vector
+    __slots__ = ("_ids", "_matrix")
+
+    def __init__(self) -> None:
+        self._ids: list[str] = []
+        self._matrix: Vector = numpy.zeros((0, 0), dtype=numpy.float32)
+
+    def add(self, thread_id: str, vector: Vector) -> None:
+        count = len(self._ids)
+
+        if count == len(self._matrix):
+            grown = numpy.zeros((max(256, 2 * count), len(vector)), numpy.float32)
+            grown[:count] = self._matrix[:count] if count > 0 else 0
+            self._matrix = grown
+
+        self._matrix[count] = vector
+        self._ids.append(thread_id)
+
+    def nearest(self, vector: Vector) -> str | None:
+        """The first of equals wins."""
+
+        if len(self._ids) == 0:
+            return None
+
+        scores = self._matrix[: len(self._ids)] @ vector
+        best = int(numpy.argmax(scores))
+
+        if scores[best] < settings.THREAD_SIMILARITY_THRESHOLD:
+            return None
+
+        return self._ids[best]
 
 
 class _LinkState:
-    __slots__ = ("candidates", "continuations", "linked", "threads", "zone")
+    __slots__ = ("candidates", "continuations", "linked", "threads", "vectors", "zone")
 
     def __init__(self, zone: tzinfo) -> None:
         self.zone = zone
         self.threads: dict[str, Thread] = {}
-        self.candidates: list[_Candidate] = []
+        self.candidates = _Candidates()
+        # Of the events that are in no thread yet.
+        self.vectors: dict[str, Vector] = {}
         self.linked = 0
         self.continuations = 0
 
@@ -62,19 +93,14 @@ def _local_date(moment: datetime, zone: tzinfo) -> str:
 
 
 async def _load_events(ctx: StageContext, event_ids: Sequence[str]) -> list[Event]:
-    events: list[Event] = []
+    wanted = list(dict.fromkeys(event_ids))
+    found = await ctx.events.find_many(wanted)
 
-    for event_id in dict.fromkeys(event_ids):
-        found = await ctx.events.find_by_id(event_id)
-
-        if is_error(found):
+    for event_id in wanted:
+        if event_id not in found:
             logger.warning("Event to link was not found.", extra={"event_id": event_id})
 
-            continue
-
-        events.append(Event.model_validate(found.model_dump(exclude={"items"})))
-
-    return events
+    return [found[event_id] for event_id in wanted if event_id in found]
 
 
 async def _load_thread(
@@ -116,15 +142,14 @@ async def _attach(
         state.continuations += 1
 
 
-async def _embed_event(ctx: StageContext, event: Event) -> Vector:
+async def _embed_event(ctx: StageContext, state: _LinkState, event: Event) -> Vector:
     """The centroid item's stored vector when there is one, which spares a model call
     per event; otherwise the event text is embedded."""
 
-    if event.centroid_item_id is not None:
-        stored = await ctx.items.find_embedding(event.centroid_item_id)
+    stored = state.vectors.get(event.id)
 
-        if stored is not None:
-            return stored
+    if stored is not None:
+        return stored
 
     centroid = (
         []
@@ -138,57 +163,32 @@ async def _embed_event(ctx: StageContext, event: Event) -> Vector:
     return vectors[0]
 
 
-async def _stored_thread_vector(ctx: StageContext, thread: Thread) -> Vector | None:
-    """The vector of the latest event's centroid item, already in the database."""
-
-    events = await ctx.events.list_by_thread(thread.id)
-    latest = max(events, key=lambda event: event.updated_at, default=None)
-
-    if latest is None or latest.centroid_item_id is None:
-        return None
-
-    return await ctx.items.find_embedding(latest.centroid_item_id)
-
-
 async def _load_active_candidates(ctx: StageContext, state: _LinkState) -> None:
     """Uses stored vectors; only a thread without one has its title embedded."""
 
-    active = await ctx.threads.list_active(since=inactive_since(ctx.clock.now()))
+    since = inactive_since(ctx.clock.now())
+    stored = await ctx.events.latest_thread_vectors(seen_since=since)
     missing: list[Thread] = []
 
-    for thread in active:
+    for thread in await ctx.threads.list_active(since=since):
         state.threads.setdefault(thread.id, thread)
-        vector = await _stored_thread_vector(ctx, thread)
+        vector = stored.get(thread.id)
 
         if vector is None:
             missing.append(thread)
         else:
-            state.candidates.append(_Candidate(thread.id, vector))
+            state.candidates.add(thread.id, vector)
 
     vectors = await ctx.embeddings.embed([thread.title for thread in missing])
 
     for thread, vector in zip(missing, vectors, strict=True):
-        state.candidates.append(_Candidate(thread.id, vector))
+        state.candidates.add(thread.id, vector)
 
 
 def inactive_since(now: datetime) -> datetime:
     """Threads not seen since this moment are no longer active (FR4.2)."""
 
     return now - timedelta(days=settings.THREAD_INACTIVE_DAYS)
-
-
-def _best_candidate(state: _LinkState, vector: Vector) -> str | None:
-    best_id: str | None = None
-    best_score = 0.0
-
-    for candidate in state.candidates:
-        score = cosine_similarity(vector, candidate.vector)
-
-        if score >= settings.THREAD_SIMILARITY_THRESHOLD and score > best_score:
-            best_id = candidate.thread_id
-            best_score = score
-
-    return best_id
 
 
 async def _create_thread_for(
@@ -200,7 +200,7 @@ async def _create_thread_for(
     # NOTE: An existing row means an earlier attempt created the thread; reuse it.
     if existing is not None:
         await _attach(ctx, state, event, existing, continuation=False)
-        state.candidates.append(_Candidate(thread_id, vector))
+        state.candidates.add(thread_id, vector)
 
         return
 
@@ -215,15 +215,15 @@ async def _create_thread_for(
     await ctx.threads.create(thread)
     await ctx.events.update(event.model_copy(update={"thread_id": thread_id}))
     state.threads[thread_id] = thread
-    state.candidates.append(_Candidate(thread_id, vector))
+    state.candidates.add(thread_id, vector)
     state.linked += 1
 
 
 async def _link_by_similarity(
     ctx: StageContext, state: _LinkState, event: Event
 ) -> None:
-    vector = await _embed_event(ctx, event)
-    match = _best_candidate(state, vector)
+    vector = await _embed_event(ctx, state, event)
+    match = state.candidates.nearest(vector)
 
     if match is None:
         await _create_thread_for(ctx, state, event, vector)
@@ -242,6 +242,11 @@ async def link_events(
 
     events = await _load_events(ctx, event_ids)
     state = _LinkState(zone)
+
+    state.threads = await ctx.threads.find_many(
+        sorted({event.thread_id for event in events if event.thread_id is not None})
+    )
+
     unlinked: list[Event] = []
 
     for event in events:
@@ -265,6 +270,7 @@ async def link_events(
         await _attach(ctx, state, event, thread, continuation=True)
 
     if len(unlinked) > 0:
+        state.vectors = await ctx.events.centroid_vectors([e.id for e in unlinked])
         await _load_active_candidates(ctx, state)
 
     for event in unlinked:

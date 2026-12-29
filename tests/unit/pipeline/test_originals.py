@@ -137,9 +137,15 @@ class TestShortlist:
 
 def candidate(index: int) -> _Candidate:
     return _Candidate(
-        url=f"https://c.example/{index}",
         linked_as="",
-        page=Page(title="t", description="", text="", published=None, links=()),
+        page=Page(
+            url=f"https://c.example/{index}",
+            title="t",
+            description="",
+            text="",
+            published=None,
+            links=(),
+        ),
     )
 
 

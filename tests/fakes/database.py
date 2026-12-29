@@ -10,8 +10,10 @@ from typing import override
 
 from app.adapters.database import Dialect
 from app.adapters.database import ImplementsDatabase
+from app.adapters.database import Login
 from app.adapters.database import Params
 from app.adapters.database import Row
+from app.adapters.database import ServerState
 from app.result import OnSuccess
 
 
@@ -162,6 +164,12 @@ class FaultyDatabase(ImplementsDatabase):
         return await self._inner.execute(sql, params)
 
     @override
+    async def execute_if_free(self, sql: str, params: Params = ()) -> int:
+        self._before_write(sql)
+
+        return await self._inner.execute_if_free(sql, params)
+
+    @override
     async def execute_many(self, sql: str, rows: Iterable[Params]) -> None:
         self._before_write(sql)
         await self._inner.execute_many(sql, rows)
@@ -202,6 +210,18 @@ class FaultyDatabase(ImplementsDatabase):
     @override
     async def attempt[T](self, work: Callable[[], Awaitable[T]]) -> OnSuccess[T]:
         return await self._inner.attempt(work)
+
+    @override
+    async def server_state(self) -> ServerState:
+        return await self._inner.server_state()
+
+    @override
+    async def login(self) -> Login:
+        return await self._inner.login()
+
+    @override
+    async def confirms_commits(self) -> bool:
+        return await self._inner.confirms_commits()
 
     @override
     async def migrate(self, directory: Path) -> OnSuccess[list[str]]:

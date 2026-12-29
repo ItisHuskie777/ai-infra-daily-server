@@ -4,6 +4,7 @@ from typing import override
 from urllib.parse import urljoin
 from urllib.parse import urlsplit
 
+from app import settings
 from app.models import Model
 from app.sources import normalise
 
@@ -26,6 +27,12 @@ _META_KEYS = frozenset(
 # An address written out in Chinese text ends at the first character outside ASCII.
 _PLAIN_URL = re.compile(r"https?://[^\s<>\"')\]\u0080-\U0010ffff]+")
 _SPACE = re.compile(r"\s+")
+# The pages of large sites are about a million characters, nearly all of them scripts.
+_MAX_MARKUP = 3_000_000
+_MAX_LINKS = 1_000
+# Far more than anything after this reads of the text, the title or the words of a link.
+_MAX_TEXT = 50_000
+_MAX_LINE = 500
 _NOT_A_PAGE = (
     ".png",
     ".jpg",
@@ -52,6 +59,8 @@ class PageLink(Model):
 class Page(Model):
     """What an article page says about itself and what its body links to."""
 
+    # Where it was in the end, after every redirect.
+    url: str
     title: str
     description: str
     text: str
@@ -147,6 +156,12 @@ class _PageParser(HTMLParser):
             self._link_parts.append(data)
 
 
+def json_size(model: Model) -> int:
+    """In bytes, as it goes from the process that reads to the one that asked."""
+
+    return len(model.model_dump_json().encode())
+
+
 def _flat(text: str) -> str:
     return _SPACE.sub(" ", text).strip()
 
@@ -191,12 +206,14 @@ def _is_article_address(url: str) -> bool:
 
 
 def _outbound_links(
-    found: list[tuple[str, str]], text: str, *, base_url: str
+    found: list[tuple[str, str]], text: str, *, base_url: str, room: int
 ) -> tuple[PageLink, ...]:
+    """The first ones that go into so many bytes of JSON."""
+
     written_out = [(match.rstrip(".,;:"), "") for match in _PLAIN_URL.findall(text)]
     links: dict[str, PageLink] = {}
 
-    for href, label in [*found, *written_out]:
+    for href, label in [*found, *written_out][:_MAX_LINKS]:
         try:
             url = urljoin(base_url, href.strip())
         except ValueError:
@@ -208,8 +225,22 @@ def _outbound_links(
 
         key = normalise.canonicalise_url(url)
 
-        if key not in links:
-            links[key] = PageLink(url=key, text=_flat(label))
+        if key in links:
+            continue
+
+        link = PageLink(url=normalise.tidy_url(url), text=_flat(label)[:_MAX_LINE])
+
+        # NOTE: No item can have such an address, so there is no use in following it.
+        if len(link.url) > normalise.MAX_URL:
+            continue
+
+        # With the comma behind it.
+        room -= json_size(link) + 1
+
+        if room < 0:
+            break
+
+        links[key] = link
 
     return tuple(links.values())
 
@@ -221,7 +252,7 @@ def read_page(markup: str, *, base_url: str) -> Page:
     footers and advertisements are left out."""
 
     parser = _PageParser()
-    parser.feed(markup)
+    parser.feed(markup[:_MAX_MARKUP])
     parser.close()
     text = _lines(parser.article_text_parts)
     links = parser.article_links
@@ -230,12 +261,21 @@ def read_page(markup: str, *, base_url: str) -> Page:
         text = _lines(parser.text_parts)
         links = parser.links
 
-    return Page(
-        title=_flat(parser.meta.get("og:title") or "".join(parser.title_parts)),
+    without_links = Page(
+        url=base_url,
+        title=_flat(parser.meta.get("og:title") or "".join(parser.title_parts))[
+            :_MAX_LINE
+        ],
         description=_flat(
             parser.meta.get("og:description") or parser.meta.get("description") or ""
-        ),
-        text=text,
-        published=parser.meta.get("article:published_time"),
-        links=_outbound_links(links, text, base_url=base_url),
+        )[:_MAX_TEXT],
+        text=text[:_MAX_TEXT],
+        published=parser.meta.get("article:published_time", "")[:_MAX_LINE] or None,
+        links=(),
+    )
+
+    room = settings.ORIGINAL_PAGE_BYTES - json_size(without_links)
+
+    return without_links.model_copy(
+        update={"links": _outbound_links(links, text, base_url=base_url, room=room)}
     )

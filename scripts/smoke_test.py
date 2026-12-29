@@ -1,6 +1,7 @@
 """Runs the real commands against PostgreSQL and the fake mail provider.
 
-    uv run python -m scripts.smoke_test --migrator-url URL --app-url URL
+    uv run python -m scripts.smoke_test --migrator-url URL \\
+        --api-url URL --app-url URL
 
 The database `aid` and its roles must exist and be empty (`deploy/postgres/roles.sh`).
 The script migrates it, writes one edition and two readers, one of whom has
@@ -23,7 +24,6 @@ import json
 import os
 import secrets
 import signal
-import socket
 import sys
 import tempfile
 import uuid
@@ -40,15 +40,16 @@ from datetime import datetime
 from datetime import timedelta
 from pathlib import Path
 
-import asyncpg
+import asyncpg  # type: ignore[import-untyped]
 import httpx
 
 from app import metrics
 from app.edition_signals import EntrySignals
 from app.models import DigestSection
+from app.models import EntryView
 from app.models import ItemKind
 from app.models import Language
-from app.pipeline import render
+from scripts import local_postgres
 
 _ROOT = Path(__file__).resolve().parent.parent
 _BINARIES = Path(sys.executable).parent
@@ -114,13 +115,12 @@ def entry_rows(edition_id: str, now: datetime) -> list[tuple[object, ...]]:
         section = sections[rank % len(sections)]
         headline = f"Example story {rank + 1}"
 
-        fragment = render.render_entry_fragment(
-            render.EntryContent(
-                headline=headline,
-                summary="A summary written for the smoke test.",
-                language=Language.EN,
-                url=f"https://example.org/stories/{rank + 1}",
-            )
+        view = EntryView(
+            title=headline,
+            summary="A summary written for the smoke test.",
+            language=Language.EN,
+            url=f"https://example.org/stories/{rank + 1}",
+            domain="example.org",
         )
 
         signals = EntrySignals(
@@ -147,8 +147,7 @@ def entry_rows(edition_id: str, now: datetime) -> list[tuple[object, ...]]:
                 json.dumps(["models"]),
                 json.dumps([f"item-{rank}"]),
                 signals.model_dump_json(),
-                fragment.html,
-                fragment.text,
+                view.model_dump_json(),
                 headline.lower(),
             )
         )
@@ -156,10 +155,10 @@ def entry_rows(edition_id: str, now: datetime) -> list[tuple[object, ...]]:
     return rows
 
 
-async def write_fixture(app_url: str) -> None:
+async def write_fixture(migrator_url: str) -> None:
     now = datetime.now(UTC)
     edition_id = str(uuid.uuid7())
-    connection = await asyncpg.connect(app_url)
+    connection = await asyncpg.connect(migrator_url)
 
     try:
         async with connection.transaction():
@@ -178,8 +177,8 @@ async def write_fixture(app_url: str) -> None:
             await connection.executemany(
                 "INSERT INTO edition_entries (edition_id, event_id, signature,"
                 " summary_signature, section, rank, score, topics_json, item_ids_json,"
-                " signals_json, html_fragment, text_fragment, title_key)"
-                " VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)",
+                " signals_json, view_json, title_key)"
+                " VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
                 entry_rows(edition_id, now),
             )
 
@@ -207,36 +206,32 @@ async def _deliveries(app_url: str) -> list[tuple[str, str, str | None]]:
     return [(row[0], row[1], row[2]) for row in rows]
 
 
-def _free_port() -> int:
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-
-        return int(probe.getsockname()[1])
-
-
-def environments(app_url: str, *, provider_url: str) -> dict[str, dict[str, str]]:
+def environments(
+    *, api_url: str, app_url: str, provider_url: str
+) -> dict[str, dict[str, str]]:
     """What `serve` and `deliver` are given: the settings they require and, of the
     others, only what the test has to change."""
 
     webhook_key = b64encode(secrets.token_bytes(32)).decode()
 
     shared = {
-        "DATABASE_URL": app_url,
         "SECRET_KEYS": secrets.token_hex(32),
         "EMAIL_HMAC_KEYS": secrets.token_hex(32),
         "PUBLIC_BASE_URL": "https://digest.example.org",
+        "SUPPORT_EMAIL": "support@example.org",
     }
 
     return {
         "serve": shared
         | {
+            "DATABASE_URL": api_url,
             "RESEND_WEBHOOK_SECRETS": f"whsec_{webhook_key}",
             "SIGNUP_ALLOWED_DOMAINS": "example.org",
-            "SUPPORT_EMAIL": "support@example.org",
             "PRIVACY_URL": "https://example.org/privacy",
         },
         "deliver": shared
         | {
+            "DATABASE_URL": app_url,
             "RESEND_API_KEY": secrets.token_hex(32),
             "EMAIL_PROVIDER_BASE_URL": provider_url,
             "EMAIL_FROM_DIGEST": "AI Infra Daily <digest@news.example.org>",
@@ -284,10 +279,16 @@ async def _answers(client: httpx.AsyncClient, url: str) -> bool:
 
 @asynccontextmanager
 async def _running(
-    app_url: str, *, record: Path, api_port: int
+    *, api_url: str, app_url: str, record: Path, api_port: int
 ) -> AsyncGenerator[list[Service]]:
-    provider_port = _free_port()
-    provided = environments(app_url, provider_url=f"http://127.0.0.1:{provider_port}")
+    provider_port = local_postgres.free_port()
+
+    provided = environments(
+        api_url=api_url,
+        app_url=app_url,
+        provider_url=f"http://127.0.0.1:{provider_port}",
+    )
+
     aid = str(_BINARIES / "aid")
     services: list[Service] = []
 
@@ -310,7 +311,7 @@ async def _running(
             ("deliver 1", "deliver"),
             ("deliver 2", "deliver"),
         ):
-            port = _free_port()
+            port = local_postgres.free_port()
             environment = provided[command] | {"INTERNAL_PORT": str(port)}
 
             if command == "serve":
@@ -436,20 +437,22 @@ async def _stop(services: list[Service]) -> list[str]:
     return failures
 
 
-async def smoke_test(migrator_url: str, app_url: str) -> list[str]:
+async def smoke_test(migrator_url: str, *, api_url: str, app_url: str) -> list[str]:
     for attempt in ("first", "second"):
         if (code := await _migrate(migrator_url)) != 0:
             return [f"the {attempt} migration ended with {code}"]
 
-    await write_fixture(app_url)
-    api_port = _free_port()
+    await write_fixture(migrator_url)
+    api_port = local_postgres.free_port()
 
     with tempfile.TemporaryDirectory() as folder:
         record = Path(folder) / "sent.jsonl"
 
         async with (
             httpx.AsyncClient(trust_env=False, timeout=5) as client,
-            _running(app_url, record=record, api_port=api_port) as services,
+            _running(
+                api_url=api_url, app_url=app_url, record=record, api_port=api_port
+            ) as services,
         ):
 
             async def is_ready() -> bool:
@@ -469,9 +472,13 @@ async def smoke_test(migrator_url: str, app_url: str) -> list[str]:
 def main() -> None:
     parser = argparse.ArgumentParser(prog="smoke_test")
     parser.add_argument("--migrator-url", required=True, metavar="URL")
+    parser.add_argument("--api-url", required=True, metavar="URL")
     parser.add_argument("--app-url", required=True, metavar="URL")
     args = parser.parse_args()
-    failures = asyncio.run(smoke_test(args.migrator_url, args.app_url))
+
+    failures = asyncio.run(
+        smoke_test(args.migrator_url, api_url=args.api_url, app_url=args.app_url)
+    )
 
     for failure in failures:
         print(f"smoke test: {failure}")  # noqa: T201

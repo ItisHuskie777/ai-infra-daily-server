@@ -5,9 +5,10 @@ What version 4.0 leaves out on purpose. None of it is promised for a date.
 | Left out | What there is instead |
 | --- | --- |
 | A second mail provider, or SMTP | Resend only. When it is away, digests wait and then expire |
-| Single sign-on (OIDC) | Login by a link in an email |
+| News from the identity provider that somebody has left (SCIM, logout by the provider) | A [login through the company](operations/single-sign-on.md) refuses them, and sessions end after 10 hours. The digest goes on until the mailbox refuses it or `aid admin users deprovision` gets a list |
+| Several identity providers, or login by mail beside one | One provider, which replaces the login by mail |
 | A web interface for administrators, and any HTTP route that lists users or changes roles | `aid admin` in a shell, and `POST /internal/flags` on the internal port |
-| Automatic scaling of pods | Fixed numbers. The delivery workers share one send rate, so their number is part of the configuration |
+| Automatic scaling of the delivery workers | A fixed number. They share one send rate, so their number is part of the configuration. The API is scaled |
 | A page to read a digest in the browser | The email |
 | Pinned threads per reader | Nothing |
 | Technical depth per reader | One canonical summary of a story for everybody |
@@ -16,7 +17,7 @@ What version 4.0 leaves out on purpose. None of it is promised for a date.
 
 Limits that follow from the design and are not on the list above:
 
-- The pages and the email around the stories are in English.
+- The pages and the email around the stories are in English or Chinese, and in no third language.
 - Sources that need a person's cookie are off, and stay off without a written approval.
 - Somebody with several networks can ask for mail in the name of an address until its limit for
   the day is reached (`SIGNUP_MAILS_PER_ADDRESS_PER_DAY`). Until the next day (UTC) the owner then
@@ -32,18 +33,7 @@ Limits that follow from the design and are not on the list above:
 
 Found while preparing the operation:
 
-- A command that exports the whole list of departures for a restore
-  ([privacy.md](privacy.md#restoring-a-backup)). `aid admin users deleted` prints the deleted
-  accounts only; the rest is SQL by hand.
+- A command that makes the export for a restore, and one that replays it
+  ([privacy.md](privacy.md#restoring-a-backup)). Both are SQL by hand.
 - An alert for a failed migration, which needs kube-state-metrics. A maintenance that keeps
   failing has one, from the database.
-
-Found in the [load test](operations/capacity.md#what-was-found), which met its targets without
-them:
-
-- Claiming digests in the order of their due time. Those the provider puts off now go behind the
-  backlog.
-- A breaker that opens after several failures in a row and does not count requests from before it
-  opened. A single error now costs a worker 5 to 60 seconds.
-- A shorter `CANARY_HOLD_MINUTES` for an edition that is late. One that is published more than
-  about 11 minutes after the hour now misses the objective for 50,000 readers.

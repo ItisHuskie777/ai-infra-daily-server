@@ -1,6 +1,7 @@
 """Category partition on what the email provider answers, with the HTTP adapter
 replaced by a table of replies."""
 
+import asyncio
 from collections.abc import Mapping
 from typing import override
 
@@ -59,6 +60,26 @@ class FailingHttp(ImplementsHttp):
         return None
 
 
+class EndlessHttp(FailingHttp):
+    """The answer never ends."""
+
+    def __init__(self) -> None:
+        super().__init__(HttpError.NETWORK)
+
+    @override
+    async def post_json(
+        self,
+        url: str,
+        payload: object,
+        *,
+        headers: Mapping[str, str] | None = None,
+        timeout_seconds: float = 0.0,
+    ) -> OnSuccess[HttpResponse]:
+        await asyncio.Event().wait()
+
+        return self._failure
+
+
 def adapter(http: ImplementsHttp, *, api_key: str = "re_key") -> ResendEmail:
     return ResendEmail(http, api_key=api_key)
 
@@ -114,6 +135,19 @@ class TestResendBatch:
             for index in range(2)
         ]
 
+    async def test_the_address_for_answers_is_the_field_the_provider_documents(
+        self,
+    ) -> None:
+        http = TableHttp()
+        http.serve(BATCH_ENDPOINT, '{"data": [{"id": "m-0"}]}')
+        message = MESSAGES[0].model_copy(update={"reply_to": "help@example.org"})
+
+        await adapter(http).send_batch([message], idempotency_key="b1")
+
+        ((_, payload, _),) = http.posts
+        assert isinstance(payload, list)
+        assert payload[0]["reply_to"] == "help@example.org"
+
     @pytest.mark.parametrize(
         "body", ["", "<html>", "{}", '{"data": []}', '{"data": [{"id": "m-0"}]}']
     )
@@ -131,13 +165,14 @@ class TestResendBatch:
     @pytest.mark.parametrize(
         ("status", "name", "error"),
         [
-            (400, "invalid_idempotency_key", EmailError.PERMANENT_BATCH),
+            (400, "invalid_idempotency_key", EmailError.NOT_AUTHORISED),
             (401, "validation_error", EmailError.NOT_AUTHORISED),
             (403, "validation_error", EmailError.NOT_AUTHORISED),
             (408, "timeout", EmailError.TRANSIENT),
             (409, "invalid_idempotent_request", EmailError.CONFLICT),
             (409, "concurrent_idempotent_requests", EmailError.TRANSIENT),
             (422, "missing_required_field", EmailError.PERMANENT_BATCH),
+            (422, "a_name_from_next_year", EmailError.PERMANENT_BATCH),
             (429, "rate_limit_exceeded", EmailError.THROTTLED),
             (429, "daily_quota_exceeded", EmailError.QUOTA),
             (429, "monthly_quota_exceeded", EmailError.QUOTA),
@@ -152,6 +187,60 @@ class TestResendBatch:
 
         assert await refusal(status, body) == BatchFailure(
             error=error, status=status, code=name
+        )
+
+    @pytest.mark.parametrize(
+        ("status", "error"),
+        [
+            (400, EmailError.TRANSIENT),
+            (401, EmailError.NOT_AUTHORISED),
+            (404, EmailError.TRANSIENT),
+            (413, EmailError.PERMANENT_BATCH),
+            (422, EmailError.TRANSIENT),
+            (502, EmailError.TRANSIENT),
+        ],
+    )
+    async def test_the_page_of_a_proxy_blames_no_message(
+        self, status: int, error: EmailError
+    ) -> None:
+        assert await refusal(status, "<html>") == BatchFailure(
+            error=error, status=status
+        )
+
+    @pytest.mark.parametrize(
+        ("message", "error"),
+        [
+            ("API key is invalid", EmailError.NOT_AUTHORISED),
+            ("Invalid `to` field.", EmailError.PERMANENT_BATCH),
+        ],
+    )
+    async def test_a_key_that_is_none_is_not_the_fault_of_a_message(
+        self, message: str, error: EmailError
+    ) -> None:
+        """The provider answers both with the same status and name."""
+
+        body = f'{{"name": "validation_error", "message": "{message}"}}'
+
+        assert await refusal(400, body) == BatchFailure(
+            error=error, status=400, code="validation_error"
+        )
+
+    async def test_an_answer_that_drips_in_for_ever_is_given_up(
+        self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """The timeouts of the HTTP client are for each read, and each is in time."""
+
+        monkeypatch.setattr(email, "_TOTAL_TIMEOUT_SECONDS", 0.01)
+
+        async with asyncio.timeout(5):
+            answer = await adapter(EndlessHttp()).send_batch(
+                MESSAGES, idempotency_key="b1"
+            )
+
+        assert answer == BatchFailure(error=EmailError.TIMEOUT)
+
+        logs.interface_record(
+            caplog, "Email provider took too long to finish its answer."
         )
 
     @pytest.mark.parametrize(
@@ -170,9 +259,12 @@ class TestResendBatch:
         [
             (HttpError.TIMEOUT, EmailError.TIMEOUT),
             (HttpError.NETWORK, EmailError.TRANSIENT),
+            # Only these two say that no byte was sent.
+            (HttpError.UNREACHABLE, EmailError.UNREACHABLE),
+            (HttpError.FORBIDDEN_ADDRESS, EmailError.UNREACHABLE),
         ],
     )
-    async def test_a_transport_failure_leaves_the_outcome_open(
+    async def test_a_transport_failure_says_whether_the_outcome_is_open(
         self, failure: HttpError, error: EmailError
     ) -> None:
         mail = adapter(FailingHttp(failure))

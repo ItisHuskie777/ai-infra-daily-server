@@ -23,7 +23,7 @@ from app.adapters.browser import RenderedPage
 from app.adapters.http import HttpError
 from app.adapters.http import HttpResponse
 from app.adapters.http import ImplementsHttp
-from app.context import ImplementsSourceAdapter
+from app.context import ImplementsSourceReader
 from app.models import BlueskyConfig
 from app.models import Comment
 from app.models import Engagement
@@ -63,7 +63,7 @@ NOTE_ID = "0123456789abcdef01234567"
 
 
 def fetch(
-    adapter: ImplementsSourceAdapter,
+    adapter: ImplementsSourceReader,
     config: SourceConfig,
     http: ImplementsHttp,
     *,
@@ -143,7 +143,11 @@ class TestHackerNews:
         assert item.kind is ItemKind.DISCUSSION
         assert item.url == "https://news.ycombinator.com/item?id=101"
         assert item.canonical_url == "https://lab.example.com/model"
-        assert item.id == normalise.item_id_for("https://lab.example.com/model")
+
+        assert item.id == normalise.item_id_for(
+            "https://lab.example.com/model", origin="hn"
+        )
+
         assert item.title == "A new model"
         assert item.author == "ada"
         assert item.text == "Details"
@@ -786,7 +790,7 @@ class TestXiaohongshu:
 
         assert item.kind is ItemKind.COMMENTARY
         assert item.url == self.NOTE_URL
-        assert item.canonical_url == f"https://www.xiaohongshu.com/explore/{NOTE_ID}"
+        assert item.canonical_url == f"https://xiaohongshu.com/explore/{NOTE_ID}"
         assert item.title == "详情标题"
         assert item.text == "正文第一行\n第二行"
         assert item.author == "详情作者"

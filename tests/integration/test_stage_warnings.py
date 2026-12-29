@@ -55,7 +55,9 @@ async def _events(world: World, count: int) -> list[EventWithItems]:
 async def _judge(world: World, events: list[EventWithItems]) -> dict[str, Judgement]:
     sources = {source.id: source for source in await world.ctx.sources.list_all()}
 
-    return await rank.judge(world.ctx, editorial.rubric(), events, sources)
+    return await rank.judge(
+        world.ctx, editorial.rubric(), events, sources, budget=rank.DoubtBudget()
+    )
 
 
 @pytest.mark.requirement("QA5")

@@ -3,6 +3,8 @@ import pytest
 from fastapi import FastAPI
 
 from app import settings
+from app.models import FeedbackSignal
+from app.models import QuizQuestion
 from app.web import account_routes
 from app.web import link_routes
 from app.web import user_api
@@ -18,14 +20,13 @@ _CONTROLS = {"input", "select", "textarea"}
 async def _links(site: Site, user_id: str) -> dict[str, str]:
     """Every page a token opens, with a token it accepts."""
 
-    delivery_id = await site.add_delivery(user_id)
-    owner = {"user_id": user_id, "delivery_id": delivery_id}
+    await site.add_delivery(user_id)
 
     return {
-        "/feedback": site.action_token(
-            "feedback", "mute_source", "e", "alpha", **owner
+        "/feedback": site.feedback_token(
+            FeedbackSignal.MUTE_SOURCE, "e", user_id=user_id
         ),
-        "/quiz": site.action_token("quiz", "length", "more", **owner),
+        "/quiz": site.quiz_token(QuizQuestion.LENGTH, "more", user_id=user_id),
         "/unsubscribe": site.unsubscribe_token(user_id),
     }
 
@@ -76,6 +77,23 @@ class TestGet:
         assert {path: answer.status_code for path, answer in answers.items()} == (
             dict.fromkeys(answers, 200)
         )
+
+    async def test_a_scanner_that_asks_with_head_gets_what_a_get_would_say(
+        self, site: Site
+    ) -> None:
+        browser = await site.member()
+        links = await _links(site, await site.user_id())
+        before = await site.dump()
+
+        for path in (*links, "/", "/login", "/confirm", "/preferences"):
+            fields = {"token": links[path]} if path in links else {}
+            opened = await browser.get(path, params=fields)
+            asked = await browser.head(path, params=fields)
+
+            assert asked.status_code == opened.status_code
+            assert asked.headers["content-length"] == opened.headers["content-length"]
+
+        assert await site.dump() == before
 
     async def test_a_head_or_a_get_of_a_post_route_is_refused(self, site: Site) -> None:
         for path in ("/signup", "/logout", "/logout-all", "/webhooks/resend"):
@@ -164,34 +182,6 @@ def _unlabelled(page: Page) -> list[str]:
 
 
 class TestPreferencePage:
-    async def _fields(
-        self, site: Site, browser: httpx.AsyncClient, **changes: str
-    ) -> dict[str, str]:
-        """The form as the page shows it."""
-
-        page = Page((await browser.get("/preferences")).text)
-        fields: dict[str, str] = {}
-
-        for node in page.nodes:
-            name = node.attributes.get("name", "")
-
-            if node.tag == "input" and node.attributes.get("type") == "hidden":
-                fields[name] = node.attributes["value"]
-            elif node.tag == "textarea":
-                fields[name] = "\n".join(
-                    child for child in node.children if isinstance(child, str)
-                )
-            elif node.tag == "select":
-                fields[name] = next(
-                    option.attributes["value"]
-                    for option in node.walk()
-                    if "selected" in option.attributes
-                )
-
-        site.private.add(fields["csrf"])
-
-        return {**fields, **changes}
-
     async def test_saving_the_page_unchanged_keeps_every_preference(
         self, site: Site
     ) -> None:
@@ -207,7 +197,7 @@ class TestPreferencePage:
         before = await site.ctx.users.find_by_id(user_id)
 
         answer = await browser.post(
-            "/preferences", data=await self._fields(site, browser), headers=ORIGIN
+            "/preferences", data=await site.form(browser), headers=ORIGIN
         )
 
         after = await site.ctx.users.find_by_id(user_id)
@@ -221,8 +211,7 @@ class TestPreferencePage:
         await site.add_source()
         browser = await site.member()
 
-        fields = await self._fields(
-            site,
+        fields = await site.form(
             browser,
             **{
                 "timezone": "Asia/Shanghai",
@@ -231,9 +220,11 @@ class TestPreferencePage:
                 "keywords_include": "vLLM\n\n  agents \nvLLM",
                 "topic:inference": "1.6",
                 "weight:alpha": "1.5",
-                "muted:alpha": "yes",
             },
         )
+
+        # A box without its tick is not sent.
+        del fields["on:alpha"]
 
         await browser.post("/preferences", data=fields, headers=ORIGIN)
 
@@ -247,14 +238,14 @@ class TestPreferencePage:
 
     async def test_two_open_pages_do_not_overwrite_each_other(self, site: Site) -> None:
         browser = await site.member()
-        first = await self._fields(site, browser, delivery_hour="6")
-        second = await self._fields(site, browser, delivery_hour="9")
+        first = await site.form(browser, delivery_hour="6")
+        second = await site.form(browser, delivery_hour="9")
 
         await browser.post("/preferences", data=first, headers=ORIGIN)
         answer = await browser.post("/preferences", data=second, headers=ORIGIN)
 
         assert answer.status_code == 409
-        assert "changed since you opened this page" in answer.text
+        assert "your preferences changed after you opened" in answer.text
         assert await site.value("SELECT delivery_hour FROM users") == 6
 
     @pytest.mark.parametrize(
@@ -277,7 +268,7 @@ class TestPreferencePage:
     ) -> None:
         await site.add_source()
         browser = await site.member()
-        fields = await self._fields(site, browser, **change)
+        fields = await site.form(browser, **change)
 
         answer = await browser.post("/preferences", data=fields, headers=ORIGIN)
 
@@ -291,7 +282,7 @@ class TestPreferencePage:
 
         await browser.post(
             "/preferences",
-            data=await self._fields(site, browser, keywords_include=script),
+            data=await site.form(browser, keywords_include=script),
             headers=ORIGIN,
         )
 

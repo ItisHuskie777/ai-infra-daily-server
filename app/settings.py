@@ -1,13 +1,16 @@
 import ipaddress
 import os
 import re
+import ssl
 import zoneinfo
+from collections.abc import Mapping
 from collections.abc import Sequence
 from email.utils import parseaddr
 from ipaddress import IPv4Network
 from ipaddress import IPv6Network
 from pathlib import Path
 from typing import Literal
+from urllib.parse import parse_qs
 from urllib.parse import urlsplit
 
 from app.version import VERSION
@@ -22,6 +25,7 @@ type Command = Literal[
     "import-legacy",
 ]
 type Network = IPv4Network | IPv6Network
+type Replication = Literal["synchronous", "storage", "none"]
 
 LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 _WHOLE_NUMBER = re.compile(r"-?[0-9]+")
@@ -29,7 +33,15 @@ _DECIMAL = re.compile(r"[0-9]+(\.[0-9]+)?")
 _DOMAIN = re.compile(
     r"(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]"
 )
+_SHARED_TENANTS = (
+    "microsoftonline.com/common",
+    "microsoftonline.com/organizations",
+    "microsoftonline.com/consumers",
+)
 _LOG_LEVELS = frozenset({"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"})
+
+# For the check of the configuration, which looks for names that are misspelt.
+ENVIRONMENT_NAMES = frozenset(os.environ)
 
 # NOTE: No setting is read in a way that fails at import. One image runs every command
 # and each process is given only the secrets it needs, so a value that is absent or
@@ -68,6 +80,20 @@ def _decimal(name: str, default: float, *, low: float, high: float) -> float:
     return float(text)
 
 
+def _replication(name: str) -> Replication:
+    match _text(name, "synchronous"):
+        case "synchronous":
+            return "synchronous"
+        case "storage":
+            return "storage"
+        case "none":
+            return "none"
+        case _:
+            _INVALID[name] = "must be synchronous, storage or none"
+
+            return "synchronous"
+
+
 def _switch(name: str, *, default: bool) -> bool:
     text = _text(name, "true" if default else "false")
 
@@ -95,7 +121,7 @@ def _networks(name: str) -> tuple[Network, ...]:
             networks.append(ipaddress.ip_network(entry))
         except ValueError:
             # NOTE: The ipaddress module has no parser that does not raise.
-            _INVALID[name] = "must be a list of addresses or networks (10.0.0.0/8)"
+            _INVALID[name] = "must be a list of addresses or networks (192.0.2.0/24)"
 
     return tuple(networks)
 
@@ -120,6 +146,10 @@ PUBLIC_BASE_URL = _text("PUBLIC_BASE_URL").rstrip("/")
 DATABASE_URL = _text("DATABASE_URL")
 DATABASE_POOL_MIN = _integer("DATABASE_POOL_MIN", 1, low=0, high=1_000)
 DATABASE_POOL_MAX = _integer("DATABASE_POOL_MAX", 10, low=1, high=1_000)
+# How a commit survives the loss of the database server: the standby has it before it is
+# answered, or the storage keeps a second copy as some managed services do, or there is
+# one server and nothing to fail over to.
+DATABASE_REPLICATION = _replication("DATABASE_REPLICATION")
 
 # Model provider and the content run.
 LLM_API_KEY = _text("LLM_API_KEY")
@@ -163,6 +193,8 @@ REDDIT_CLIENT_SECRET = _text("REDDIT_CLIENT_SECRET")
 POOL_PER_SECTION = _integer("POOL_PER_SECTION", 100, low=1, high=10_000)
 POOL_PER_TOPIC = _integer("POOL_PER_TOPIC", 30, low=0, high=10_000)
 POOL_MAX_EVENTS = _integer("POOL_MAX_EVENTS", 600, low=1, high=10_000)
+# Events that one source alone reports. One that floods its feed takes no more places.
+POOL_EVENTS_PER_SOURCE = 60
 POOL_KEYWORDS_MAX = _integer("POOL_KEYWORDS_MAX", 200, low=0, high=10_000)
 POOL_KEYWORD_MIN_USERS = _integer("POOL_KEYWORD_MIN_USERS", 5, low=1, high=1_000_000)
 # Places inside POOL_MAX_EVENTS kept for keyword matches, and per topic after them.
@@ -174,8 +206,12 @@ EDITION_MIN_ENTRIES = _integer("EDITION_MIN_ENTRIES", 20, low=1, high=10_000)
 EDITION_MIN_SECTIONS_WITH_ENTRIES = _integer(
     "EDITION_MIN_SECTIONS_WITH_ENTRIES", 3, low=1, high=7
 )
-# Of the median entry count of the last seven days' editions.
+# Of the median entry count of the last two days' editions. An edition below it is
+# published when the news is few, and refused when the run is at fault.
 EDITION_MIN_MEDIAN_RATIO = _decimal("EDITION_MIN_MEDIAN_RATIO", 0.5, low=0, high=1)
+EDITION_MAX_SOURCE_FAILURE_RATIO = _decimal(
+    "EDITION_MAX_SOURCE_FAILURE_RATIO", 0.3, low=0, high=1
+)
 EDITION_MAX_SUMMARY_FAILURE_RATIO = _decimal(
     "EDITION_MAX_SUMMARY_FAILURE_RATIO", 0.2, low=0, high=1
 )
@@ -200,8 +236,14 @@ EMAIL_PROVIDER_BASE_URL = _text(
 ).rstrip("/")
 EMAIL_FROM_DIGEST = _text("EMAIL_FROM_DIGEST")
 EMAIL_FROM_TRANSACTIONAL = _text("EMAIL_FROM_TRANSACTIONAL")
-# Messages per second over all workers.
+# Messages per second over all workers: what the provider agreed to.
 EMAIL_SENDS_PER_SECOND = _decimal("EMAIL_SENDS_PER_SECOND", 50.0, low=0.1, high=10_000)
+# Resend counts requests for the whole account, and one mail to log in is one too.
+EMAIL_REQUESTS_PER_SECOND = _decimal(
+    "EMAIL_REQUESTS_PER_SECOND", 10.0, low=0.1, high=10_000
+)
+# Slows the digests of a new domain and no login mail. 0 is no limit of its own.
+DIGEST_SENDS_PER_SECOND = _decimal("DIGEST_SENDS_PER_SECOND", 0.0, low=0, high=10_000)
 TRANSACTIONAL_SHARE = _decimal("TRANSACTIONAL_SHARE", 0.1, low=0.01, high=0.9)
 EMAIL_BATCH_MAX_BYTES = _integer(
     "EMAIL_BATCH_MAX_BYTES", 8_000_000, low=100_000, high=40_000_000
@@ -216,9 +258,15 @@ DELIVERY_JITTER_MINUTES = _integer("DELIVERY_JITTER_MINUTES", 15, low=1, high=60
 DELIVERY_CUTOFF_HOURS = _integer("DELIVERY_CUTOFF_HOURS", 6, low=1, high=22)
 MIN_DELIVERY_GAP_HOURS = _integer("MIN_DELIVERY_GAP_HOURS", 12, low=0, high=22)
 MAX_DELIVERY_ATTEMPTS = _integer("MAX_DELIVERY_ATTEMPTS", 5, low=1, high=100)
-BOUNCE_PAUSE_RATIO = _decimal("BOUNCE_PAUSE_RATIO", 0.05, low=0.001, high=1)
-COMPLAINT_PAUSE_RATIO = _decimal("COMPLAINT_PAUSE_RATIO", 0.003, low=0.0001, high=1)
+# The provider may stop an account from 4 % bounces and 0.08 % complaints, so no higher
+# value is accepted. Read on 2026-12-28:
+# https://resend.com/docs/knowledge-base/account-quotas-and-limits
+BOUNCE_PAUSE_RATIO = _decimal("BOUNCE_PAUSE_RATIO", 0.03, low=0.001, high=0.04)
+COMPLAINT_PAUSE_RATIO = _decimal(
+    "COMPLAINT_PAUSE_RATIO", 0.0006, low=0.0001, high=0.0008
+)
 SOFT_BOUNCE_LIMIT = _integer("SOFT_BOUNCE_LIMIT", 3, low=1, high=100)
+SOFT_BOUNCE_HOLD_DAYS = _integer("SOFT_BOUNCE_HOLD_DAYS", 3, low=1, high=30)
 
 # Keys. In each list the first entry is used for new values and all are accepted.
 SECRET_KEYS = _list("SECRET_KEYS")
@@ -255,6 +303,18 @@ SIGNUP_ADDRESSES_PER_IP_PER_HOUR = _integer(
 SIGNUP_REQUESTS_PER_IP_PER_HOUR = _integer(
     "SIGNUP_REQUESTS_PER_IP_PER_HOUR", 10_000, low=1, high=10_000_000
 )
+# Login through the identity provider of the company. Empty means that readers sign up
+# and log in by mail. The issuer is compared letter by letter, so nothing is cut off.
+OIDC_ISSUER = _text("OIDC_ISSUER")
+OIDC_CLIENT_ID = _text("OIDC_CLIENT_ID")
+OIDC_CLIENT_SECRET = _text("OIDC_CLIENT_SECRET")
+# The operator says that at the provider only administrators write addresses. Without it
+# the provider has to vouch for each address.
+OIDC_TRUST_EMAIL = _switch("OIDC_TRUST_EMAIL", default=False)
+# The host of OIDC_ISSUER, and no other, may have an address inside the network.
+OIDC_ALLOW_PRIVATE_ADDRESS = _switch("OIDC_ALLOW_PRIVATE_ADDRESS", default=False)
+# Certificates to believe besides the public ones. Empty means the public ones alone.
+OIDC_CA_FILE = _text("OIDC_CA_FILE")
 SUPPORT_EMAIL = _text("SUPPORT_EMAIL")
 PRIVACY_URL = _text("PRIVACY_URL")
 DEFAULT_TIMEZONE = _text("DEFAULT_TIMEZONE", "UTC")
@@ -268,6 +328,47 @@ SOURCE_FETCH_TIMEOUT_SECONDS = 15.0
 # Whole-source deadline: an adapter making several requests stops after this.
 SOURCE_DEADLINE_SECONDS = 120.0
 MAX_RESPONSE_BYTES = 10_000_000
+# Each source is read by a process of its own with these limits. Eight of them at their
+# limit fit into the 6 GB of the container beside the content run, which has not loaded
+# its model yet. A usual source takes 60 MB and about a second of processor time.
+SOURCE_PROCESS_MEMORY_BYTES = 512 * 1024 * 1024
+SOURCE_PROCESS_CPU_SECONDS = 40
+SOURCE_PROCESS_OUTPUT_BYTES = 4_000_000
+# The share of one item in that, for an answer that would be larger. What is taken off
+# is for the frame around the items.
+SOURCE_ITEM_BYTES = SOURCE_PROCESS_OUTPUT_BYTES // MAX_ITEMS_PER_SOURCE - 1_000
+# Chromium is several processes, each with these limits, so few run at a time.
+BROWSER_PROCESS_MEMORY_BYTES = 2 * 1024 * 1024 * 1024
+BROWSER_PROCESS_CPU_SECONDS = 90
+BROWSER_CONCURRENCY = 2
+# How long a source is left alone that broke one of the limits.
+SOURCE_QUARANTINE_HOURS = 6
+# How far back its last two reads are looked for; more than a rest and two runs.
+SOURCE_READS_HOURS = 24
+# A source whose newest item is older is reported, though it answers as it should.
+SOURCE_STALE_DAYS = 60
+# Pages read for the articles of an official source that its feed only names.
+SOURCE_PAGES_PER_RUN = 10
+SOURCE_PAGES_SECONDS = 60.0
+SOURCE_PAGE_TIMEOUT_SECONDS = 5.0
+# The addresses a source is told it has had already.
+SOURCE_KNOWN_ADDRESSES = 1_000
+# All that the environment of such a process holds, but for the credentials of its own
+# site where that has any.
+SOURCE_PROCESS_ENVIRONMENT = {
+    name: os.environ[name]
+    for name in (
+        "PATH",
+        "HOME",
+        "TMPDIR",
+        "LANG",
+        "LC_ALL",
+        "TZ",
+        "LOG_LEVEL",
+        "PLAYWRIGHT_BROWSERS_PATH",
+    )
+    if name in os.environ
+}
 EVENT_WINDOW_HOURS = 72
 # An event takes new items for this long after it was created; later reports start a
 # new event that the thread stage links to the story, instead of one event growing for
@@ -285,10 +386,15 @@ SAME_ORIGIN_SIMILARITY_THRESHOLD = 0.80
 THREAD_SIMILARITY_THRESHOLD = 0.72
 DUPLICATE_SIMILARITY_THRESHOLD = 0.95
 INDIVIDUAL_VOICE_MIN_SHARE = 0.3
-# Per category, forum-only events and events from one source beyond these counts only
-# fill places that nothing better takes.
-COMMUNITY_EVENTS_PER_CATEGORY = 3
-EVENTS_PER_SOURCE_PER_CATEGORY = 2
+# The part of a digest that one section, one leading source, and forums alone may take.
+# What is beyond it fills only places that nothing else takes. A section that the reader
+# asks for more of may take more.
+DIGEST_SECTION_SHARE = 0.3
+DIGEST_SOURCE_SHARE = 0.12
+DIGEST_COMMUNITY_SHARE = 0.2
+# What an entry has to matter to the reader: the judgement of the model, moved by the
+# reader's words and weights. The scale given to the model puts news above it.
+MIN_READER_RELEVANCE = 0.3
 # Tracing a Chinese article back to what it was translated from: the linked pages read
 # per article, the articles tried per event, and the steps followed along a chain (a
 # translation of a report of an announcement is two steps).
@@ -297,6 +403,11 @@ ORIGINAL_ARTICLES_PER_EVENT = 2
 ORIGINAL_MAX_STEPS = 2
 ORIGINAL_LOOKUP_CONCURRENCY = 2
 ORIGINAL_FETCH_TIMEOUT_SECONDS = 10.0
+# For the process that reads the pages one article links to, its start included.
+ORIGINAL_PAGES_SECONDS = 45.0
+# What one linked page may take of the answer of its process, so that a page that is
+# built to be large costs the others nothing. The rest is for the addresses asked for.
+ORIGINAL_PAGE_BYTES = SOURCE_PROCESS_OUTPUT_BYTES // ORIGINAL_MAX_LINKS - 20_000
 # Recommendation score: relevance x source weight x the factors below.
 TOPIC_WEIGHT_STEP = 0.15
 SOURCE_WEIGHT_STEP_UP = 0.1
@@ -311,10 +422,29 @@ THIN_CONTENT_CHARACTERS = 200
 THIN_CONTENT_FACTOR = 0.4
 # Events this close to one already chosen repeat a story; they are held back.
 REDUNDANCY_SIMILARITY_THRESHOLD = 0.66
-# Events per category; a category with less news shows what it has.
-DIGEST_EVENTS_PER_CATEGORY = {"brief": 10, "balanced": 15, "deep": 20}
+# Stories with their summary, and all stories. In the long digest the rest is what
+# brings each section to its number, not what scores best.
+DIGEST_TOP_STORIES = {"brief": 5, "balanced": 8, "deep": 12}
+DIGEST_MAX_STORIES = {"brief": 15, "balanced": 28, "deep": 70}
+DIGEST_LONG_PER_SECTION = 10
+# What a section should at least hold in a digest of this length; the count of thin
+# sections compares with it.
+DIGEST_PER_SECTION = {"brief": 1, "balanced": 1, "deep": DIGEST_LONG_PER_SECTION}
+# The model is asked whether later reports continue a story when this many sources have
+# them. Without its answer they do when more have them, so many hours later.
+TURN_MIN_SOURCES = 2
+FOLLOW_UP_MIN_SOURCES = 3
+FOLLOW_UP_AFTER_HOURS = 12
+# A turn comes as a burst, and echoes trickle: so many sources within these hours.
+FOLLOW_UP_BURST_HOURS = 6
+# Each question is a call of some 500 tokens, and is asked once.
+TURN_QUESTIONS_PER_STAGE = 40
+TURN_CONCURRENCY = 5
 SUMMARY_CONCURRENCY = 5
 RANK_CONCURRENCY = 4
+# Events whose low scores are doubted in one run. At a first start two thirds of some
+# 2,400 can be; the rest are asked about again in the runs after it.
+RANK_DOUBTED_PER_STAGE = 300
 # A story already sent comes back only with this many new items, or a new report from a
 # primary source or the media.
 FOLLOW_UP_MIN_NEW_ITEMS = 2
@@ -344,6 +474,7 @@ REQUIRED: dict[Command, tuple[str, ...]] = {
         "RESEND_API_KEY",
         "EMAIL_FROM_DIGEST",
         "EMAIL_FROM_TRANSACTIONAL",
+        "SUPPORT_EMAIL",
         "PUBLIC_BASE_URL",
         "COMPANY_ADDRESS",
     ),
@@ -376,15 +507,25 @@ OPTIONAL: dict[Command, tuple[str, ...]] = {
         "SIGNUP_ADDRESSES_PER_IP_PER_HOUR",
         "SIGNUP_REQUESTS_PER_IP_PER_HOUR",
         "SOFT_BOUNCE_LIMIT",
+        "SOFT_BOUNCE_HOLD_DAYS",
         "DEFAULT_TIMEZONE",
         "DEFAULT_DELIVERY_HOUR",
+        "OIDC_ISSUER",
+        "OIDC_CLIENT_ID",
+        "OIDC_CLIENT_SECRET",
+        "OIDC_TRUST_EMAIL",
+        "OIDC_ALLOW_PRIVATE_ADDRESS",
+        "OIDC_CA_FILE",
     ),
     "deliver": (
         "LOG_LEVEL",
         *_DATABASE_POOL,
+        "DATABASE_REPLICATION",
         "INTERNAL_PORT",
         "EMAIL_PROVIDER_BASE_URL",
         "EMAIL_SENDS_PER_SECOND",
+        "EMAIL_REQUESTS_PER_SECOND",
+        "DIGEST_SENDS_PER_SECOND",
         "TRANSACTIONAL_SHARE",
         "EMAIL_BATCH_MAX_BYTES",
         "DELIVERY_WORKERS",
@@ -400,6 +541,7 @@ OPTIONAL: dict[Command, tuple[str, ...]] = {
         "EDITION_MAX_AGE_HOURS",
         "EDITION_DEFER_MINUTES",
         "EDITION_FALLBACK_MAX_AGE_HOURS",
+        "LINK_DOMAIN_BLOCKLIST",
     ),
     "content": (
         "LOG_LEVEL",
@@ -425,6 +567,7 @@ OPTIONAL: dict[Command, tuple[str, ...]] = {
         "EDITION_MIN_ENTRIES",
         "EDITION_MIN_SECTIONS_WITH_ENTRIES",
         "EDITION_MIN_MEDIAN_RATIO",
+        "EDITION_MAX_SOURCE_FAILURE_RATIO",
         "EDITION_MAX_SUMMARY_FAILURE_RATIO",
         "EDITION_MAX_HEURISTIC_RATIO",
         "CANARY_HOLD_MINUTES",
@@ -437,12 +580,19 @@ OPTIONAL: dict[Command, tuple[str, ...]] = {
         "POOL_KEYWORD_MIN_USERS",
     ),
     # The keys: to find the suppression of an address.
-    "admin": ("LOG_LEVEL", *_DATABASE_POOL, "EMAIL_HMAC_KEYS"),
+    "admin": (
+        "LOG_LEVEL",
+        *_DATABASE_POOL,
+        "DATABASE_REPLICATION",
+        "EMAIL_HMAC_KEYS",
+    ),
     "import-legacy": (
         "LOG_LEVEL",
         *_DATABASE_POOL,
+        "DATABASE_REPLICATION",
         "DEFAULT_TIMEZONE",
         "DEFAULT_DELIVERY_HOUR",
+        "OIDC_ISSUER",
     ),
 }
 
@@ -494,7 +644,7 @@ def _secret_problems(name: str, secrets: Sequence[str]) -> list[str]:
     return problems
 
 
-def _domain_of(sender: str) -> str:
+def domain_of(sender: str) -> str:
     return parseaddr(sender)[1].rpartition("@")[2].lower()
 
 
@@ -509,10 +659,36 @@ def _database_problems() -> list[str]:
     if DATABASE_URL == "":
         return []
 
-    if DATABASE_URL.startswith(("postgresql://", "postgres://")):
+    if not DATABASE_URL.startswith(("postgresql://", "postgres://")):
+        return ["DATABASE_URL must start with postgresql://"]
+
+    try:
+        options = parse_qs(urlsplit(DATABASE_URL).query)
+    except ValueError:
+        # NOTE: As in `_is_url`; an address without a host is a socket of this machine.
+        return ["DATABASE_URL is not an address"]
+
+    return _certificate_problems(options)
+
+
+def _certificate_problems(options: Mapping[str, list[str]]) -> list[str]:
+    """The client would find out at its first connection, after the check has passed."""
+
+    if options.get("sslmode", [""])[-1] not in {"verify-ca", "verify-full"}:
         return []
 
-    return ["DATABASE_URL must start with postgresql://"]
+    path = options.get("sslrootcert", [""])[-1]
+
+    if path == "":
+        return ["DATABASE_URL has sslmode=verify-full and needs sslrootcert=<file>"]
+
+    try:
+        ssl.create_default_context(cafile=path)
+    except OSError:
+        # NOTE: Of a file that is missing, and by its kind of one without a certificate.
+        return ["DATABASE_URL names a file in sslrootcert that has no certificate"]
+
+    return []
 
 
 def _key_problems() -> list[str]:
@@ -544,6 +720,60 @@ def _signup_problems() -> list[str]:
     return ["SIGNUP_ALLOWED_DOMAINS must be a list of domains, or * alone"]
 
 
+def _is_certificate_file(path: str) -> bool:
+    try:
+        ssl.create_default_context(cafile=path)
+    except OSError:
+        # NOTE: The ssl module has no way to look at a file that does not raise.
+        return False
+
+    return True
+
+
+def uses_oidc() -> bool:
+    """Whether readers log in at the identity provider and not by mail."""
+
+    return OIDC_ISSUER != ""
+
+
+def _oidc_problems() -> list[str]:
+    if OIDC_ISSUER == "":
+        # NOTE: A secret alone is no sign of a mistake: it stays in its store while the
+        # login is switched off. A misspelt issuer must not open the login by mail.
+        return (
+            []
+            if OIDC_CLIENT_ID == ""
+            else ["OIDC_ISSUER must be set when OIDC_CLIENT_ID is"]
+        )
+
+    problems = [
+        *(
+            f"{name} must be set when OIDC_ISSUER is"
+            for name, value in (
+                ("OIDC_CLIENT_ID", OIDC_CLIENT_ID),
+                ("OIDC_CLIENT_SECRET", OIDC_CLIENT_SECRET),
+            )
+            if value == ""
+        ),
+        *_url_problems("OIDC_ISSUER", OIDC_ISSUER, loopback_allowed=True),
+    ]
+
+    if OIDC_CLIENT_SECRET != "":  # nosec B105
+        problems.extend(_secret_problems("OIDC_CLIENT_SECRET", (OIDC_CLIENT_SECRET,)))
+
+    if any(mark in OIDC_ISSUER for mark in "?#@"):
+        problems.append("OIDC_ISSUER must have no query, fragment or user name")
+
+    # NOTE: These addresses of Microsoft stand for every company that uses Entra ID.
+    if any(name in OIDC_ISSUER.lower() for name in _SHARED_TENANTS):
+        problems.append("OIDC_ISSUER must name one tenant by its id")
+
+    if OIDC_CA_FILE != "" and not _is_certificate_file(OIDC_CA_FILE):
+        problems.append("OIDC_CA_FILE is not a file with certificates")
+
+    return problems
+
+
 def _serve_problems() -> list[str]:
     problems = [
         *_key_problems(),
@@ -553,6 +783,7 @@ def _serve_problems() -> list[str]:
         *_url_problems("PRIVACY_URL", PRIVACY_URL, loopback_allowed=True),
         *_signup_problems(),
         *_default_problems(),
+        *_oidc_problems(),
     ]
 
     if len(OPERATOR_TOKENS) > 2:
@@ -564,6 +795,14 @@ def _serve_problems() -> list[str]:
     return problems
 
 
+def _reply_problems() -> list[str]:
+    if SUPPORT_EMAIL == "" or _DOMAIN.fullmatch(domain_of(SUPPORT_EMAIL)) is not None:
+        return []
+
+    # NOTE: The provider would refuse every mail for it, and no address of a reader.
+    return ["SUPPORT_EMAIL must be an address, since the mails name it for answers"]
+
+
 def _sender_problems() -> list[str]:
     senders = {
         "EMAIL_FROM_DIGEST": EMAIL_FROM_DIGEST,
@@ -573,7 +812,7 @@ def _sender_problems() -> list[str]:
     problems = [
         f"{name} must be an address, or a name with an address in angle brackets"
         for name, sender in senders.items()
-        if sender != "" and _DOMAIN.fullmatch(_domain_of(sender)) is None
+        if sender != "" and _DOMAIN.fullmatch(domain_of(sender)) is None
     ]
 
     if problems or "" in senders.values():
@@ -581,7 +820,7 @@ def _sender_problems() -> list[str]:
 
     # NOTE: Mail providers judge a sending domain as a whole, so complaints about the
     # digest must not stop the login mails.
-    if _domain_of(EMAIL_FROM_DIGEST) == _domain_of(EMAIL_FROM_TRANSACTIONAL):
+    if domain_of(EMAIL_FROM_DIGEST) == domain_of(EMAIL_FROM_TRANSACTIONAL):
         return [
             "EMAIL_FROM_TRANSACTIONAL must use another subdomain than EMAIL_FROM_DIGEST"
         ]
@@ -593,6 +832,7 @@ def _deliver_problems() -> list[str]:
     problems = [
         *_key_problems(),
         *_sender_problems(),
+        *_reply_problems(),
         *_url_problems("PUBLIC_BASE_URL", PUBLIC_BASE_URL, loopback_allowed=True),
         *_url_problems(
             "EMAIL_PROVIDER_BASE_URL", EMAIL_PROVIDER_BASE_URL, loopback_allowed=True
@@ -675,9 +915,12 @@ def require(command: Command) -> tuple[str, ...]:
 
     used = (*REQUIRED[command], *OPTIONAL[command])
     missing = [name for name in REQUIRED[command] if globals()[name] in ("", ())]
+    # The word that `deploy/k8s/secrets.example.yaml` has for every secret.
+    unfilled = [name for name in used if "placeholder" in str(globals()[name]).lower()]
 
     return (
         *(f"{name} is not set" for name in missing),
+        *(f"{name} still holds a placeholder" for name in unfilled),
         *(f"{name} {_INVALID[name]}" for name in used if name in _INVALID),
         *_combination_problems(command),
     )

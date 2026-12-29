@@ -17,6 +17,7 @@ from app import settings
 
 ROOT = Path(__file__).resolve().parents[2]
 COMMON = {"DATABASE_URL": "postgresql://aid@db.example/aid"}
+_VERIFIED = "postgresql://aid@db.example/aid?sslmode=verify-full"
 KEYS = {
     "SECRET_KEYS": "test-link-key-0123456789",
     "EMAIL_HMAC_KEYS": "test-email-key-0123456789",
@@ -36,6 +37,7 @@ DELIVER = {
     "RESEND_API_KEY": "test-mail-key-0123456789",
     "EMAIL_FROM_DIGEST": "Digest <digest@news.example.org>",
     "EMAIL_FROM_TRANSACTIONAL": "Digest <account@mail.example.org>",
+    "SUPPORT_EMAIL": "support@example.org",
     "PUBLIC_BASE_URL": "https://digest.example.org",
     "COMPANY_ADDRESS": "1 Example Street",
 }
@@ -201,6 +203,7 @@ class TestCombinations:
                 "EMAIL_PROVIDER_BASE_URL",
             ),
             ("deliver", {"EMAIL_FROM_DIGEST": "nobody"}, "EMAIL_FROM_DIGEST"),
+            ("deliver", {"SUPPORT_EMAIL": "nobody"}, "SUPPORT_EMAIL"),
             (
                 "deliver",
                 {"EMAIL_FROM_TRANSACTIONAL": "other@NEWS.example.org"},
@@ -220,6 +223,25 @@ class TestCombinations:
             ("content", {"POOL_MAX_EVENTS": "99"}, "POOL_KEYWORD_SLOTS"),
             ("content", {"EDITION_MIN_ENTRIES": "601"}, "EDITION_MIN_ENTRIES"),
             ("migrate", {"DATABASE_URL": "sqlite:///aid"}, "DATABASE_URL"),
+            ("migrate", {"DATABASE_URL": f"{_VERIFIED}"}, "DATABASE_URL"),
+            (
+                "migrate",
+                {"DATABASE_URL": f"{_VERIFIED}&sslrootcert=system"},
+                "DATABASE_URL",
+            ),
+            (
+                "migrate",
+                # A file, and no certificate in it.
+                {"DATABASE_URL": f"{_VERIFIED}&sslrootcert={__file__}"},
+                "DATABASE_URL",
+            ),
+            (
+                "migrate",
+                {"DATABASE_URL": "postgresql://aid:placeholder@db.example/aid"},
+                "DATABASE_URL",
+            ),
+            ("deliver", {"RESEND_API_KEY": "placeholder"}, "RESEND_API_KEY"),
+            ("deliver", {"DATABASE_REPLICATION": "yes"}, "DATABASE_REPLICATION"),
         ],
     )
     def test_a_refused_combination_is_one_line_naming_the_setting(
@@ -272,7 +294,7 @@ class TestValues:
 
         read = set(
             re.findall(
-                r"_(?:text|integer|decimal|switch|list|networks)\(\s*\"([A-Z_0-9]+)\"",
+                r"_(?:text|integer|decimal|switch|list|networks|replication)\(\s*\"([A-Z_0-9]+)\"",
                 source,
             )
         )
@@ -305,3 +327,71 @@ class TestValues:
         assert {name: getattr(written, name) for name in shown} == {
             name: getattr(defaults, name) for name in shown
         }
+
+
+_OIDC = {
+    "OIDC_ISSUER": "https://login.example.org/realm/",
+    "OIDC_CLIENT_ID": "digest",
+    "OIDC_CLIENT_SECRET": "test-oidc-secret-0123456789",
+}
+
+
+class TestIdentityProvider:
+    def test_it_is_off_by_default_and_on_with_three_settings(self) -> None:
+        loaded = load({**SERVE, **_OIDC})
+
+        assert not load(SERVE).uses_oidc()
+        assert loaded.uses_oidc()
+        assert loaded.require("serve") == ()
+        # It is compared letter by letter.
+        assert loaded.OIDC_ISSUER.endswith("/")
+
+    def test_a_secret_that_waits_for_the_switch_is_no_mistake(self) -> None:
+        secret = {"OIDC_CLIENT_SECRET": _OIDC["OIDC_CLIENT_SECRET"]}
+
+        assert problems("serve", secret) == ()
+
+    @pytest.mark.parametrize(
+        ("changes", "problem"),
+        [
+            ({"OIDC_ISSUER": ""}, "OIDC_ISSUER must be set when OIDC_CLIENT_ID is"),
+            ({"OIDC_CLIENT_ID": ""}, "OIDC_CLIENT_ID must be set when OIDC_ISSUER is"),
+            (
+                {"OIDC_CLIENT_SECRET": ""},
+                "OIDC_CLIENT_SECRET must be set when OIDC_ISSUER is",
+            ),
+            (
+                {"OIDC_ISSUER": "https://login.example.org/?tenant=1"},
+                "OIDC_ISSUER must have no query, fragment or user name",
+            ),
+            (
+                {"OIDC_ISSUER": "https://login.microsoftonline.com/Common/v2.0"},
+                "OIDC_ISSUER must name one tenant by its id",
+            ),
+            (
+                {"OIDC_CA_FILE": "/no/such/file"},
+                "OIDC_CA_FILE is not a file with certificates",
+            ),
+            (
+                {"OIDC_CA_FILE": __file__},
+                "OIDC_CA_FILE is not a file with certificates",
+            ),
+            ({"OIDC_TRUST_EMAIL": "yes"}, "OIDC_TRUST_EMAIL must be true or false"),
+        ],
+        ids=str,
+    )
+    def test_a_mistake_is_found_before_the_start(
+        self, changes: dict[str, str], problem: str
+    ) -> None:
+        assert problems("serve", {**_OIDC, **changes}) == (problem,)
+
+    @pytest.mark.parametrize(
+        "issuer", ["http://login.example.org", "login", "https://"]
+    )
+    def test_the_issuer_is_an_https_address(self, issuer: str) -> None:
+        found = problems("serve", {**_OIDC, "OIDC_ISSUER": issuer})
+
+        assert any(problem.startswith("OIDC_ISSUER must") for problem in found)
+
+    def test_a_short_secret_is_refused(self) -> None:
+        assert problems("serve", {**_OIDC, "OIDC_CLIENT_SECRET": "short"}) != ()

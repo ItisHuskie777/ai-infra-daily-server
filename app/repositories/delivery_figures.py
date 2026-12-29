@@ -6,6 +6,10 @@ from app.models import Model
 from app.timestamps import from_iso
 from app.timestamps import to_iso
 
+# What the content run writes into `source_runs`.
+QUARANTINED = "quarantined"
+SILENT_NOTE = "newest item of "
+
 
 class Waiting(Model):
     count: int
@@ -24,20 +28,12 @@ class FinishedRun(Model):
     detail: str | None
 
 
-class SendingRecord(Model):
-    """What the provider reported on the last digests sent."""
-
-    sends: int
-    bounces: int
-    complaints: int
-
-
 def _time(value: object) -> datetime | None:
     return None if value is None else from_iso(value)
 
 
 class DeliveryFigures:
-    """Figures over many rows, for the metrics and for the automatic pause."""
+    """Figures over many rows, for the metrics."""
 
     __slots__ = ("_db",)
 
@@ -107,6 +103,26 @@ class DeliveryFigures:
 
         return None if row is None else _time(row["finished"])
 
+    async def odd_sources(self) -> dict[str, int]:
+        """How many of the sources that are read rest after they broke a limit, and how
+        many answer and have had nothing new for long, by their newest run."""
+
+        row = await self._db.fetch_one(
+            "SELECT COALESCE(SUM(CASE WHEN r.error = ? THEN 1 ELSE 0 END), 0) "
+            "AS quarantined, "
+            "COALESCE(SUM(CASE WHEN r.ok = 1 AND r.detail LIKE ? "
+            "THEN 1 ELSE 0 END), 0) AS silent "
+            "FROM sources s JOIN source_runs r ON r.id = ("
+            "SELECT newest.id FROM source_runs newest WHERE newest.source_id = s.id "
+            "ORDER BY newest.started_at DESC, newest.id DESC LIMIT 1) "
+            "WHERE s.enabled = 1",
+            (QUARANTINED, f"{SILENT_NOTE}%"),
+        )
+
+        assert row is not None
+
+        return {state: int(str(count)) for state, count in row.items()}
+
     async def last_maintenance(self) -> datetime | None:
         row = await self._db.fetch_one(
             "SELECT MAX(finished_at) AS finished FROM runs "
@@ -141,32 +157,3 @@ class DeliveryFigures:
         )
 
         return [FinishedRun.model_validate(dict(row)) for row in rows]
-
-    async def sending_record(self, *, since: datetime, sends: int) -> SendingRecord:
-        """Over the last `sends` digests that were sent after the moment. An event that
-        came before the delivery had its message id names no delivery; the id does."""
-
-        row = await self._db.fetch_one(
-            "WITH batches AS (SELECT id, finished_at FROM send_batches "
-            "WHERE state = 'sent' AND finished_at > ? "
-            "ORDER BY finished_at DESC LIMIT ?), "
-            "recent AS (SELECT d.id, d.user_id, d.provider_message_id FROM batches b "
-            "JOIN deliveries d ON d.batch_id = b.id AND d.state = 'sent' "
-            "ORDER BY b.finished_at DESC, d.id LIMIT ?), "
-            "reported AS (SELECT DISTINCT r.id, e.type FROM recent r "
-            "JOIN email_events e ON e.user_id = r.user_id AND (e.delivery_id = r.id "
-            "OR e.provider_message_id = r.provider_message_id) "
-            "WHERE e.type IN ('hard_bounce', 'complaint')) "
-            "SELECT (SELECT COUNT(*) FROM recent) AS sends, "
-            "(SELECT COUNT(*) FROM reported WHERE type = 'hard_bounce') AS bounces, "
-            "(SELECT COUNT(*) FROM reported WHERE type = 'complaint') AS complaints",
-            (to_iso(since), sends, sends),
-        )
-
-        assert row is not None
-
-        return SendingRecord(
-            sends=int(str(row["sends"])),
-            bounces=int(str(row["bounces"])),
-            complaints=int(str(row["complaints"])),
-        )

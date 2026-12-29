@@ -1,0 +1,7 @@
+# Lets the API reach the identity provider. An overlay names this under `components` when
+# OIDC_ISSUER is set (docs/operations/single-sign-on.md); without it the API reaches no
+# address outside but the database.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+resources:
+  - networkpolicy.yaml

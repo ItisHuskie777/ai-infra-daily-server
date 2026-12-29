@@ -7,8 +7,10 @@ from app import settings
 from app.adapters.email import BatchFailure
 from app.adapters.email import EmailError
 from app.delivery.outbox import OutboxLoop
+from app.models import ReaderLanguage
 from tests.fakes.delivery import DeliveryWorld
 from tests.fakes.delivery import PickyEmail
+from tests.instrumentation import accessibility
 from tests.instrumentation import logs
 
 
@@ -34,19 +36,19 @@ class TestMails:
             (
                 "confirm",
                 "Confirm your subscription to AI Infra Daily",
-                "The link works once, until 08:15 on 2026-12-07 UTC, in the browser "
-                "you asked for it with.",
+                "The link works once, within 15 minutes of asking, in the browser in "
+                "which you asked for it.",
             ),
             (
                 "login",
                 "Log in to AI Infra Daily",
-                "The link works once, until 08:15 on 2026-12-07 UTC, in the browser "
-                "you asked for it with.",
+                "The link works once, within 15 minutes of asking, in the browser in "
+                "which you asked for it.",
             ),
             (
                 "unsubscribe",
                 "Unsubscribe from AI Infra Daily",
-                "The link works until 08:15 on 2026-12-07 UTC.",
+                "The link works within an hour of asking.",
             ),
         ],
     )
@@ -68,6 +70,22 @@ class TestMails:
         assert f'href="{url}"' in message.html
         assert message.html.count("href=") == 1
         assert settings.COMPANY_ADDRESS in message.text
+        assert message.reply_to == settings.SUPPORT_EMAIL
+        assert dict(message.headers) == {"X-Auto-Response-Suppress": "OOF, AutoReply"}
+
+    async def test_the_code_and_the_language_of_the_request_are_in_the_mail(
+        self, world: DeliveryWorld
+    ) -> None:
+        await world.add_mail("ann", code="MKFD-VKMS", language=ReaderLanguage.ZH)
+
+        await _send(world)
+
+        (message,) = world.email.batches.delivered
+        assert message.subject == "\u767b\u5f55 AI Infra Daily"
+        assert '<html lang="zh">' in message.html
+        assert "MKFD-VKMS" in message.html
+        assert "MKFD-VKMS" in message.text
+        assert accessibility.problems(message.html) == []
 
     async def test_a_mail_that_was_sent_leaves_no_row(
         self, world: DeliveryWorld
@@ -200,22 +218,144 @@ class TestFailures:
 
         assert logged == {"error": EmailError.NOT_AUTHORISED, "wait_seconds": 300.0}
 
-    async def test_a_refused_address_is_suppressed_while_other_mail_goes_out(
+    async def test_a_refused_mail_ends_only_after_another_was_accepted(
         self, world: DeliveryWorld
     ) -> None:
-        await world.add_user("reader")
-        await world.add_edition()
-        await world.morning()
         world.email = PickyEmail("ann")
-        await world.add_mail("ann")
+        await world.add_mail("ann", minutes=60)
+        loop = OutboxLoop(world.context(), asyncio.Event())
+        states: list[str | None] = []
+
+        for name in ("", "", "ben", ""):
+            if name:
+                await world.add_mail(name)
+
+            while await loop.step():
+                pass
+
+            states.append((await _rows(world)).get("ann"))
+            await world.advance(minutes=5)
+
+        assert states[:2] == ["queued", "queued"]
+        assert states[-1] == "failed"
+        assert world.recipients == ["ben"]
+        assert await world.database.fetch_all("SELECT reason FROM suppressions") == []
+
+    async def test_many_refused_mails_in_a_row_are_the_fault_of_the_account(
+        self, world: DeliveryWorld, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        names = [f"reader-{index:02}" for index in range(20)]
+        world.email = PickyEmail(*names)
+
+        for name in names:
+            await world.add_mail(name)
 
         await _send(world)
 
-        assert await _rows(world) == {"ann": "failed"}
+        assert set((await _rows(world)).values()) == {"queued"}
 
-        assert await world.database.fetch_all("SELECT reason FROM suppressions") == [
-            {"reason": "invalid_address"}
-        ]
+        logs.interface_record(
+            caplog, "The provider refuses every account mail; they wait."
+        )
+
+    async def test_refusals_between_accepted_mails_raise_no_alarm(
+        self, world: DeliveryWorld, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        names = [f"stranger-{index:02}" for index in range(20)]
+        world.email = PickyEmail(*names)
+        loop = OutboxLoop(world.context(), asyncio.Event())
+
+        for index, name in enumerate(names):
+            await world.add_mail(name)
+
+            if index == 10:
+                await world.add_mail("reader")
+
+            while await loop.step():
+                pass
+
+        alarms = logs.interface_records(
+            caplog, "The provider refuses every account mail; they wait."
+        )
+
+        assert world.recipients == ["reader"]
+        assert alarms == []
+
+    async def test_addresses_that_are_refused_keep_nobody_waiting(
+        self, world: DeliveryWorld
+    ) -> None:
+        """A stranger asks for mail to fifty addresses that the provider refuses, and
+        for as many again every ten minutes."""
+
+        strangers = [f"stranger-{index:03}" for index in range(100)]
+        world.email = PickyEmail(*strangers)
+        loop = OutboxLoop(world.context(), asyncio.Event())
+        late: list[str] = []
+
+        for minute in range(20):
+            if minute % 10 == 0:
+                for name in strangers[minute * 5 : minute * 5 + 50]:
+                    await world.add_mail(name)
+
+            await world.add_mail(f"reader-{minute:02}")
+
+            while await loop.step():
+                pass
+
+            if f"reader-{minute:02}" not in world.recipients:
+                late.append(f"reader-{minute:02}")
+
+            await world.advance(minutes=1)
+
+        assert late == []
+
+    async def test_a_mail_that_was_never_refused_is_claimed_first(
+        self, world: DeliveryWorld
+    ) -> None:
+        strangers = [f"stranger-{index:02}" for index in range(12)]
+        world.email = PickyEmail(*strangers)
+
+        for name in strangers:
+            await world.add_mail(name, minutes=60)
+
+        await _send(world)
+        await world.advance(minutes=5)
+        await world.add_mail("the-reader")
+
+        claimed = await world.context().outbox.claim("worker", limit=2, seconds=60)
+
+        assert len(claimed) == 2
+        assert claimed[0].id == "the-reader"
+
+    async def test_a_wait_of_hours_is_not_believed(self, world: DeliveryWorld) -> None:
+        await world.add_mail("ann")
+
+        world.email.batches.script(
+            BatchFailure(error=EmailError.QUOTA, status=429, retry_after_seconds=36_000)
+        )
+
+        await _send(world)
+        await world.advance(minutes=5)
+
+        await _send(world)
+
+        assert world.recipients == ["ann"]
+
+    async def test_a_mail_that_was_refused_by_mistake_arrives(
+        self, world: DeliveryWorld
+    ) -> None:
+        await world.add_mail("ann")
+
+        world.email.batches.script(
+            BatchFailure(error=EmailError.PERMANENT_BATCH, status=422)
+        )
+
+        await _send(world)
+        await world.advance(minutes=2)
+
+        await _send(world)
+
+        assert world.recipients == ["ann"]
 
     async def test_a_row_that_cannot_be_read_does_not_stop_the_others(
         self, world: DeliveryWorld, caplog: pytest.LogCaptureFixture
@@ -297,3 +437,21 @@ class TestRate:
 
         latest = max(str(row["available_at"]) for row in rows)
         assert latest <= (now + timedelta(seconds=1)).isoformat()
+
+
+@pytest.mark.parametrize("next_worker", ["other", "slow"])
+async def test_a_mail_that_was_claimed_again_is_not_held_by_its_first_worker(
+    world: DeliveryWorld, next_worker: str
+) -> None:
+    """Also when the first one claimed it again itself, in another of its loops."""
+
+    await world.add_mail("ann")
+    outbox = world.context().outbox
+    (first,) = await outbox.claim("slow", limit=1, seconds=0)
+
+    assert await outbox.time_if_held(first) is not None
+
+    (second,) = await outbox.claim(next_worker, limit=1, seconds=60)
+
+    assert await outbox.time_if_held(first) is None
+    assert await outbox.time_if_held(second) is not None

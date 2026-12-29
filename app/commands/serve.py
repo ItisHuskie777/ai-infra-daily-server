@@ -2,6 +2,7 @@ import argparse
 
 from app import logging
 from app import settings
+from app.adapters import identity_provider
 from app.commands import _common
 from app.web import context
 from app.web import server
@@ -28,10 +29,14 @@ async def run(args: argparse.Namespace) -> int:
         return _common.CONFIGURATION
 
     database = _common.open_database()
+    provider = identity_provider.default()
 
     try:
-        await server.run(context.default(database))
+        await server.run(context.default(database, identity_provider=provider))
     finally:
+        if provider is not None:
+            await provider.close()
+
         await database.close()
 
     logger.info("Server stopped.")
