@@ -106,8 +106,9 @@ each reader's own.
 - FR7.6 A reader does not get a story again that another event told them within
   `REPEAT_LOOKBACK_DAYS`, unless it has taken a new turn that two sources, or the owner of
   the news, report. The model decides once whether it has. When it does not answer, a rule does,
-  which wants three sources half a day later and within six hours. No single date that a feed writes makes or hides
-  a turn. Who had neither part gets the latest one, in the place the story has earned.
+  which wants three sources half a day later and within six hours of each other. No single date
+  that a feed writes makes or hides a turn, unless the model is silent and only three sources have
+  the turn. Who had neither part gets the latest one, in the place the story has earned.
 
 ## FR8 Accounts
 
