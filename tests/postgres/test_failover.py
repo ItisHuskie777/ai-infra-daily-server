@@ -109,8 +109,13 @@ async def test_a_standby_that_is_away_holds_every_commit_and_is_noticed(
 ) -> None:
     primary, _ = await _make_database(pair)
     await pair.make_synchronous()
-    monkeypatch.setattr(settings, "DATABASE_URL", f"{primary}?role=aid_operator")
-    check = argparse.Namespace(checked=["admin"], database=True, allow_examples=True)
+    operator = await stores.login_as(pair.primary_url, "aid", "aid_operator")
+    monkeypatch.setattr(settings, "DATABASE_URL", operator)
+
+    check = argparse.Namespace(
+        checked=["admin"], database=True, allow_examples=True, connections=None
+    )
+
     database = PostgresDatabase(primary, command_timeout_seconds=1)
 
     assert await database.confirms_commits()

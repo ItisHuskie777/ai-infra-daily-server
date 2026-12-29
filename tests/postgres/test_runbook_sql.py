@@ -12,7 +12,9 @@ pytestmark = pytest.mark.postgres
 
 _RUNBOOKS = Path(__file__).resolve().parents[2] / "docs" / "operations" / "runbooks"
 # Only the administrator of the server sees the sessions of others and changes it.
-_OF_THE_SERVER = re.compile(r"pg_stat_|ALTER SYSTEM|pg_reload_conf")
+_OF_THE_SERVER = re.compile(
+    r"pg_stat_|ALTER SYSTEM|pg_reload_conf|\b(CREATE|ALTER) ROLE\b"
+)
 
 
 def _queries() -> list[str]:

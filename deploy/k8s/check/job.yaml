@@ -56,7 +56,16 @@ spec:
               readOnly: true
         - name: serve
           image: aid-runtime
-          args: ["aid", "config", "check", "--database", "--command", "serve"]
+          # What the whole deployment opens at most: the sum in docs/operations/kubernetes.md.
+          args:
+            - aid
+            - config
+            - check
+            - --database
+            - --connections
+            - "108"
+            - --command
+            - serve
           envFrom:
             - configMapRef:
                 name: aid-serve

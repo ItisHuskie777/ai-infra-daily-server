@@ -423,14 +423,18 @@ groups:
           summary: No worker has been able to look for due digests for ten minutes.
           runbook: docs/operations/runbooks/digests-late.md#digests-are-not-queued
 
-      # The pods answer, so AidApiDown is silent, and the ingress sends them nobody.
+      # The pods answer, so AidApiDown is silent, and the ingress sends them nobody. Pods that
+      # have no database connection to spare are ready for a moment again and again, so the
+      # second part counts the last ten minutes: in three of them no pod was ready.
       - alert: AidApiNotReady
-        expr: max(aid_ready{job="aid-api"}) == 0
+        expr: |
+          max(aid_ready{job="aid-api"}) == 0
+          or avg_over_time(max(aid_ready{job="aid-api"})[10m:15s]) < 0.7
         for: 2m
         labels:
           severity: page
         annotations:
-          summary: No pod of the API is ready; nobody can sign in or unsubscribe.
+          summary: No pod of the API is ready, or none again and again; nobody can sign in then.
           runbook: docs/operations/runbooks/service-unavailable.md#no-pod-of-the-api-is-ready
 
       - alert: AidDatabaseNotSynchronous
@@ -442,12 +446,11 @@ groups:
           summary: No standby is synchronous; a failover now would send digests twice.
           runbook: docs/operations/runbooks/service-unavailable.md#no-standby-is-synchronous
 
-      # Reads work, so the pods are ready, and every write waits. When the database is away
-      # altogether, AidApiNotReady says so.
+      # Reads work and every write waits. AidApiNotReady comes too when the writes that wait
+      # use up the connections of the API, or the database is away altogether. Neither silences
+      # the other: readiness comes and goes then, and would end this one each time.
       - alert: AidDatabaseCommitsHang
-        expr: |
-          max(aid_database_commits_hang{job="aid-deliver"}) == 1
-          unless on () max(aid_ready{job="aid-api"}) == 0
+        expr: max(aid_database_commits_hang{job="aid-deliver"}) == 1
         for: 2m
         labels:
           severity: page
