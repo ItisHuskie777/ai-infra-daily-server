@@ -464,7 +464,7 @@ RECORDS: tuple[Record, ...] = (
         "anomaly",
     ),
     Record(
-        "app.content.turns",
+        "app.content.turn_questions",
         "warning",
         "A new turn of a story was told by a rule and not by the model.",
         {"error": "the model error"},

@@ -7,7 +7,7 @@ from datetime import timedelta
 import pytest
 
 from app import settings
-from app.content import turns
+from app.content import turn_questions
 from app.models import ItemKind
 from app.models import SourceCategory
 from app.models import SourceItem
@@ -768,7 +768,7 @@ class TestWhatIsAsked:
     async def test_reports_that_had_no_room_are_asked_about_later(
         self, content: ContentWorld, monkeypatch: pytest.MonkeyPatch, cosine: float
     ) -> None:
-        monkeypatch.setattr(turns, "_TITLES", 2)
+        monkeypatch.setattr(turn_questions, "_TITLES", 2)
         await _begin(content)
         content.llm.on(TURNS, _truthful)
         content.clock.advance(5 * _HOUR)

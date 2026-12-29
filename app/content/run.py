@@ -19,6 +19,7 @@ from app.content import review
 from app.content import source_policy
 from app.content import summaries
 from app.content import turns
+from app.content import turns_inside
 from app.content import withheld
 from app.content.context import ContentContext
 from app.content.gate import EditionQuality
@@ -203,7 +204,7 @@ async def _collect(ctx: ContentContext, run: _Run) -> None:
     await embed.embed_pending_items(ctx)
     await run.enter(ContentStage.CLUSTER)
 
-    clustered = await turns.split_off(
+    clustered = await turns_inside.split_off(
         ctx,
         await cluster.cluster_recent_items(ctx),
         withdrawn=await ctx.withdrawals.event_ids(),
