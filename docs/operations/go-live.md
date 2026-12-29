@@ -19,12 +19,14 @@ Write the date and a name beside it, in a copy.
       the number of readers expected.
 - [ ] Both images come from `.github/workflows/release.yml`, and `cosign verify` accepts them with
       the identity of that workflow.
-- [ ] The Job `aid-check` of the release ended well, and each of its six containers printed `ok`.
+- [ ] The Job `aid-check` of the release ended well, and each of its six containers printed `ok`
+      and no `warning`.
 
 ## Database
 
 - [ ] `SELECT datcollate FROM pg_database WHERE datname = 'aid'` gives `C`.
-- [ ] `max_connections` is above the sum in [kubernetes.md](kubernetes.md#scaling).
+- [ ] `max_connections` is above the sum in [kubernetes.md](kubernetes.md#scaling), with room for
+      backups, standbys and monitoring.
 - [ ] The role `aid_content` is refused by `SELECT 1 FROM users` and by `DELETE FROM editions`.
 - [ ] A backup was restored into another server by the procedure in `../privacy.md`, and it
       took an acceptable time.
@@ -38,8 +40,10 @@ Write the date and a name beside it, in a copy.
       no reader got two digests.
 - [ ] Whoever or whatever promotes a standby compares what each has received and takes the highest
       ([kubernetes.md](kubernetes.md#the-database-server)). It was tried with one standby that lagged.
-- [ ] With one standby stopped, digests go on. With both stopped, `AidDatabaseCommitsHang` reached the
-      person on call, who ended it with the runbook.
+- [ ] With one standby stopped, digests go on. With both stopped, **while digests are sent and several
+      forms a second are posted to `/login`**, `AidDatabaseCommitsHang` reached the person on call, who
+      ended it with the runbook. Without that traffic the pods stay ready and the test shows less than
+      a real morning.
 
 ## Cluster
 
