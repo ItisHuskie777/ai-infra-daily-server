@@ -777,10 +777,10 @@ class TestWhatIsAsked:
         for number in range(6):
             await content.add_source(f"late{number}")
             title = f"The board removes the chief, says {number}"
-            _report(content, f"late{number}", title, cosine, ago=2 * _HOUR)
+            _report(content, f"late{number}", title, cosine)
 
         for source in _OUTLETS:
-            _report(content, source, "The chief returns", cosine)
+            _report(content, source, "The chief returns", cosine, ago=2 * _HOUR)
 
         await content.run()
 
