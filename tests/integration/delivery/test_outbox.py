@@ -437,3 +437,21 @@ class TestRate:
 
         latest = max(str(row["available_at"]) for row in rows)
         assert latest <= (now + timedelta(seconds=1)).isoformat()
+
+
+@pytest.mark.parametrize("next_worker", ["other", "slow"])
+async def test_a_mail_that_was_claimed_again_is_not_held_by_its_first_worker(
+    world: DeliveryWorld, next_worker: str
+) -> None:
+    """Also when the first one claimed it again itself, in another of its loops."""
+
+    await world.add_mail("ann")
+    outbox = world.context().outbox
+    (first,) = await outbox.claim("slow", limit=1, seconds=0)
+
+    assert await outbox.time_if_held(first) is not None
+
+    (second,) = await outbox.claim(next_worker, limit=1, seconds=60)
+
+    assert await outbox.time_if_held(first) is None
+    assert await outbox.time_if_held(second) is not None

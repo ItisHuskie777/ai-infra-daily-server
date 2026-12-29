@@ -168,6 +168,19 @@ async def test_a_replay_undoes_nothing_that_was_lifted_and_forgets_no_deletion(
     assert await _suppressions(database) == {"held": "complaint"}
 
 
+async def test_a_replay_makes_nobody_a_reader_who_is_none_in_the_backup(
+    postgres_url: str, database: PostgresDatabase, tmp_path: Path
+) -> None:
+    await _two_exports(postgres_url, database, tmp_path)
+    await _go_back(database)
+    await _set(database, returned="unsubscribed", stays="pending")
+
+    _replay(postgres_url, tmp_path)
+    found = await _users(database)
+
+    assert (found["returned"], found["stays"]) == ("unsubscribed", "pending")
+
+
 async def test_an_export_that_was_cut_off_is_not_taken_for_the_newest(
     postgres_url: str, database: PostgresDatabase, tmp_path: Path
 ) -> None:

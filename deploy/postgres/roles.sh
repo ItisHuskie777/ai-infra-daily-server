@@ -34,10 +34,11 @@ SELECT format('CREATE ROLE %I LOGIN', wanted)
 FROM unnest(ARRAY['aid_migrator', 'aid_api', 'aid_app', 'aid_operator',
   'aid_content', 'aid_maintain', 'aid_readonly', 'aid_departures']) AS wanted
 WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = wanted) \gexec
--- The migration makes a role that it misses, without a login.
+-- The migration makes a role that it misses, without a login. The change of a password
+-- without a gap closes the first login.
 SELECT format('ALTER ROLE %I LOGIN', rolname) FROM pg_roles
-WHERE rolname IN ('aid_api', 'aid_app', 'aid_operator', 'aid_content',
-  'aid_maintain', 'aid_readonly', 'aid_departures')
+WHERE rolname IN ('aid_migrator', 'aid_api', 'aid_app', 'aid_operator',
+  'aid_content', 'aid_maintain', 'aid_readonly', 'aid_departures')
   AND NOT rolcanlogin \gexec
 ALTER ROLE aid_readonly SET default_transaction_read_only = on;
 ALTER ROLE aid_readonly SET statement_timeout = '30s';

@@ -109,6 +109,11 @@ async def test_an_administrator_makes_everything_and_can_do_it_again(
     migrator = PostgresDatabase(server.address("aid_migrator", "canary-migrator"))
     applied = await migrator.migrate(stores.MIGRATIONS / "postgres")
     await migrator.close()
+
+    # As at the end of a change of passwords.
+    for role in _ROLES:
+        await stores.run(server.url, f"ALTER ROLE aid_{role} NOLOGIN")
+
     server.run_script("chief", "chief-password", suffix="-2")
 
     assert applied == ["0001_baseline.sql", "0002_grants.sql"]
@@ -333,6 +338,7 @@ async def test_the_role_for_the_export_reads_who_left_and_nothing_else(
     found = await connection.fetch(test_restore.export_query())
 
     assert [tuple(row)[1:] for row in found] == [("end", "", "0", "")]
+    assert await connection.fetchval("SHOW default_transaction_read_only") == "on"
 
     await connection.execute("SET default_transaction_read_only = off")
 
