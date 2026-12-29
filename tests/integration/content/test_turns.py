@@ -13,6 +13,7 @@ from app.models import SourceCategory
 from app.models import SourceItem
 from app.pipeline import cluster
 from app.pipeline.embed import build_embedding_text
+from app.vectors import Vector
 from app.vectors import normalise
 from tests.fakes.content_world import FULL_EDITION
 from tests.fakes.content_world import ContentWorld
@@ -279,7 +280,9 @@ class TestInOneEvent:
         content.clock.advance(_HOUR)
         content.publish_items(FULL_EDITION)
         reports = [_report(content, s, "The chief returns", _JOINS) for s in _OUTLETS]
-        taken = [cluster.event_id_for(item.id) for item in reports[:2]]
+        # The middle one is tried first, and the first one last.
+        free, *others = sorted(item.id for item in reports)
+        taken = [cluster.event_id_for(id_) for id_ in others]
 
         for event_id in taken:
             await content.database.execute(
@@ -294,7 +297,29 @@ class TestInOneEvent:
             "SELECT DISTINCT event_id FROM items WHERE title = 'The chief returns'"
         )
 
-        assert rows == [{"event_id": cluster.event_id_for(reports[2].id)}]
+        assert rows == [{"event_id": cluster.event_id_for(free)}]
+
+    async def test_the_new_event_stays_in_the_thread_of_the_story(
+        self, content: ContentWorld
+    ) -> None:
+        """Even when the thread of an older story is nearer to its words."""
+
+        await content.add_source("other")
+        other = _report(content, "other", "Another board argues", 1)
+        near_the_turn = 0.3 * unit(0) + 0.954 * unit(1)
+        content.embeddings.plant(build_embedding_text(other), normalise(near_the_turn))
+        content.llm.on(TURNS, _truthful)
+
+        await content.run()
+        content.clock.advance(timedelta(hours=settings.EVENT_WINDOW_HOURS + 1))
+        await _begin(content)
+        await _turn(content, _JOINS)
+
+        rows = await content.rows("SELECT title, thread_id FROM events")
+        threads = {row["title"]: row["thread_id"] for row in rows}
+
+        assert threads["The chief returns"] == threads["The board removes the chief"]
+        assert threads["The chief returns"] != threads["Another board argues"]
 
     async def test_with_little_room_the_best_covered_story_is_asked_about(
         self, content: ContentWorld, monkeypatch: pytest.MonkeyPatch
@@ -789,31 +814,40 @@ class TestWhatIsAsked:
     async def test_the_turn_is_compared_with_what_was_read_before_it(
         self, content: ContentWorld
     ) -> None:
-        """Its first report joins the old event, whose text is written again with it.
-        The next ones are an event of their own."""
+        """The first reports of a turn join the two events of the story, whose texts are
+        written again with them. Then the turn leaves one of the two."""
 
         def summary(user: str) -> Reply:
-            back = "returns" in user
+            text = "The chief returns" if "returns" in user else "The chief is out"
 
-            return {
-                "title": "The chief returns" if back else "The board acts",
-                "summary": "The chief returns" if back else "The chief is out",
-            }
+            return {"title": text, "summary": text}
+
+        def tell(source: str, title: str, vector: Vector) -> None:
+            item = _report(content, source, title, 1)
+            content.embeddings.plant(build_embedding_text(item), normalise(vector))
 
         content.llm.on(SUMMARY, summary)
-        await _begin(content)
-        await content.add_source("first")
         content.llm.on(TURNS, _truthful)
-        content.clock.advance(5 * _HOUR)
-        content.publish_items(FULL_EDITION)
-        _report(content, "first", "The chief returns", _JOINS)
+        second = planted(_ALIKE)
+        turn = 0.97 * second + 0.243 * unit(6)
+        await _begin(content)
+        tell("beta", "The board explains the chief", second)
         await content.run()
         content.clock.advance(_HOUR)
-
-        for source in _OUTLETS:
-            _report(content, source, "The chief returns", _ALIKE)
+        content.publish_items(FULL_EDITION)
+        tell("gamma", "The chief returns", turn)
+        tell("delta", "The chief returns at last", planted(_JOINS, other=5))
+        await content.run()
+        content.clock.advance(_HOUR)
+        tell("alpha", "The chief returns", turn)
 
         await content.run()
+
+        assert await _events(content) == {
+            "The board removes the chief": {"alpha", "delta"},
+            "The board explains the chief": {"beta"},
+            "The chief returns": {"alpha", "gamma"},
+        }
 
         assert await _relations(content) >= _CONTINUED
 
@@ -823,7 +857,7 @@ class TestWhatIsAsked:
         await _begin(content)
         await content.add_source("loud")
         content.llm.on(TURNS, _truthful)
-        content.clock.advance(5 * _HOUR)
+        content.clock.advance(_DAY)
         content.publish_items(FULL_EDITION)
 
         for source in _OUTLETS:
