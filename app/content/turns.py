@@ -20,6 +20,12 @@ from app.repositories.story_verdicts import StoryVerdict
 
 logger = logging.get_logger(__name__)
 
+# By the ids of the earlier and the later event.
+type _Pairs = Mapping[tuple[str, str], close_pairs.ClosePair]
+type _Verdicts = Mapping[tuple[str, str], StoryVerdict]
+# With the reports of the later event to ask about.
+type _OpenPair = tuple[close_pairs.ClosePair, Sequence[StoredItem]]
+
 
 class Turns(NamedTuple):
     """Pairs of events that are alike, the earlier one first, of which the later one is
@@ -113,7 +119,7 @@ def _unasked(
 
 async def _questions(
     ctx: ContentContext,
-    open_pairs: Sequence[tuple[close_pairs.ClosePair, Sequence[StoredItem]]],
+    open_pairs: Sequence[_OpenPair],
     placements: Mapping[str, DigestEventPlacement],
 ) -> list[turn_questions.Question]:
     texts = await ctx.summaries.list_for(
@@ -176,7 +182,7 @@ async def _questions(
 
 
 def _as_judged(
-    pair: close_pairs.ClosePair, verdicts: Mapping[tuple[str, str], StoryVerdict]
+    pair: close_pairs.ClosePair, verdicts: _Verdicts
 ) -> close_pairs.ClosePair:
     """Once judged, a pair keeps its order."""
 
@@ -193,51 +199,40 @@ def _as_judged(
     )
 
 
-async def judge(
-    ctx: ContentContext,
-    placements: Sequence[DigestEventPlacement],
-    earlier: Sequence[ToldEvent],
-    *,
-    paper_sources: Set[str],
-) -> Turns:
-    """Each pair of events that are alike is asked about once, when there are reports of
-    the later one that can tell something new."""
-
-    vectors = await rank.centroid_vectors(ctx, [entry.event for entry in placements])
-    told = close_pairs.told_by(placements, vectors)
-
-    alike = await asyncio.to_thread(
+async def _alike(
+    current: Sequence[ToldEvent], earlier: Sequence[ToldEvent], paper_sources: Set[str]
+) -> list[close_pairs.ClosePair]:
+    return await asyncio.to_thread(
         lambda: [
             pair
-            for pair in close_pairs.find(told, earlier, paper_sources=paper_sources)
+            for pair in close_pairs.find(current, earlier, paper_sources=paper_sources)
             if pair.is_alike
         ]
     )
 
-    verdicts = {
+
+async def _verdicts_about(
+    ctx: ContentContext, pairs: Sequence[close_pairs.ClosePair]
+) -> _Verdicts:
+    event_ids = {
+        id_ for pair in pairs for id_ in (pair.earlier.event_id, pair.later.event_id)
+    }
+
+    return {
         (one.earlier_id, one.later_id): one
-        for one in await ctx.verdicts.about(
-            sorted(
-                {
-                    id_
-                    for pair in alike
-                    for id_ in (pair.earlier.event_id, pair.later.event_id)
-                }
-            )
-        )
+        for one in await ctx.verdicts.about(sorted(event_ids))
     }
 
-    pairs = {
-        (pair.earlier.event_id, pair.later.event_id): pair
-        for pair in (_as_judged(pair, verdicts) for pair in alike)
-        if report_times.is_worth_asking(
-            pair.later.source_ids, pair.later.reports, paper_sources=paper_sources
-        )
-    }
 
-    current = {entry.event.id: entry for entry in placements}
+def _open(
+    pairs: _Pairs,
+    verdicts: _Verdicts,
+    current: Mapping[str, DigestEventPlacement],
+    paper_sources: Set[str],
+) -> list[_OpenPair]:
+    """The best covered first, since there may be more than one stage can ask about."""
 
-    open_pairs = [
+    found: list[_OpenPair] = [
         (pair, reports)
         for ids, pair in pairs.items()
         if (
@@ -251,13 +246,25 @@ async def judge(
         is not None
     ]
 
-    open_pairs.sort(
+    found.sort(
         key=lambda entry: (
             -len(entry[0].later.source_ids),
             entry[0].later.event_id,
             entry[0].earlier.event_id,
         )
     )
+
+    return found
+
+
+async def _answers(
+    ctx: ContentContext,
+    open_pairs: Sequence[_OpenPair],
+    verdicts: _Verdicts,
+    current: Mapping[str, DigestEventPlacement],
+) -> _Verdicts:
+    """Only of the pairs that got one. A second answer covers the reports of the first
+    as well."""
 
     questions = await _questions(ctx, open_pairs, current)
     answers = await turn_questions.ask(ctx, questions)
@@ -269,14 +276,55 @@ async def judge(
 
         ids = pair.earlier.event_id, pair.later.event_id
         before = verdicts[ids].item_ids if ids in verdicts else frozenset[str]()
-        covered = before | question.item_ids
 
         fresh[ids] = turn_questions.verdict_on(
-            *ids, is_new=answer, item_ids=covered, at=ctx.clock.now()
+            *ids,
+            is_new=answer,
+            item_ids=before | question.item_ids,
+            at=ctx.clock.now(),
         )
 
+    return fresh
+
+
+def _is_news(pair: close_pairs.ClosePair, verdict: StoryVerdict | None) -> bool:
+    if verdict is not None:
+        return verdict.is_new
+
+    return report_times.is_news_by_rule(
+        pair.earlier.reports,
+        pair.later.reports,
+        in_one_run=pair.earlier.created_at == pair.later.created_at,
+    )
+
+
+async def judge(
+    ctx: ContentContext,
+    placements: Sequence[DigestEventPlacement],
+    earlier: Sequence[ToldEvent],
+    *,
+    paper_sources: Set[str],
+) -> Turns:
+    """Each pair of events that are alike is asked about once, when there are reports of
+    the later one that can tell something new."""
+
+    vectors = await rank.centroid_vectors(ctx, [entry.event for entry in placements])
+    told = close_pairs.told_by(placements, vectors)
+    alike = await _alike(told, earlier, paper_sources)
+    verdicts = await _verdicts_about(ctx, alike)
+
+    pairs = {
+        (pair.earlier.event_id, pair.later.event_id): pair
+        for pair in (_as_judged(pair, verdicts) for pair in alike)
+        if report_times.is_worth_asking(
+            pair.later.source_ids, pair.later.reports, paper_sources=paper_sources
+        )
+    }
+
+    current = {entry.event.id: entry for entry in placements}
+    open_pairs = _open(pairs, verdicts, current, paper_sources)
+    fresh = await _answers(ctx, open_pairs, verdicts, current)
     await ctx.verdicts.save(list(fresh.values()))
-    verdicts |= fresh
 
     logger.info(
         "Judged stories that are alike.",
@@ -288,15 +336,7 @@ async def judge(
     news = [
         (places[pair.later.event_id], ids)
         for ids, pair in pairs.items()
-        if (
-            verdicts[ids].is_new
-            if ids in verdicts
-            else report_times.is_news_by_rule(
-                pair.earlier.reports,
-                pair.later.reports,
-                in_one_run=pair.earlier.created_at == pair.later.created_at,
-            )
-        )
+        if _is_news(pair, fresh.get(ids, verdicts.get(ids)))
     ]
 
     return Turns(tuple(ids for _, ids in sorted(news)))
