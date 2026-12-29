@@ -46,6 +46,7 @@ PASSWORDS = {
         "content",
         "maintain",
         "readonly",
+        "departures",
     )
 }
 

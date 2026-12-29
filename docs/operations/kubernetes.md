@@ -84,7 +84,7 @@ supported. The service sets limits for a session, and `aid migrate` holds a lock
    export PGHOST=db.example.org PGUSER=admin PGPASSWORD=...
    export AID_MIGRATOR_PASSWORD=... AID_API_PASSWORD=... AID_APP_PASSWORD=...
    export AID_OPERATOR_PASSWORD=... AID_CONTENT_PASSWORD=... AID_MAINTAIN_PASSWORD=...
-   export AID_READONLY_PASSWORD=...
+   export AID_READONLY_PASSWORD=... AID_DEPARTURES_PASSWORD=...
    deploy/postgres/roles.sh
    ```
 
@@ -132,7 +132,9 @@ kubectl -n ai-infra-daily rollout status deployment/aid-deliver
 ```
 
 `wait` also ends when the time is up, so read the logs of the job if it fails. Do not go on
-after a failed migration: the running version keeps working on the old schema. A migration waits at
+after a failed migration: the running version keeps working on the old schema. One that fails with
+`permission denied to create role` needs a role that is new: run `deploy/postgres/roles.sh` of the
+release first, as in the first installation. A migration waits at
 most three seconds at a time for a table that is in use, and tries again for about ten minutes, so
 the service goes on meanwhile. If it gives up, find the long transaction and apply it again.
 
