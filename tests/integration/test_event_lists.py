@@ -105,15 +105,18 @@ async def test_what_was_told_has_its_sources_and_the_time_of_its_reports(
             ("a", "alpha", "media", first),
             ("b", "alpha", "primary", last),
             ("c", "beta", "discussion", talked),
+            # The source says it again at the same address.
+            ("a", "alpha", "media", talked),
         ):
             await rows.add(
                 store,
                 "items",
-                id=f"{name}-{item}",
+                id=f"{name}-{item}{'-again' if (item, at) == ('a', talked) else ''}",
                 event_id=name,
                 source_id=source,
                 kind=kind,
                 published_at=at,
+                first_seen_at=at,
                 embedding=_vector(0.5),
                 canonical_url=f"https://{source}.example.org/{item}",
             )
@@ -138,7 +141,8 @@ async def test_what_was_told_has_its_sources_and_the_time_of_its_reports(
     assert told_event.vector.tolist() == [0.5]
     assert told_event.source_ids == {"alpha", "beta"}
 
-    assert {report.published_at for report in told_event.reports} == {
-        from_iso(first),
-        from_iso(last),
+    # When each was first seen, and whether the owner of the news says it.
+    assert {report[1:] for report in told_event.reports} == {
+        (from_iso(first), from_iso(first), False),
+        (from_iso(last), from_iso(last), True),
     }

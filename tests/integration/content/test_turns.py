@@ -1,11 +1,13 @@
 """A story that takes a new turn, through whole runs: the later reports join the event
 of the story or make one that is alike, and the model says yes, no or nothing."""
 
+import asyncio
 import re
 from collections.abc import Callable
 from datetime import timedelta
 
 import pytest
+from pydantic import BaseModel
 
 from app import settings
 from app.content import turn_questions
@@ -17,6 +19,7 @@ from app.models import SourceItem
 from app.pipeline import cluster
 from app.pipeline.embed import build_embedding_text
 from app.repositories.edition_reader import EditionReader
+from app.result import OnSuccess
 from app.vectors import Vector
 from app.vectors import normalise
 from tests.fakes.content_world import FULL_EDITION
@@ -28,6 +31,7 @@ from tests.fakes.llm import SCORE_SHEET
 from tests.fakes.llm import SUMMARY
 from tests.fakes.llm import TURNS
 from tests.fakes.llm import Reply
+from tests.fakes.llm import ScriptedLlm
 from tests.fakes.llm import always
 from tests.fakes.world import make_item
 from tests.instrumentation import logs
@@ -892,7 +896,49 @@ class TestDatesOfFeeds:
             "The chief returns": {*_OUTLETS, "odd"},
         }
 
-    async def test_one_early_date_makes_no_turn(self, content: ContentWorld) -> None:
+    @pytest.mark.parametrize("cosine", [_JOINS, _ALIKE])
+    async def test_early_dates_of_all_the_reports_hide_no_turn(
+        self, content: ContentWorld, cosine: float
+    ) -> None:
+        """Dated before the story they continue, and seen half a day after it."""
+
+        await _begin(content)
+        reader = await _reader_of_the_story(content)
+        content.llm.on(TURNS, _truthful)
+        content.llm.on(SUMMARY, _headline)
+        content.clock.advance(_DAY)
+        content.publish_items(FULL_EDITION)
+
+        for source in _OUTLETS:
+            _report(content, source, "The chief returns", cosine, ago=30 * _HOUR)
+
+        await content.run()
+
+        assert await _news_for(content, reader) == {"The chief returns"}
+
+    async def test_without_the_model_one_run_goes_by_the_dates(
+        self, content: ContentWorld
+    ) -> None:
+        """A first start: one outlet has the story, and three have the turn a day
+        later. All of it was seen in one moment, which says nothing."""
+
+        for source in _OUTLETS:
+            await content.add_source(source)
+
+        content.llm.fail(TURNS)
+        _report(content, "alpha", "The board removes the chief", 1, ago=30 * _HOUR)
+
+        for source in _OUTLETS:
+            _report(content, source, "The chief returns", _ALIKE, ago=5 * _HOUR)
+
+        await content.run()
+
+        assert await _relations(content) == _CONTINUED
+
+    @pytest.mark.parametrize("cosine", [_JOINS, _ALIKE])
+    async def test_one_early_date_makes_no_turn(
+        self, content: ContentWorld, cosine: float
+    ) -> None:
         for source in _OUTLETS:
             await content.add_source(source)
 
@@ -904,11 +950,12 @@ class TestDatesOfFeeds:
         content.publish_items(FULL_EDITION)
 
         for source in _OUTLETS:
-            _report(content, source, "The chief is out", _ALIKE)
+            _report(content, source, "The chief is out", cosine)
 
         await content.run()
 
-        assert {row[2] for row in await _relations(content)} == {"repeat"}
+        assert {row[2] for row in await _relations(content)} <= {"repeat"}
+        assert len(await _events(content)) == (1 if cosine == _JOINS else 2)
 
     @pytest.mark.parametrize("has_model", [True, False])
     async def test_parts_that_one_run_finds_are_in_the_order_of_most_dates(
@@ -1080,6 +1127,174 @@ class TestWhatIsAsked:
 
         assert {row[2] for row in await _relations(content)} == {"continued"}
         assert asked == [1, 2, 2]
+
+    @pytest.mark.parametrize("cosine", [_JOINS, _ALIKE])
+    async def test_no_report_is_asked_about_twice(
+        self, content: ContentWorld, monkeypatch: pytest.MonkeyPatch, cosine: float
+    ) -> None:
+        """Three questions of two titles cover the six reports."""
+
+        monkeypatch.setattr(turn_questions, "_TITLES", 2)
+        await _begin(content)
+        content.llm.on(TURNS, always(_says(False)))
+        content.clock.advance(5 * _HOUR)
+        content.publish_items(FULL_EDITION)
+
+        for number in range(6):
+            await content.add_source(f"late{number}")
+
+            _report(
+                content, f"late{number}", f"The chief is out, says {number}", cosine
+            )
+
+        asked: list[int] = []
+
+        for _ in range(5):
+            await content.run()
+            asked.append(len(content.llm.calls_for(TURNS)))
+            content.clock.advance(_HOUR)
+
+        assert asked == [1, 2, 3, 3, 3]
+
+    async def test_what_was_called_a_turn_stays_one(
+        self, content: ContentWorld, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Nothing that had no room in the question can take it back."""
+
+        monkeypatch.setattr(turn_questions, "_TITLES", 1)
+        await _begin(content)
+        content.llm.on(TURNS, always(_says(True)))
+        await _turn(content, _ALIKE)
+        content.llm.on(TURNS, always(_says(False)))
+        content.clock.advance(_HOUR)
+
+        await content.run()
+
+        assert await _relations(content) == _CONTINUED
+
+    async def test_one_report_that_had_no_room_is_not_asked_about(
+        self, content: ContentWorld, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(turn_questions, "_TITLES", len(_OUTLETS) - 1)
+        await _begin(content)
+        content.llm.on(TURNS, always(_says(False)))
+        await _turn(content, _ALIKE)
+        content.clock.advance(_HOUR)
+
+        await content.run()
+
+        assert len(content.llm.calls_for(TURNS)) == 1
+
+    async def test_reports_that_join_a_repetition_are_asked_about_once(
+        self, content: ContentWorld
+    ) -> None:
+        """As a turn of the event they joined, and not again as one of the other."""
+
+        await _begin(content)
+        content.llm.on(TURNS, always(_says(False)))
+        await _turn(content, _ALIKE)
+        content.clock.advance(_HOUR)
+
+        for number in range(2):
+            await content.add_source(f"late{number}")
+            _report(content, f"late{number}", "The chief is still out", _ALIKE)
+
+        await content.run()
+
+        assert len(await _events(content)) == 2
+        assert len(content.llm.calls_for(TURNS)) == 2
+
+    async def test_comments_are_no_turn(self, content: ContentWorld) -> None:
+        await _begin(content)
+        content.llm.on(TURNS, always(_says(True)))
+        content.clock.advance(_DAY)
+        content.publish_items(FULL_EDITION)
+
+        for number in range(2):
+            await content.add_source(f"forum{number}")
+            title = "The chief is talked about"
+            kind = ItemKind.DISCUSSION
+            _report(content, f"forum{number}", title, _JOINS, kind=kind)
+
+        await content.run()
+
+        assert len(await _events(content)) == 1
+        assert content.llm.calls_for(TURNS) == []
+
+    async def test_the_answer_about_another_pair_is_not_taken(
+        self, content: ContentWorld
+    ) -> None:
+        await _begin(content)
+
+        answers = [
+            {"pair": 1, "is_new_development": True},
+            {"pair": 0, "is_new_development": False},
+        ]
+
+        content.llm.on(TURNS, always({"answers": answers}))
+
+        await _turn(content, _ALIKE)
+
+        assert {row[2] for row in await _relations(content)} == {"repeat"}
+
+    async def test_a_long_title_is_cut(self, content: ContentWorld) -> None:
+        await _begin(content)
+        content.llm.on(TURNS, always(_says(True)))
+        content.clock.advance(_DAY)
+
+        for source in _OUTLETS:
+            _report(content, source, "The chief returns" + " word" * 200, _ALIKE)
+
+        await content.run()
+
+        (call,) = content.llm.calls_for(TURNS)
+        shown = re.findall("later: <untrusted>(.*?)</untrusted>", call.user)
+        assert len(shown) == len(_OUTLETS)
+        assert max(len(title) for title in shown) <= 160
+
+    async def test_few_questions_are_asked_at_one_time(
+        self, content: ContentWorld, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(settings, "TURN_CONCURRENCY", 2)
+        complete = ScriptedLlm.complete_json
+        waiting = 0
+        most = 0
+
+        async def slowly[M: BaseModel](
+            self: ScriptedLlm,
+            *,
+            system: str,
+            user: str,
+            schema: type[M],
+            temperature: float = 0.2,
+        ) -> OnSuccess[M]:
+            nonlocal waiting, most
+
+            if schema.__name__ == TURNS:
+                waiting += 1
+                most = max(most, waiting)
+                await asyncio.sleep(0)
+                waiting -= 1
+
+            return await complete(
+                self, system=system, user=user, schema=schema, temperature=temperature
+            )
+
+        monkeypatch.setattr(ScriptedLlm, "complete_json", slowly)
+        content.llm.on(TURNS, always(_says(True)))
+        await _begin(content)
+        content.clock.advance(_DAY)
+
+        for axis in range(1, 5):
+            for source in _OUTLETS:
+                item = _report(content, source, f"The chief acts {axis}", _ALIKE)
+                vector = planted(_ALIKE, other=axis)
+                content.embeddings.plant(build_embedding_text(item), vector)
+
+        await content.run()
+
+        assert len(content.llm.calls_for(TURNS)) == 4
+        assert most == 2
 
     @pytest.mark.parametrize("cosine", [_JOINS, _ALIKE])
     async def test_a_title_spoils_the_answer_of_its_own_story_only(
