@@ -1,4 +1,5 @@
 import asyncio
+import math
 import time
 from collections.abc import Mapping
 from collections.abc import Sequence
@@ -38,6 +39,9 @@ _MAX_IN_FLIGHT = 4
 # For so long the breaker is waited for with digests in hand. To give them back and
 # build them again costs about as much.
 _SHORT_WAIT_SECONDS = 2.0
+# How old the answer may be that delivery is not paused. At full rate every batch waits
+# for a moment, and is not worth a statement.
+_PAUSE_KNOWN_SECONDS = 1.0
 _SWEEP_LIMIT = 1_000
 _BATCHES_GIVEN_UP_AT_ONCE = 100
 _RETRY_SECONDS = 60.0
@@ -75,6 +79,8 @@ class DigestLoop:
         "_ctx",
         "_editions",
         "_in_flight",
+        "_is_paused",
+        "_pause_read_at",
         "_sender",
         "_stop",
         "_summarised",
@@ -100,6 +106,8 @@ class DigestLoop:
         # What the summaries of the last days were written from. It never changes.
         self._summarised: dict[tuple[str, str], SummarisedEntry] = {}
         self._swept_at: float | None = None
+        self._is_paused = False
+        self._pause_read_at = -math.inf
 
     async def run(self) -> None:
         """Until the stop. Then nothing more is claimed, and the batches the provider
@@ -134,7 +142,7 @@ class DigestLoop:
         is_open = self._breaker.is_open(now=time.monotonic())
         metrics.BREAKER_OPEN.set(int(is_open))
 
-        if is_open or await self._ctx.flags.is_set(SystemFlag.DELIVERY_PAUSED):
+        if is_open or await self._read_pause():
             return False
 
         if self._free_slots() == 0:
@@ -147,7 +155,17 @@ class DigestLoop:
         if self._free_slots() == 0:
             return True
 
+        if self._is_paused:
+            return has_repeated
+
         return await self._deliver(now) or has_repeated
+
+    async def _read_pause(self) -> bool:
+        self._pause_read_at = time.monotonic()
+        flags = self._ctx.flags
+        self._is_paused = await flags.is_set(SystemFlag.DELIVERY_PAUSED)
+
+        return self._is_paused
 
     def _free_slots(self) -> int:
         if not self._breaker.is_probing:
@@ -253,12 +271,18 @@ class DigestLoop:
 
     async def _wait_for_turn(self, messages: int) -> bool:
         """Until another request may be under way, and both rates allow it. It takes the
-        request from the budget. False when the worker was stopped, or the breaker
-        opened for longer than a moment."""
+        request from the budget. False when the worker was stopped, delivery is paused,
+        or the breaker opened for longer than a moment."""
 
         requests = self._ctx.requests
 
         while True:
+            if time.monotonic() - self._pause_read_at >= _PAUSE_KNOWN_SECONDS:
+                await self._read_pause()
+
+            if self._is_paused:
+                return False
+
             now = time.monotonic()
             closed_in = self._breaker.seconds_open(now=now)
 
@@ -336,7 +360,7 @@ class DigestLoop:
             [digest.delivery for digest in built], delay_seconds=0
         )
 
-        if not self._stop.is_set():
+        if not self._stop.is_set() and not self._is_paused:
             metrics.DELIVERY_DEFERRED.increment(len(released), reason="breaker_open")
 
     async def _claim(self, offers: Offers) -> list[ClaimedDelivery]:
