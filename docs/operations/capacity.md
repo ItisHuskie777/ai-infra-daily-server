@@ -166,9 +166,13 @@ This morning was run with three `aid serve`, as in `deploy/k8s`, and a scanner f
 - By calculation from that, one core answers about 1,450 of them per second, three pods 4,300 and two
   2,900. The highest rate was not looked for. Cores of a cloud are often slower: measure one pod there
   and divide.
-- The scanner kept its connections open, sent at an even rate and ran on the same machine. A gateway
-  that opens a new connection for each link costs the proxy in front of the pods more, and one that
-  comes in bursts was not tried.
+- **This is an even rate.** Digests leave about 99 at a time, and a gateway that opens the links of a
+  whole batch at once sends bursts. In a separate probe on a busy machine one process got 833 links at
+  once every 2.2 seconds, beside 30 webhooks per second and a few readers. No request failed and it used
+  less than 0.3 of a core, but 95 % took up to 481 ms, for readers who saved their preferences up to
+  353 ms. That misses the 200 ms, for as long as the burst lasts.
+- The scanner kept its connections open and ran on the same machine. A gateway that opens a new
+  connection for each link costs the proxy in front of the pods more.
 
 Ask the mail team of the company whether their gateway does this ([go-live.md](go-live.md#mail)). If
 it opens links more slowly than the mail comes in, the same requests are spread over a longer time.
