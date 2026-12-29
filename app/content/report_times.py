@@ -63,6 +63,14 @@ def _start_of(earlier: Sequence[Report], *, in_one_run: bool) -> datetime:
     return seen if has_one_source else min(dated, seen)
 
 
+def turn_from(earlier: Sequence[Report], *, in_one_run: bool) -> datetime:
+    """Reports from before this moment are of the earlier part, for the rule."""
+
+    start = _start_of(earlier, in_one_run=in_one_run)
+
+    return start + timedelta(hours=settings.FOLLOW_UP_AFTER_HOURS)
+
+
 def is_news_by_rule(
     earlier: Sequence[Report], later: Sequence[Report], *, in_one_run: bool
 ) -> bool:
@@ -71,8 +79,7 @@ def is_news_by_rule(
     does less harm than to keep a turn from everybody. They have to be seen that late,
     and most of them dated that late, because a source that was away brings old news."""
 
-    start = _start_of(earlier, in_one_run=in_one_run)
-    since = start + timedelta(hours=settings.FOLLOW_UP_AFTER_HOURS)
+    since = turn_from(earlier, in_one_run=in_one_run)
     late = [one for one in later if in_one_run or one.first_seen_at >= since]
     newest: dict[str, datetime] = {}
 

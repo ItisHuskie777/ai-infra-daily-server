@@ -129,6 +129,22 @@ async def _gains(
     return gains
 
 
+def _late_part_of(gain: _Gain) -> _Gain:
+    """The rule goes by the time, so what came before it stays with the old part."""
+
+    since = report_times.turn_from(
+        close_pairs.reports_of(gain.before), in_one_run=False
+    )
+
+    late = [item for item in gain.reports if item.first_seen_at >= since]
+    moved = {item.canonical_url for item in late}
+
+    return gain._replace(
+        reports=late,
+        moving=[item for item in gain.moving if item.canonical_url in moved],
+    )
+
+
 async def _first_of(ctx: ContentContext, gain: _Gain) -> StoredItem | None:
     """The report that names the new event, from the middle: the first and the last to
     come are more often about something else. One that has made an event before, and was
@@ -239,7 +255,7 @@ async def split_off(
         if is_new:
             event_id = await _split(
                 ctx,
-                gain,
+                gain if answer is not None else _late_part_of(gain),
                 asked=None if answer is None else question,
                 at=clustered.at,
             )

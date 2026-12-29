@@ -575,6 +575,29 @@ class TestWithoutTheModel:
 
         assert set(await _events(content)) == {"The board removes the chief"}
 
+    async def test_early_echoes_do_not_outvote_a_turn(
+        self, content: ContentWorld
+    ) -> None:
+        await _begin(content)
+        content.llm.fail(TURNS)
+        content.clock.advance(2 * _HOUR)
+
+        for number in range(4):
+            source = f"echo{number}"
+            await content.add_source(source)
+            _report(content, source, "The chief is out", _JOINS)
+
+        await content.run()
+
+        assert set(await _events(content)) == {"The board removes the chief"}
+
+        await _turn(content, _JOINS)
+
+        events = await _events(content)
+
+        assert events["The chief returns"] == set(_OUTLETS)
+        assert set(events) == set(_TWO_EVENTS)
+
     async def test_a_first_part_that_was_seen_late_hides_no_turn(
         self, content: ContentWorld
     ) -> None:
