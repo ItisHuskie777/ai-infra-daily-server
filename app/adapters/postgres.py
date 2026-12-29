@@ -22,6 +22,7 @@ from app import logging
 from app.adapters.database import DatabaseError
 from app.adapters.database import Dialect
 from app.adapters.database import ImplementsDatabase
+from app.adapters.database import Login
 from app.adapters.database import Params
 from app.adapters.database import Row
 from app.adapters.database import ServerState
@@ -79,6 +80,23 @@ _SESSION = {
     "tcp_keepalives_interval": "10",
     "tcp_keepalives_count": "3",
 }
+
+_LOGIN = (
+    "SELECT current_user::text AS role, "
+    # A role that was only taken on can be laid down again.
+    "(SELECT bool_or(rolsuper) FROM pg_roles "
+    "WHERE rolname IN (current_user, session_user)) AS is_superuser, "
+    "ARRAY(SELECT rolname::text FROM pg_roles "
+    "WHERE pg_has_role(oid, 'USAGE')) AS has_rights_of, "
+    "ARRAY(SELECT rolname::text FROM pg_roles "
+    "WHERE pg_has_role(oid, 'MEMBER') "
+    "OR pg_has_role(session_user, oid, 'MEMBER')) AS belongs_to, "
+    "current_setting('max_connections')::int "
+    "- current_setting('superuser_reserved_connections')::int "
+    # New in PostgreSQL 16.
+    "- coalesce(current_setting('reserved_connections', true)::int, 0) "
+    "AS connections"
+)
 
 # No connection was made, so whatever was asked has not begun.
 _UNREACHABLE = (
@@ -316,8 +334,7 @@ class PostgresDatabase(ImplementsDatabase):
     async def server_state(self) -> ServerState:
         row = await self.fetch_one(
             "SELECT current_setting('transaction_read_only') = 'off' AS is_writable, "
-            "current_setting('synchronous_standby_names') <> '' AS is_synchronous, "
-            "current_user AS role"
+            "current_setting('synchronous_standby_names') <> '' AS is_synchronous"
         )
 
         assert row is not None
@@ -328,7 +345,24 @@ class PostgresDatabase(ImplementsDatabase):
         return ServerState(
             is_writable=bool(row["is_writable"]),
             replicates_synchronously=bool(row["is_synchronous"]),
-            role=str(row["role"]),
+        )
+
+    @override
+    async def login(self) -> Login:
+        # Not by `fetch_one`, whose rows have values of any type.
+        row = await self._run(
+            lambda connection: connection.fetchrow(_LOGIN),
+            again_after=(*_ABORTED, *_BROKEN),
+        )
+
+        assert row is not None
+
+        return Login(
+            role=row["role"],
+            is_superuser=row["is_superuser"],
+            has_rights_of=frozenset(row["has_rights_of"]),
+            belongs_to=frozenset(row["belongs_to"]),
+            connections=row["connections"],
         )
 
     @override

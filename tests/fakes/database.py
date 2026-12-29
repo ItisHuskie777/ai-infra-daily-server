@@ -10,6 +10,7 @@ from typing import override
 
 from app.adapters.database import Dialect
 from app.adapters.database import ImplementsDatabase
+from app.adapters.database import Login
 from app.adapters.database import Params
 from app.adapters.database import Row
 from app.adapters.database import ServerState
@@ -213,6 +214,10 @@ class FaultyDatabase(ImplementsDatabase):
     @override
     async def server_state(self) -> ServerState:
         return await self._inner.server_state()
+
+    @override
+    async def login(self) -> Login:
+        return await self._inner.login()
 
     @override
     async def confirms_commits(self) -> bool:

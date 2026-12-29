@@ -27,9 +27,7 @@ async def test_a_worker_reports_a_server_whose_failover_would_lose_commits(
     unsafe: int,
 ) -> None:
     async def state(_: object) -> ServerState:
-        return ServerState(
-            is_writable=True, replicates_synchronously=has_standby, role=""
-        )
+        return ServerState(is_writable=True, replicates_synchronously=has_standby)
 
     ctx = world.context()
     monkeypatch.setattr(settings, "DATABASE_REPLICATION", replication)
