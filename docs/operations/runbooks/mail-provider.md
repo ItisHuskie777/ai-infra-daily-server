@@ -132,8 +132,15 @@ at that time. If conflicts continue, pause delivery.
 
 ## The webhook is silent
 
-Alert `AidProviderEventsMissing`. Digests went out and no event came back. The automatic pause
-does not see bounces now.
+Alert `AidProviderEventsMissing`. More than 20 digests went out within two hours, and none was
+reported as delivered. The panel of `aid_email_events_total` by type says which of two it is.
+
+Other events arrive: `email.delivered` is not among the types that the webhook sends. Add it on the
+provider's page, with the others named in [go-live.md](../go-live.md#mail). Until then an automatic
+reply counts as a bounce, so a holiday can pause the digests. If the type is there, look at the
+provider's log: it may hold the mails back, or the readers' servers may.
+
+Nothing arrives: the automatic pause does not see bounces now.
 
 - On the provider's page of the webhook, see what the endpoint answered.
 - 401 or 400: the signing secret does not match. The endpoint accepts every entry of
