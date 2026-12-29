@@ -137,5 +137,8 @@ async def test_what_was_told_has_its_sources_and_the_time_of_its_reports(
     assert told_event.event_id == "lately"
     assert told_event.vector.tolist() == [0.5]
     assert told_event.source_ids == {"alpha", "beta"}
-    assert told_event.first_report_at == from_iso(first)
-    assert told_event.last_report_at == from_iso(last)
+
+    assert {report.published_at for report in told_event.reports} == {
+        from_iso(first),
+        from_iso(last),
+    }

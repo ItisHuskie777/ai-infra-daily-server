@@ -25,15 +25,26 @@ from app.vectors import Vector
 # ones marked below put only a list of question marks or a constant into the text.
 
 
+class Report(NamedTuple):
+    """What one source says at one address."""
+
+    source_id: str
+    # As the feed writes it.
+    published_at: datetime
+    first_seen_at: datetime
+    # The one whose news it is, and not somebody who reports on it.
+    is_by_owner: bool
+
+
 class ToldEvent(NamedTuple):
     """An event as the search for repeated stories needs it."""
 
     event_id: str
     vector: Vector
+    created_at: datetime
     source_ids: frozenset[str]
-    # Of comments, when nobody has reported it.
-    first_report_at: datetime
-    last_report_at: datetime
+    # Comments, when nobody has reported it.
+    reports: tuple[Report, ...]
 
 
 class ImplementsEventRepository(ABC):
@@ -67,6 +78,10 @@ class ImplementsEventRepository(ABC):
     async def told_since(self, since: datetime) -> list[ToldEvent]:
         """The events with a text written since then: all that a digest since then can
         have shown."""
+
+    @abstractmethod
+    async def gained_since(self, since: datetime) -> list[str]:
+        """The events made since then that have reports from after their first text."""
 
     @abstractmethod
     async def latest_thread_vectors(self, *, seen_since: datetime) -> dict[str, Vector]:
@@ -204,7 +219,7 @@ class EventRepository(ImplementsEventRepository):
         )
 
         vectors = await self._db.fetch_all(
-            f"{told} SELECT e.id, i.embedding FROM told "  # nosec B608
+            f"{told} SELECT e.id, e.created_at, i.embedding FROM told "  # nosec B608
             "JOIN events e ON e.id = told.event_id "
             "JOIN items i ON i.id = e.centroid_item_id "
             "WHERE length(i.embedding) > 0 ORDER BY e.id",
@@ -214,7 +229,8 @@ class EventRepository(ImplementsEventRepository):
         members = await self._db.fetch_all(
             f"{told} SELECT i.event_id, i.source_id, i.canonical_url, "  # nosec B608
             "CASE WHEN i.kind IN ('primary', 'media') THEN 1 ELSE 0 END AS is_report, "
-            "MIN(i.published_at) AS first, MAX(i.published_at) AS last "
+            "MAX(CASE WHEN i.kind = 'primary' THEN 1 ELSE 0 END) AS is_by_owner, "
+            "MIN(i.published_at) AS first, MIN(i.first_seen_at) AS seen "
             "FROM told JOIN items i ON i.event_id = told.event_id "
             "GROUP BY i.event_id, i.source_id, i.canonical_url, is_report "
             "ORDER BY is_report DESC, first, i.source_id",
@@ -227,12 +243,25 @@ class EventRepository(ImplementsEventRepository):
             by_event.setdefault(str(row["event_id"]), []).append(row)
 
         return [
-            _to_told(
-                str(row["id"]), to_vector(row["embedding"]), by_event[str(row["id"])]
-            )
+            _to_told(row, by_event[str(row["id"])])
             for row in vectors
             if str(row["id"]) in by_event
         ]
+
+    @override
+    async def gained_since(self, since: datetime) -> list[str]:
+        rows = await self._db.fetch_all(
+            "SELECT DISTINCT i.event_id FROM ("
+            "SELECT s.event_id, MIN(s.created_at) AS told_at FROM events e "
+            "JOIN event_summaries s ON s.event_id = e.id WHERE e.created_at >= ? "
+            "GROUP BY s.event_id) told "
+            "JOIN items i ON i.event_id = told.event_id "
+            "WHERE i.first_seen_at > told.told_at AND i.kind IN ('primary', 'media') "
+            "ORDER BY i.event_id",
+            (to_iso(since),),
+        )
+
+        return [str(row["event_id"]) for row in rows]
 
     @override
     async def latest_thread_vectors(self, *, seen_since: datetime) -> dict[str, Vector]:
@@ -291,12 +320,13 @@ class EventRepository(ImplementsEventRepository):
         return EventWithItems(**event.model_dump(), items=tuple(items))
 
 
-def _to_told(event_id: str, vector: Vector, members: Sequence[Row]) -> ToldEvent:
+def _to_told(event: Row, members: Sequence[Row]) -> ToldEvent:
     reports = [row for row in members if row["is_report"] == 1] or members
 
     return ToldEvent(
-        event_id=event_id,
-        vector=vector,
+        event_id=str(event["id"]),
+        vector=to_vector(event["embedding"]),
+        created_at=from_iso(event["created_at"]),
         # Of each address the first that reported it.
         source_ids=frozenset(
             {
@@ -304,8 +334,15 @@ def _to_told(event_id: str, vector: Vector, members: Sequence[Row]) -> ToldEvent
                 for row in reversed(members)
             }.values()
         ),
-        first_report_at=min(from_iso(row["first"]) for row in reports),
-        last_report_at=max(from_iso(row["last"]) for row in reports),
+        reports=tuple(
+            Report(
+                source_id=str(row["source_id"]),
+                published_at=from_iso(row["first"]),
+                first_seen_at=from_iso(row["seen"]),
+                is_by_owner=row["is_by_owner"] == 1,
+            )
+            for row in reports
+        ),
     )
 
 

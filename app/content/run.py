@@ -207,6 +207,9 @@ async def _collect(ctx: ContentContext, run: _Run) -> None:
         ctx,
         await cluster.cluster_recent_items(ctx),
         withdrawn=await ctx.withdrawals.event_ids(),
+        paper_sources=_paper_sources(
+            {source.id: source for source in await ctx.sources.list_all()}
+        ),
     )
 
     await run.enter(ContentStage.THREADS)
@@ -375,7 +378,7 @@ async def _make_edition(ctx: ContentContext, run: _Run) -> _Assembled | ContentO
         texts,
         scored={entry.event.id: entry for entry in window},
         sources=sources,
-        stories=stories,
+        stories=stories._replace(turns=stories.turns.after_merging(merged)),
     )
 
 

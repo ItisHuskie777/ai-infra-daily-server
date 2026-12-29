@@ -7,9 +7,13 @@ from typing import NamedTuple
 import numpy
 
 from app import settings
+from app.content import report_times
 from app.models import DigestEventPlacement
+from app.models import ItemKind
+from app.models import StoredItem
 from app.pipeline import _items
 from app.pipeline import addresses
+from app.repositories.events import Report
 from app.repositories.events import ToldEvent
 from app.vectors import Vector
 
@@ -23,6 +27,20 @@ class ClosePair(NamedTuple):
     is_alike: bool
     earlier_is_current: bool
     later_is_current: bool
+
+
+def reports_of(items: Sequence[StoredItem]) -> tuple[Report, ...]:
+    reports = [item for item in items if item.kind in _items.REPORT_KINDS] or items
+
+    return tuple(
+        Report(
+            source_id=item.source_id,
+            published_at=item.published_at,
+            first_seen_at=item.first_seen_at,
+            is_by_owner=item.kind is ItemKind.PRIMARY,
+        )
+        for item in reports
+    )
 
 
 def told_by(
@@ -39,16 +57,14 @@ def told_by(
             continue
 
         items = _items.chosen_items(placement)
-        reports = [i for i in items if i.kind in _items.REPORT_KINDS] or items
-        times = [item.published_at for item in reports]
 
         told.append(
             ToldEvent(
                 event_id=placement.event.id,
                 vector=vector,
+                created_at=placement.event.created_at,
                 source_ids=addresses.coverage(items),
-                first_report_at=min(times),
-                last_report_at=max(times),
+                reports=reports_of(items),
             )
         )
 
@@ -88,6 +104,7 @@ def find(
     )
 
     origins = [_origin(event, paper_sources) for event in others]
+    order = [report_times.order_key(event) for event in others]
 
     for row, column in numpy.argwhere(
         close >= settings.REDUNDANCY_SIMILARITY_THRESHOLD
@@ -97,11 +114,7 @@ def find(
             continue
 
         has_one_origin = origins[row] is not None and origins[row] == origins[column]
-
-        first, second = sorted(
-            (row, column),
-            key=lambda at: (others[at].first_report_at, others[at].event_id),
-        )
+        first, second = sorted((row, column), key=lambda at: order[at])
 
         yield ClosePair(
             earlier=others[first],

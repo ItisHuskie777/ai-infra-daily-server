@@ -9,6 +9,7 @@ from app.content import assemble
 from app.content import editorial
 from app.content.turns import NOTHING_JUDGED
 from app.content.turns import Turns
+from app.models import DigestEventPlacement
 from app.models import Language
 from app.models import PairRelation
 from app.models import RssConfig
@@ -20,6 +21,7 @@ from app.pipeline import recommend
 from app.repositories.editions import EditionPair
 from app.repositories.event_summaries import StoredSummary
 from app.repositories.event_summaries import SummaryPayload
+from app.repositories.events import Report
 from app.repositories.events import ToldEvent
 from app.vectors import Vector
 from tests.fakes.embeddings import planted
@@ -46,13 +48,17 @@ def _told(
     """Reported once, that many hours after Monday morning, by a source of its own."""
 
     at = _MONDAY + timedelta(hours=hours)
+    named = sources or (f"source-{event_id}",)
 
     return ToldEvent(
         event_id=event_id,
         vector=vector,
-        source_ids=frozenset(sources or (f"source-{event_id}",)),
-        first_report_at=at,
-        last_report_at=at,
+        created_at=at,
+        source_ids=frozenset(named),
+        reports=tuple(
+            Report(source_id=name, published_at=at, first_seen_at=at, is_by_owner=False)
+            for name in named
+        ),
     )
 
 
@@ -132,9 +138,37 @@ class TestPairs:
             assert assemble.pairs_of(
                 current,
                 earlier,
-                turns=Turns(frozenset({("old", "new")})),
+                turns=Turns((("old", "new"),)),
                 paper_sources=_NO_PAPERS,
             ) == [("old", "new", PairRelation.CONTINUED)]
+
+
+class TestMergedEntries:
+    """The review merges events, and the entry goes on under the id of one of them."""
+
+    def _merged(self) -> DigestEventPlacement:
+        items = [
+            stored_item("kept").model_copy(update={"event_id": "evt-kept"}),
+            stored_item("other").model_copy(update={"event_id": "other"}),
+        ]
+
+        return placement(ranked_event("kept", items))
+
+    @pytest.mark.parametrize(
+        ("news", "expected"),
+        [
+            ((("old", "other"),), (("old", "evt-kept"),)),
+            ((("other", "next"),), (("evt-kept", "next"),)),
+            # One member is from before the event and one from after it.
+            ((("other", "x"), ("x", "evt-kept")), (("x", "evt-kept"),)),
+            ((("other", "evt-kept"),), ()),
+            ((("old", "new"),), (("old", "new"),)),
+        ],
+    )
+    def test_the_entry_has_what_was_said_of_its_members(
+        self, news: tuple[tuple[str, str], ...], expected: tuple[tuple[str, str], ...]
+    ) -> None:
+        assert Turns(news).after_merging([self._merged()]).news == expected
 
 
 def test_the_rubric_is_the_brief_and_no_reader() -> None:

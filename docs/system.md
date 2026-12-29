@@ -41,11 +41,11 @@ transaction.
 | seed | Adds missing default sources, and updates the feed addresses of the ones there |
 | fetch | Reads all sources that are switched on, 8 at a time, each in a process of its own with limits and without secrets, and stores the new items of each as it ends. A source that fails is recorded and skipped; see [sources.md](sources.md#how-a-source-is-read) |
 | embed | Makes a vector of each new item with a local model, on the CPU |
-| cluster | Joins items about one happening into an event: first those with one address, whatever they say, then those whose vectors are near. The item from the site at that address gives the title, the link and the text. Discussions add their score and comments, and what anybody else says of the address is not used. When several sources have joined an event since readers were told of it, the model says whether they report a new turn, which then becomes an event of its own in the same thread |
+| cluster | Joins items about one happening into an event: first those with one address, whatever they say, then those whose vectors are near. The item from the site at that address gives the title, the link and the text. Discussions add their score and comments, and what anybody else says of the address is not used. When two sources, or the owner of the news, have joined an event since readers were told of it, the model says whether they report a new turn, which then becomes an event of its own in the same thread |
 | threads | Links an event to an earlier one that it continues |
 | score | The model rates new events against `EDITORIAL_BRIEF` and names their topics. Without an answer, simple rules do |
 | pool | Takes the best of each section and topic, and events that match keywords of readers. What one source alone reports has at most 60 places |
-| review | The model names entries that tell the same story, and they are merged. Of two events that are alike it says once whether the later one, when several sources report it, is a new turn or the same news; `story_verdicts` keeps the answer |
+| review | The model names entries that tell the same story, and they are merged. Of two events that are alike it says once whether the later one, when two sources or the owner of the news report it, is a new turn or the same news; `story_verdicts` keeps the answer and the reports it was shown. The later one is the one this service saw later; the dates of the feeds count only between events of one run |
 | originals | Traces Chinese articles to what they were translated from. The linked pages are read in a process of its own, as a source is |
 | summarise | The model writes a headline and a summary per entry |
 | assemble | Stores the title, summary and link of each entry, and the pairs that are alike, also with stories of earlier editions. Who only names an address of another source is linked at its own site, until that source reports it |
@@ -68,7 +68,7 @@ The run reads pages of strangers, so its role has no right to write an edition. 
 functions of the migrator (`migrations/postgres/0002_grants.sql`), which store a draft, refuse or
 delete one, and publish it. `publish_edition` does nothing while `publish_paused` is set or for
 anything but a draft, takes out what was withdrawn, and holds the edition for the time asked for
-or that of `edition_rules`, whichever is longer. Only the role of the operators changes that
+or that of `edition_rules`, whichever is longer, and for a day at most. Only the role of the operators changes that
 row. What was published can be changed by neither the run nor these functions.
 
 Text from the internet is data for the model: it is marked as such in the prompt, answers are

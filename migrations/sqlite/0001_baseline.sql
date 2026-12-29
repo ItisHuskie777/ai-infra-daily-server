@@ -112,6 +112,8 @@ CREATE TABLE story_verdicts (
   earlier_id TEXT NOT NULL REFERENCES events (id) ON DELETE CASCADE,
   is_new INTEGER NOT NULL CHECK (is_new IN (0, 1)),
   judged_at TEXT NOT NULL,
+  -- The reports whose titles the model was shown.
+  item_ids_json TEXT NOT NULL,
   PRIMARY KEY (later_id, earlier_id)
 );
 CREATE INDEX story_verdicts_earlier ON story_verdicts (earlier_id);

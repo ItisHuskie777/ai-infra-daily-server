@@ -1,5 +1,6 @@
 import asyncio
 from collections.abc import Collection
+from collections.abc import Mapping
 from collections.abc import Sequence
 from collections.abc import Set
 from datetime import datetime
@@ -12,6 +13,7 @@ from pydantic import Field
 from app import logging
 from app import settings
 from app.content import close_pairs
+from app.content import report_times
 from app.content.context import ContentContext
 from app.models import DigestEventPlacement
 from app.models import Event
@@ -29,8 +31,9 @@ from app.result import is_error
 
 logger = logging.get_logger(__name__)
 
-_QUESTIONS_PER_CALL = 10
-_TITLES = 4
+# One title of a feed for each source, and so much of each.
+_TITLES = 12
+_TITLE_CHARACTERS = 160
 _SYSTEM_PROMPT = (
     "You are the editor of a daily AI-news email. Your readers have read the earlier "
     "part of a story, and you decide whether later reports tell them something new. "
@@ -50,13 +53,16 @@ class _Turns(BaseModel):
 class _Question(NamedTuple):
     earlier: Sequence[str]
     later: Sequence[str]
+    # The reports that the later titles are of.
+    item_ids: frozenset[str]
 
 
 class Turns(NamedTuple):
     """Pairs of events that are alike, the earlier one first, of which the later one is
     news to those who had the earlier one. Any other that is alike is a repetition."""
 
-    news: frozenset[tuple[str, str]]
+    # By when this service saw the later one.
+    news: tuple[tuple[str, str], ...]
 
     def order_of(self, first: str, second: str) -> tuple[str, str] | None:
         """The two in their order, or None when neither is news after the other."""
@@ -66,18 +72,49 @@ class Turns(NamedTuple):
             None,
         )
 
+    def after_merging(self, entries: Sequence[DigestEventPlacement]) -> Turns:
+        """What was said of an event holds for the entry it was merged into. When the
+        members differ, the entry is news: to tell a story twice does less harm than to
+        keep a turn from everybody."""
 
-NOTHING_JUDGED = Turns(frozenset())
+        entry_of = {
+            item.event_id: entry.event.id
+            for entry in entries
+            for item in entry.event.items
+            if item.event_id is not None
+        }
+
+        # An entry can hold a part from before an event and one from after it. The last
+        # one counts.
+        found: dict[frozenset[str], tuple[str, str]] = {}
+
+        for earlier, later in self.news:
+            pair = entry_of.get(earlier, earlier), entry_of.get(later, later)
+            found.pop(frozenset(pair), None)
+
+            if pair[0] != pair[1]:
+                found[frozenset(pair)] = pair
+
+        return Turns(tuple(found.values()))
 
 
-def _is_news_by_rule(earlier: datetime, later: datetime, *, sources: int) -> bool:
-    """Without the model. Vectors cannot tell a late report from a new turn. Many
-    reports that begin half a day later are more often a turn, and to tell a story twice
-    does less harm than to keep a turn from everybody."""
+NOTHING_JUDGED = Turns(())
 
-    return sources >= settings.FOLLOW_UP_MIN_SOURCES and later >= earlier + timedelta(
-        hours=settings.FOLLOW_UP_AFTER_HOURS
-    )
+
+def _newest_of_each_source(reports: Sequence[StoredItem]) -> list[StoredItem]:
+    """The newest first, by when this service saw them. One title for each source: what
+    many posts of one say must not push out what the others say."""
+
+    found: dict[str, StoredItem] = {}
+
+    for item in sorted(
+        reports,
+        key=lambda item: (item.first_seen_at, item.published_at, item.id),
+        reverse=True,
+    ):
+        found.setdefault(item.source_id, item)
+
+    return list(found.values())[:_TITLES]
 
 
 def _describe(number: int, question: _Question) -> str:
@@ -85,51 +122,52 @@ def _describe(number: int, question: _Question) -> str:
         [
             f"[{number}]",
             *(f"  earlier: {_untrusted.fence(text)}" for text in question.earlier),
-            *(f"  later: {_untrusted.fence(text)}" for text in question.later),
+            *(
+                f"  later: {_untrusted.fence(text, limit=_TITLE_CHARACTERS)}"
+                for text in question.later
+            ),
         ]
     )
 
 
-def _build_prompt(questions: Sequence[_Question]) -> str:
+def _build_prompt(question: _Question) -> str:
     return "\n".join(
         [
-            "Each numbered pair has what readers know of a story, and the headlines of "
-            "later reports.",
+            "The numbered pair has what readers know of a story, and the headlines of "
+            "later reports, one of each source.",
             "",
-            *(_describe(number, one) for number, one in enumerate(questions)),
+            _describe(0, question),
             "",
-            'Return JSON with one list, "answers", with one entry for every pair: '
+            'Return JSON with one list, "answers", with one entry for the pair: '
             '"pair", its number, and "is_new_development".',
             "It is true when something happened after what the readers know: a "
             "decision, a reversal, a reply, a release, a new number or fact that "
-            "changes the story.",
+            "changes the story. It is enough that some of the headlines tell it.",
             "It is false when the later reports tell the same news in other words or "
             "another language, explain it, or comment on it.",
         ]
     )
 
 
-async def _ask_once(
-    ctx: ContentContext, questions: Sequence[_Question]
-) -> list[bool | None]:
+async def _ask_one(ctx: ContentContext, question: _Question) -> bool | None:
     found = await ctx.llm.complete_json(
         system=_SYSTEM_PROMPT,
-        user=_build_prompt(questions),
+        user=_build_prompt(question),
         schema=_Turns,
         temperature=0.0,
     )
 
     if is_error(found):
         logger.warning(
-            "New turns of stories were told by a rule and not by the model.",
-            extra={"error": str(found), "pairs": len(questions)},
+            "A new turn of a story was told by a rule and not by the model.",
+            extra={"error": str(found)},
         )
 
-        return [None] * len(questions)
+        return None
 
-    answers = {answer.pair: answer.is_new_development for answer in found.answers}
-
-    return [answers.get(number) for number in range(len(questions))]
+    return next(
+        (one.is_new_development for one in found.answers if one.pair == 0), None
+    )
 
 
 async def _ask(
@@ -139,15 +177,15 @@ async def _ask(
     number for one stage is left for the next run, and until then the rule decides."""
 
     asked = questions[: settings.TURN_QUESTIONS_PER_STAGE]
+    semaphore = asyncio.Semaphore(settings.TURN_CONCURRENCY)
 
-    replies = await asyncio.gather(
-        *(
-            _ask_once(ctx, asked[start : start + _QUESTIONS_PER_CALL])
-            for start in range(0, len(asked), _QUESTIONS_PER_CALL)
-        )
-    )
+    # NOTE: Each in a call of its own. A title that gives orders to the model can then
+    # spoil the answer about its own story, and that of no other.
+    async def answer(question: _Question) -> bool | None:
+        async with semaphore:
+            return await _ask_one(ctx, question)
 
-    answers = [answer for reply in replies for answer in reply]
+    answers = await asyncio.gather(*(answer(question) for question in asked))
 
     return [*answers, *[None] * (len(questions) - len(asked))]
 
@@ -160,69 +198,80 @@ def _known_from(text: StoredSummary) -> tuple[str, str]:
 
 
 class _Gain(NamedTuple):
-    """What an event has gained since its readers were told of it."""
+    """What an event has gained since its readers were told of it, and the model was not
+    asked about."""
 
     event: Event
     told: StoredSummary
-    first_report_at: datetime
-    # At addresses of their own, oldest first.
+    before: Sequence[StoredItem]
+    # At addresses of their own, in the order this service saw them.
     reports: Sequence[StoredItem]
     # The reports, and what others say at their addresses.
     moving: Sequence[StoredItem]
+    # Those that the model was asked about before, and called the same news.
+    item_ids: frozenset[str]
 
 
 def _gain_of(
     event: Event,
     items: Sequence[StoredItem],
     texts: Sequence[StoredSummary],
-    *,
-    judged_at: datetime | None,
+    verdict: StoryVerdict | None,
 ) -> _Gain | None:
     if len(texts) == 0:
         return None
 
     # The texts are in order, newest first.
-    since = max(texts[-1].created_at, judged_at or texts[-1].created_at)
-    told = next(text for text in texts if text.created_at <= since)
-    before = [item for item in items if item.first_seen_at <= since]
-    known = {item.canonical_url for item in before}
+    first_told_at = texts[-1].created_at
+    judged_at = first_told_at if verdict is None else verdict.judged_at
+    asked = frozenset[str]() if verdict is None else verdict.item_ids
+    before = [i for i in items if i.first_seen_at <= first_told_at or i.id in asked]
+    reports = _reports_after(before, items, event=event)
 
-    reports = sorted(
-        (
-            item
-            for item in items
-            if item.first_seen_at > since
-            and item.kind in _items.REPORT_KINDS
-            and item.canonical_url not in known
-            and item.id != event.centroid_item_id
-        ),
-        key=lambda item: (item.published_at, item.id),
-    )
-
-    if (
-        len(before) == 0
-        or len(addresses.coverage(reports)) < settings.FOLLOW_UP_MIN_SOURCES
-    ):
+    if len(before) == 0 or len(reports) == 0:
         return None
 
     moved = {item.canonical_url for item in reports}
 
     return _Gain(
         event=event,
-        told=told,
-        first_report_at=min(item.published_at for item in before),
+        told=next(text for text in texts if text.created_at <= judged_at),
+        before=before,
         reports=reports,
         moving=[item for item in items if item.canonical_url in moved],
+        item_ids=asked,
     )
 
 
-async def _gains(ctx: ContentContext, event_ids: Sequence[str]) -> list[_Gain]:
+def _reports_after(
+    before: Sequence[StoredItem], items: Sequence[StoredItem], *, event: Event
+) -> list[StoredItem]:
+    """At addresses that were not known before. The report that names the event stays
+    with it."""
+
+    known = {item.canonical_url for item in before}
+
+    return sorted(
+        (
+            item
+            for item in items
+            if item.kind in _items.REPORT_KINDS
+            and item.canonical_url not in known
+            and item.id != event.centroid_item_id
+        ),
+        key=lambda item: (item.first_seen_at, item.published_at, item.id),
+    )
+
+
+async def _gains(
+    ctx: ContentContext, event_ids: Sequence[str], *, paper_sources: Set[str]
+) -> list[_Gain]:
     events = await ctx.events.find_many(event_ids)
     items = await ctx.items.list_by_events(event_ids)
     texts = await ctx.summaries.list_for(event_ids)
 
     judged = {
-        verdict.later_id: verdict.judged_at
+        verdict.later_id: verdict
         for verdict in await ctx.verdicts.about(event_ids)
         if verdict.earlier_id == verdict.later_id
     }
@@ -232,29 +281,54 @@ async def _gains(ctx: ContentContext, event_ids: Sequence[str]) -> list[_Gain]:
             events[id_],
             items.get(id_, ()),
             texts.get(id_, ()),
-            judged_at=judged.get(id_),
+            judged.get(id_),
         )
         for id_ in event_ids
         if id_ in events
     ]
 
-    gains = [gain for gain in found if gain is not None]
-    gains.sort(key=lambda gain: (-len(gain.reports), gain.event.id))
+    gains = [
+        gain
+        for gain in found
+        if gain is not None
+        and report_times.is_worth_asking(
+            addresses.coverage(gain.reports),
+            close_pairs.reports_of(gain.reports),
+            paper_sources=paper_sources,
+        )
+    ]
+
+    gains.sort(key=lambda gain: (-len(addresses.coverage(gain.reports)), gain.event.id))
 
     return gains
 
 
-async def _split(ctx: ContentContext, gain: _Gain, *, is_judged: bool) -> str | None:
+async def _first_of(ctx: ContentContext, gain: _Gain) -> StoredItem | None:
+    """The report that names the new event, from the middle: the first and the last to
+    come are more often about something else. One that has made an event before, and was
+    moved to this one, cannot make another."""
+
+    middle = len(gain.reports) // 2
+    reports = [*gain.reports[middle:], *reversed(gain.reports[:middle])]
+    ids = [cluster.event_id_for(item.id) for item in reports]
+    taken = await ctx.events.find_many(ids)
+
+    return next(
+        (item for item, id_ in zip(reports, ids, strict=True) if id_ not in taken), None
+    )
+
+
+async def _split(
+    ctx: ContentContext, gain: _Gain, *, asked: _Question | None, at: datetime
+) -> str | None:
     """Gives the reports an event of their own, in the thread of the old one."""
 
-    first = gain.reports[0]
-    event_id = cluster.event_id_for(first.id)
+    first = await _first_of(ctx, gain)
 
-    # The item had made an event before and was moved to this one.
-    if event_id in await ctx.events.find_many([event_id]):
+    if first is None:
         return None
 
-    now = ctx.clock.now()
+    event_id = cluster.event_id_for(first.id)
 
     async with ctx.database.atomic():
         await ctx.events.create(
@@ -262,65 +336,109 @@ async def _split(ctx: ContentContext, gain: _Gain, *, is_judged: bool) -> str | 
                 id=event_id,
                 thread_id=gain.event.thread_id,
                 title=first.title,
-                created_at=now,
-                updated_at=now,
+                created_at=at,
+                updated_at=at,
                 centroid_item_id=first.id,
             )
         )
 
         await ctx.items.assign_event([item.id for item in gain.moving], event_id)
 
-        if is_judged:
-            await ctx.verdicts.save([_verdict(gain.event.id, event_id, True, now)])
+        if asked is not None:
+            await ctx.verdicts.save(
+                [
+                    _verdict(
+                        gain.event.id,
+                        event_id,
+                        is_new=True,
+                        item_ids=asked.item_ids,
+                        at=at,
+                    )
+                ]
+            )
 
     return event_id
 
 
-def _verdict(earlier: str, later: str, is_new: bool, at: datetime) -> StoryVerdict:
-    return StoryVerdict(earlier_id=earlier, later_id=later, is_new=is_new, judged_at=at)
+def _verdict(
+    earlier: str,
+    later: str,
+    *,
+    is_new: bool,
+    item_ids: frozenset[str],
+    at: datetime,
+) -> StoryVerdict:
+    return StoryVerdict(
+        earlier_id=earlier,
+        later_id=later,
+        is_new=is_new,
+        judged_at=at,
+        item_ids=item_ids,
+    )
 
 
 async def split_off(
-    ctx: ContentContext, clustered: ClusterOutcome, *, withdrawn: Collection[str]
+    ctx: ContentContext,
+    clustered: ClusterOutcome,
+    *,
+    withdrawn: Collection[str],
+    paper_sources: Set[str],
 ) -> ClusterOutcome:
     """Clustering joins the reports of a new turn to the event of the story when they
     are near enough, and there nobody who had the story would learn of them. So an event
-    that has gained reports of several sources since it was told is looked at, and a new
-    turn becomes an event of its own."""
+    that has gained reports since it was told is looked at, and a new turn becomes an
+    event of its own. One that got no answer is looked at again in the next run."""
+
+    gained = await ctx.events.gained_since(
+        clustered.at - timedelta(hours=settings.EVENT_WINDOW_HOURS)
+    )
 
     gains = await _gains(
-        ctx, [event_id for event_id in clustered.updated if event_id not in withdrawn]
-    )
-
-    answers = await _ask(
         ctx,
-        [
-            _Question(
-                _known_from(gain.told), [item.title for item in gain.reports[:_TITLES]]
-            )
-            for gain in gains
-        ],
+        [event_id for event_id in gained if event_id not in withdrawn],
+        paper_sources=paper_sources,
     )
 
+    questions = [
+        _Question(
+            _known_from(gain.told),
+            [item.title for item in shown],
+            frozenset(item.id for item in shown),
+        )
+        for gain in gains
+        for shown in [_newest_of_each_source(gain.reports)]
+    ]
+
+    answers = await _ask(ctx, questions)
     created: list[str] = []
     settled: list[StoryVerdict] = []
 
-    for gain, answer in zip(gains, answers, strict=True):
+    for gain, question, answer in zip(gains, questions, answers, strict=True):
         is_new = answer
 
         if is_new is None:
-            is_new = _is_news_by_rule(
-                gain.first_report_at,
-                gain.reports[0].published_at,
-                sources=len(addresses.coverage(gain.reports)),
+            is_new = report_times.is_news_by_rule(
+                close_pairs.reports_of(gain.before),
+                close_pairs.reports_of(gain.reports),
+                in_one_run=False,
             )
 
         if is_new:
-            event_id = await _split(ctx, gain, is_judged=answer is not None)
+            event_id = await _split(
+                ctx,
+                gain,
+                asked=None if answer is None else question,
+                at=clustered.at,
+            )
+
             created.extend([] if event_id is None else [event_id])
         elif answer is not None:
             id_ = gain.event.id
-            settled.append(_verdict(id_, id_, False, ctx.clock.now()))
+            covered = gain.item_ids | question.item_ids
+
+            settled.append(
+                _verdict(id_, id_, is_new=False, item_ids=covered, at=clustered.at)
+            )
 
     await ctx.verdicts.save(settled)
 
@@ -335,40 +453,111 @@ async def split_off(
 # Turns that are an event of their own.
 
 
+def _reports_in(placement: DigestEventPlacement) -> list[StoredItem]:
+    items = _items.chosen_items(placement)
+
+    return [item for item in items if item.kind in _items.REPORT_KINDS] or items
+
+
+def _unasked(
+    pair: close_pairs.ClosePair,
+    verdict: StoryVerdict | None,
+    placement: DigestEventPlacement | None,
+    *,
+    paper_sources: Set[str],
+) -> list[StoredItem] | None:
+    """The reports of the later event to ask about, or None when all is said. After an
+    answer those that were there and had no room are asked about. Those that came later
+    belong to `split_off`."""
+
+    reports = [] if placement is None else _reports_in(placement)
+
+    if verdict is None:
+        return reports
+
+    left = [
+        item
+        for item in reports
+        if item.first_seen_at <= verdict.judged_at and item.id not in verdict.item_ids
+    ]
+
+    if (
+        verdict.is_new
+        or len(left) == 0
+        or not report_times.is_worth_asking(
+            addresses.coverage(left),
+            close_pairs.reports_of(left),
+            paper_sources=paper_sources,
+        )
+    ):
+        return None
+
+    return left
+
+
 async def _questions(
     ctx: ContentContext,
-    pairs: Sequence[close_pairs.ClosePair],
-    placements: Sequence[DigestEventPlacement],
+    open_pairs: Sequence[tuple[close_pairs.ClosePair, Sequence[StoredItem]]],
+    placements: Mapping[str, DigestEventPlacement],
 ) -> list[_Question]:
-    titles = {
-        entry.event.id: [item.title for item in _items.chosen_items(entry)[:_TITLES]]
-        for entry in placements
-    }
-
     texts = await ctx.summaries.list_for(
-        list(
+        sorted(
             {
                 id_
-                for pair in pairs
+                for pair, _ in open_pairs
                 for id_ in (pair.earlier.event_id, pair.later.event_id)
             }
         )
     )
 
     def known(event_id: str) -> Sequence[str]:
-        return (
-            _known_from(texts[event_id][0])
-            if event_id in texts
-            else titles.get(event_id, ())
+        if event_id in texts:
+            return _known_from(texts[event_id][0])
+
+        if event_id in placements:
+            reports = _newest_of_each_source(_reports_in(placements[event_id]))
+
+            return [item.title for item in reports]
+
+        return ()
+
+    def question(
+        pair: close_pairs.ClosePair, reports: Sequence[StoredItem]
+    ) -> _Question:
+        earlier, later = pair.earlier.event_id, pair.later.event_id
+
+        if len(reports) == 0:
+            written_from = texts[later][0].item_ids if later in texts else ()
+
+            return _Question(known(earlier), known(later), frozenset(written_from))
+
+        shown = _newest_of_each_source(reports)
+
+        return _Question(
+            known(earlier),
+            [item.title for item in shown],
+            frozenset(item.id for item in shown),
         )
 
-    return [
-        _Question(
-            known(pair.earlier.event_id),
-            titles.get(pair.later.event_id) or known(pair.later.event_id),
-        )
-        for pair in pairs
-    ]
+    return [question(pair, reports) for pair, reports in open_pairs]
+
+
+def _as_judged(
+    pair: close_pairs.ClosePair, verdicts: Mapping[tuple[str, str], StoryVerdict]
+) -> close_pairs.ClosePair:
+    """Once judged, a pair keeps its order."""
+
+    ids = pair.earlier.event_id, pair.later.event_id
+
+    if ids in verdicts or (ids[1], ids[0]) not in verdicts:
+        return pair
+
+    return pair._replace(
+        earlier=pair.later,
+        later=pair.earlier,
+        earlier_is_current=pair.later_is_current,
+        later_is_current=pair.earlier_is_current,
+    )
 
 
 async def judge(
@@ -378,12 +567,12 @@ async def judge(
     *,
     paper_sources: Set[str],
 ) -> Turns:
-    """Each pair of events that are alike is asked about once, when several sources
-    report the later one: a lone late report is a repetition."""
+    """Each pair of events that are alike is asked about once, when there are reports of
+    the later one that can tell something new."""
 
     vectors = await rank.centroid_vectors(ctx, [entry.event for entry in placements])
 
-    pairs = await asyncio.to_thread(
+    alike = await asyncio.to_thread(
         lambda: [
             pair
             for pair in close_pairs.find(
@@ -392,58 +581,87 @@ async def judge(
                 paper_sources=paper_sources,
             )
             if pair.is_alike
-            and len(pair.later.source_ids) >= settings.FOLLOW_UP_MIN_SOURCES
         ]
     )
 
     verdicts = {
-        (one.earlier_id, one.later_id): one.is_new
+        (one.earlier_id, one.later_id): one
         for one in await ctx.verdicts.about(
-            sorted({pair.later.event_id for pair in pairs})
+            sorted(
+                {
+                    id_
+                    for pair in alike
+                    for id_ in (pair.earlier.event_id, pair.later.event_id)
+                }
+            )
         )
     }
 
+    pairs = {
+        (pair.earlier.event_id, pair.later.event_id): pair
+        for pair in (_as_judged(pair, verdicts) for pair in alike)
+        if report_times.is_worth_asking(
+            pair.later.source_ids, pair.later.reports, paper_sources=paper_sources
+        )
+    }
+
+    current = {entry.event.id: entry for entry in placements}
+
     open_pairs = [
-        pair
-        for pair in pairs
-        if (pair.earlier.event_id, pair.later.event_id) not in verdicts
+        (pair, reports)
+        for ids, pair in pairs.items()
+        if (
+            reports := _unasked(
+                pair,
+                verdicts.get(ids),
+                current.get(pair.later.event_id),
+                paper_sources=paper_sources,
+            )
+        )
+        is not None
     ]
 
     open_pairs.sort(
-        key=lambda pair: (
-            -len(pair.later.source_ids),
-            pair.later.event_id,
-            pair.earlier.event_id,
+        key=lambda entry: (
+            -len(entry[0].later.source_ids),
+            entry[0].later.event_id,
+            entry[0].earlier.event_id,
         )
     )
 
-    answers = await _ask(ctx, await _questions(ctx, open_pairs, placements))
+    questions = await _questions(ctx, open_pairs, current)
+    answers = await _ask(ctx, questions)
+    fresh: dict[tuple[str, str], StoryVerdict] = {}
 
-    fresh = [
-        _verdict(pair.earlier.event_id, pair.later.event_id, answer, ctx.clock.now())
-        for pair, answer in zip(open_pairs, answers, strict=True)
-        if answer is not None
-    ]
+    for (pair, _), question, answer in zip(open_pairs, questions, answers, strict=True):
+        if answer is None:
+            continue
 
-    await ctx.verdicts.save(fresh)
-    verdicts.update({(one.earlier_id, one.later_id): one.is_new for one in fresh})
+        ids = pair.earlier.event_id, pair.later.event_id
+        before = verdicts[ids].item_ids if ids in verdicts else frozenset[str]()
+        covered = before | question.item_ids
+        fresh[ids] = _verdict(*ids, is_new=answer, item_ids=covered, at=ctx.clock.now())
+
+    await ctx.verdicts.save(list(fresh.values()))
+    verdicts |= fresh
 
     logger.info(
         "Judged stories that are alike.",
         extra={"pairs": len(pairs), "open": len(open_pairs), "answered": len(fresh)},
     )
 
-    return Turns(
-        frozenset(
-            ids
-            for pair in pairs
-            if verdicts.get(
-                ids := (pair.earlier.event_id, pair.later.event_id),
-                _is_news_by_rule(
-                    pair.earlier.first_report_at,
-                    pair.later.first_report_at,
-                    sources=len(pair.later.source_ids),
-                ),
+    news = [
+        (report_times.order_key(pair.later), ids)
+        for ids, pair in pairs.items()
+        if (
+            verdicts[ids].is_new
+            if ids in verdicts
+            else report_times.is_news_by_rule(
+                pair.earlier.reports,
+                pair.later.reports,
+                in_one_run=pair.earlier.created_at == pair.later.created_at,
             )
         )
-    )
+    ]
+
+    return Turns(tuple(ids for _, ids in sorted(news)))

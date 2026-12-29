@@ -25,6 +25,9 @@ _PAPER_ORIGIN = "\x00papers"
 
 
 class ClusterOutcome(Model):
+    # When the events were made: one time for all, since the order in which a run comes
+    # to them follows from the dates of the feeds.
+    at: datetime
     created: tuple[str, ...]
     updated: tuple[str, ...]
 
@@ -126,14 +129,20 @@ class _RunState:
         "event_of",
         "events",
         "near_duplicates",
+        "now",
         "retitled",
         "sources",
         "updated",
     )
 
     def __init__(
-        self, sources: Mapping[str, Source], at_address: dict[str, list[StoredItem]]
+        self,
+        sources: Mapping[str, Source],
+        at_address: dict[str, list[StoredItem]],
+        *,
+        now: datetime,
     ) -> None:
+        self.now = now
         self.sources = sources
         # The items that have an event, by address.
         self.at_address = at_address
@@ -210,14 +219,12 @@ async def _create_event_for(
 
         return event_id
 
-    now = ctx.clock.now()
-
     state.events[event_id] = Event(
         id=event_id,
         thread_id=None,
         title=item.title,
-        created_at=now,
-        updated_at=now,
+        created_at=state.now,
+        updated_at=state.now,
         centroid_item_id=item.id,
     )
 
@@ -487,7 +494,10 @@ async def _cluster(ctx: StageContext) -> ClusterOutcome:
         embedded, paper_sources, await _closed_events(ctx, embedded, now=now)
     )
 
-    state = _RunState(sources, await _placed_by_address(ctx, window, sources, now=now))
+    state = _RunState(
+        sources, await _placed_by_address(ctx, window, sources, now=now), now=now
+    )
+
     rows = window.pending_rows()
 
     for row in rows:
@@ -505,7 +515,9 @@ async def _cluster(ctx: StageContext) -> ClusterOutcome:
         },
     )
 
-    return ClusterOutcome(created=tuple(state.created), updated=tuple(state.updated))
+    return ClusterOutcome(
+        at=now, created=tuple(state.created), updated=tuple(state.updated)
+    )
 
 
 async def cluster_recent_items(ctx: StageContext) -> ClusterOutcome:

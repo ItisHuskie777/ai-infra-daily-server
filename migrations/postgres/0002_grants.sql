@@ -99,7 +99,7 @@ GRANT UPDATE (thread_id, title, updated_at, centroid_item_id, score_json)
   ON events TO aid_content;
 GRANT UPDATE (title, last_seen_at, day_count) ON threads TO aid_content;
 GRANT UPDATE (fingerprint, same_story_json, reviewed_at) ON pool_reviews TO aid_content;
-GRANT UPDATE (is_new, judged_at) ON story_verdicts TO aid_content;
+GRANT UPDATE (is_new, judged_at, item_ids_json) ON story_verdicts TO aid_content;
 GRANT UPDATE (stage, finished_at, outcome, detail, edition_id) ON runs TO aid_content;
 GRANT UPDATE (holder, epoch, expires_at) ON leases TO aid_content;
 GRANT UPDATE (tokens) ON llm_usage TO aid_content;

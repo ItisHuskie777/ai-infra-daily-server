@@ -466,8 +466,8 @@ RECORDS: tuple[Record, ...] = (
     Record(
         "app.content.turns",
         "warning",
-        "New turns of stories were told by a rule and not by the model.",
-        {"error": "the model error", "pairs": "number of pairs of the call"},
+        "A new turn of a story was told by a rule and not by the model.",
+        {"error": "the model error"},
         "The model did not say whether later reports continue a story. The rule tells "
         "more of them, so a reader can get a story twice.",
         "anomaly",

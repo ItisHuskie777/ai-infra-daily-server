@@ -104,8 +104,10 @@ each reader's own.
   of the digest: 5 top stories and 10 in brief, 8 and 20, or 12 and what gives each section ten,
   70 in all at most. On a quiet day it is shorter, since what is no news does not fill it up.
 - FR7.6 A reader does not get a story again that another event told them within
-  `REPEAT_LOOKBACK_DAYS`, unless it has taken a new turn that several sources report. The
-  model decides once whether it has, and a rule decides when the model does not answer.
+  `REPEAT_LOOKBACK_DAYS`, unless it has taken a new turn that two sources, or the owner of
+  the news, report. The model decides once whether it has. When it does not answer, a rule does,
+  which wants three sources half a day later. No single date that a feed writes makes or hides
+  a turn.
 
 ## FR8 Accounts
 
