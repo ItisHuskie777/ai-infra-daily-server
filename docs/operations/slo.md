@@ -30,7 +30,7 @@ whether it reaches the inbox, is not covered.
 
 An edition that is late uses up the 45 minutes. When the one before it is stale, most readers get it
 after the least hold of `edition_rules` (10 minutes) and not after `CANARY_HOLD_MINUTES` (30). With
-50,000 readers in one hour and an edition ten minutes after the hour, 99 % were within 24.6 minutes in
+50,000 readers in one hour and an edition ten minutes after the hour, 99 % were within 24.7 minutes in
 the load test of 2026-12-29. From about 15 minutes after the hour the canary readers miss the
 objective, which is the whole 1 % it allows; see [capacity.md](capacity.md#what-changed-since-the-test-before).
 

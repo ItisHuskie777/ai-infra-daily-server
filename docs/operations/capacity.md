@@ -4,14 +4,10 @@ What a load test with 50,000 readers showed, and what follows for the size of a 
 figures are from **a single host with a simulated mail provider**, on 2026-12-29. Production has not
 been measured.
 
-**All eight mornings met every target.** In seven of them 50,000 readers got exactly one digest
-each and nobody else any; in the eighth, readers unsubscribed while it ran, and the 47,251 who
-stayed got exactly one.
-
-Six mornings ran at commit `911dc20`. The late edition and the web traffic were run again at
-`9cf5224`, which changes only the test: it had moved the clock past the moment at which a late
-edition is released, and it had signed up 1,120 people from one address, of whom the limit of 1,000
-addresses per hour and client refused 120.
+**All nine mornings met every target.** In seven of them 50,000 readers got exactly one digest each
+and nobody else any. In the other two readers unsubscribed, before or while it ran, and the 47,246
+who stayed got exactly one. All ran one after the other at commit `038a15b`, on a machine that did
+nothing else.
 
 ## How it was measured
 
@@ -19,7 +15,7 @@ addresses per hour and client refused 120.
 uv run python -m scripts.load_test --capacity-workers 2 4 8 --folder reports/load/full
 ```
 
-It takes about two and a half hours, 25 GB of disk and 4 GB of memory, and wants the machine for
+It takes about two hours and a quarter, 25 GB of disk and 4 GB of memory, and wants the machine for
 itself. With `--scale 0.01 --scenario clean` it takes two minutes and checks the behaviour only.
 
 | Real | Simulated |
@@ -55,48 +51,46 @@ the API requests within 200 ms.
 
 | Morning | Exactly one each | Within 45 min | Late: p50, p99, longest | Build p95 | Result |
 | --- | --- | --- | --- | --- | --- |
-| Clean, default rates | 50,000 of 50,000 | 100 % | 2.5, 4.6, 4.8 min | 9 ms | Met |
-| No limit by the provider, 2 workers | 50,000 of 50,000 | 100 % | 1.0, 1.9, 1.9 min | 5 ms | Met |
-| The same, 4 workers | 50,000 of 50,000 | 100 % | 0.6, 1.1, 1.1 min | 9 ms | Met |
-| The same, 8 workers | 50,000 of 50,000 | 100 % | 0.4, 0.7, 0.7 min | 10 ms | Met |
-| Faults | 50,000 of 50,000 | 100 % | 3.6, 6.5, 7.7 min | 5 ms | Met |
-| Edition ten minutes after the hour | 50,000 of 50,000 | 100 % | 22.3, 24.6, 40.2 min | 5 ms | Met |
-| Held by an operator for five minutes | 50,000 of 50,000 | 100 % | 7.5, 9.7, 9.8 min | 5 ms | Met |
-| Web traffic during the peak | 47,251 of 47,251 who stayed | 100 % | 2.3, 4.2, 4.3 min | 5 ms | Met |
+| Clean, default rates | 50,000 of 50,000 | 100 % | 2.5, 4.6, 4.8 min | 5 ms | Met |
+| No limit by the provider, 2 workers | 50,000 of 50,000 | 100 % | 1.0, 1.7, 1.8 min | 5 ms | Met |
+| The same, 4 workers | 50,000 of 50,000 | 100 % | 0.5, 0.9, 0.9 min | 5 ms | Met |
+| The same, 8 workers | 50,000 of 50,000 | 100 % | 0.3, 0.6, 0.6 min | 9 ms | Met |
+| Faults | 50,000 of 50,000 | 100 % | 3.4, 6.2, 10.8 min | 5 ms | Met |
+| Edition ten minutes after the hour | 50,000 of 50,000 | 100 % | 22.4, 24.7, 40.1 min | 5 ms | Met |
+| Held by an operator for five minutes | 50,000 of 50,000 | 100 % | 7.6, 9.7, 9.9 min | 5 ms | Met |
+| Web traffic during the peak | 47,246 of 47,246 who stayed | 100 % | 2.4, 4.2, 4.4 min | 5 ms | Met |
+| A mail gateway opens every link | 47,246 of 47,246 | 100 % | 1.9, 3.6, 3.7 min | 5 ms | Met |
 
 "Late" is the time from a reader's due time to the acceptance by the provider.
 
 - **Faults**: `kill -9` of a worker four times, a crash of PostgreSQL in the middle, 5 % of the
   requests answered with 500 (half of them after the batch was accepted), 2 % with 429, and 1 %
-  accepted and never answered in time. 897 deliveries were claimed a second time and 38 batches
+  accepted and never answered in time. 896 deliveries were claimed a second time and 34 batches
   were asked for again, and the provider's record has nobody twice. The time of a build is that of
-  16,363 builds, since the counters of a killed worker are lost.
+  16,442 builds, since the counters of a killed worker are lost.
 - **Late edition**: everybody but the canary readers got it 10 minutes after its publication. The
-  488 digests that were more than 30 minutes late are those of the canary readers, who are due half
+  449 digests that were more than 30 minutes late are those of the canary readers, who are due half
   an hour before the others.
-- **Hold**: 15,168 digests were out before `aid admin edition hold`. During the five minutes none
+- **Hold**: 15,101 digests were out before `aid admin edition hold`. During the five minutes none
   was accepted and no batch was made.
-- **Web**: 2,749 readers unsubscribed. Each who did so before the hour got nothing, and 1,201 of
+- **Web**: 2,754 readers unsubscribed. Each who did so before the hour got nothing, and 1,118 of
   the others had their digest already in a batch. Nobody got one that was put together after they
   left.
+- **Gateway**: see [below](#when-a-mail-gateway-opens-every-link).
 
 | Requests to one `aid serve` | Per second | Number | Errors | p50 | p95 | p99 |
 | --- | --- | --- | --- | --- | --- | --- |
-| Sign-up | 1 | 1,128 | 0 | 23 ms | 29 ms | 32 ms |
-| Change of preferences | 5 | 5,632 | 0 | 19 ms | 30 ms | 34 ms |
-| Unsubscribe with one click | 2 | 2,254 | 0 | 17 ms | 28 ms | 32 ms |
-| Link opened by a scanner | 20 | 22,525 | 0 | 6 ms | 9 ms | 11 ms |
+| Sign-up | 1 | 1,130 | 0 | 24 ms | 33 ms | 38 ms |
+| Change of preferences | 5 | 5,644 | 0 | 22 ms | 32 ms | 41 ms |
+| Unsubscribe with one click | 2 | 2,258 | 0 | 18 ms | 30 ms | 37 ms |
+| Link opened by a scanner | 20 | 22,570 | 0 | 5 ms | 8 ms | 10 ms |
 
-The API used 0.07 of a core and 138 MB for it. The rates are assumptions about a busy hour. The
+The API used 0.05 of a core and 132 MB for it. The rates are assumptions about a busy hour. The
 highest rate it can answer was not looked for.
-
-The machine was not quite idle at first: something beside the test used about 3 cores in the clean
-morning and 2 in the one without a limit and with 2 workers. In the others it was less than one of
-the 16. The two were not repeated, since this can only have made them slower.
 
 ## What limits the throughput
 
-**The agreed send rate, not this service.** Two workers sent 44.5 digests per second, which is the
+**The agreed send rate, not this service.** Two workers sent 44.2 digests per second, which is the
 50 of `EMAIL_SENDS_PER_SECOND` less the tenth for account mail. 50,000 digests took 18 minutes.
 
 Without that limit (`EMAIL_SENDS_PER_SECOND=10000` and a provider that takes 1,000 requests per
@@ -104,12 +98,12 @@ second):
 
 | Workers | Digests per second | For each worker | 50,000 digests | Cores per worker | Cores of PostgreSQL |
 | --- | --- | --- | --- | --- | --- |
-| 2 | 465 | 233 | 1.8 min | 0.84 | 0.23 |
-| 4 | 771 | 193 | 1.1 min | 0.87 | 0.43 |
-| 8 | 1,185 | 148 | 0.7 min | 0.86 | 0.89 |
+| 2 | 550 | 275 | 1.5 min | 0.86 | 0.25 |
+| 4 | 932 | 233 | 0.9 min | 0.84 | 0.43 |
+| 8 | 1,368 | 171 | 0.6 min | 0.88 | 0.85 |
 
-A worker builds a digest in 3 to 5 ms and is busy for most of the time, so the processor limits it.
-More workers add less each. A digest costs 0.4 to 0.7 statements, because a worker reads and writes
+A worker builds a digest in 3 to 4 ms and is busy for most of the time, so the processor limits it.
+More workers add less each. A digest costs 0.5 to 0.7 statements, because a worker reads and writes
 those of many readers at once.
 
 How long the digests of one hour take, for the rate the provider agrees to. This table is
@@ -136,7 +130,7 @@ so the default rate needs about one request in two seconds.
 | --- | --- | --- |
 | Delivery workers | 2 | One could do all 45 per second that are needed. The second is there for a failure |
 | Their processor | 500m requested, no limit | 0.1 of a core at the default rate, 0.9 at full speed |
-| Their memory | 512Mi requested, limit 1Gi | 195 MB in a clean morning, 240 MB with the faults |
+| Their memory | 512Mi requested, limit 1Gi | 195 MB in a clean morning, 236 MB with the faults |
 | `EMAIL_SENDS_PER_SECOND` | 50 | With less than about 16 the objective is missed for 50,000 readers |
 | The API | 3 to 6 pods, a core requested for each | The links that a [mail gateway](#when-a-mail-gateway-opens-every-link) opens. Readers alone need a tenth of a core |
 | Connections | see [kubernetes.md](kubernetes.md#scaling) | A worker had 3 of its 10 open, with 2, 4 and 8 of them |
@@ -146,7 +140,7 @@ the stories a digest had. For 50,000 readers that is 225 MB a day. The daily mai
 stories after 14 days and the rows after 30, so deliveries take about half of what the test had. The
 webhook events add 0.4 KB each and are kept for 90 days: about 2 GB when each digest has one. With
 indexes that grow, room for a vacuum and longer digests, **plan 30 GB**, and more if write-ahead logs
-are archived on the same disk. PostgreSQL used 0.05 of a core at the default rate and 0.9 with 8
+are archived on the same disk. PostgreSQL used 0.04 of a core at the default rate and 0.9 with 8
 workers; 2 cores and 4 GB of memory are an estimate that leaves room for the content run and the
 maintenance, which were not measured. Its `shared_buffers` were 1 GB here and are 128 MB in
 `compose.yaml`, which was not tried.
@@ -158,16 +152,23 @@ is within the objective. This was not run.
 ## When a mail gateway opens every link
 
 Many companies have a gateway that opens the links of a mail before it is delivered. If it opens all
-of them, the API and not the workers has the most to do. This is calculated from measured parts; the
-whole was not run:
+of them, the API and not the workers has the most to do. A digest has about 24 links to this service
+and 45 digests leave in a second, so that is **about 1,100 requests per second** for the 18 minutes
+that 50,000 digests take.
 
-- A digest has about 25 links to this service, and 45 digests leave in a second: **about 1,100
-  requests per second**, for the 18 minutes that 50,000 digests take.
-- One `aid serve` answered 664 pages behind such links per second on the machine above, with one core
-  in full use: 1.5 ms each.
-- The three pods of `deploy/k8s` can answer about 2,000 on cores like these, and 1,300 when one is
-  away. At six pods it is about 4,000. Cores of a cloud are often slower: measure one pod there and
-  divide.
+This morning was run with three `aid serve`, as in `deploy/k8s`, and a scanner for each:
+
+| Requests to three `aid serve` | Per second | Number | Errors | p50 | p95 | p99 |
+| --- | --- | --- | --- | --- | --- | --- |
+| Link opened by the gateway | 1,100 | 1,196,061 | 0 | 1.8 ms | 2.8 ms | 3.4 ms |
+
+- Each process used a quarter of a core and 130 MB. The digests went out as fast as without it.
+- By calculation from that, one core answers about 1,450 of them per second, three pods 4,300 and two
+  2,900. The highest rate was not looked for. Cores of a cloud are often slower: measure one pod there
+  and divide.
+- The scanner kept its connections open, sent at an even rate and ran on the same machine. A gateway
+  that opens a new connection for each link costs the proxy in front of the pods more, and one that
+  comes in bursts was not tried.
 
 Ask the mail team of the company whether their gateway does this ([go-live.md](go-live.md#mail)). If
 it opens links more slowly than the mail comes in, the same requests are spread over a longer time.
@@ -179,10 +180,10 @@ so a part of the difference comes from the shorter mail and not from faster code
 
 | | 2026-12-25 | 2026-12-29 |
 | --- | --- | --- |
-| Digests per second, no limit, 2, 4 and 8 workers | 110, 216, 354 | 465, 771, 1,185 |
+| Digests per second, no limit, 2, 4 and 8 workers | 110, 216, 354 | 550, 932, 1,368 |
 | Digests per second with the faults | 23 | 41 |
-| 99 % within, with the faults | 25.5 min | 6.5 min |
-| 99 % within, edition ten minutes late | 44.1 min | 24.6 min |
+| 99 % within, with the faults | 25.5 min | 6.2 min |
+| 99 % within, edition ten minutes late | 44.1 min | 24.7 min |
 | Statements for each digest | 4.5 | 0.7 |
 
 - **Late edition.** It is held for the canary readers for 10 minutes and not 30 when the one before
@@ -203,7 +204,7 @@ so a part of the difference comes from the shorter mail and not from faster code
   answers when it is busy, and whether it keeps its idempotency keys as documented.
 - Anything after the provider accepted a message, such as delivery and the inbox.
 - What a network between the pods and the database costs. A digest
-  needs 0.4 to 0.7 statements, so the distance counts for less than before.
+  needs 0.5 to 0.7 statements, so the distance counts for less than before.
 - A failover to a standby, and slower disks. The crash here was a restart on the same disk in
   seconds.
 - The content run or a backup at the same time as the delivery, on the same database.
